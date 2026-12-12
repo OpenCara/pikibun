@@ -8,8 +8,11 @@ export interface ForgePull { url: string; number: number; created: boolean; draf
 export interface ForgePullFiles { files: { path: string; status: string; additions?: number; deletions?: number; patch?: string }[]; commits: { sha: string; message: string; author?: string; date?: string }[] }
 export interface ForgeRepository { provider: GitProvider; host: string; fullName: string }
 export interface ForgePullSummary { title: string; state: "draft" | "open" | "merged" | "closed"; body: string; author: string | null; createdAt: string; head: string; base: string }
+export interface ForgeRepositoryFound { id: string; fullName: string; defaultBranch: string; private: boolean }
 
 export interface ForgeApi {
+  /** The repository as its forge names it, read with the credential: refused (404) where it doesn't exist or the credential can't read it. */
+  repository(): Promise<ForgeRepositoryFound>;
   defaultBranch(): Promise<string>;
   openPullRequest(input: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<ForgePull>;
   pullFiles(number: number): Promise<ForgePullFiles>;
@@ -49,6 +52,13 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 function gitlab(repository: ForgeRepository, authorization: string, fetcher: Fetch): ForgeApi {
   const base = `https://${repository.host}/api/v4/projects/${encodeURIComponent(repository.fullName)}`;
   return {
+    async repository() {
+      const answer = await call(fetcher, base, authorization);
+      if (answer.status !== 200) refused(answer, `GitLab has no project ${repository.fullName}, or this account can't read it`);
+      const item = record(answer.body);
+      return { id: String(item.id ?? repository.fullName), fullName: str(item.path_with_namespace) || repository.fullName, defaultBranch: str(item.default_branch) || "main",
+        private: item.visibility !== "public" };
+    },
     async defaultBranch() {
       const answer = await call(fetcher, base, authorization);
       if (answer.status !== 200) refused(answer, "GitLab didn't say the project's default branch");
@@ -87,6 +97,12 @@ function gitea(repository: ForgeRepository, authorization: string, fetcher: Fetc
   const base = `https://${repository.host}/api/v1/repos/${repository.fullName}`;
   const auth = authorization.replace(/^Bearer /, "token ");
   return {
+    async repository() {
+      const answer = await call(fetcher, base, auth);
+      if (answer.status !== 200) refused(answer, `The forge has no repository ${repository.fullName}, or this account can't read it`);
+      const item = record(answer.body);
+      return { id: String(item.id ?? repository.fullName), fullName: str(item.full_name) || repository.fullName, defaultBranch: str(item.default_branch) || "main", private: item.private === true };
+    },
     async defaultBranch() {
       const answer = await call(fetcher, base, auth);
       if (answer.status !== 200) refused(answer, "The forge didn't say the repository's default branch");
@@ -126,6 +142,13 @@ function gitea(repository: ForgeRepository, authorization: string, fetcher: Fetc
 function bitbucket(repository: ForgeRepository, authorization: string, fetcher: Fetch): ForgeApi {
   const base = `https://api.bitbucket.org/2.0/repositories/${repository.fullName}`;
   return {
+    async repository() {
+      const answer = await call(fetcher, base, authorization);
+      if (answer.status !== 200) refused(answer, `Bitbucket has no repository ${repository.fullName}, or this account can't read it`);
+      const item = record(answer.body);
+      return { id: str(item.uuid).replace(/[{}]/g, "") || repository.fullName, fullName: str(item.full_name) || repository.fullName,
+        defaultBranch: str(record(item.mainbranch).name) || "main", private: item.is_private !== false };
+    },
     async defaultBranch() {
       const answer = await call(fetcher, base, authorization);
       if (answer.status !== 200) refused(answer, "Bitbucket didn't say the repository's main branch");
@@ -171,6 +194,14 @@ function azure(repository: ForgeRepository, authorization: string, fetcher: Fetc
   const base = `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(name)}`;
   const web = `https://dev.azure.com/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(name)}/pullrequest`;
   return {
+    async repository() {
+      const answer = await call(fetcher, `${base}?api-version=7.1`, authorization);
+      if (answer.status !== 200) refused(answer, `Azure DevOps has no repository ${repository.fullName}, or this account can't read it`);
+      const item = record(answer.body);
+      const owner = record(item.project);
+      return { id: str(item.id) || repository.fullName, fullName: `${organization}/${str(owner.name) || project}/${str(item.name) || name}`,
+        defaultBranch: str(item.defaultBranch).replace(/^refs\/heads\//, "") || "main", private: owner.visibility !== "public" };
+    },
     async defaultBranch() {
       const answer = await call(fetcher, `${base}?api-version=7.1`, authorization);
       if (answer.status !== 200) refused(answer, "Azure DevOps didn't say the repository's default branch");
@@ -215,6 +246,12 @@ function github(repository: ForgeRepository, authorization: string, fetcher: Fet
   const api = repository.provider === "github" ? "https://api.github.com" : `https://${repository.host}/api/v3`;
   const base = `${api}/repos/${repository.fullName}`;
   return {
+    async repository() {
+      const answer = await call(fetcher, base, authorization);
+      if (answer.status !== 200) refused(answer, `GitHub has no repository ${repository.fullName}, or this account can't read it`);
+      const item = record(answer.body);
+      return { id: String(item.id ?? repository.fullName), fullName: str(item.full_name) || repository.fullName, defaultBranch: str(item.default_branch) || "main", private: item.private === true };
+    },
     async defaultBranch() {
       const answer = await call(fetcher, base, authorization);
       if (answer.status !== 200) refused(answer, "GitHub didn't say the repository's default branch");
