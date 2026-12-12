@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import secrets
 import select
 import signal
 import socket
@@ -23,6 +24,9 @@ MAX_VALUE = 4000
 MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 DEFAULT_VIEWPORT = (1280, 800)
 DESKTOP = '/opt/pikibun/desktop/pikibun-desktop'
+SECRET_VARIABLE = 'PIKIBUN_DESKTOP_SECRET'
+SECRET_COOKIE = 'pikibun_desktop'
+DESKTOP_HOSTS = ('localhost', '127.0.0.1')
 NODE_PROGRAMS = ('node', 'npm', 'npx', 'pnpm', 'yarn', 'corepack')
 NODE_ENVIRONMENT = 'NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_yes=true'
 PYTHON_PROGRAMS = ('python3', 'pip', 'pip3', 'uv', 'uvx', 'poetry', 'pytest')
@@ -802,6 +806,7 @@ def serve_launch(spec: Dict[str, Any], node_bin: Optional[str], desktop: str = D
     program = spec['program']
     directory = os.path.abspath(spec.get('directory') or '.')
     env = dict(os.environ)
+    env.pop(SECRET_VARIABLE, None)
     first: List[str] = []
     if program in NODE_PROGRAMS:
         fixed = NODE_ENVIRONMENT
@@ -819,7 +824,10 @@ def serve_launch(spec: Dict[str, Any], node_bin: Optional[str], desktop: str = D
         name, value = item.split('=', 1)
         env[name] = value
     env['PATH'] = ':'.join(first + [os.environ.get('PATH') or '/usr/bin:/bin', '/usr/local/bin'])
-    return serve_desktop(spec, [program] + [str(arg) for arg in spec.get('args') or []], desktop), directory, env
+    argv = serve_desktop(spec, [program] + [str(arg) for arg in spec.get('args') or []], desktop)
+    if spec.get('desktop') is not None:
+        env[SECRET_VARIABLE] = secrets.token_urlsafe(32)
+    return argv, directory, env
 
 
 def serve_desktop(spec: Dict[str, Any], argv: List[str], desktop: str = DESKTOP) -> List[str]:
@@ -833,8 +841,14 @@ def serve_desktop(spec: Dict[str, Any], argv: List[str], desktop: str = DESKTOP)
     return [sys.executable or 'python3', '-I', desktop, '--port', str(spec['port']), '--size', '%dx%d' % (screen['width'], screen['height']), '--'] + argv
 
 
+def admit_desktop(page: Page, port: int, secret: str) -> None:
+    for host in DESKTOP_HOSTS:
+        page.send('Network.setCookie', {'name': SECRET_COOKIE, 'value': secret, 'url': 'http://%s:%d/' % (host, port), 'path': '/',
+                                        'httpOnly': True, 'sameSite': 'Strict'})
+
+
 def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: float, desktop: str = DESKTOP,
-          host: bool = False) -> 'subprocess.Popen[bytes]':
+          host: bool = False) -> Tuple['subprocess.Popen[bytes]', Optional[str]]:
     args, directory, env = serve_launch(spec, node_bin, desktop)
     if host and port_open(spec['port']):
         raise BrowserError('port %d already answers on this host before serve starts: another program listens there, '
@@ -854,7 +868,7 @@ def serve(spec: Dict[str, Any], node_bin: Optional[str], log: str, deadline: flo
             stop_group(process)
             raise BrowserError('port %d did not answer within %d seconds of serve starting:\n%s' % (spec['port'], wait, bounded(log_tail(log), 3000)))
         time.sleep(0.2)
-    return process
+    return process, env.get(SECRET_VARIABLE)
 
 
 def prune() -> None:
@@ -930,17 +944,20 @@ def main() -> int:
     if url and not request.get('url'):
         report['reopened'] = url
     server = None
+    secret: Optional[str] = None
     chrome = None
     page = None
     if host is not None:
         REAPERS.append(Reaper())
     try:
         if request.get('serve'):
-            server = serve(request['serve'], node_bin, os.path.join(temporary, 'pikibun-browser-serve.log'), deadline, desktop, host is not None)
+            server, secret = serve(request['serve'], node_bin, os.path.join(temporary, 'pikibun-browser-serve.log'), deadline, desktop, host is not None)
         chrome, rendering = open_browser(executable, profile, size, temporary, deadline, gpu, host)
         if rendering:
             report['gpu'] = rendering
         page = Page(chrome, size)
+        if secret:
+            admit_desktop(page, request['serve']['port'], secret)
         if url:
             page.navigate(url, timeout)
         steps: List[Dict[str, Any]] = []

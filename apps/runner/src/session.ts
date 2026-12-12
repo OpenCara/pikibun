@@ -174,7 +174,7 @@ export type RunnerConfig = {
   resources?: ResourceConfig;
   browser?: BrowserToolchain | null | (() => BrowserToolchain | undefined);
   browserStatus?: () => HostBrowserStatus | undefined;
-  tunnels?: { open(socket: string, signal?: AbortSignal, access?: TunnelAccess): Promise<QuickTunnel>; status(): HostTunnelStatus | undefined };
+  tunnels?: { open(socket: string, signal?: AbortSignal, access?: TunnelAccess, desktop?: string): Promise<QuickTunnel>; status(): HostTunnelStatus | undefined };
   reportTunnel?: (report: SessionTunnelReport) => Promise<void>;
   unsandboxed?: boolean;
   sessionsLeaveSandbox?: boolean;
@@ -1216,7 +1216,7 @@ export class RunnerSession {
           limits: serviceLimits(config.serviceLifetimeSeconds, availableParallelism()),
           unbounded: true, gpu: config.gpu, socketDirectory: sockets, onOutput, signal });
       },
-      openTunnel: async (signal, access) => tunnels.open(pinServiceSocket(sockets), signal, access),
+      openTunnel: async (signal, access, desktop) => tunnels.open(pinServiceSocket(sockets), signal, access, desktop),
       lifetimeMs: async () => (await this.hostConfig()).serviceLifetimeSeconds * 1000,
       report: async item => { await report?.({ sessionId: this.binding.session.id, ...item }); },
       recheck: async actorId => { await this.authorize(actorId, "write"); },

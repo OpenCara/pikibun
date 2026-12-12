@@ -607,6 +607,55 @@ test("Chromium gets the proxy without its credentials, which answer the proxy's 
   assert.deepEqual(bare.sent.filter(message => message.method.startsWith("Fetch.")), [], "a proxy without credentials needs no interception");
 });
 
+test("a desktop the browser serves gets a secret made for this call, which Chromium holds as a cookie of the desktop's loopback address before it opens the page",
+  { skip: !python && "python3 is not installed" }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-desktop-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const driver = join(root, "pikibun-browser");
+  await writeFile(driver, BROWSER_DRIVER);
+  await chmod(driver, 0o700);
+  const standIn = join(root, "chromium");
+  await writeFile(standIn, STAND_IN_PROXIED_CHROMIUM);
+  await chmod(standIn, 0o700);
+  const desktop = join(root, "fake-desktop");
+  await writeFile(desktop, `import os, sys, http.server
+port = int(sys.argv[sys.argv.index('--port') + 1])
+with open(os.environ['FAKE_DESKTOP_LOG'], 'w') as log:
+    log.write(os.environ.get('PIKIBUN_DESKTOP_SECRET', ''))
+http.server.HTTPServer(('127.0.0.1', port), http.server.BaseHTTPRequestHandler).serve_forever()
+`);
+  const probe = createServer();
+  await new Promise<void>(resolve => probe.listen(0, "127.0.0.1", resolve));
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise<void>(resolve => probe.close(() => resolve()));
+  const seen = join(root, "secret.txt");
+  const log = join(root, "log");
+  const request = { serve: { program: "python3", args: ["gui.py"], port, desktop: { width: 1280, height: 800 } }, url: `http://localhost:${port}/` };
+  const output = await new Promise<string>(resolve => {
+    const child = spawn(python, ["-I", driver, "--desktop", desktop, "--chrome", standIn, "--time-limit", "30", JSON.stringify(request)],
+      { cwd: root, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root, STAND_IN_STARTS: join(root, "starts"), STAND_IN_LOG: log, FAKE_DESKTOP_LOG: seen,
+        PIKIBUN_DESKTOP_SECRET: "the-browser-own-environment-secret" } });
+    let text = "";
+    child.stdout.on("data", chunk => { text += chunk; });
+    child.stderr.on("data", chunk => { text += chunk; });
+    child.on("close", () => resolve(text));
+  });
+  const report = parseBrowserReport(output);
+  assert.ok(report, output);
+  assert.equal(report.error, undefined, output);
+  const secret = await readFile(seen, "utf8");
+  assert.match(secret, /^[A-Za-z0-9_-]{43}$/, "256 random bits made at this start, never one the driver inherited");
+  const sent = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { method: string; params: Record<string, unknown>; sessionId?: string });
+  const cookies = sent.filter(message => message.method === "Network.setCookie");
+  assert.deepEqual(cookies.map(message => message.params), ["localhost", "127.0.0.1"].map(host => ({ name: "pikibun_desktop", value: secret, url: `http://${host}:${port}/`, path: "/",
+    httpOnly: true, sameSite: "Strict" })), "cookies of the desktop's own address, which no other site is sent");
+  assert.ok(cookies.every(message => message.sessionId === "session"));
+  const navigated = sent.findIndex(message => message.method === "Page.navigate");
+  assert.ok(navigated > sent.indexOf(cookies.at(-1)!), "before the page opens");
+  assert.deepEqual(sent[navigated]!.params, { url: `http://localhost:${port}/` }, "the address the agent gave, with no secret in it");
+  assert.ok(!output.includes(secret), "and the report never shows it");
+});
+
 test("a served app's process that ignores SIGTERM is killed once its group outlives the grace, even after the app's own process has gone",
   { skip: (process.platform !== "linux" && "it reads /proc") || (!python && "python3 is not installed"), timeout: 60_000 }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "pikibun-browser-stubborn-")));

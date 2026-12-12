@@ -6,7 +6,7 @@ import { serveCommand } from "../tunnel-command.js";
 
 export interface SessionTunnelOptions {
   startService: (serve: BrowserServe, onOutput: (chunk: Buffer) => void, signal: AbortSignal) => Promise<ServiceProcess>;
-  openTunnel: (signal: AbortSignal, access: TunnelAccess) => Promise<QuickTunnel>;
+  openTunnel: (signal: AbortSignal, access: TunnelAccess, desktop?: string) => Promise<QuickTunnel>;
   lifetimeMs: () => Promise<number>;
   report: (report: Omit<SessionTunnelReport, "sessionId">) => Promise<void>;
   recheck: (actorId: string) => Promise<void>;
@@ -83,7 +83,7 @@ export class SessionTunnel {
           throw new Error(`${why}. Nothing is online.${lines.length ? `\nThe server's last output:\n${lines.join("\n")}` : ""}`);
         }
         let tunnel: QuickTunnel;
-        try { tunnel = await this.options.openTunnel(controller.signal, access); }
+        try { tunnel = await this.options.openTunnel(controller.signal, access, service.desktopSecret); }
         catch (error) {
           await service.stop("failed");
           throw new Error(`${error instanceof Error ? error.message : "The tunnel didn't open"}. Nothing is online; the server was stopped.`);
