@@ -31,7 +31,7 @@ export class GitHubMemory {
   readonly #reads = new Map<string, Remembered>();
   readonly #limits = new Map<string, number>();
   readonly #users = new Map<string, string>();
-  readonly #unclear = new Map<string, number>();
+  readonly #unclear = new Map<string, { since: number; last: number }>();
   #held = 0;
 
   static key(token: string): string {
@@ -92,18 +92,20 @@ export class GitHubMemory {
 
   unclearComment(token: string, thread: string, now = Date.now()): number | undefined {
     const id = `${GitHubMemory.key(token)} ${thread}`;
-    const started = this.#unclear.get(id);
-    if (started === undefined) return undefined;
-    if (started > now - UNCLEAR_COMMENT_MS) return started;
+    const kept = this.#unclear.get(id);
+    if (kept === undefined) return undefined;
+    if (kept.last > now - UNCLEAR_COMMENT_MS) return kept.since;
     this.#unclear.delete(id);
     return undefined;
   }
 
   noteUnclearComment(token: string, thread: string, started: number): void {
     const id = `${GitHubMemory.key(token)} ${thread}`;
+    const kept = this.#unclear.get(id);
+    const since = kept && kept.last > started - UNCLEAR_COMMENT_MS ? Math.min(kept.since, started) : started;
     this.#unclear.delete(id);
     if (this.#unclear.size >= ENTRY_LIMIT) this.#unclear.delete(this.#unclear.keys().next().value!);
-    this.#unclear.set(id, started);
+    this.#unclear.set(id, { since, last: started });
   }
 
   settleComment(token: string, thread: string): void {

@@ -239,6 +239,26 @@ test("an unclear comment is looked for on GitHub's clock, read again before givi
   assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Stale", () => onGitHub + 11 * 60_000, wait), { id: 89, url: url(89) });
   assert.equal(reads(), stale, "an unclear attempt is looked for first only for ten minutes");
 
+  posted = () => new Response("bad gateway", { status: 502 });
+  listings = [empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Thrice", () => onGitHub, wait), refused(502, /after 15 seconds/));
+  listings = [empty, empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Thrice", () => onGitHub + 5 * 60_000, wait), refused(502, /after 15 seconds/));
+  const third = posts();
+  listings = [listed([{ id: 90, user: 42, body: "Thrice", created: "2026-10-01T00:10:03Z" }], onGitHub + 8 * 60_000)];
+  assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Thrice", () => onGitHub + 8 * 60_000, wait), { id: 90, url: url(90) },
+    "after two unclear attempts, the first one landing late is still found: the earliest start is kept");
+  assert.equal(posts(), third);
+  listings = [empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Kept", () => onGitHub, wait), refused(502, /after 15 seconds/));
+  listings = [empty, empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Kept", () => onGitHub + 9 * 60_000, wait), refused(502, /after 15 seconds/));
+  const kept = reads();
+  listings = [empty];
+  posted = () => Response.json({ id: 91, html_url: url(91) }, { status: 201 });
+  await new GitHubApi(token, memory).comment("owner/repo", 5, "Kept", () => onGitHub + 15 * 60_000, wait);
+  assert.equal(reads(), kept + 1, "the ten minutes run from the latest unclear attempt");
+
   posted = () => Response.json({ html_url: url(84) }, { status: 201 });
   listings = [empty, empty, empty];
   await assert.rejects(fresh().comment("owner/repo", 5, "Created", () => onGitHub, wait), refused(502, /said it created the comment on owner\/repo#5 but didn't return it/),
