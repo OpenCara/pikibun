@@ -120,6 +120,7 @@ export const NOTICE_LIMIT = 500;
 export const NOTICES_PER_SOURCE = 50;
 const PROMPT_TEXT_LIMIT = 1000;
 const GUIDELINES_LIMIT = 8;
+const NAMESPACE_INSTRUCTIONS_LIMIT = 4000;
 
 function noticesOf(runner: ExtensionRunner, warn: (message: string) => void): void {
   let logged = 0;
@@ -153,14 +154,25 @@ function toOutput(result: AgentToolResult<unknown>): ToolOutput {
 
 const promptText = (value: unknown) => typeof value === "string" ? value.replace(/[\x00-\x08\x0b-\x1f\x7f]+/g, " ").trim().slice(0, PROMPT_TEXT_LIMIT) : "";
 
+function namespaceOf(value: unknown): ExtensionToolDescription["namespace"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { name, description, instructions } = value as Record<string, unknown>;
+  const label = promptText(name);
+  if (!label) return undefined;
+  const guidance = typeof instructions === "string" ? instructions.replace(/[\x00-\x08\x0b-\x1f\x7f]+/g, " ").trim().slice(0, NAMESPACE_INSTRUCTIONS_LIMIT) : "";
+  return { name: label, description: promptText(description), ...(guidance ? { instructions: guidance } : {}) };
+}
+
 export function describeTools(runner: ExtensionRunner): ExtensionToolDescription[] {
   return runner.getAllRegisteredTools().map(({ definition }) => {
     const snippet = promptText(definition.promptSnippet);
     const guidelines = Array.isArray(definition.promptGuidelines) ? definition.promptGuidelines.map(promptText).filter(Boolean).slice(0, GUIDELINES_LIMIT) : [];
+    const namespace = namespaceOf(definition.namespace);
     return {
       name: definition.name, description: String(definition.description ?? ""), parameters: JSON.parse(JSON.stringify(definition.parameters ?? {})),
       ...(definition.executionMode ? { executionMode: definition.executionMode } : {}),
       ...(snippet ? { promptSnippet: snippet } : {}), ...(guidelines.length ? { promptGuidelines: guidelines } : {}),
+      ...(namespace ? { namespace } : {}),
     };
   });
 }

@@ -28,6 +28,7 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
 |---|---|
 | `session/state.ts` | The metadata the session keeps in its durable store: runs, branches, operation records, tool actors |
 | `session/instructions.ts` | The agent's instructions for a message (a pure function of the session's state) |
+| `session/model-section.ts` | The `<model>` prompt section on `workspace-tools`, which every conversation runs: "You are powered by the model NAME (id: ID, provider: PROVIDER).", as Pi 1.9.1 words it (some models, Qwen4 among them, reason far less on agent turns when the prompt doesn't name them). It renders from the conversation's own model before each request, so it follows a switch, auto dispatch's too, and only the changed section is sent (pi-durable 1.9) |
 | `session/repositories.ts` | Preparing a restored or moved session's clones again, and resuming its work once they are ready |
 | `session/operations.ts` | Running an operation a tool call asks for: commands, GitHub effects, pushes; aborting pushes on close |
 | `session/tools/` | The session's tools, by family, over one `ToolContext`; `calls.ts` is who a call acts for and its checks |

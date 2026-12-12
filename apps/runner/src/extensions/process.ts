@@ -34,7 +34,9 @@ function toolDescription(value: unknown): value is ExtensionToolDescription {
   return isObject(value) && typeof value.name === "string" && typeof value.description === "string" && isObject(value.parameters)
     && (value.executionMode === undefined || value.executionMode === "sequential" || value.executionMode === "parallel")
     && (value.promptSnippet === undefined || typeof value.promptSnippet === "string")
-    && (value.promptGuidelines === undefined || isStrings(value.promptGuidelines));
+    && (value.promptGuidelines === undefined || isStrings(value.promptGuidelines))
+    && (value.namespace === undefined || (isObject(value.namespace) && typeof value.namespace.name === "string" && typeof value.namespace.description === "string"
+      && (value.namespace.instructions === undefined || typeof value.namespace.instructions === "string")));
 }
 
 export function replyOf(value: unknown): Reply | undefined {

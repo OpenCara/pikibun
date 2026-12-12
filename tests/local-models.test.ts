@@ -11,7 +11,7 @@ import type { ModelDefinition } from '../packages/shared/src/types.js';
 import type { LocalPiOptions, LocalPiRuntime } from '../apps/runner/src/local-pi.js';
 import { connectorLimits } from '../packages/shared/src/connector.js';
 import { connectorManifest } from '../apps/runner/src/connector.js';
-import { createFauxLocalModels, createPiRuntime, loadLocalPiModels, modelSummary, readPiSettings } from '../apps/runner/src/local-pi.js';
+import { createFauxLocalModels, createPiRuntime, labelledName, loadLocalPiModels, modelSummary, readPiSettings } from '../apps/runner/src/local-pi.js';
 import { runnerModels } from '../apps/runner/src/provider.js';
 
 const secret = 'fixture-only-provider-credential-never-publish';
@@ -21,7 +21,7 @@ const nativeModel = {
   headers: { authorization: `Bearer ${secret}` }, baseUrl: `https://model.invalid/${secret}`,
 };
 
-type CatalogEntry = { provider: string; id: string; name: string; reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> };
+type CatalogEntry = { provider: string; id: string; name: string; reasoning?: boolean; thinkingLevelMap?: Record<string, string | null>; label?: string };
 
 function definition(provider = nativeModel.provider, modelId = nativeModel.id): ModelDefinition {
   return { id: 'model', workspaceId: 'workspace', name: 'Workspace label', provider, modelId, connectorId: 'connector' };
@@ -146,6 +146,29 @@ test('catalog filters unauthenticated providers, deduplicates and sorts without 
   await assert.rejects(local.resolve(definition('no-auth', 'hidden')), /unavailable/);
   assert.deepEqual(fixture.lookups, []);
   assert.deepEqual(fixture.forbidden, []);
+});
+
+test('a model Pi labels shows its label beside its name, so llama.cpp\'s copies of one model are told apart', async () => {
+  const entries = [
+    { provider: 'llama', id: 'qwen-cache', name: 'Qwen3.8', label: 'hf cache' },
+    { provider: 'llama', id: 'qwen-draft', name: 'Qwen3.8 0.6B', label: 'draft for qwen' },
+    { provider: 'llama', id: 'qwen', name: 'Qwen3.8', label: 'preset' },
+    { provider: 'llama', id: 'gemma', name: 'Gemma', label: ' loaded\n' },
+    { provider: 'a-native', id: 'plain', name: 'Plain', label: '' },
+  ];
+  const fixture = runtimeFixture(entries);
+  const local = await loadLocalPiModels({ runtimeFactory: fixture.runtimeFactory });
+  assert.deepEqual((await local.manifest()).map(model => [model.provider, model.modelId, model.name]), [
+    ['a-native', 'plain', 'Plain'],
+    ['llama', 'gemma', 'Gemma (loaded)'],
+    ['llama', 'qwen', 'Qwen3.8 (preset)'],
+    ['llama', 'qwen-cache', 'Qwen3.8 (hf cache)'],
+    ['llama', 'qwen-draft', 'Qwen3.8 0.6B (draft for qwen)'],
+  ]);
+  assert.equal(labelledName('n'.repeat(199), 'preset'), `${'n'.repeat(190)}… (preset)`, 'a long name gives way to its label within the 200 characters');
+  assert.equal(labelledName('n'.repeat(201), 'preset'), 'n'.repeat(201), 'a name too long already is still refused');
+  assert.equal(labelledName('   ', 'preset'), '   ', 'and so is an empty one');
+  assert.equal(labelledName('Name', 3), 'Name');
 });
 
 test('resolution rejects unknown IDs, provider mismatches, vanished models and revoked auth', async () => {
