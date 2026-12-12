@@ -36,9 +36,11 @@ The [console](mesh-console.md) set the pattern, and the hub keeps to it:
    for any device, enrolled or not.
 3. **Nothing stops when it is down.** Peers keep reaching each other directly or through their relays. Only what the
    hub adds stops: HTTPS clients, pushes and webhooks.
-4. **No secret enters it** that decision 6 keeps on its owner's hosts: model credentials, Git and document tokens,
-   MCP sign-ins and recovery codes stay where they are. The only keys it holds are its own and, for the people who
-   ask for it, a limited device key each ([the gateway](#role-2-the-gateway)).
+4. **No secret enters it** that [decision 6](mesh.md#decisions) keeps on its owner's hosts: model credentials, Git and
+   document tokens, MCP sign-ins and recovery codes stay where they are. What it holds is its own: its endpoint key;
+   where it is a push gateway, the app publisher's APNs and FCM credentials
+   ([the push gateway](#the-push-gateway-for-the-phone-apps)); and where it is a gateway, a limited device key for
+   each person who asked for one, sealed by a key of its own, `HUB_KEY` or a KMS's ([the gateway](#role-2-the-gateway)).
 5. **Each person chooses whether it acts for them.** Nobody is put on a hub by a workspace, an owner or the hub's
    operator. A person who never uses one loses nothing they have today.
 
@@ -57,7 +59,7 @@ the console. Each role below is off unless its operator turns it on, so a team c
 | [Gateway](#role-2-the-gateway) | Serves the app's own API over HTTPS and WebSocket to browsers, apps and scripts, for the people who enrolled it | One limited device key per person who asked | `createMeshDoor` in `packages/client/src/mesh-api.ts`, the `browser` device kind |
 | [Host](#role-3-the-host) | Runs `pikibun connect` beside it: always-on sessions, a workspace's home, schedules and backups | Its person's host key, as any host | `apps/runner`, unchanged |
 
-**Who runs what** (decision 3): the project runs the push gateway at `push.pikibun.com` and the relay at
+**Who runs what** ([decision 3](#decisions)): the project runs the push gateway at `push.pikibun.com` and the relay at
 `relay.pikibun.com`, and may run the edge's forwarding of webhooks and OAuth redirects. **The project runs no
 gateway**: a gateway at `pikibun.com` would bring back the old server's trust for everyone who used it. A team that
 wants one runs its own, where its operator is someone the team already trusts.
@@ -98,7 +100,7 @@ needs no new request between hosts: it speaks Web Push, which hosts already send
   data message), and answers 201. Where the provider says the token is gone it forgets the subscription and answers
   410, which a host already takes as "forget this subscription".
 - **The phone decrypts it**: a Notification Service Extension on iOS, which the app doesn't have yet, and a
-  messaging service on Android, where the app has no push module yet. **Both start early** (decision 8): they are
+  messaging service on Android, where the app has no push module yet. **Both start early** ([decision 8](#decisions)): they are
   native work, and the extension waits on App Store review.
 - **What hosts change**: their allowlist of push services (`pushServiceHosts` in `apps/runner/src/mesh/web-push.ts`)
   takes `push.pikibun.com`, as it takes the four browsers' services; and a host's operator may add others
@@ -156,7 +158,7 @@ scripts, CI and other agents need nothing but a token.
   that says it enrols a hub, pasted on the hub's page after the person signed in there. That also links the hub's
   account to the person, which the console still lacks ([not built, 3](mesh-console.md#not-built)): one account, one
   person.
-- **Enrolled as `browser`**, the mesh's limited kind, and not as a new one (decision 2). A person's log has no
+- **Enrolled as `browser`**, the mesh's limited kind, and not as a new one ([decision 2](#decisions)). A person's log has no
   successor and a log's rules don't change ([decision 12](mesh.md#decisions)), so a new device kind would be refused
   by every host that doesn't know it, and no existing person could ever use it. A `browser` enrolment already gives
   what a delegate needs ([what limits it](mesh-browser.md#what-else-limits-a-browsers-key-proposed),
@@ -188,7 +190,7 @@ scripts, CI and other agents need nothing but a token.
 | The door's caches (`seen-hosts.json`, held answers) | Fast answers and the session list while hosts are slow | As an app keeps them; cleared with the person ([#726](https://github.com/OpenCara/pikibun/issues/726)) |
 | API tokens and an audit of what it did as them | The API, and the person's view of it | Rows in the account service's database |
 
-**No session's content is kept** (decision 6). A view passes through on its way to the client and isn't stored, so
+**No session's content is kept** ([decision 6](#decisions)). A view passes through on its way to the client and isn't stored, so
 removing a member from a workspace leaves no copy behind on a hub. History while a host is off is better answered
 inside the mesh, by a person's other hosts keeping a copy ([open questions](mesh.md#open-questions)).
 
@@ -214,7 +216,7 @@ The gateway runs one door per person and serves it over HTTP:
   client and token it came from, the workspace and session, and the outcome. It is what makes trusting a gateway
   checkable.
 
-Two audiences, two promises (decision 5):
+Two audiences, two promises ([decision 5](#decisions)):
 
 - **The app's routes are internal.** They move with the app. A client sends its version (`X-Pikibun-App`), and the
   hub refuses a major version it doesn't serve rather than misread it.
@@ -234,8 +236,8 @@ Two audiences, two promises (decision 5):
   **Settings › Hub › Signed-in apps**.
 - **Scripts, CI and agents**: personal access tokens, shown once and kept hashed, with an end and scopes.
 - **Scopes narrow; roles decide.** `read` (lists, views, side asks), `write` (sessions and messages) and `manage`
-  (workspace settings, members and roles). **`manage` is off on every hub unless its person turns it on** (decision
-  2): those changes are rare, and are made from a person's own devices, where a stolen hub can't make them. The hub
+  (workspace settings, members and roles). **`manage` is off on every hub unless its person turns it on**
+  ([decision 2](#decisions)): those changes are rare, and are made from a person's own devices, where a stolen hub can't make them. The hub
   refuses what a token's scope doesn't cover before it asks any host; hosts then decide by the person's role, as for
   any device. A token never does more than its person.
 
@@ -317,7 +319,7 @@ One `docker compose` file, each service optional:
 
 ## Phases
 
-Each phase is useful alone, needs none of the later ones, and is a pull request of its own (decision 7). Simplest to
+Each phase is useful alone, needs none of the later ones, and is a pull request of its own ([decision 7](#decisions)). Simplest to
 trust first: the first two hold no person's key.
 
 1. **The push gateway.** `/push/subscriptions` and `/push/<id>` in `apps/server` behind `HUB_PUSH`, checking VAPID and
@@ -335,6 +337,8 @@ trust first: the first two hold no person's key.
 6. **Later, where measured to be needed**: many people on one connection.
 
 ## Decisions
+
+This note's own, numbered apart from [the mesh's](mesh.md#decisions); a reference that links here is one of these.
 
 The owner confirmed each of these on this note's pull request (#733).
 
