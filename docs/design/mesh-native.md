@@ -137,7 +137,7 @@ endpoint's own ([Requests](mesh.md#what-is-built)), kept by the code above the t
 - **A relay's certificate is checked against the roots compiled in** (Mozilla's, `webpki-roots`), not the system's
   store. So a relay with a certificate from a private authority is refused; one addressed by `http://` has none.
 - **No lookup service**, as on hosts: a peer is dialled by an address that carries its relay or its own addresses.
-- **The versions are pinned**: `iroh = "=1.6.0"`, `nsh-core = "=0.8.1"` and `tokio = "=1.54.1"` in `Cargo.toml`,
+- **The versions are pinned**: `iroh = "=1.6.0"`, `nsh-core = "=0.9.0"` and `tokio = "=1.54.1"` in `Cargo.toml`,
   Rust 1.100.0 in `rust-toolchain.toml`, which is the release part 5b's crate pins, and every crate below them in the
   lock files the proof keeps
   ([What it costs](#building-from-source)).

@@ -9,8 +9,8 @@ name = "nsh-app-pikibun-mesh-tui-host"
 path = "main.rs"
 
 [dependencies]
-nsh-tui-host = { version = "=0.8.1" }
-nsh-platform-tui = { version = "=0.8.1" }
-nsh-core = { version = "=0.8.1" }
-nsh-base = { version = "=0.8.1", features = ["highlight"] }
+nsh-tui-host = { version = "=0.9.0" }
+nsh-platform-tui = { version = "=0.9.0" }
+nsh-core = { version = "=0.9.0" }
+nsh-base = { version = "=0.9.0", features = ["highlight"] }
 app_pikibun_mesh = { package = "pikibun-mesh", path = "../../ext/pikibun-mesh" }
