@@ -63,6 +63,10 @@ A backup is the same text, kept instead of made into a session at once.
 - **Sealed wherever it goes.** The host seals a backup with its own backup key before it saves it, in its state or
   with a provider, so a folder or a bucket holds nothing it can read ([how, and why one host's key](mesh-e2ee.md#where-it-isnt-worst-first)).
   The size and digest a host lists are those of what was sealed, which it checks once it has opened it again.
+- **Past the host that saved it.** With a provider, the host keeps the sealed list of what it saved there beside it,
+  and the person's backup holds the host's key, so another host restored from that backup brings them in
+  (`pikibun mesh backups bring`) and reads, restores and removes them as its own. A backup records the place it was
+  saved in, so one isn't read from a folder or a bucket set since ([how](mesh-e2ee.md#where-it-isnt-worst-first)).
 - **What a host lists.** The session's ID, workspace, title, size, digest, when it was made, on which host, and
   whether it is the conversation only, for its own person's devices and nobody else's (`own`, action `backups`).
 - **Restoring.** The owner asks the host that keeps it to set the backup aside for a host (`backup-hand`), and asks
@@ -89,6 +93,7 @@ owner's host.
 
 ```
 pikibun mesh backups                 the backups this host keeps of your sessions
+pikibun mesh backups bring           those your other hosts saved with the storage set here, by the keys it was restored with
 pikibun mesh storage                 where it saves them
 pikibun mesh storage folder PATH
 pikibun mesh storage s3 BUCKET --access-key KEY [--region R] [--endpoint URL] [--prefix P] < secret
@@ -119,7 +124,9 @@ pikibun mesh storage host
   signature's shape, and that the secret is never sent.
 - A host's backups in its state and with a provider, the change of provider, and what it says of its storage; what
   is set aside for one host, for a quarter of an hour.
-- `pikibun mesh storage` and `backups`.
+- `pikibun mesh storage` and `backups`, what `storage` says is lost with the host, and `backups bring`.
+- Backups in a folder and in a bucket brought in by other hosts given the first one's key, read, and removed from
+  the list beside them; a list sealed otherwise refused; a backup refused from a folder set after it was saved.
 - In the Linux sandbox, three devices of two people on one computer: a session with a file is handed over, refused
   to a third host, made again on the second with its conversation and its file, and archived on the first with
   where it went; then, on its own, a backup taken by the owner's host, listed, restored into a new session that

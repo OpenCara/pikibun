@@ -75,6 +75,8 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
   const credential = await first.sessions.credentials.add({ host: "github.com", token: TOKEN });
   const storage = { kind: "s3", bucket: "team-backups", region: "us-east-1", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret-key-value-0123456789" };
   await first.sessions.backups.setStorage(storage);
+  const otherKey = Buffer.alloc(32, 7).toString("base64url");
+  await first.sessions.backups.keep([{ key: otherKey, madeAt: "2026-12-01T10:00:00.000Z" }]);
   const database = { ...emptyDatabase(WORKSPACE, new Date().toISOString()), memory: { instructions: "", memory: MEMORY, revision: 1, updatedBy: null, updatedAt: null } };
   assert.equal(await first.sessions.databases.adopt(WORKSPACE, database), true);
   assert.equal(await first.sessions.databases.keepCopy(WORKSPACE, database), true);
@@ -82,7 +84,7 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
 
   const files = await sealedFiles(directory);
   assert.ok(files.includes(join(directory, "device.json")) && files.includes(join(directory, "mesh", "credentials", `${credential.id}.json`))
-    && files.includes(join(directory, "mesh", recoveryFile(person))) && files.includes(join(directory, "mesh", "backups", "storage.json"))
+    && files.includes(join(directory, "mesh", recoveryFile(person))) && files.includes(join(directory, "mesh", "backups", "storage.json")) && files.includes(join(directory, "mesh", "backups", "other-keys.json"))
     && files.includes(join(directory, "mesh", "database", `${WORKSPACE}.json`)) && files.some(path => path.includes(`database-copies`)), files.join("\n"));
   const sealed = await sealState(directory, keychain);
   assert.deepEqual(sealed, { sealed: files.length, kept: "secret-service", resumed: false });
@@ -96,13 +98,13 @@ test("a host's secrets sealed with a key its keychain keeps are read with that k
   for (const path of files) {
     const text = await readFile(path, "utf8");
     assert.ok(isSealed(text), path);
-    for (const secret of [TOKEN, code!, "privateKey", "secret-key-value"]) assert.ok(!text.includes(secret), `${path} shows nothing of what it holds`);
+    for (const secret of [TOKEN, code!, "privateKey", "secret-key-value", otherKey]) assert.ok(!text.includes(secret), `${path} shows nothing of what it holds`);
     if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600, path);
   }
   assert.deepEqual(Object.keys(JSON.parse(await readFile(join(directory, KEYCHAIN_FILE), "utf8"))).sort(), ["account", "at", "kind", "version"], "the record names the key, and isn't it");
   for (const path of await everyFile(directory)) {
     const text = await readFile(path, "utf8");
-    for (const secret of [TOKEN, code!, "privateKey", "secret-key-value", MEMORY]) assert.ok(!text.includes(secret), `${path} holds a secret in plain, though the host is sealed`);
+    for (const secret of [TOKEN, code!, "privateKey", "secret-key-value", MEMORY, otherKey]) assert.ok(!text.includes(secret), `${path} holds a secret in plain, though the host is sealed`);
   }
   await assert.rejects(StateSeal.for(directory).write(join(directory, "mesh", "unlisted.json"), "{}", "replace"), /isn't in the list of files this host seals/,
     "a file sealed outside the list would stay sealed when the key is gone");

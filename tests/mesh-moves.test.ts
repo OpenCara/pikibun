@@ -21,6 +21,7 @@ import { RunnerError } from "../apps/runner/src/protocol.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import { openBackup as openPersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import type { ModelDefinition, SessionRecord, SessionView } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -281,7 +282,7 @@ test("backups in a folder outlive their host: another host given its backup key 
     if (init?.method === "PUT") { objects.set(path, Buffer.from(init.body as Uint8Array)); return new Response(null, { status: 200 }); }
     if (init?.method === "DELETE") { objects.delete(path); return new Response(null, { status: 204 }); }
     const found = objects.get(path);
-    return found ? new Response(found, { status: 200, headers: { "content-length": String(found.length) } }) : new Response(null, { status: 404 });
+    return found ? new Response(new Uint8Array(found), { status: 200, headers: { "content-length": String(found.length) } }) : new Response(null, { status: 404 });
   };
   const bucket = { kind: "s3", bucket: "team-backups", region: "eu-west-1", endpoint: "https://storage.example.com", prefix: "pikibun/ana" };
   const lost = new HostBackups(join(directory, "lost"), provider);
@@ -402,6 +403,8 @@ test("a session's owner backs it up to their own host, which keeps it and makes 
   assert.deepEqual([backup.sessionId, backup.workspace, backup.owner, backup.title, backup.size, backup.sha256, backup.from, backup.storage], [id, ws, bo.person, "Draft the plan", parcel.size, parcel.sha256, ana.device, "host"]);
   assert.equal((await own("backup-take", parcel))[0], 404, "what was set aside is taken once");
   assert.deepEqual(((await own("backups"))[1] as { backups: { id: string }[] }).backups.map(item => item.id), [backup.id]);
+  const keys = await bo.sessions.backups.keys();
+  assert.deepEqual([keys.length, await own("backup-keys")], [1, [200, { keys }]], "a host gives its person's devices the backup key it sealed their backups with, for their own backup");
   assert.equal((await phone.sessions.listAt(at(ana), ws)).sessions.find(item => item.id === id)?.archived, undefined, "a backup leaves the session as it was");
 
   const handed = await own("backup-hand", { id: backup.id, to: bo.device });
@@ -469,6 +472,10 @@ test("the app backs a session up to its person's host, restores it, and moves it
   assert.equal(brief.conversationOnly, true);
   const listed = await ana.api<{ backups: { id: string }[] }>(`/api/sessions/${made.id}/backups`);
   assert.deepEqual(listed.backups.map(item => item.id).sort(), [backup.id, brief.id].sort());
+  const passphrase = "correct horse battery staple";
+  const personal = await post<{ backup: string; holds: { backupKeys: number } }>("/api/me/backup", { passphrase, recoveryCode: await first.logs.savedRecovery() });
+  assert.equal(personal.holds.backupKeys, 1, "a person's backup made in the app holds the backup key their host sealed their sessions' backups with");
+  assert.deepEqual((await openPersonBackup(personal.backup, passphrase)).backupKeys, await first.sessions.backups.keys());
 
   await assert.rejects(post(`/api/sessions/${made.id}/backups/${"x".repeat(22)}/restore`), declined(404, "not_found"));
   const restored = await post<{ session: SessionRecord; restore: { status: string; sourceSessionId: string; backupId: string; targetSessionId: string } }>(`/api/sessions/${made.id}/backups/${backup.id}/restore`, { title: "The notes again" });

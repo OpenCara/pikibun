@@ -823,6 +823,14 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
 - **A backup is sealed before it is saved**, in the host's state, a folder or a bucket: AES-256-GCM under the
   host's backup key, a fresh nonce, and the backup's ID as additional data, so neither another backup's file nor one
   sealed by another key opens in its place. Its size and digest are checked once it is opened.
+- **A backup outlives its host only through its person's backup.** In a folder or a bucket, the list of what a host
+  saved there is beside it, sealed with the same key under its own name, so the folder learns no title and a list put
+  in its place doesn't open. The key itself leaves the host only for its own person: into their sealed backup, made
+  on the host or by one of their devices that asks for it (`backup-keys`, answered for the host's own person's
+  devices alone). Whoever opens that backup reads those session backups, as they can already act as the person;
+  a device of the person can already have any of them handed to a host of theirs. A host restored from it keeps
+  the keys sealed by the keychain like its own (`other-keys.json`), and brings the backups in only from the list
+  each key opens ([design](mesh-e2ee.md#where-it-isnt-worst-first)).
 - **Sealing the secrets is the host's person's choice** (`pikibun mesh keychain on`, on a stopped host), and so is
   undoing it. Each secret file is AES-256-GCM under a key that only the keychain keeps, with its name as additional
   data; the host checks that the keychain gives the key back, and records where it is, before it seals anything,
@@ -858,7 +866,8 @@ isn't encrypted ([design](mesh-e2ee.md#where-it-isnt-worst-first)). What keeps t
   starting. A failed `whoami` is asked again at the next secret.
 - **Not covered:** a program running as the host's user asks the keychain as the host does; sessions and logs are
   as plain as the disk is; the key in Windows' data protection is as strong as the Windows user's password; and a
-  host whose state is lost loses its backup key with the list of its backups.
+  host whose state is lost loses the backups it kept in its own state, and those in a folder or a bucket that no
+  backup of its person holds the key of.
 
 ## The programs a host runs
 
