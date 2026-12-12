@@ -1005,9 +1005,11 @@ describe("settings", () => {
       browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, modelExtensions: [], cacheWarming: true,
       extensionFiles: [{ extension: "npm:other", path: "~/other.json", target: "other.json" }] };
     const installed = { source: "npm:pi-web-access@0.46.0", dev: false, description: "Web search", modules: [] };
-    const routes = (role: "owner" | "admin") => ({
-      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role, connectedWorkspaceIds: ["w1"], version: "0.40.0", config, capabilities: { ...host.capabilities, extensions: true } }] } },
-      [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role, automaticTools: false, requests: [], workspaces: [], report: { installed: [installed], remoteInstalls: true } } },
+    const routes = (role: "owner" | "admin", scoped = false) => ({
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role, connectedWorkspaceIds: ["w1"], version: "0.40.0", config,
+        capabilities: { ...host.capabilities, extensions: true, ...(scoped ? { extensionFileWorkspaces: true } : {}) } }] } },
+      [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role, automaticTools: false, requests: [], workspaces: [{ id: "w1", name: "Analytical Engine", shared: true, extensions: [] }],
+        report: { installed: [installed], remoteInstalls: true } } },
       [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { config } },
     });
     const patched = (app: Parameters<typeof bodyOf>[0]) => app.requests().filter(item => item.method === "PATCH" && item.url === `${ORIGIN}/api/connectors/c1/config`).map(item => JSON.parse(item.body ?? "{}"));
@@ -1016,8 +1018,11 @@ describe("settings", () => {
     await openTab(app, "host", "setup");
     await app.waitFor("id:host-extension-files");
     await app.waitFor("text:~/other.json");
+    expect(app.texts().some(item => item.includes("in every sandboxed session on this host, in every workspace, until its connector is updated"))).toBe(true);
     await app.press("id:share-extension-file");
     await app.waitFor("id:extension-file-target");
+    expect(app.shows("id:extension-file-workspace-w1")).toBe(false);
+    expect(app.texts().some(item => item.startsWith("This host's connector predates choosing who gets the file"))).toBe(true);
     const asked: string[] = [];
     app.onDialog(dialog => { asked.push(`${dialog.title}: ${dialog.message}`); return dialog.title?.startsWith("Share ") ? "Share" : null; });
     await app.press("text:Share");
@@ -1035,6 +1040,46 @@ describe("settings", () => {
     await admin.waitFor("text:npm:pi-web-access@0.46.0");
     expect(admin.shows("id:host-extension-files")).toBe(false);
     expect(admin.shows("text:~/other.json")).toBe(false);
+  });
+
+  test("a host's owner keeps a shared file to their own sessions, or names the workspaces whose sessions get it, where the host's connector takes them", async () => {
+    const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
+      browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, modelExtensions: [], cacheWarming: true,
+      extensionFiles: [{ extension: "npm:other", path: "~/other.json", target: "other.json" }, { extension: "npm:team", path: "~/team.json", target: "team.json", workspaces: ["w1"] }] };
+    const installed = { source: "npm:pi-web-access@0.46.0", dev: false, description: "Web search", modules: [] };
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0", config,
+        capabilities: { ...host.capabilities, extensions: true, extensionFileWorkspaces: true } }] } },
+      [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role: "owner", automaticTools: false, requests: [], workspaces: [{ id: "w1", name: "Analytical Engine", shared: true, extensions: [] }],
+        report: { installed: [installed], remoteInstalls: true } } },
+      [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { config } },
+    });
+    const patched = () => app.requests().filter(item => item.method === "PATCH" && item.url === `${ORIGIN}/api/connectors/c1/config`).map(item => JSON.parse(item.body ?? "{}"));
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
+    await app.waitFor("text:~/team.json");
+    expect(app.texts().some(item => item.endsWith("at ~/other.json in its sandbox, in your own sessions only"))).toBe(true);
+    expect(app.texts().some(item => item.endsWith("at ~/team.json in its sandbox, in every session of Analytical Engine, members' included"))).toBe(true);
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(`${dialog.title}: ${dialog.message}`); return dialog.title?.startsWith("Share ") ? "Share" : null; });
+
+    await app.press("id:share-extension-file");
+    await app.waitFor("id:extension-file-workspace-w1");
+    expect(app.texts()).toContain("None ticked: only your own sessions on this host get it, in any workspace");
+    await app.press("text:Share");
+    await app.waitUntil(() => patched().length === 1);
+    expect(asked[0]).toContain("In your own sandboxed sessions on");
+    expect(patched()[0]).toEqual({ extensionFiles: [...config.extensionFiles, { extension: "npm:pi-web-access", path: "~/.pi/agent/web-search.json", target: ".config/pi/web-search.json" }] });
+
+    await app.press("id:share-extension-file");
+    await app.waitFor("id:extension-file-workspace-w1");
+    await app.press("id:extension-file-workspace-w1");
+    await app.waitFor("text:Every sandboxed session of these workspaces gets it, members' included, so their messages use what it holds");
+    await app.press("text:Share");
+    await app.waitUntil(() => patched().length === 2);
+    expect(asked[1]).toContain("of Analytical Engine, members' included");
+    expect(patched()[1]).toEqual({ extensionFiles: [...config.extensionFiles,
+      { extension: "npm:pi-web-access", path: "~/.pi/agent/web-search.json", target: ".config/pi/web-search.json", workspaces: ["w1"] }] });
   });
 
   test("a host's browser setup keeps what is being typed while its status refreshes", async () => {

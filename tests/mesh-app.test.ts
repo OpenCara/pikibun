@@ -482,6 +482,7 @@ test("a host keeps its own settings, and changes them and its models for its per
   assert.equal(first.capabilities.fakeIpTunnels, true, "its owner can trust a fake-IP proxy, which its MCP servers are reached through");
   assert.deepEqual([first.capabilities.extensions, first.capabilities.builtinExtensions, first.capabilities.requiredExtensions, first.capabilities.extensionModels, first.capabilities.modelCalls],
     [true, true, true, true, undefined], "it runs extensions, and its owner can let one provide its models, which the app then offers to tick; with no model registry, none calls its models");
+  assert.equal(first.capabilities.extensionFileWorkspaces, true, "it takes the workspaces a shared file goes to, so the app may write them");
   assert.deepEqual([first.config!.commandTimeoutSeconds, first.config!.builtinExtensions, first.config!.repositoryCache, first.config!.cacheWarming], [3600, ["pi:tool-search"], "off", true],
     "a host that was told nothing has the settings a new host had");
   assert.deepEqual([first.models.map(model => model.modelId), first.disabledModels], [["faux-1", "faux-2"], []]);
