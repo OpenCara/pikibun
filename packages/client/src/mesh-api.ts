@@ -33,7 +33,7 @@ import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { keptElsewhere, memoryPlace, repositoryFromAddress, sessionSettingNames, workspaceMemoryStore, type MeshRepository } from "../../shared/src/mesh-workspace";
 import { packageRegistryDomains } from "../../shared/src/network";
-import { gitProviderHosts, gitProviders, repositoryFullName, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
+import { gitProviderHosts, gitProviderNames, gitProviders, repositoryFullName, type GitAccount, type GitProvider, type WorkspaceRepository } from "../../shared/src/repositories";
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
@@ -1080,15 +1080,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (!kept) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that account.");
     const host = hosts.find(item => item.device === kept.hosts[0])!;
     if (!path?.trim()) return ownAsk(host, "credential-repositories", { id });
-    const fullName = repositoryFullName("github", "github.com", path);
-    if (!fullName) throw invalid("That isn't a github.com repository's address or owner/name.");
+    const provider = kept.provider;
+    const forge = provider === "github" ? "GitHub" : provider === "git" ? kept.host : gitProviderNames[provider];
+    const fullName = repositoryFullName(provider, kept.host, path);
+    if (!fullName) {
+      const name = provider === "azure-devops" ? "organization/project/name" : provider === "gitlab" ? "group/project" : provider === "git" ? "path" : "owner/name";
+      throw invalid(`That isn't the address or ${name} of a repository on ${kept.host}.`);
+    }
     const answer = await ownAsk(host, "credential-repositories", { id, fullName }).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 404 && /keeps no credential/.test(error.message)) return ownAsk(host, "credential-repositories", { id });
+      if (provider !== "github" && provider !== "git" && error instanceof ApiError && (error.status === 400 || error.status === 501)) {
+        throw new ApiError(501, "waits", `${host.name} looks up repositories on github.com alone: update Pikibun on it to look up one on ${forge}.`);
+      }
       throw error;
     });
     const listed = Array.isArray(answer.repositories) ? answer.repositories as { fullName?: unknown }[] : [];
     const repositories = listed.filter(item => typeof item?.fullName === "string" && item.fullName.toLowerCase() === fullName.toLowerCase());
-    if (!repositories.length) throw new ApiError(404, "not_found", `GitHub has no repository ${fullName}, or this account can't read it.`);
+    if (!repositories.length) throw new ApiError(404, "not_found", `${forge} has no repository ${fullName}, or this account can't read it.`);
     return { repositories, truncated: false };
   }
 

@@ -116,7 +116,7 @@ The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/git/accounts/github/device` | Signing in to GitHub by a code shown on a device: one of the person's hosts asks GitHub for the code with Pikibun's OAuth app, which needs no secret, and keeps the token it grants |
 | `POST /api/git/accounts/github/device/:code` | Whether GitHub granted the sign-in yet, asked by the host it started on |
 | `DELETE /api/git/accounts/:account` | Forgetting a token, on every host of the person's that keeps it |
-| `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, asked of GitHub by a host that keeps it |
+| `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it |
 | `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
 | `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
 | `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |

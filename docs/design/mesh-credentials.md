@@ -75,7 +75,7 @@ proved it.
 | `credentials` | What the host keeps, without the tokens, and whether its person trusts it |
 | `credential-add` | A host and a token, with a provider, an account's name, a user name and repositories where they are needed. The token crosses the connection iroh encrypts between the device and the host, and is kept nowhere else |
 | `credential-remove` | Forgets one, and withdraws it from the workspaces it was lent to |
-| `credential-repositories` | What a github.com token reaches, which the host asks GitHub: the app's list to pick a workspace's repositories from |
+| `credential-repositories` | What a github.com token reaches, which the host asks GitHub: the app's list to pick a workspace's repositories from; or, given a `fullName`, that one repository as the token's forge (GitHub, GitHub Enterprise Server, GitLab, Bitbucket Cloud, Azure DevOps, Gitea or Forgejo) names it, which the app's **By URL** looks up |
 | `credentials-sync` | Between two hosts their person trusts (below) |
 | `github-device` | Starts signing in to GitHub by a code: the host asks GitHub for a device code and a user code, and answers with the user code alone (below) |
 | `github-device-check` | Whether GitHub granted that sign-in yet; once it has, the host keeps the token as a github.com credential and answers with it, without the token |

@@ -113,6 +113,10 @@ export function apiAuthorization(credential: HostCredential, provider: Credentia
   return provider === "azure-devops" ? basic("", credential.token) : `Bearer ${credential.token}`;
 }
 
+export function forgeAuthorization(repository: { provider: GitProvider }, credential: HostCredential): string {
+  return repository.provider === "github" || repository.provider === "github-enterprise" ? `Bearer ${credential.token}` : apiAuthorization(credential, repository.provider as never);
+}
+
 export const apiHostOf = (repository: { provider: GitProvider; host: string }): string | undefined =>
   Object.keys(credentialedApiProviders).find(host => {
     const provider = credentialedApiProviders[host]!;

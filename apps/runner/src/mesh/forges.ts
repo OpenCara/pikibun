@@ -11,7 +11,6 @@ export interface ForgePullSummary { title: string; state: "draft" | "open" | "me
 export interface ForgeRepositoryFound { id: string; fullName: string; defaultBranch: string; private: boolean }
 
 export interface ForgeApi {
-  /** The repository as its forge names it, read with the credential: refused (404) where it doesn't exist or the credential can't read it. */
   repository(): Promise<ForgeRepositoryFound>;
   defaultBranch(): Promise<string>;
   openPullRequest(input: { head: string; base: string; title: string; body: string; draft?: boolean }): Promise<ForgePull>;

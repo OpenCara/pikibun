@@ -79,7 +79,7 @@ import {
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
-import { apiAuthorization, apiHostOf, credentialLimits, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
+import { apiAuthorization, apiHostOf, credentialLimits, forgeAuthorization, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
 import { GitHubApi, tagWorkflowRuns } from "./github.js";
 import type {
@@ -297,10 +297,6 @@ function pullRepository(followed: Followed, pull: KeptPull): MeshRepository | un
   try { host = new URL(pull.url).host.toLowerCase(); } catch { host = ""; }
   const forgeHost = (item: MeshRepository) => (item.provider === "azure-devops" ? "dev.azure.com" : item.provider === "bitbucket" ? "bitbucket.org" : item.host.toLowerCase());
   return named.find(item => forgeHost(item) === host) ?? named[0];
-}
-
-function forgeAuthorization(repository: MeshRepository, credential: HostCredential): string {
-  return repository.provider === "github" || repository.provider === "github-enterprise" ? `Bearer ${credential.token}` : apiAuthorization(credential, repository.provider as never);
 }
 
 function forgePullView(repository: string, pull: KeptPull, summary: ForgePullSummary): GitHubIssueView {
