@@ -23,7 +23,9 @@ can still read them). Turning notifications on is up to each person, on each dev
 - **The iPhone, iPad and Android apps get nothing while they're closed.** Pushing to them needs a sender with the
   Pikibun project's own key for Apple's or Google's push service, and no host has one
   ([why](design/mesh-notifications.md#the-phone-apps)). Add Pikibun on the web to the Home Screen, or use Chrome on
-  Android, to be told while the app is closed.
+  Android, to be told while the app is closed. A push gateway that holds that key and forwards your hosts' encrypted
+  pushes to the apps is built on the server's side; the apps don't use it yet
+  ([the hub](design/mesh-hub.md#the-push-gateway-for-the-phone-apps)).
 
 Clicking or tapping a notification opens its session. A notification about the session you're looking at isn't shown
 again as a banner.
@@ -54,8 +56,11 @@ message passed, when, and for which browser.
 
 Web Push needs no setup. Each host makes its own Web Push (VAPID) key pair on first use and keeps it in
 `notifications.json` in its mesh state directory, with your preferences and the browsers it pushes to. It sends only
-to the push services above, and needs outbound HTTPS to them.
+to the push services above and to Pikibun's push gateway for the phone apps, `push.pikibun.com`, and needs outbound
+HTTPS to them. A team that builds and signs its own app runs its own gateway (the server's `HUB_PUSH`, in
+[the account service](self-hosting.md#the-push-gateway)) and names it to its hosts.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PIKIBUN_WEB_PUSH_CONTACT` | the Pikibun project's repository | A `mailto:` or `https://` contact that push services may use to reach whoever runs the host |
+| `PIKIBUN_PUSH_GATEWAYS` | none | More push gateways the host sends to, by host name and separated by commas (`push.team.example`), beside `push.pikibun.com`. Only their `/push/<id>` addresses, over HTTPS on port 443 |

@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { UserProfile } from '../../../packages/shared/src/types';
 import type { Database } from './db/types.js';
 import type { MeshConsoleLike } from './mesh/console.js';
+import type { PushGateway } from './push/gateway.js';
 
 export interface Env {
   DB: Database;
@@ -20,6 +21,8 @@ export interface Env {
   RELAY_ACCESS_TOKEN?: string;
   MESH?: MeshConsoleLike;
   MESH_UNAVAILABLE?: string;
+  PUSH?: PushGateway;
+  CLIENT_ADDRESS?: string;
 }
 export interface AuthIdentity {
   userId: string;

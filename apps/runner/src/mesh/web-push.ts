@@ -76,8 +76,19 @@ export function encryptPushPayload(payload: Uint8Array, p256dh: string, auth: st
 
 const pushServiceHosts = [/^fcm\.googleapis\.com$/, /^android\.googleapis\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)notify\.windows\.com$/];
 
-export function allowedPushEndpoint(endpoint: string): boolean {
+export const PIKIBUN_PUSH_GATEWAY = "push.pikibun.com";
+export const PUSH_GATEWAYS_ENV = "PIKIBUN_PUSH_GATEWAYS";
+const GATEWAY_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const GATEWAY_PATH = /^\/push\/[A-Za-z0-9_-]{43}$/;
+
+export function pushGateways(configured = process.env[PUSH_GATEWAYS_ENV]): string[] {
+  const named = (configured ?? "").split(",").map(item => item.trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/+$/, "")).filter(Boolean);
+  return [...new Set([PIKIBUN_PUSH_GATEWAY, ...named.filter(name => GATEWAY_NAME.test(name))])];
+}
+
+export function allowedPushEndpoint(endpoint: string, gateways: readonly string[] = pushGateways()): boolean {
   const url = URL.parse(endpoint);
-  return !!url && url.protocol === "https:" && !url.username && !url.password && (url.port === "" || url.port === "443")
-    && pushServiceHosts.some(host => host.test(url.hostname)) && endpoint.length <= 1024;
+  if (!url || url.protocol !== "https:" || url.username || url.password || (url.port !== "" && url.port !== "443") || endpoint.length > 1024) return false;
+  if (pushServiceHosts.some(host => host.test(url.hostname))) return true;
+  return gateways.includes(url.hostname) && GATEWAY_PATH.test(url.pathname) && !url.search && !url.hash;
 }

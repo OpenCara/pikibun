@@ -9,10 +9,13 @@ import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.
 import type { MeshReport } from '../../../packages/shared/src/mesh-endpoint.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
-import { trustForwardedHeaders } from './forwarded.js';
+import type { IncomingMessage } from 'node:http';
+import { clientAddress, trustForwardedHeaders } from './forwarded.js';
 import { app } from './index.js';
 import { createStaticHandler } from './static.js';
 import { CONSOLE_PATH } from './mesh/page.js';
+import { PushGateway } from './push/gateway.js';
+import { ApnsProvider, FcmProvider } from './push/providers.js';
 
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
@@ -114,6 +117,14 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     if (opened) env.MESH = opened;
     else env.MESH_UNAVAILABLE = error!;
   }
+  const push = config.push ? new PushGateway({ providers: {
+    ...(config.push.apns ? { apns: new ApnsProvider(config.push.apns) } : {}),
+    ...(config.push.fcm ? { fcm: new FcmProvider(config.push.fcm) } : {}),
+  } }) : undefined;
+  if (push) {
+    env.PUSH = push;
+    console.log(`pikibun: push gateway for ${push.platforms.join(' and ')} at ${env.APP_ORIGIN}/push`);
+  }
   const previewEnv = preview ? { ...env, APP_ORIGIN: preview.origin } : undefined;
   const environment = (url: string) => preview && new URL(url).origin === preview.origin ? previewEnv! : env;
 
@@ -132,10 +143,13 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     return response;
   });
 
+  const respond = (request: Request, bindings: { incoming: unknown }) => {
+    const address = clientAddress(bindings.incoming as IncomingMessage, trustProxy);
+    return app.fetch(request, address ? { ...environment(request.url), CLIENT_ADDRESS: address } : environment(request.url));
+  };
   const server = createAdaptorServer({
     overrideGlobalObjects: false,
-    fetch: trustProxy ? trustForwardedHeaders(request => app.fetch(request, environment(request.url)))
-      : request => app.fetch(request, environment(request.url)),
+    fetch: trustProxy ? trustForwardedHeaders(respond) : respond,
   });
 
   server.on('upgrade', (_request, socket) => {
@@ -155,6 +169,7 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     }
   } catch (error) {
     for (const listener of [server, ...extra]) if (listener.listening) listener.close();
+    await push?.close();
     await meshConsole?.close();
     await instanceLock.release();
     await env.DB.close();
@@ -173,6 +188,7 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
         const closed = new Promise<void>(resolve => server.close(() => resolve()));
         if ('closeAllConnections' in server) server.closeAllConnections();
         await closed;
+        await push?.close();
         await meshConsole?.close();
         await instanceLock.release();
         await env.DB.close();
