@@ -1,0 +1,12 @@
+{
+  "name": "unkernel-bench",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "native": "node native.mjs",
+    "bench": "node bench.mjs"
+  },
+  "dependencies": {
+    "unkernel": "0.2.0-261128-df6d726"
+  }
+}
