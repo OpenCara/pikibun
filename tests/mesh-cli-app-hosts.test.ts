@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { appHostFolders, appHostsNote } from "../apps/runner/src/mesh-cli.js";
+import { parseArgs } from "node:util";
+import { appHostFolders, appHostsNote, meshArgs } from "../apps/runner/src/mesh-cli.js";
 
 test("a credential kept in the default folder names the hosts the app runs from folders of their own", async t => {
   const home = await mkdtemp(join(tmpdir(), "mesh-cli-app-hosts-"));
@@ -29,4 +30,16 @@ test("a credential kept in the default folder names the hosts the app runs from 
   assert.equal(appHostsNote(join(hosts, "c072da46"), [join(hosts, "c072da46")], home), "", "kept by the app's own host, nothing to say");
   assert.match(appHostsNote(connector, [join(home, "..hosts", "x")], home), /--state-dir ~\/\.\.hosts\/x\.\n$/, "a folder whose name starts with two dots is still in home");
   assert.ok(appHostsNote(connector, [join(home, "..", "elsewhere")], home).endsWith(`--state-dir ${join(home, "..", "elsewhere")}.\n`), "one outside home is shown whole");
+});
+
+test("an ID that starts with a dash or two is an argument of the mesh command, never an option", () => {
+  const twice = "--PcTm-1boauPxrpobypdowHbXZj-JU8yCrVn3cTuZU";
+  const once = "-PcTm-1boauPxrpobypdowHbXZj-JU8yCrVn3cTuZU0";
+  assert.equal(twice.length, 43);
+  assert.equal(once.length, 43);
+  const parse = (given: string[]) => parseArgs({ args: meshArgs(given), strict: true, allowPositionals: true, options: { "state-dir": { type: "string" }, help: { type: "boolean" } } });
+  const parsed = parse(["imported", twice, once, "--state-dir", "/tmp/x", "--help"]);
+  assert.deepEqual(parsed.positionals.map(item => item.replace(/^\u0000/, "")), ["imported", twice, once], "both IDs stay positional");
+  assert.deepEqual({ ...parsed.values }, { "state-dir": "/tmp/x", help: true }, "the real options are still options");
+  assert.throws(() => parse(["imported", "--stat-dir", "/tmp/x"]), (error: unknown) => (error as { code?: string }).code === "ERR_PARSE_ARGS_UNKNOWN_OPTION", "a mistyped option is still refused");
 });

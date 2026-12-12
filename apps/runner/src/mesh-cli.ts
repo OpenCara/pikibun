@@ -818,6 +818,7 @@ function importedExtensionsNote(write: Write, short: string, extensions: readonl
 
 const DASHED = "\u0000";
 const named = (value: string): string => (value.startsWith(DASHED) ? value.slice(DASHED.length) : value);
+export const meshArgs = (given: string[]): string[] => given.map(arg => (/^-[^-]/.test(arg) || /^--[A-Za-z0-9_-]{41}$/.test(arg) ? `${DASHED}${arg}` : arg));
 
 async function hidden(question: string): Promise<string> {
   const stdin = process.stdin;
@@ -1078,7 +1079,7 @@ async function standardInput(): Promise<string> {
 
 export async function meshMain(given: string[], write: Write = text => { process.stdout.write(text); }, waitMs = WAIT_FOR_CODE_MS, input: () => Promise<string> = standardInput,
   fetcher: AccountFetch = fetch): Promise<void> {
-  const args = given.map(arg => (/^-[^-]/.test(arg) ? `${DASHED}${arg}` : arg));
+  const args = meshArgs(given);
   const parsed = parseArgs({ args, strict: true, allowPositionals: true, options: {
     help: { type: "boolean" }, "state-dir": { type: "string" }, count: { type: "string" }, timeout: { type: "string" },
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, "recovery-code-file": { type: "string" }, forget: { type: "boolean" },
