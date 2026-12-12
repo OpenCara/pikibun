@@ -1,6 +1,7 @@
 import nshProcess from "process";
-import { describe, expect, test } from "nsh/test";
-import { engineStorage, meshFolder } from "../src/lib/mesh-engine";
+import { homedir } from "os";
+import { describe, expect, open, test } from "nsh/test";
+import { engineStorage, meshFolder, PRIVATE_FOLDER } from "../src/lib/mesh-engine";
 
 const log = "L".repeat(43);
 const other = "M".repeat(43);
@@ -70,5 +71,15 @@ describe("what the app keeps of the mesh", () => {
     await again.logs.write(log, id("d"), "kept across openings");
     expect(await (await engineStorage()).logs.read(log, id("d"))).toBe("kept across openings");
     await again.logs.forget(log);
+  });
+
+  test("in folders only the device's own user may open (since Native Shell 0.9's mkdir takes a mode), where the system has permission bits", async () => {
+    expect(PRIVATE_FOLDER).toEqual({ recursive: true, mode: 0o700 });
+    const folder = `${homedir()}/.cache/pikibun-nsh-test-mesh-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const app = await open("./harness/home/mesh-folders.tsx", { platform: "macos", width: 600, height: 400, host: { params: { folder } } });
+    const said = () => app.texts().find(line => /^(files|no files|failed)\b/.test(line)) ?? "";
+    await app.waitUntil(() => said() !== "");
+    if (nshProcess.platform === "windows") expect(said()).toMatch(/^files on windows: /);
+    else expect(said()).toBe(`files on ${nshProcess.platform}: 700 700 700`);
   });
 });
