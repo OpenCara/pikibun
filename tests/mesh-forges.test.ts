@@ -60,6 +60,34 @@ test("a host opens pull requests on Gitea and Forgejo, Bitbucket and Azure DevOp
   assert.equal(forgeApi({ provider: "git", host: "git.example.com", fullName: "x" }, "Bearer y"), undefined, "a plain Git host has no pull requests");
 });
 
+test("a host looks a repository up on each forge by its name, as the forge names it, and a forge's 404 stays a 404", async () => {
+  const azure = standIn({ "GET https://dev.azure.com/shiningpie/ShiningPie/_apis/git/repositories/ShiningPie?api-version=7.1": { status: 200,
+    body: { id: "5f0c-guid", name: "ShiningPie", defaultBranch: "refs/heads/develop", project: { name: "ShiningPie", visibility: "private" } } } });
+  assert.deepEqual(await forgeApi({ provider: "azure-devops", host: "dev.azure.com", fullName: "shiningpie/ShiningPie/ShiningPie" }, "Basic x", azure.fetcher)!.repository(),
+    { id: "5f0c-guid", fullName: "shiningpie/ShiningPie/ShiningPie", defaultBranch: "develop", private: true });
+  assert.equal(azure.asked[0]!.authorization, "Basic x");
+
+  const gitlab = standIn({ "GET https://gitlab.example.com/api/v4/projects/team%2Ftools%2Fwidget": { status: 200, body: { id: 12, path_with_namespace: "team/tools/widget", default_branch: "trunk", visibility: "internal" } } });
+  assert.deepEqual(await forgeApi({ provider: "gitlab", host: "gitlab.example.com", fullName: "team/tools/widget" }, "Bearer g", gitlab.fetcher)!.repository(),
+    { id: "12", fullName: "team/tools/widget", defaultBranch: "trunk", private: true }, "an internal project isn't public");
+
+  const bitbucket = standIn({ "GET https://api.bitbucket.org/2.0/repositories/team/widget": { status: 200, body: { uuid: "{0a1b}", full_name: "team/widget", mainbranch: { name: "main" }, is_private: false } } });
+  assert.deepEqual(await forgeApi({ provider: "bitbucket", host: "bitbucket.org", fullName: "team/widget" }, "Bearer b", bitbucket.fetcher)!.repository(),
+    { id: "0a1b", fullName: "team/widget", defaultBranch: "main", private: false });
+
+  const gitea = standIn({ "GET https://code.example.org/api/v1/repos/Team/Widget": { status: 200, body: { id: 4, full_name: "team/widget", default_branch: "main", private: true } } });
+  assert.deepEqual(await forgeApi({ provider: "gitea", host: "code.example.org", fullName: "Team/Widget" }, "Bearer t", gitea.fetcher)!.repository(),
+    { id: "4", fullName: "team/widget", defaultBranch: "main", private: true }, "the forge's own name is kept");
+
+  const enterprise = standIn({ "GET https://git.example.com/api/v3/repos/acme/widget": { status: 200, body: { id: 3, full_name: "acme/widget", default_branch: "main", private: false } } });
+  assert.deepEqual(await forgeApi({ provider: "github-enterprise", host: "git.example.com", fullName: "acme/widget" }, "Bearer e", enterprise.fetcher)!.repository(),
+    { id: "3", fullName: "acme/widget", defaultBranch: "main", private: false });
+
+  const missing = standIn({});
+  await assert.rejects(forgeApi({ provider: "azure-devops", host: "dev.azure.com", fullName: "org/Proj/none" }, "Basic x", missing.fetcher)!.repository(),
+    (error: unknown) => error instanceof RunnerError && error.status === 404 && /Azure DevOps has no repository org\/Proj\/none/.test(error.message));
+});
+
 test("a second push of a branch finds its open pull request on Bitbucket and GitHub Enterprise, and each forge says what a pull request is now", async () => {
   const bitbucket = standIn({
     "POST https://api.bitbucket.org/2.0/repositories/team/widget/pullrequests": { status: 400, body: { error: { message: "There is already an open pull request from b to main" } } },

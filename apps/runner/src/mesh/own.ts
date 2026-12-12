@@ -9,9 +9,10 @@ import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import type { MeshOwnRequest, MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
-import { CredentialRefused, credentialSummary, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
+import { CredentialRefused, credentialSummary, forgeAuthorization, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
+import { forgeApi } from "./forges.js";
 import { GitHubApi } from "./github.js";
-import { validRepositoryName } from "../../../../packages/shared/src/repositories.js";
+import { gitProviders, validRepositoryName } from "../../../../packages/shared/src/repositories.js";
 import { GitHubDeviceSignIns } from "./github-device.js";
 import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
@@ -125,14 +126,21 @@ export class OwnRequests {
     if (action === "credential-repositories") {
       const input = fields(body, ["id", "fullName"]);
       const fullName = input?.fullName;
-      if (fullName !== undefined && !validRepositoryName("github", fullName)) {
-        throw new RunnerError(400, "A repository is looked up by its owner/name");
+      if (fullName !== undefined && (typeof fullName !== "string" || !gitProviders.some(provider => validRepositoryName(provider, fullName)))) {
+        throw new RunnerError(400, "A repository is looked up by its name, such as owner/name");
       }
       const credential = (await this.credentials.list()).find(item => item.id === input?.id);
       if (!credential) throw new RunnerError(404, "This host keeps no credential with that ID");
-      if (credential.provider !== "github") throw new RunnerError(501, "An account's repositories are listed for github.com alone: add a repository by its address");
-      const api = new GitHubApi(credential.token);
-      return fullName ? api.repository(fullName) : api.repositories();
+      if (fullName !== undefined && !validRepositoryName(credential.provider, fullName)) {
+        throw new RunnerError(400, `That isn't the name of a repository on ${credential.host}`);
+      }
+      if (credential.provider === "github") {
+        const api = new GitHubApi(credential.token);
+        return fullName ? api.repository(fullName) : api.repositories();
+      }
+      const forge = fullName ? forgeApi({ provider: credential.provider, host: credential.host, fullName }, forgeAuthorization(credential, credential)) : undefined;
+      if (!forge) throw new RunnerError(501, `An account's repositories are listed for github.com alone, and ${credential.host} has no API to look one up: add a repository by its address`);
+      return { repositories: [await forge.repository()], truncated: false };
     }
     if (action === "preferences") {
       const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);

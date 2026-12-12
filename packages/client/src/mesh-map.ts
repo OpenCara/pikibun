@@ -80,7 +80,7 @@ host("PUT DELETE", "/api/git/accounts/github", "A person's token for github.com,
 host("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code shown on a device: one of the person's hosts asks GitHub for the code with Pikibun's OAuth app, which needs no secret, and keeps the token it grants");
 host("POST", "/api/git/accounts/github/device/:code", "Whether GitHub granted the sign-in yet, asked by the host it started on");
 host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host of the person's that keeps it");
-host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, asked of GitHub by a host that keeps it");
+host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it");
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("GET", "/api/served-hosts", "The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, and which act for them on the workspace's other hosts, a setting in their log", true);

@@ -1489,6 +1489,30 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
     "and none other is taken in its place");
   ana.client.askOwn = askOwn;
 
+  const pat = "a".repeat(52);
+  const azure = (await post<{ account: { id: string; provider: string; host: string } }>(ana.api, "/api/git/accounts", { provider: "azure-devops", token: pat, account: "shiningpie" })).account;
+  assert.deepEqual([azure.provider, azure.host], ["azure-devops", "dev.azure.com"]);
+  const github = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== "dev.azure.com") return github(input, init);
+    assert.equal(new Headers(init?.headers).get("authorization"), `Basic ${Buffer.from(`:${pat}`).toString("base64")}`);
+    if (url.pathname === "/shiningpie/ShiningPie/_apis/git/repositories/ShiningPie") {
+      return Response.json({ id: "0d6c", name: "ShiningPie", defaultBranch: "refs/heads/main", project: { name: "ShiningPie", visibility: "private" } });
+    }
+    return Response.json({ message: "TF401019: The Git repository does not exist" }, { status: 404 });
+  }) as typeof fetch;
+  const lookupAzure = (address: string) => ana.api(`/api/git/accounts/${azure.id}/repositories?path=${encodeURIComponent(address)}`);
+  const shiningPie = { repositories: [{ id: "0d6c", fullName: "shiningpie/ShiningPie/ShiningPie", defaultBranch: "main", private: true }], truncated: false };
+  assert.deepEqual(await lookupAzure("https://dev.azure.com/ShiningPie/ShiningPie/_git/ShiningPie"), shiningPie,
+    "an Azure DevOps account looks its repository up by address, on Azure DevOps, not as a github.com one");
+  assert.deepEqual(await lookupAzure("shiningpie/ShiningPie/ShiningPie"), shiningPie, "or by organization/project/name");
+  await assert.rejects(lookupAzure("https://dev.azure.com/ShiningPie/ShiningPie/_git/Missing"),
+    (error: unknown) => error instanceof ApiError && error.status === 404 && /Azure DevOps has no repository shiningpie\/ShiningPie\/Missing/.test(error.message));
+  await assert.rejects(lookupAzure("owner/name"), refused(400, "invalid_input", /organization\/project\/name of a repository on dev\.azure\.com/));
+  globalThis.fetch = github;
+  await ana.api(`/api/git/accounts/${azure.id}`, { method: "DELETE" });
+
   assert.deepEqual(await ana.api("/api/trusted-hosts"), { hosts: [] });
   await assert.rejects(ana.api(`/api/trusted-hosts/${other.device}`, { method: "PUT" }), refused(404, "refused", /isn't one of your hosts/));
   assert.deepEqual(await ana.api(`/api/trusted-hosts/${mine.device}`, { method: "PUT" }), { ok: true });
