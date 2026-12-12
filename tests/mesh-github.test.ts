@@ -153,39 +153,100 @@ test("a host comments, opens an issue once and merges a pull request, and says w
   assert.deepEqual(await new GitHubApi(token, new GitHubMemory()).merge("owner/repo", 5, headSha, "squash"), { sha: mergedSha, url: "https://github.com/owner/repo/pull/5" }, "and a merge that did happen is reported as one");
 });
 
-test("an unclear comment settles itself: the comment found is the answer, none found says nothing was posted", bounded, async t => {
-  let listing: () => Response = () => Response.json([]);
+test("an unclear comment is looked for on GitHub's clock, read again before giving up, and never said safe to post again", bounded, async t => {
+  const onGitHub = Date.parse("2026-10-01T00:10:00Z");
+  const empty = () => Response.json([], { headers: { date: new Date(onGitHub).toUTCString() } });
+  let listings: (() => Response)[] = [];
   let posted: () => Response = () => new Response("bad gateway", { status: 502 });
-  const { calls } = github(t, {
-    "https://api.github.com/user": () => Response.json({ id: 42, login: "ada" }),
-    [`POST ${api}/issues/5/comments`]: () => posted(),
-  });
-  const real = globalThis.fetch;
+  const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (!String(input).startsWith(`${api}/issues/5/comments?since=`)) return real(input, init);
-    calls.push(`GET ${String(input)}`);
-    return listing();
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    if (url === "https://api.github.com/user") return Response.json({ id: 42, login: "ada" });
+    if (method === "POST" && url === `${api}/issues/5/comments`) return posted();
+    assert.equal(url, `${api}/issues/5/comments?per_page=100&page=1`);
+    return (listings.shift() ?? empty)();
   });
-  const at = Date.parse("2026-10-01T00:10:00Z");
-  const writes = new GitHubApi(token, new GitHubMemory());
-  listing = () => Response.json([
-    { id: 80, user: { id: 7 }, body: "Fixed in abc", created_at: "2026-10-01T00:09:30Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-80" },
-    { id: 81, user: { id: 42 }, body: "Fixed in abc", created_at: "2026-10-01T00:08:00Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-81" },
-    { id: 82, user: { id: 42 }, body: "Fixed in abc", created_at: "2026-10-01T00:10:01Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-82" },
-  ]);
-  assert.deepEqual(await writes.comment("owner/repo", 5, "Fixed in abc", () => at), { id: 82, url: "https://github.com/owner/repo/pull/5#issuecomment-82" },
-    "the comment this account posted with this body since a minute before is the one GitHub didn't confirm");
-  assert.ok(calls.some(call => call.includes(`comments?since=${encodeURIComponent("2026-10-01T00:09:00.000Z")}`)));
-  await assert.rejects(writes.comment("owner/repo", 5, "Another answer", () => at), refused(422, /reading its comments again shows none .*nothing was posted, so commenting again is safe$/));
-  listing = () => Response.json([{ id: 83, user: { id: 42 }, body: "LGTM", created_at: "2026-10-01T00:09:30Z", html_url: "https://github.com/owner/repo/pull/5#issuecomment-83" }]);
-  await assert.rejects(writes.comment("owner/repo", 5, "LGTM", () => at), refused(502, /could not confirm the outcome/), "the same body posted before this attempt isn't taken for it");
-  listing = () => Response.json([]);
-  posted = () => Response.json({ html_url: "https://github.com/owner/repo/pull/5#issuecomment-84" }, { status: 201 });
-  await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "a comment GitHub said it created is never said not to be posted");
+  const listed = (items: { id: number; user: number; body: string; created: string }[], date = onGitHub) => () => Response.json(
+    items.map(item => ({ id: item.id, user: { id: item.user }, body: item.body, created_at: item.created, html_url: `https://github.com/owner/repo/pull/5#issuecomment-${item.id}` })),
+    { headers: { date: new Date(date).toUTCString() } });
+  const failing = () => new Response("bad gateway", { status: 502 });
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  const fresh = () => new GitHubApi(token, new GitHubMemory());
+  const posts = () => calls.filter(call => call === `POST ${api}/issues/5/comments`).length;
+  const reads = () => calls.filter(call => call.startsWith(`GET ${api}/issues/5/comments?`)).length;
+  const url = (id: number) => `https://github.com/owner/repo/pull/5#issuecomment-${id}`;
+
+  listings = [listed([
+    { id: 80, user: 7, body: "Fixed in abc", created: "2026-10-01T00:09:59Z" },
+    { id: 81, user: 42, body: "Fixed in abc", created: "2026-10-01T00:08:00Z" },
+    { id: 82, user: 42, body: "Fixed in abc", created: "2026-10-01T00:10:01Z" },
+  ])];
+  assert.deepEqual(await fresh().comment("owner/repo", 5, "Fixed in abc", () => onGitHub, wait), { id: 82, url: url(82) },
+    "this account's comment with this body made since the attempt started is the one GitHub didn't confirm");
+  assert.deepEqual(waits, [], "found at the first read, nothing is waited for");
+
+  listings = [listed([{ id: 85, user: 42, body: "Ahead", created: "2026-10-01T00:10:02Z" }])];
+  assert.deepEqual(await fresh().comment("owner/repo", 5, "Ahead", () => onGitHub + 2 * 60_000, wait), { id: 85, url: url(85) },
+    "a host clock two minutes ahead doesn't hide the comment: the attempt is placed on GitHub's clock by its Date header");
+
+  const earlier = listed([{ id: 83, user: 42, body: "LGTM", created: "2026-10-01T00:09:30Z" }]);
+  listings = [earlier, earlier, earlier];
+  await assert.rejects(fresh().comment("owner/repo", 5, "LGTM", () => onGitHub - 60_000, wait), refused(502, /none with this body from this account has appeared there after 15 seconds/),
+    "with the host's clock a minute behind, the same body posted before this attempt isn't taken for it");
+
+  waits.length = 0;
+  listings = [empty, listed([{ id: 86, user: 42, body: "Late", created: "2026-10-01T00:10:04Z" }])];
+  assert.deepEqual(await fresh().comment("owner/repo", 5, "Late", () => onGitHub, wait), { id: 86, url: url(86) }, "a comment that lands a few seconds late is found by the next read");
+  assert.deepEqual(waits, [5_000]);
+
+  waits.length = 0;
+  const memory = new GitHubMemory();
+  const before = posts();
+  listings = [empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Unseen", () => onGitHub, wait),
+    error => refused(502, /after 15 seconds\. It may still appear: look at the thread before commenting again/)(error) && !/safe/.test((error as Error).message),
+    "none found after reading again isn't taken for nothing posted");
+  assert.deepEqual(waits, [5_000, 10_000]);
+  listings = [listed([{ id: 87, user: 42, body: "Unseen", created: "2026-10-01T00:10:20Z" }], onGitHub + 60_000)];
+  assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Unseen", () => onGitHub + 60_000, wait), { id: 87, url: url(87) },
+    "posting the same body again looks first, and reports the earlier one that landed in the meantime");
+  assert.equal(posts(), before + 1, "so it isn't posted twice");
+
+  listings = [empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Twice", () => onGitHub, wait), refused(502, /after 15 seconds/));
+  listings = [failing];
+  const blocked = posts();
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Twice", () => onGitHub + 60_000, wait),
+    refused(502, /An earlier comment with this exact body on owner\/repo#5 was left unconfirmed.*Nothing was posted/), "where that can't be checked, nothing is posted");
+  assert.equal(posts(), blocked);
+  posted = () => Response.json({ id: 88, html_url: url(88) }, { status: 201 });
+  listings = [empty];
+  assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Twice", () => onGitHub + 60_000, wait), { id: 88, url: url(88) },
+    "where the earlier one isn't there, the comment is posted");
+  assert.equal(posts(), blocked + 1);
+  const settled = reads();
+  assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Twice", () => onGitHub + 90_000, wait), { id: 88, url: url(88) });
+  assert.equal(reads(), settled, "once one is confirmed, the next posts without looking first");
+
   posted = () => new Response("bad gateway", { status: 502 });
-  listing = () => new Response("bad gateway", { status: 502 });
-  await assert.rejects(writes.comment("owner/repo", 5, "Fixed in abc", () => at), refused(502, /could not confirm the outcome/), "only a read that fails too leaves it unknown");
-  assert.equal(calls.filter(call => call === `POST ${api}/issues/5/comments`).length, 5, "nothing is posted again");
+  listings = [empty, empty, empty];
+  await assert.rejects(new GitHubApi(token, memory).comment("owner/repo", 5, "Stale", () => onGitHub, wait), refused(502, /after 15 seconds/));
+  posted = () => Response.json({ id: 89, html_url: url(89) }, { status: 201 });
+  const stale = reads();
+  assert.deepEqual(await new GitHubApi(token, memory).comment("owner/repo", 5, "Stale", () => onGitHub + 11 * 60_000, wait), { id: 89, url: url(89) });
+  assert.equal(reads(), stale, "an unclear attempt is looked for first only for ten minutes");
+
+  posted = () => Response.json({ html_url: url(84) }, { status: 201 });
+  listings = [empty, empty, empty];
+  await assert.rejects(fresh().comment("owner/repo", 5, "Created", () => onGitHub, wait), refused(502, /said it created the comment on owner\/repo#5 but didn't return it/),
+    "a comment GitHub said it created is never said not to be posted");
+  posted = () => new Response("bad gateway", { status: 502 });
+  listings = [failing, failing, failing];
+  await assert.rejects(fresh().comment("owner/repo", 5, "Unread", () => onGitHub, wait), refused(502, /could not confirm the outcome, and its comments couldn't be read/),
+    "a read that fails too leaves it unknown");
 });
 
 test("git_push's pull request goes to the branch's open one whatever its base, and refuses another base for it", bounded, async t => {
