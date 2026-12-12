@@ -102,6 +102,18 @@ export const meshOwnActions = ["credentials", "credential-add", "credential-remo
   "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
+export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Object.freeze({
+  "credentials": false, "credential-add": false, "credential-remove": false, "credential-repositories": false, "credentials-sync": false,
+  "host": true, "host-config": false, "host-model": false, "host-directories": true, "host-grant": false, "host-grant-remove": false, "host-extension": false, "bundle-put": false,
+  "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
+  "mcp": false, "mcp-add": false, "mcp-remove": false, "mcp-discover": false, "mcp-read-only": false, "mcp-sign-in": false, "mcp-sign-in-finish": false,
+  "sources": false, "source-connect": false, "source-remove": false, "source-resolve": false, "source-sign-in": false, "source-sign-in-finish": false,
+  "notify-config": true, "notify-preferences": true, "notify-subscribe": true, "notify-unsubscribe": true, "notify-test": true, "preferences": true,
+  "account": false, "account-backup": false, "former-sessions": false, "former-bring": false,
+});
+
+export const browserMayAsk = (action: MeshOwnAction): boolean => browserOwnActions[action] === true;
+
 export const meshNotificationActions = ["feed", "handled", "push"] as const;
 export type MeshNotificationAction = (typeof meshNotificationActions)[number];
 

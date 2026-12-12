@@ -6,7 +6,7 @@ import { credentialOfferName } from "../../../../packages/shared/src/mesh-offers
 import { parseKeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
 import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
 import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
-import type { MeshOwnRequest, MeshResponse } from "../../../../packages/shared/src/mesh.js";
+import { browserMayAsk, type MeshOwnRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, forgeAuthorization, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
@@ -48,6 +48,9 @@ export class OwnRequests {
     if (standing === "unknown") throw new MeshError(403, "This host's copy of its person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
     if (standing === "unproven") throw new MeshError(401, "A browser's key is answered only on a connection that proved it");
+    if (me.state.devices.find(device => device.key === peer)?.kind === "browser" && !browserMayAsk(request.action)) {
+      throw new MeshError(403, `A browser's key doesn't ask its person's hosts for "${request.action}": use the app or one of your hosts`);
+    }
     const body = request.body ? await asked.body() : {};
     try {
       return { type: "session", status: 200, body: await this.#perform(request.action, peer, body) };
