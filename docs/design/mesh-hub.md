@@ -383,9 +383,12 @@ token with the VAPID key of the host that will push, in `push_subscriptions`, an
 random bytes; `POST /push/<id>` takes a push only with that key's VAPID signature (ES256, this origin as its audience,
 an expiry within 24 hours), `aes128gcm`, a TTL and at most 2,900 bytes, and forwards the ciphertext as it came, to APNs
 over HTTP/2 with a provider token made every 40 minutes, or to FCM's HTTP v1 API with a service account's token;
-`DELETE /push/<id>` removes one. A device the provider says is gone is deleted and answered 410, which hosts take as
-"forget this subscription". Limits: 20 subscriptions for one device token, 120 new ones a minute for the gateway, and
-60 pushes every ten minutes for one subscription. Hosts send to `push.pikibun.com` and the gateways named in
+`DELETE /push/<id>` removes one. A device the provider says is gone (APNs' 410 or token errors, FCM's `UNREGISTERED`, and no other 404) is deleted and
+answered 410, which hosts take as "forget this subscription"; so is a subscription neither its phone nor a push
+renewed (`seen_at`) in 30 days. Limits: 20 subscriptions for one device token, 10 new ones an hour from one client
+address (an IPv6 /64 counting as one; the proxy's last `X-Forwarded-For` hop behind `TRUST_PROXY`), 120 new ones a
+minute for the gateway, and 60 pushes every ten minutes for one subscription. Two identical subscriptions made at once
+are one (`ON CONFLICT DO NOTHING`). Hosts send to `push.pikibun.com` and the gateways named in
 `PIKIBUN_PUSH_GATEWAYS`, and only to their `/push/<id>` addresses (`allowedPushEndpoint`).
 
 `tests/push-gateway.test.ts` checks it with the host's own code: a push the host signs and encrypts reaches the

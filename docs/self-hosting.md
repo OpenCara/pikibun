@@ -53,14 +53,14 @@ The image ships iroh's Node.js binding for it. Keep `MESH_DIR` on the data volum
 
 ## The push gateway
 
-With `HUB_PUSH=on`, the server is also a push gateway for the phone apps, as `push.pikibun.com` is ([its design](design/mesh-hub.md#the-push-gateway-for-the-phone-apps)). A phone asks it for a subscription with its APNs or FCM token and the VAPID key of the host that will push to it (`POST /push/subscriptions`), and gets back an address, `<APP_ORIGIN>/push/<id>`, that it keeps with that host as a browser keeps its push service's. The host then pushes there by Web Push, encrypted for the phone. The gateway takes a push only signed by that host's key for this origin, at most 2,900 bytes and 60 every ten minutes for one subscription, and forwards the ciphertext to Apple or Google as it came: it reads none of it. It learns which phone is told, when, and how much. A device Apple or Google say is gone is forgotten, and the host told so (410).
+With `HUB_PUSH=on`, the server is also a push gateway for the phone apps, as `push.pikibun.com` is ([its design](design/mesh-hub.md#the-push-gateway-for-the-phone-apps)). A phone asks it for a subscription with its APNs or FCM token and the VAPID key of the host that will push to it (`POST /push/subscriptions`), and gets back an address, `<APP_ORIGIN>/push/<id>`, that it keeps with that host as a browser keeps its push service's. The host then pushes there by Web Push, encrypted for the phone. The gateway takes a push only signed by that host's key for this origin, at most 2,900 bytes and 60 every ten minutes for one subscription, and forwards the ciphertext to Apple or Google as it came: it reads none of it. It learns which phone is told, when, and how much. A device Apple or Google say is gone is forgotten, and the host told so (410), and so is a subscription that neither its phone (subscribing again) nor a push renewed in 30 days.
 
 Only an app's publisher can push to it, so this is for the project's own gateway, or for a team that builds and signs its own app. It needs an https `APP_ORIGIN` and at least one of:
 
 - **APNs**: `APNS_KEY_FILE`, the authentication key (`.p8`) from the Apple developer account that publishes the app, with `APNS_KEY_ID` and `APNS_TEAM_ID`; `APNS_TOPIC` is the app's bundle ID, `com.pikibun.app` unless set. A development build of the app subscribes with `sandbox: true`, and is sent to Apple's sandbox.
 - **FCM**: `FCM_SERVICE_ACCOUNT_FILE`, a Firebase service account's JSON key for the app's project.
 
-Hosts send to `push.pikibun.com` and to the gateways their operator names in `PIKIBUN_PUSH_GATEWAYS` ([for hosts](notifications.md#for-hosts)). New subscriptions are limited to 120 a minute for the whole gateway: limit them for each address in your reverse proxy.
+Hosts send to `push.pikibun.com` and to the gateways their operator names in `PIKIBUN_PUSH_GATEWAYS` ([for hosts](notifications.md#for-hosts)). New subscriptions are limited to 10 an hour from one address (an IPv6 /64 counting as one) and 120 a minute for the whole gateway. Behind a reverse proxy, set `TRUST_PROXY=true` so that the address is the one the proxy adds last to `X-Forwarded-For`; otherwise every phone shares the proxy's.
 
 ## Administration
 

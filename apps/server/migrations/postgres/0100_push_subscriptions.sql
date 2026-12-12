@@ -6,6 +6,8 @@ CREATE TABLE push_subscriptions (
   vapid_key TEXT NOT NULL,
   sandbox INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
+  seen_at TEXT NOT NULL,
   pushed_at TEXT
 );
 CREATE UNIQUE INDEX push_subscriptions_target ON push_subscriptions(platform, token, vapid_key);
+CREATE INDEX push_subscriptions_seen ON push_subscriptions(seen_at);

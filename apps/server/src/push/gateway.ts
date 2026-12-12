@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { validP256Point } from '../../../runner/src/mesh/web-push.js';
-import { fail, now } from '../http.js';
+import { fail } from '../http.js';
 import { body, fields } from '../schemas.js';
 import type { AppContext, AppEnv } from '../types.js';
 import type { PushPlatform, PushProviders } from './providers.js';
@@ -12,10 +12,37 @@ export const PUSH_PATH = '/push';
 export const pushLimits = {
   subscriptionsPerToken: 20,
   createdPerMinute: 120,
+  createdPerAddress: 10,
+  addressWindowMs: 60 * 60_000,
   pushesPerWindow: 60,
   windowMs: 10 * 60_000,
-  trackedSubscriptions: 10_000,
+  tracked: 10_000,
+  unseenMs: 30 * 24 * 60 * 60_000,
+  pruneEveryMs: 60 * 60_000,
 } as const;
+
+interface Window { start: number; count: number }
+
+function counted(windows: Map<string, Window>, key: string, at: number, windowMs: number, most: number): boolean {
+  if (windows.size >= pushLimits.tracked) {
+    for (const [kept, window] of windows) if (at - window.start >= windowMs) windows.delete(kept);
+  }
+  const window = windows.get(key);
+  if (!window || at - window.start >= windowMs) {
+    windows.set(key, { start: at, count: 1 });
+    return true;
+  }
+  return ++window.count <= most;
+}
+
+export function addressKey(address: string): string {
+  if (!address.includes(':')) return address;
+  const [head = '', tail] = address.split('%')[0]!.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail === undefined ? [] : tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map(group => (group || '0').toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
 
 const SUBSCRIPTION_ID = /^[A-Za-z0-9_-]{43}$/;
 const APNS_TOKEN = /^[0-9a-fA-F]{64,200}$/;
@@ -30,7 +57,9 @@ export class PushGateway {
   readonly providers: PushProviders;
   readonly now: () => number;
   #created = { start: 0, count: 0 };
-  readonly #pushes = new Map<string, { start: number; count: number }>();
+  #pruned = -Infinity;
+  readonly #pushes = new Map<string, Window>();
+  readonly #addresses = new Map<string, Window>();
 
   constructor(options: PushGatewayOptions) {
     this.providers = options.providers;
@@ -39,6 +68,10 @@ export class PushGateway {
 
   get platforms(): PushPlatform[] { return (['apns', 'fcm'] as const).filter(platform => this.providers[platform]); }
 
+  mayCreateFrom(address: string | undefined): boolean {
+    return !address || counted(this.#addresses, addressKey(address), this.now(), pushLimits.addressWindowMs, pushLimits.createdPerAddress);
+  }
+
   mayCreate(): boolean {
     const at = this.now();
     if (at - this.#created.start >= 60_000) this.#created = { start: at, count: 0 };
@@ -46,17 +79,17 @@ export class PushGateway {
   }
 
   mayPush(id: string): boolean {
-    const at = this.now();
-    if (this.#pushes.size >= pushLimits.trackedSubscriptions) {
-      for (const [key, window] of this.#pushes) if (at - window.start >= pushLimits.windowMs) this.#pushes.delete(key);
-    }
-    const window = this.#pushes.get(id);
-    if (!window || at - window.start >= pushLimits.windowMs) {
-      this.#pushes.set(id, { start: at, count: 1 });
-      return true;
-    }
-    return ++window.count <= pushLimits.pushesPerWindow;
+    return counted(this.#pushes, id, this.now(), pushLimits.windowMs, pushLimits.pushesPerWindow);
   }
+
+  pruneDue(): string | undefined {
+    const at = this.now();
+    if (at - this.#pruned < pushLimits.pruneEveryMs) return undefined;
+    this.#pruned = at;
+    return new Date(at - pushLimits.unseenMs).toISOString();
+  }
+
+  stamp(): string { return new Date(this.now()).toISOString(); }
 
   async close(): Promise<void> {
     await Promise.all(Object.values(this.providers).map(provider => provider.close?.()));
@@ -101,11 +134,17 @@ async function subscribe(c: AppContext) {
   if (given.platform === 'fcm' && given.sandbox) fail(400, 'invalid_input', 'sandbox is for APNs alone.');
   const sandbox = given.sandbox === true ? 1 : 0;
   const db = c.env.DB;
-  const kept = await db.query<{ id: string; sandbox: number }>('SELECT id, sandbox FROM push_subscriptions WHERE platform = ? AND token = ? AND vapid_key = ?')
-    .bind(given.platform, given.token, key).first();
-  if (kept) {
-    if (Number(kept.sandbox) !== sandbox) await db.query('UPDATE push_subscriptions SET sandbox = ? WHERE id = ?').bind(sandbox, kept.id).run();
-    return c.json({ id: kept.id, endpoint: endpointOf(c, kept.id) });
+  const unseen = push.pruneDue();
+  if (unseen) await db.query('DELETE FROM push_subscriptions WHERE seen_at < ?').bind(unseen).run();
+  const find = () => db.query<{ id: string }>('SELECT id FROM push_subscriptions WHERE platform = ? AND token = ? AND vapid_key = ?').bind(given.platform, given.token, key).first();
+  const renew = async (id: string) => {
+    await db.query('UPDATE push_subscriptions SET sandbox = ?, seen_at = ? WHERE id = ?').bind(sandbox, push.stamp(), id).run();
+    return c.json({ id, endpoint: endpointOf(c, id) });
+  };
+  const kept = await find();
+  if (kept) return renew(kept.id);
+  if (!push.mayCreateFrom(c.env.CLIENT_ADDRESS)) {
+    fail(429, 'rate_limited', `This gateway takes at most ${pushLimits.createdPerAddress} new subscriptions an hour from one address.`);
   }
   if (!push.mayCreate()) fail(429, 'rate_limited', 'This gateway takes few new subscriptions a minute. Try again in a minute.');
   const count = await db.query<{ n: number }>('SELECT COUNT(*) AS n FROM push_subscriptions WHERE platform = ? AND token = ?').bind(given.platform, given.token).first();
@@ -113,9 +152,13 @@ async function subscribe(c: AppContext) {
     fail(409, 'too_many_subscriptions', `A device keeps at most ${pushLimits.subscriptionsPerToken} subscriptions here: remove one it no longer uses.`);
   }
   const id = randomBytes(32).toString('base64url');
-  await db.query('INSERT INTO push_subscriptions (id, platform, token, vapid_key, sandbox, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(id, given.platform, given.token, key, sandbox, now()).run();
-  return c.json({ id, endpoint: endpointOf(c, id) }, 201);
+  const at = push.stamp();
+  const added = await db.query(`INSERT INTO push_subscriptions (id, platform, token, vapid_key, sandbox, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (platform, token, vapid_key) DO NOTHING`).bind(id, given.platform, given.token, key, sandbox, at, at).run();
+  if (added.changes === 1) return c.json({ id, endpoint: endpointOf(c, id) }, 201);
+  const raced = await find();
+  if (!raced) fail(409, 'subscription_changed', 'The subscription changed while it was made: try again.');
+  return renew(raced.id);
 }
 
 async function subscription(c: AppContext): Promise<SubscriptionRow> {
@@ -143,7 +186,8 @@ async function receive(c: AppContext) {
       fail(410, 'subscription_gone', `The device is gone (${outcome.reason}): the subscription was removed.`);
     }
     if (outcome.kind === 'failed') fail(502, 'push_failed', `The push wasn't delivered: ${outcome.reason}.`);
-    await c.env.DB.query('UPDATE push_subscriptions SET pushed_at = ? WHERE id = ?').bind(now(), row.id).run();
+    const at = push.stamp();
+    await c.env.DB.query('UPDATE push_subscriptions SET pushed_at = ?, seen_at = ? WHERE id = ?').bind(at, at, row.id).run();
     c.header('Location', `${endpointOf(c, row.id)}/messages/${randomBytes(12).toString('base64url')}`);
     return c.body(null, 201);
   } catch (error) {

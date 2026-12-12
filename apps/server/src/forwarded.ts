@@ -10,6 +10,12 @@ export function requestUrl(request: IncomingMessage, trustProxy: boolean): URL {
   return new URL(`${scheme}://${host}${request.url ?? '/'}`);
 }
 
+export function clientAddress(request: IncomingMessage, trustProxy: boolean): string | undefined {
+  const hops = trustProxy ? String(request.headers['x-forwarded-for'] ?? '').split(',').map(hop => hop.trim()).filter(Boolean) : [];
+  const address = hops.at(-1) ?? request.socket?.remoteAddress;
+  return address ? address.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '') : undefined;
+}
+
 export function forwardedRequest(request: Request, incoming: IncomingMessage): Request {
   const url = requestUrl(incoming, true);
   if (url.href === request.url) return request;
@@ -24,7 +30,7 @@ export function forwardedRequest(request: Request, incoming: IncomingMessage): R
 }
 
 export function trustForwardedHeaders(
-  fetch: (request: Request) => Response | Promise<Response>,
+  fetch: (request: Request, bindings: { incoming: unknown }) => Response | Promise<Response>,
 ): (request: Request, bindings: { incoming: unknown }) => Response | Promise<Response> {
   return (request, bindings) => {
     let forwarded: Request;
@@ -32,6 +38,6 @@ export function trustForwardedHeaders(
       console.error('pikibun: could not rebuild a forwarded request:', error instanceof Error ? error.message : error);
       return Response.json({ error: 'Invalid request.', code: 'invalid_request' }, { status: 400 });
     }
-    return fetch(forwarded);
+    return fetch(forwarded, bindings);
   };
 }

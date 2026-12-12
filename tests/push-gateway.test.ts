@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "../apps/server/src/index.js";
 import { ConfigurationError, pushConfig } from "../apps/server/src/config.js";
-import { PushGateway, pushLimits } from "../apps/server/src/push/gateway.js";
+import { addressKey, PushGateway, pushLimits } from "../apps/server/src/push/gateway.js";
+import { clientAddress } from "../apps/server/src/forwarded.js";
 import { ApnsProvider, FcmProvider, PUSH_ALERT, type PushMessage, type PushOutcome, type PushProvider, type PushTarget } from "../apps/server/src/push/providers.js";
 import { PUSH_BODY_BYTES } from "../apps/server/src/push/web-push.js";
 import type { Env } from "../apps/server/src/types.js";
@@ -55,7 +56,7 @@ function decrypt(record: Uint8Array, receiver: ReturnType<typeof phone>): string
 }
 
 async function gateway(t: TestContext, providers = { apns: new Recorder(), fcm: new Recorder() }, now = () => Date.now()) {
-  const { db, sqlite } = await testDatabase();
+  const { db, sqlite, setBeforeQuery } = await testDatabase();
   t.after(() => db.close());
   const push = new PushGateway({ providers, now });
   const env: Env = { DB: db, APP_ORIGIN: ORIGIN, PUSH: push };
@@ -68,7 +69,7 @@ async function gateway(t: TestContext, providers = { apns: new Recorder(), fcm: 
     const answer = await call("POST", "/push/subscriptions", { json });
     return { status: answer.status, body: await answer.json() as { id?: string; endpoint?: string; code?: string; error?: string } };
   };
-  return { providers, push, env, sqlite, call, subscribe };
+  return { providers, push, env, sqlite, setBeforeQuery, call, subscribe };
 }
 
 function pushRequest(endpoint: string, vapid: VapidKeys, receiver: ReturnType<typeof phone>, text: string, extra: Record<string, string> = {}, nowSeconds?: number) {
@@ -211,6 +212,72 @@ test("a device its provider says is gone is forgotten, and the host told so; a f
   assert.equal((await g.call("POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a"))).status, 404);
 });
 
+test("one address makes a bounded number of subscriptions an hour, an IPv6 network counting as one", async t => {
+  let clock = Date.parse("2026-12-12T00:00:00Z");
+  const g = await gateway(t, undefined, () => clock);
+  const fresh = () => ({ platform: "apns", token: randomBytes(32).toString("hex"), key: generateVapidKeys().publicKey });
+  g.env.CLIENT_ADDRESS = "203.0.113.9";
+  for (let index = 0; index < pushLimits.createdPerAddress; index++) assert.equal((await g.subscribe(fresh())).status, 201);
+  const refused = await g.subscribe(fresh());
+  assert.deepEqual([refused.status, refused.body.code], [429, "rate_limited"]);
+  g.env.CLIENT_ADDRESS = "203.0.113.10";
+  assert.equal((await g.subscribe(fresh())).status, 201, "another address has its own");
+  g.env.CLIENT_ADDRESS = "2001:db8:1:2::1";
+  for (let index = 0; index < pushLimits.createdPerAddress; index++) assert.equal((await g.subscribe(fresh())).status, 201);
+  g.env.CLIENT_ADDRESS = "2001:db8:1:2:abcd::7";
+  assert.equal((await g.subscribe(fresh())).status, 429, "an IPv6 /64 is one address");
+  g.env.CLIENT_ADDRESS = "203.0.113.9";
+  const known = await g.subscribe({ platform: "apns", token: APNS_TOKEN, key: generateVapidKeys().publicKey });
+  assert.equal(known.status, 429);
+  clock += pushLimits.addressWindowMs;
+  assert.equal((await g.subscribe(fresh())).status, 201, "an hour later it takes more");
+  assert.equal(addressKey("2001:DB8:0001:0002:0:0:0:1"), "2001:db8:1:2::/64");
+  assert.equal(addressKey("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(addressKey("fe80::1%eth0"), "fe80:0:0:0::/64");
+  assert.equal(addressKey("198.51.100.4"), "198.51.100.4");
+});
+
+test("a subscription that neither its phone nor a push renewed in 30 days is removed, and one being made twice at once is one", async t => {
+  let clock = Date.parse("2026-12-12T00:00:00Z");
+  const g = await gateway(t, undefined, () => clock);
+  const host = generateVapidKeys();
+  const receiver = phone();
+  const quiet = (await g.subscribe({ platform: "apns", token: APNS_TOKEN, key: generateVapidKeys().publicKey })).body.id!;
+  const renewed = (await g.subscribe({ platform: "apns", token: APNS_TOKEN, key: host.publicKey })).body;
+  const pushed = (await g.subscribe({ platform: "fcm", token: FCM_TOKEN, key: host.publicKey })).body;
+  clock += 20 * 24 * 3600_000;
+  assert.equal((await g.subscribe({ platform: "apns", token: APNS_TOKEN, key: host.publicKey })).status, 200, "the phone subscribing again renews it");
+  assert.equal((await g.call("POST", `/push/${pushed.id}`, pushRequest(pushed.endpoint!, host, receiver, "a", {}, Math.floor(clock / 1000)))).status, 201, "and so does a push");
+  clock += 11 * 24 * 3600_000;
+  await g.subscribe({ platform: "fcm", token: `${FCM_TOKEN}2`, key: host.publicKey });
+  const ids = (g.sqlite.prepare("SELECT id FROM push_subscriptions").all() as { id: string }[]).map(row => row.id);
+  assert.equal(ids.includes(quiet), false, "31 days unseen: removed");
+  assert.equal(ids.includes(renewed.id!), true);
+  assert.equal(ids.includes(pushed.id!), true);
+
+  const key = generateVapidKeys().publicKey;
+  let raced = false;
+  g.setBeforeQuery(sql => {
+    if (raced || !/^INSERT INTO push_subscriptions/.test(sql)) return;
+    raced = true;
+    g.sqlite.prepare("INSERT INTO push_subscriptions (id, platform, token, vapid_key, sandbox, created_at, seen_at) VALUES (?, 'apns', ?, ?, 0, 'x', 'x')").run("R".repeat(43), APNS_TOKEN, key);
+  });
+  const made = await g.subscribe({ platform: "apns", token: APNS_TOKEN, key });
+  g.setBeforeQuery();
+  assert.equal(raced, true);
+  assert.deepEqual([made.status, made.body.id], [200, "R".repeat(43)], "the second of two at once gets the first's address, not an error");
+});
+
+test("the client's address is the socket's, or the last hop the trusted proxy added", () => {
+  const request = (remoteAddress: string | undefined, forwardedFor?: string) => ({ socket: { remoteAddress }, headers: forwardedFor === undefined ? {} : { "x-forwarded-for": forwardedFor } }) as never;
+  assert.equal(clientAddress(request("198.51.100.7"), false), "198.51.100.7");
+  assert.equal(clientAddress(request("::ffff:198.51.100.7"), false), "198.51.100.7");
+  assert.equal(clientAddress(request("10.0.0.2", "1.2.3.4, 203.0.113.5"), false), "10.0.0.2", "a header is believed only behind a trusted proxy");
+  assert.equal(clientAddress(request("10.0.0.2", "1.2.3.4, 203.0.113.5"), true), "203.0.113.5", "whose own hop is the last, whatever the client wrote before it");
+  assert.equal(clientAddress(request("10.0.0.2"), true), "10.0.0.2");
+  assert.equal(clientAddress(request(undefined), false), undefined);
+});
+
 test("a subscription takes a bounded number of pushes, and its address removes it", async t => {
   let clock = Date.parse("2026-12-12T00:00:00Z");
   const g = await gateway(t, undefined, () => clock);
@@ -334,13 +401,14 @@ test("FCM: a data message with the ciphertext, sent with a service account's tok
   assert.equal((calls[1]!.init.headers as Record<string, string>).authorization, "Bearer access-1");
   assert.deepEqual(JSON.parse(String(calls[1]!.init.body)), { message: { token: FCM_TOKEN, data: { pikibun: "1", p: "CQgH" }, android: { priority: "HIGH", ttl: "600s", collapse_key: "t1" } } });
 
-  replies.push(Response.json({ error: { status: "NOT_FOUND" } }, { status: 404 }),
-    Response.json({ error: { status: "INVALID_ARGUMENT", details: [{ errorCode: "UNREGISTERED" }] } }, { status: 400 }),
+  replies.push(Response.json({ error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } }, { status: 404 }),
+    Response.json({ error: { status: "NOT_FOUND" } }, { status: 404 }),
     Response.json({ error: { status: "INVALID_ARGUMENT", details: [{ errorCode: "INVALID_ARGUMENT" }] } }, { status: 400 }),
     Response.json({ error: { status: "UNAUTHENTICATED" } }, { status: 401 }));
-  assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, { ...message, urgency: "normal", topic: undefined }), { kind: "gone", reason: "NOT_FOUND" });
+  assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, { ...message, urgency: "normal", topic: undefined }), { kind: "gone", reason: "UNREGISTERED" });
   assert.deepEqual(JSON.parse(String(calls[2]!.init.body)).message.android, { priority: "NORMAL", ttl: "600s" });
-  assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, message), { kind: "gone", reason: "UNREGISTERED" });
+  assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, message), { kind: "failed", reason: "NOT_FOUND" },
+    "a 404 that isn't the token's, such as a wrong project, forgets no phone");
   assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, message), { kind: "failed", reason: "INVALID_ARGUMENT" });
   assert.equal(calls.filter(call => call.url.endsWith("/token")).length, 1, "the access token is kept until it nears its end");
   assert.deepEqual(await fcm.send({ token: FCM_TOKEN, sandbox: false }, message), { kind: "failed", reason: "UNAUTHENTICATED" });

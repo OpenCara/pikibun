@@ -9,7 +9,8 @@ import type { MeshTransport } from '../../../packages/shared/src/mesh-transport.
 import type { MeshReport } from '../../../packages/shared/src/mesh-endpoint.js';
 import type { Database } from './db/types.js';
 import { lockInstance, type InstanceLock } from './db/index.js';
-import { trustForwardedHeaders } from './forwarded.js';
+import type { IncomingMessage } from 'node:http';
+import { clientAddress, trustForwardedHeaders } from './forwarded.js';
 import { app } from './index.js';
 import { createStaticHandler } from './static.js';
 import { CONSOLE_PATH } from './mesh/page.js';
@@ -142,10 +143,13 @@ export async function startServer(config: ServerConfig, options: StartOptions = 
     return response;
   });
 
+  const respond = (request: Request, bindings: { incoming: unknown }) => {
+    const address = clientAddress(bindings.incoming as IncomingMessage, trustProxy);
+    return app.fetch(request, address ? { ...environment(request.url), CLIENT_ADDRESS: address } : environment(request.url));
+  };
   const server = createAdaptorServer({
     overrideGlobalObjects: false,
-    fetch: trustProxy ? trustForwardedHeaders(request => app.fetch(request, environment(request.url)))
-      : request => app.fetch(request, environment(request.url)),
+    fetch: trustProxy ? trustForwardedHeaders(respond) : respond,
   });
 
   server.on('upgrade', (_request, socket) => {

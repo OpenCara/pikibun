@@ -228,6 +228,6 @@ export class FcmProvider implements PushProvider {
     const error = (await answer.json().catch(() => ({})) as { error?: { status?: unknown; details?: { errorCode?: unknown }[] } }).error;
     const code = error?.details?.find(detail => typeof detail?.errorCode === 'string')?.errorCode ?? error?.status ?? `HTTP ${answer.status}`;
     if (answer.status === 401) this.#access = undefined;
-    return answer.status === 404 || code === 'UNREGISTERED' ? { kind: 'gone', reason: String(code) } : { kind: 'failed', reason: String(code) };
+    return code === 'UNREGISTERED' ? { kind: 'gone', reason: code } : { kind: 'failed', reason: String(code) };
   }
 }

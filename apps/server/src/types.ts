@@ -22,6 +22,7 @@ export interface Env {
   MESH?: MeshConsoleLike;
   MESH_UNAVAILABLE?: string;
   PUSH?: PushGateway;
+  CLIENT_ADDRESS?: string;
 }
 export interface AuthIdentity {
   userId: string;
