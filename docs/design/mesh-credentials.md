@@ -219,8 +219,9 @@ GitHub. The Pikibun server did, with the session owner's sign-in; here the sessi
   reviews and review comments, the checks that didn't pass first, bodies cut at 16,000 characters, and the whole
   held to 96 KiB by dropping the oldest. A host remembers what GitHub says didn't change, and asks GitHub
   nothing while a credential's rate limit is used up.
-- **An outcome GitHub didn't confirm is read back**: a merge that did happen is reported as one, and an issue is
-  opened once for a title within a quarter of an hour, counted by the account the credential is.
+- **An outcome GitHub didn't confirm is read back**: a merge that did happen is reported as one, an issue is
+  opened once for a title within a quarter of an hour, counted by the account the credential is, and a comment is
+  looked for on GitHub's clock and isn't posted twice within ten minutes.
 - **Nothing records these on the host beyond the session's own record.** The Pikibun server's audit log isn't
   rebuilt ([where its work goes](mesh.md#where-the-servers-work-goes)).
 
