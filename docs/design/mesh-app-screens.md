@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 45 are new: 39 the logs', 4 asked of a host, and 2 the device's.
+The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 47 are new: 39 the logs', 6 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (94)
 
@@ -106,7 +106,7 @@ The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (97)
+### Asked of a host (99)
 
 | The app asks | What it is |
 |---|---|
@@ -177,8 +177,10 @@ The table has 271 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |
 | `GET /api/sessions/:session/pull-request` | A pull request's files and commits, read in the app from the session's host, with the credential that pushed |
 | `GET, PUT, DELETE /api/sessions/:session/link` | A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off |
-| `GET /api/shared` | The session a share link opens, asked of its host with the link's secret: its title, its owner's name and whether it is archived |
-| `GET /api/shared/view` | What a share link's reader sees: the session's shared conversation, as a viewer would, without side asks or who sent each message |
+| `POST /api/sessions/:session/link/excerpts` | A read-only share link of some of a session's messages, which its owner chose: a secret its host keeps beside the session's roles (new) |
+| `DELETE /api/sessions/:session/link/excerpts/:excerpt` | Turning off a share link of some of a session's messages, by its owner or a manager (new) |
+| `GET /api/shared` | The session a share link opens, asked of its host with the link's secret: its title, its owner's name, whether it is archived, and how many messages a link of some of them shows |
+| `GET /api/shared/view` | What a share link's reader sees: the session's shared conversation, or the messages a link of some of them names, as a viewer would, without side asks or who sent each message |
 | `GET /api/notifications/config` | A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers |
 | `PUT /api/notifications/preferences` | Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts |
 | `POST /api/notifications/devices` | A browser's push subscription, kept by one of its person's own hosts, which sends it Web Push itself. The iPhone and iPad app is refused: nothing pushes to it |

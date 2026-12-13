@@ -46,6 +46,7 @@ import { managesSession } from "../../../../packages/shared/src/policy.js";
 import { forgeApi, type ForgePullSummary } from "./forges.js";
 import { refChecks, startingFolders } from "./remote-refs.js";
 import { redactSecrets } from "../../../../packages/shared/src/redaction.js";
+import { EXCERPT_ENTRY, EXCERPT_ID, excerptEntries, excerptLimits, excerptRequest } from "../../../../packages/shared/src/sharing.js";
 import { githubReachOn } from "../../../../packages/shared/src/github-reach.js";
 import { AUTO_MODE_SOURCE, autoModelAllowed, autoModeModels } from "../../../../packages/shared/src/auto-mode.js";
 import { memberAutoModels } from "../../../../packages/shared/src/auto-choice.js";
@@ -178,7 +179,32 @@ interface KeptSession {
   packedAt?: string;
   activity?: SessionActivity;
   share?: { secret: string; createdAt: string };
+  excerpts?: KeptExcerpt[];
   events: SessionEvent[];
+}
+
+interface KeptExcerpt { id: string; secret: string; createdAt: string; entries: string[] }
+
+function keptExcerpts(value: unknown): KeptExcerpt[] {
+  const kept: KeptExcerpt[] = [];
+  for (const item of Array.isArray(value) ? value.slice(-excerptLimits.links) : []) {
+    const input = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : undefined;
+    const entries = Array.isArray(input?.entries) ? input.entries.filter((entry): entry is string => typeof entry === "string" && EXCERPT_ENTRY.test(entry)).slice(0, excerptLimits.messages) : [];
+    if (!input || typeof input.id !== "string" || !EXCERPT_ID.test(input.id) || typeof input.secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(input.secret)
+      || typeof input.createdAt !== "string" || input.createdAt.length > 40 || !entries.length || kept.some(other => other.id === input.id)) continue;
+    kept.push({ id: input.id, secret: input.secret, createdAt: input.createdAt, entries });
+  }
+  return kept;
+}
+
+function sharedOf(view: SessionView): SessionView["entries"] {
+  const shared = new Set(view.conversations.filter(conversation => conversation.mode === "write").map(conversation => conversation.id));
+  return view.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId));
+}
+
+function sameSecret(held: string, given: Buffer): boolean {
+  const bytes = Buffer.from(held);
+  return bytes.length === given.length && timingSafeEqual(bytes, given);
 }
 
 interface KeptPull extends MeshSessionPull { repository: string; checkedAt: string }
@@ -227,6 +253,8 @@ function keptSession(value: unknown): KeptSession {
   if (input.brief === true) kept.brief = true;
   const share = input.share && typeof input.share === "object" && !Array.isArray(input.share) ? input.share as Record<string, unknown> : undefined;
   if (share && typeof share.secret === "string" && /^[A-Za-z0-9_-]{43}$/.test(share.secret) && typeof share.createdAt === "string" && share.createdAt.length <= 40) kept.share = { secret: share.secret, createdAt: share.createdAt };
+  const excerpts = keptExcerpts(input.excerpts);
+  if (excerpts.length) kept.excerpts = excerpts;
   if ((sessionActivities as readonly unknown[]).includes(input.activity)) kept.activity = input.activity as SessionActivity;
   for (const key of ["archivedAt", "packedAt"] as const) {
     const at = input[key];
@@ -2291,7 +2319,37 @@ export class MeshSessions {
     if (action === "link") {
       const op = input?.op ?? "get";
       const owner = asker.person === hosted.owner;
-      if (op === "get") return { link: owner && kept.share ? { secret: kept.share.secret, createdAt: kept.share.createdAt } : null, shared: Boolean(kept.share) };
+      if (op === "get") {
+        return { link: owner && kept.share ? { secret: kept.share.secret, createdAt: kept.share.createdAt } : null, shared: Boolean(kept.share),
+          excerpts: (kept.excerpts ?? []).map(excerpt => ({ id: excerpt.id, ...(owner ? { secret: excerpt.secret } : {}), createdAt: excerpt.createdAt, messages: excerpt.entries.length })) };
+      }
+      if (op === "excerpt") {
+        if (!owner) throw new RunnerError(403, "Only a session's owner shares its messages by link");
+        if (kept.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
+        const chosen = input && only("op", "entries") ? excerptRequest(input.entries) : null;
+        if (!chosen) throw new RunnerError(400, `A share link of messages names from 1 to ${excerptLimits.messages} of the session's messages, each once`);
+        const shared = new Set((await this.#sharedEntries(hosted.id, kept)).map(entry => entry.id));
+        if (chosen.some(id => !shared.has(id))) throw new RunnerError(409, "Only messages of the shared conversation are shared by link: side asks and messages gone back from aren't");
+        return this.#oneAtATime(hosted.id, async () => {
+          const now = await this.#record(hosted.id);
+          const excerpts = now.excerpts ?? [];
+          if (excerpts.length >= excerptLimits.links) throw new RunnerError(409, `A session has at most ${excerptLimits.links} share links of messages: turn one off first`);
+          const excerpt: KeptExcerpt = { id: randomBytes(9).toString("base64url"), secret: randomBytes(32).toString("base64url"), createdAt: new Date(this.#now()).toISOString(), entries: chosen };
+          await this.#saveRecord(hosted.id, this.#noted({ ...now, excerpts: [...excerpts, excerpt] }, asker.person, "session.excerpt.shared", { excerpt: excerpt.id, messages: chosen.length }));
+          return { excerpt: { id: excerpt.id, secret: excerpt.secret, createdAt: excerpt.createdAt, messages: chosen.length } };
+        });
+      }
+      if (op === "unexcerpt") {
+        if (!owner && !managesSession(asker.person, hosted.owner, judged.decision.role)) throw new RunnerError(403, "Only a session's owner, or an owner or admin of its workspace, turns its links off");
+        if (!input || !only("op", "id") || typeof input.id !== "string" || !EXCERPT_ID.test(input.id)) throw new RunnerError(400, "A share link of messages is named by its ID");
+        const id = input.id;
+        return this.#oneAtATime(hosted.id, async () => {
+          const { excerpts = [], ...rest } = await this.#record(hosted.id);
+          const left = excerpts.filter(excerpt => excerpt.id !== id);
+          if (left.length !== excerpts.length) await this.#saveRecord(hosted.id, this.#noted({ ...rest, ...(left.length ? { excerpts: left } : {}) }, asker.person, "session.excerpt.unshared", { excerpt: id }));
+          return { removed: left.length !== excerpts.length };
+        });
+      }
       if (op === "create") {
         if (!owner) throw new RunnerError(403, "Only a session's owner shares it by link");
         if (kept.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
@@ -2310,7 +2368,7 @@ export class MeshSessions {
           return { link: null };
         });
       }
-      throw new RunnerError(400, "A share link is read, made or turned off");
+      throw new RunnerError(400, "A share link, of the session or of some of its messages, is read, made or turned off");
     }
     if (action === "activity") {
       return { events: [...kept.events].reverse().map(event => ({ id: event.id, actorId: event.actor, action: event.action, detail: event.detail ?? {}, createdAt: event.at })) };
@@ -2374,20 +2432,26 @@ export class MeshSessions {
     const hosted = await this.#serving().session(request.session);
     const kept = hosted ? await this.#record(hosted.id) : undefined;
     const given = Buffer.from(request.secret);
-    const held = kept?.share ? Buffer.from(kept.share.secret) : undefined;
-    if (!hosted || !kept || !held || held.length !== given.length || !timingSafeEqual(held, given)) throw new MeshError(404, "This link doesn't open a session on this host: its owner may have turned it off");
+    const whole = kept?.share ? sameSecret(kept.share.secret, given) : false;
+    const excerpt = kept?.excerpts?.find(item => sameSecret(item.secret, given));
+    if (!hosted || !kept || (!whole && !excerpt)) throw new MeshError(404, "This link doesn't open a session on this host: its owner may have turned it off");
     const followed = await this.#workspace(hosted.workspace);
     if (!followed || !followed.state.roles[hosted.owner]) throw new MeshError(404, "This link doesn't open a session on this host: its owner may have turned it off");
     if (request.action === "session") {
       const owner = plain((await this.logs.store.user(hosted.owner))?.settings.name, 60, "A Pikibun member");
-      return { type: "session", status: 200, body: { session: { title: plain(kept.title ?? hosted.title, 200, "Untitled session"), ownerName: owner, status: kept.archivedAt ? "archived" : "ready", createdAt: hosted.createdAt } } };
+      return { type: "session", status: 200, body: { session: { title: plain(kept.title ?? hosted.title, 200, "Untitled session"), ownerName: owner, status: kept.archivedAt ? "archived" : "ready", createdAt: hosted.createdAt,
+        ...(excerpt && !whole ? { excerpt: { messages: excerpt.entries.length, createdAt: excerpt.createdAt } } : {}) } } };
     }
-    const whole = this.#views.whole(await this.#rawView(hosted.id), { brief: kept.brief === true, writes: false });
-    const shared = new Set(whole.conversations.filter(conversation => conversation.mode === "write").map(conversation => conversation.id));
-    const entries = whole.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId)).map(({ actorId: _actor, ...entry }) => entry);
-    const holding = (whole.queue ?? []).filter(item => ["queued", "running", "admitting", "command", "stopping"].includes(item.status));
-    const busy = holding.some(item => item.mode === "write") || (whole.busy && !holding.some(item => item.mode === "ask"));
+    const view = this.#views.whole(await this.#rawView(hosted.id), { brief: kept.brief === true, writes: false });
+    const entries = sharedOf(view).map(({ actorId: _actor, ...entry }) => entry);
+    if (excerpt && !whole) return { type: "session", status: 200, body: { view: { busy: false, entries: excerptEntries(entries, new Set(excerpt.entries)) } } };
+    const holding = (view.queue ?? []).filter(item => ["queued", "running", "admitting", "command", "stopping"].includes(item.status));
+    const busy = holding.some(item => item.mode === "write") || (view.busy && !holding.some(item => item.mode === "ask"));
     return { type: "session", status: 200, body: { view: { busy, entries } } };
+  }
+
+  async #sharedEntries(session: string, kept: KeptSession): Promise<SessionView["entries"]> {
+    return sharedOf(this.#views.whole(await this.#rawView(session), { brief: kept.brief === true, writes: false }));
   }
 
   async exportSession(person: string, session: string): Promise<SessionExport> {

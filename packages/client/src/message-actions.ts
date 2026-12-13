@@ -29,3 +29,16 @@ export function restoredDraft(draft: string, text: string): string {
 export function copyText(entry: EntryView): string {
   return entry.role === "assistant" ? splitToolCalls(entry.text).prose.trim() : entry.text;
 }
+
+export function choosableEntry(entry: EntryView): boolean {
+  return HOST_ENTRY.test(entry.id) && (entry.role === "user" || entry.role === "assistant");
+}
+
+export function excerptText(entries: readonly EntryView[], speaker: (entry: EntryView) => string): string {
+  const said = entries.flatMap(entry => {
+    const text = copyText(entry).trim();
+    return text ? [{ entry, text }] : [];
+  });
+  if (said.length === 1) return said[0]!.text;
+  return said.map(item => `${speaker(item.entry)}:\n\n${item.text}`).join("\n\n---\n\n");
+}

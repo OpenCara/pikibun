@@ -16,6 +16,7 @@ import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
 import { parseStartRepositories } from "../../shared/src/mesh";
 import { decodeShareToken, shareUrl } from "../../shared/src/share-link";
+import { excerptLimits, excerptRequest } from "../../shared/src/sharing";
 import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
 import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
@@ -2009,9 +2010,24 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/pull-request": async ({ params }) => act(params.session!, "pull-request"),
     ...Object.fromEntries((["GET", "PUT", "DELETE"] as const).map(method => [`${method} /api/sessions/:session/link`, async ({ params }: { params: Record<string, string | undefined> }) => {
       const at = await locate(params.session!);
-      const said = await act(params.session!, "link", { op: method === "GET" ? "get" : method === "PUT" ? "create" : "revoke" }) as { link?: { secret: string; createdAt: string } | null };
-      return { link: said.link ? { url: shareUrl({ address: at.address, session: at.session, secret: said.link.secret }), createdAt: said.link.createdAt } : null };
+      const said = await act(params.session!, "link", { op: method === "GET" ? "get" : method === "PUT" ? "create" : "revoke" }) as { link?: { secret: string; createdAt: string } | null; excerpts?: unknown };
+      const link = said.link ? { url: shareUrl({ address: at.address, session: at.session, secret: said.link.secret }), createdAt: said.link.createdAt } : null;
+      if (method !== "GET") return { link };
+      const excerpts = (Array.isArray(said.excerpts) ? said.excerpts as { id?: unknown; secret?: unknown; createdAt?: unknown; messages?: unknown }[] : [])
+        .filter(item => typeof item.id === "string" && typeof item.secret === "string" && typeof item.createdAt === "string" && typeof item.messages === "number")
+        .map(item => ({ id: item.id as string, url: shareUrl({ address: at.address, session: at.session, secret: item.secret as string }), createdAt: item.createdAt as string, messages: item.messages as number }));
+      return { link, excerpts };
     }])),
+    "POST /api/sessions/:session/link/excerpts": async ({ params, body }) => {
+      const entries = excerptRequest(body.entries);
+      if (!entries) throw invalid(`Choose from 1 to ${excerptLimits.messages} messages to share, each once.`);
+      const at = await locate(params.session!);
+      const said = await act(params.session!, "link", { op: "excerpt", entries }) as { excerpt?: { id: string; secret: string; createdAt: string; messages: number } };
+      if (!said.excerpt) throw new ApiError(502, "host_unreachable", "The session's host gave no link.");
+      const { secret, ...excerpt } = said.excerpt;
+      return { excerpt: { ...excerpt, url: shareUrl({ address: at.address, session: at.session, secret }) } };
+    },
+    "DELETE /api/sessions/:session/link/excerpts/:excerpt": async ({ params }) => act(params.session!, "link", { op: "unexcerpt", id: params.excerpt! }),
     "GET /api/shared": async ({ query }) => shareAsk(query.get("token"), "session"),
     "GET /api/shared/view": async ({ query }) => shareAsk(query.get("token"), "view"),
     "GET /api/workspaces/:workspace/memory": async ({ params }) => {

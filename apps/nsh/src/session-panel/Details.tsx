@@ -11,7 +11,7 @@ import {
 import { builtinExtensions } from "../../../../packages/shared/src/host-config";
 import { tunnelLinkHeld, tunnelUnavailableText } from "../../../../packages/shared/src/tunnel";
 import { hostToolPrograms, programsMissingText } from "../../../../packages/shared/src/program-install";
-import type { SessionLink } from "../../../../packages/shared/src/sharing";
+import type { SessionExcerptLink, SessionLink } from "../../../../packages/shared/src/sharing";
 import type { CrossSessionMessage, SessionConnections } from "../../../../packages/shared/src/cross-session";
 import { browserUnavailableText, errorMessage, REDACTED, segment, userIdFromInput, usernameWithId, type ConnectorInfo } from "../shared";
 import { useAppData } from "../lib/app-data";
@@ -388,8 +388,19 @@ function PeopleSection(props: Part & { workspaceRole: WorkspaceRole | undefined 
       props.refresh();
     }, enabled ? "Its agent may now exchange content with sessions other people read." : "Its agent exchanges content only with sessions the same people read.");
   }
-  const linkResource = createResource<{ link: SessionLink | null }>(() => (isOwner() ? `${base()}/link` : null));
+  const linkResource = createResource<{ link: SessionLink | null; excerpts?: SessionExcerptLink[] }>(() => (isOwner() ? `${base()}/link` : null));
   const link = () => (linkResource.data() ? linkResource.data()!.link : undefined);
+  const excerpts = () => (isOwner() ? linkResource.data()?.excerpts ?? [] : []);
+  const messagesText = (count: number) => (count === 1 ? "1 message" : `${count} messages`);
+  async function unshareExcerpt(excerpt: SessionExcerptLink) {
+    if (!isOwner() || props.actions.action.busy()) return;
+    if (!await confirm({ title: "Turn off this link?", confirmLabel: "Turn off link", destructive: true,
+      message: `The link to ${messagesText(excerpt.messages)} stops working at once, for everyone who has it. Content already viewed or copied can't be recalled.` })) return;
+    await props.actions.action.run(async () => {
+      await session().api(`${base()}/link/excerpts/${segment(excerpt.id)}`, { method: "DELETE" });
+      await linkResource.refresh();
+    }, "Link turned off. It no longer opens those messages.");
+  }
   const linkShared = () => (isOwner() && link() !== undefined ? link() !== null : Boolean(props.current.linkShared));
   async function shareLink() {
     if (!isOwner() || props.actions.action.busy() || archived() || link()) return;
@@ -416,6 +427,7 @@ function PeopleSection(props: Part & { workspaceRole: WorkspaceRole | undefined 
       <Note>The server checks every request. You give a workspace member one of four session roles: a viewer follows the session; a member also asks side questions; a collaborator also sends messages to the agent; an admin also manages who has access. You can only give a role whose permissions you hold, and workspace viewers can only be session viewers.</Note>
       <Note>Every workspace member can view the session, and collaborators can send it messages. The workspace's owner and admins manage every session in it. The session's tools run as its owner, as the owner's tool group allows.</Note>
       <Note>The owner can also share a link: anyone who has it can view the shared conversation without signing in, but not side asks, who sent each message, or the host.</Note>
+      <Note>To share only some messages, the owner chooses them with Share messages under a message, and makes a link that shows just those.</Note>
     </View>}>
       <Row leading={icon("user")} title={isOwner() ? "Owner" : managerRole() ? `Workspace ${managerRole()}` : ownRole() ? `Session ${sessionRoleLabel[ownRole()!].toLowerCase()}` : "Custom access"}
         hint={`Your permissions: ${own().join(", ") || "none"}${viewerOnly() ? ". You can follow committed work but can't ask, submit, manage grants, or use backups"
@@ -433,6 +445,22 @@ function PeopleSection(props: Part & { workspaceRole: WorkspaceRole | undefined 
       </If>
       <If when={isOwner() ? link() : null}>
         {current => <CardBody><Field label="Share link" hint={`Created ${relativeTime(current().createdAt)}`}><CopyField value={current().url} label="Copy share link" /></Field></CardBody>}
+      </If>
+      <If when={excerpts().length > 0}>
+        <Row leading={icon("share")} title={excerpts().length === 1 ? "A link to chosen messages" : `${excerpts().length} links to chosen messages`}
+          hint="Each shows only the messages chosen for it, read-only, without signing in. Turning one off stops it at once" />
+        <Each of={excerpts()} key={item => item.id}>
+          {item => (
+            <CardBody>
+              <Field label={messagesText(item().messages)} hint={`Created ${relativeTime(item().createdAt)}`}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}><CopyField value={item().url} label="Copy link" /></View>
+                  <Button small variant="outline" label="Turn off" testID={`excerpt-link-off-${item().id}`} disabled={props.actions.action.busy()} onPress={() => void unshareExcerpt(item())} />
+                </View>
+              </Field>
+            </CardBody>
+          )}
+        </Each>
       </If>
       <If when={isOwner() && linkResource.error()}><CardBody><Feedback error={linkResource.error()} /></CardBody></If>
       <Row leading={icon("users")} title="Content from sessions other people read"

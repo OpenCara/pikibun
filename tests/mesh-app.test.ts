@@ -1336,7 +1336,7 @@ test("a session's owner shares it by a read-only link, which anyone's device ope
   await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "Make the widget blue", requestId: "share-1" });
   await shown(ana, made.id, view => !view.busy && view.entries.some(entry => entry.role === "assistant"));
   await post(ana.api, `/api/sessions/${made.id}/ask`, { content: "A side question nobody else sees", requestId: "share-2" }).catch(() => undefined);
-  assert.deepEqual(await ana.api(`/api/sessions/${made.id}/link`), { link: null });
+  assert.deepEqual(await ana.api(`/api/sessions/${made.id}/link`), { link: null, excerpts: [] });
   const link = (await put<{ link: { url: string; createdAt: string } }>(ana.api, `/api/sessions/${made.id}/link`)).link;
   assert.match(link.url, /^https:\/\/pikibun\.com\/#\/shared\/[A-Za-z0-9_-]+$/);
   const token = link.url.split("/#/shared/")[1]!;
@@ -1346,7 +1346,29 @@ test("a session's owner shares it by a read-only link, which anyone's device ope
   assert.ok(view.entries.some(entry => entry.text === "Make the widget blue"), "the shared conversation");
   assert.ok(!view.entries.some(entry => entry.text.includes("side question")), "never a side ask");
   assert.ok(view.entries.every(entry => entry.actorId === undefined), "nor who sent each message");
+  assert.equal((opened.session as { excerpt?: unknown }).excerpt, undefined, "the whole session's link names no excerpt");
   await assert.rejects(stranger.api(`/api/shared?token=${token.slice(0, -4)}AAAA`), refused(404, "not_found"));
+
+  const conversation = await shown(ana, made.id, current => !current.busy && current.entries.some(entry => entry.role === "assistant"));
+  const question = conversation.entries.find(entry => entry.role === "user" && entry.text === "Make the widget blue")!;
+  const excerpts = `/api/sessions/${made.id}/link/excerpts`;
+  await assert.rejects(post(ana.api, excerpts, { entries: [] }), refused(400, "invalid_input"), "a link of messages names at least one");
+  await assert.rejects(post(ana.api, excerpts, { entries: [question.id, question.id] }), refused(400, "invalid_input"), "and each once");
+  await assert.rejects(post(ana.api, excerpts, { entries: ["999:999"] }), refused(409, "refused", /shared conversation/), "only messages of the shared conversation");
+  const excerpt = (await post<{ excerpt: { id: string; url: string; createdAt: string; messages: number } }>(ana.api, excerpts, { entries: [question.id] })).excerpt;
+  assert.equal(excerpt.messages, 1);
+  const some = excerpt.url.split("/#/shared/")[1]!;
+  assert.notEqual(some, token, "a link of its own, beside the whole session's");
+  const part = await stranger.api<{ session: { title: string; excerpt?: { messages: number } } }>(`/api/shared?token=${some}`);
+  assert.deepEqual([part.session.title, part.session.excerpt?.messages], ["Shared work", 1]);
+  const partView = (await stranger.api<{ view: { busy: boolean; entries: { text: string; actorId?: string }[] } }>(`/api/shared/view?token=${some}`)).view;
+  assert.deepEqual(partView.entries.map(entry => entry.text), ["Make the widget blue"], "only the chosen message, not the reply after it");
+  assert.equal(partView.busy, false);
+  const listed = await ana.api<{ excerpts: { id: string; url: string; messages: number }[] }>(`/api/sessions/${made.id}/link`);
+  assert.deepEqual(listed.excerpts.map(item => [item.id, item.url, item.messages]), [[excerpt.id, excerpt.url, 1]], "its owner reads the links back");
+  await api(ana, "DELETE", `${excerpts}/${excerpt.id}`);
+  await assert.rejects(stranger.api(`/api/shared/view?token=${some}`), refused(404, "not_found"), "a link of messages turned off opens nothing");
+  assert.ok((await stranger.api<{ view: { entries: unknown[] } }>(`/api/shared/view?token=${token}`)).view.entries.length > 0, "and the whole session's link still works");
   await api(ana, "DELETE", `/api/sessions/${made.id}/link`);
   await assert.rejects(stranger.api(`/api/shared/view?token=${token}`), refused(404, "not_found", /turned it off/), "a link turned off opens nothing at once");
 });
