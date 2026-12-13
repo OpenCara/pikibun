@@ -712,13 +712,13 @@ export class RunnerSession {
 
   private agentInstructions(mode: InstructionsMode, off: ReadonlySet<string> = new Set(), browserUnavailable?: BrowserUnavailableReason,
     tunnelUnavailable?: TunnelUnavailableReason, kindsOff: ReadonlySet<DocumentKind> = new Set(), extensionTools: ReadonlySet<string> = new Set(),
-    skills: readonly Skill[] = [], memory?: WorkspaceMemoryPrompt): string {
+    skills: readonly Skill[] = [], memory?: WorkspaceMemoryPrompt, personal?: string): string {
     return agentInstructions({ base: this.binding.agent.instructions, agentTools: sessionToolNames(this.binding.agent.tools), mode, off, browserUnavailable, tunnelUnavailable, kindsOff,
       extensionTools, clone: this.#clone, sandboxed: !!this.#egress, forgeAccess: this.#forgeAccess, branch: sessionBranch(this.binding.session), cloneRepositories: this.#cloneRepositories,
       lfsRepositories: this.#lfsRepositories, cloneFailures: this.#repositories.cloneFailures, definitions: this.#defined.definitions, sources: this.#sources,
       conversationOnlyRestore: this.#conversationOnlyRestore, tools: this.tools.map(tool => tool.name), missing: mode !== "ask" ? this.#availability.missingPrograms(off) : [],
       linuxSandbox: !!this.#availability.linuxSandbox(), nodeBin: !!this.sandbox.nodeBin, codemode: !!this.#builtins, browser: !!this.sandbox.browser,
-      ...(this.#onHost ? { onHost: true } : {}), sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}),
+      ...(this.#onHost ? { onHost: true } : {}), sudo: mode !== "ask" && this.#sudoOffered, skills, ...(memory ? { memory } : {}), ...(personal ? { personal } : {}),
       ...(this.sandbox instanceof HostWorkspace && this.sandbox.chosenDirectory ? { hostDirectory: this.sandbox.worktree } : {}) });
   }
 
@@ -1044,6 +1044,7 @@ export class RunnerSession {
     const own = new Set(this.tools.map(tool => tool.name));
     const kindsOff = run.mode === "write" ? await this.#availability.documentKindsOff() : new Set<DocumentKind>();
     const memory = run.mode === "write" ? await this.#availability.workspaceMemory() : undefined;
+    const personal = run.mode === "write" ? await this.#availability.ownerInstructions() : undefined;
     const browserUnavailable = run.mode === "write" && !off.has("browser") ? this.#availability.browserUnavailable() : undefined;
     if (!this.sandbox.browser) off.add("browser");
     const tunnelUnavailable = run.mode === "write" && !off.has("tunnel") ? this.#availability.tunnelUnavailable() : undefined;
@@ -1063,7 +1064,7 @@ export class RunnerSession {
           ...builtins.flatMap(extension => extension.tools ?? [])],
         extensions: [...this.sessionExtensions(enabled), ...extensions.map(extension => extension.extension), ...builtins, fitImagesExtension, ...(deferred ? [deferred] : [])],
         instructions: this.agentInstructions(options.access === "read" ? "read" : "write", off, browserUnavailable, tunnelUnavailable, kindsOff,
-          new Set(extensions.flatMap(extension => extension.tools.map(tool => tool.name)).filter(name => !own.has(name))), skills, memory),
+          new Set(extensions.flatMap(extension => extension.tools.map(tool => tool.name)).filter(name => !own.has(name))), skills, memory, personal),
       } : {}),
     };
     if (Object.keys(change).length) await conversation.configure(change, context);
@@ -1452,7 +1453,7 @@ export class RunnerSession {
         const fork = { ownership: { kind: "ownerless" as const }, agent: {
           model: (await shared.agent(context)).model ?? this.modelRef,
           instructions: this.agentInstructions("ask", new Set(), undefined, undefined, new Set(), new Set(), await this.listedSkills(false),
-            await this.#availability.workspaceMemory()),
+            await this.#availability.workspaceMemory(), await this.#availability.ownerInstructions()),
           tools: this.tools.filter(tool => readOnlyTools.includes(tool.name) && sessionToolNames(this.binding.agent.tools).includes(tool.name)),
         } };
         conversation = head ? await shared.fork(head.id, fork, context) : await this.harness.createConversation(fork, context);

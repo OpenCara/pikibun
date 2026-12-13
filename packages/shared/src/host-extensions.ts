@@ -402,6 +402,8 @@ function parseWorkspaceSkills(value: unknown): WorkspaceSkills[] {
   return found;
 }
 
+export const personalInstructionsLimit = 8000;
+
 export interface WorkspaceExtensionsAnswer {
   extensions: WorkspaceExtension[];
   automaticTools: boolean;
@@ -413,6 +415,7 @@ export interface WorkspaceExtensionsAnswer {
   remoteServers?: RemoteMcpServerSummary[];
   memory?: WorkspaceMemoryPrompt;
   membersMemory?: WorkspaceMemoryPrompt;
+  ownerInstructions?: string;
 }
 
 function parseRemoteTools(value: unknown): BrokeredToolDefinition[] {
@@ -450,5 +453,6 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
     ...(value.skills !== undefined ? { skills: parseWorkspaceSkills(value.skills) } : {}),
     ...(value.remoteTools !== undefined ? { remoteTools: parseRemoteTools(value.remoteTools) } : {}),
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
-    ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}) };
+    ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
+    ...(typeof value.ownerInstructions === "string" && value.ownerInstructions.trim() ? { ownerInstructions: value.ownerInstructions.slice(0, personalInstructionsLimit) } : {}) };
 }

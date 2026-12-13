@@ -163,6 +163,15 @@ export class ToolAvailability {
     return memory && answer && extensionSwitchOn("piki:memory", answer.extensions) ? memory : undefined;
   }
 
+  async ownerInstructions(): Promise<string | undefined> {
+    const config = this.options.config.extensions;
+    if (!config) return undefined;
+    const { session, owner } = this.options.binding;
+    if (session.connectorOwnerId !== owner.id) return undefined;
+    const answer = await config.workspace(session.workspaceId).catch(() => undefined);
+    return answer?.ownerInstructions;
+  }
+
   async documentKindsOff(): Promise<Set<DocumentKind>> {
     const config = this.options.config.extensions;
     if (!config) return new Set();

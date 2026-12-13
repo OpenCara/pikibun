@@ -3,9 +3,10 @@ import { MeshError } from "./mesh-endpoint.js";
 import { OPERATION_ID } from "./mesh-log.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { validateUserEnv } from "./policy.js";
+import { personalInstructionsLimit } from "./host-extensions.js";
 
 export const PREFERENCES_FILE = "preferences.json";
-export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment"] as const;
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions"] as const;
 export type PreferenceName = (typeof preferenceNames)[number];
 export const themes = ["light", "dark", "pikibun"] as const;
 export type Theme = (typeof themes)[number];
@@ -16,6 +17,7 @@ export interface Preferences {
   workspaceOrder?: string[] | null;
   hiddenWorkspaces?: string[] | null;
   environment?: Record<string, string> | null;
+  instructions?: string | null;
 }
 
 export type PreferenceValue = Theme | string | string[] | Record<string, string>;
@@ -56,6 +58,7 @@ export function preferenceValue(name: PreferenceName, value: unknown): Preferenc
   if (name === "theme") return (themes as readonly unknown[]).includes(value) ? value as Theme : undefined;
   if (name === "language") return typeof value === "string" && value.length <= preferenceLimits.language && LANGUAGE.test(value) ? value : undefined;
   if (name === "environment") return environment(value);
+  if (name === "instructions") return typeof value === "string" && value.trim() && value.length <= personalInstructionsLimit && !value.includes("\0") ? value : undefined;
   return workspaceList(value);
 }
 

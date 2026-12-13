@@ -1124,9 +1124,15 @@ export class MeshSessions {
     return this.logs.shareHost(followed.id, this.logs.device, shared);
   }
 
+  async #ownerInstructions(): Promise<{ ownerInstructions?: string }> {
+    const { person } = await this.logs.me();
+    const kept = (await this.logs.preferences.kept(person)).instructions?.value;
+    return typeof kept === "string" && kept.trim() ? { ownerInstructions: kept } : {};
+  }
+
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {
     const followed = await this.#workspace(log);
-    if (!followed) return { extensions: [], automaticTools: false, toolGroups: {} };
+    if (!followed) return { extensions: [], automaticTools: false, toolGroups: {}, ...await this.#ownerInstructions() };
     const skills = await this.#skills(followed);
     const servers = await this.#mcpServers(followed);
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
@@ -1141,6 +1147,7 @@ export class MeshSessions {
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
       toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}), ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
+      ...await this.#ownerInstructions(),
     };
   }
 
