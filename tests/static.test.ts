@@ -74,6 +74,10 @@ test("the page's policy lets it reach the relays its mesh.json names, and only a
   await writeFile(join(root, "mesh.json"), JSON.stringify({ relays: ["https://a.example/; script-src *", "https://b.example/path", "ftp://c.example", "https://user:pw@d.example/", 7] }));
   assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com https://b.example wss://b.example",
     "what the page would take as a relay counts as its origin, and what it wouldn't adds nothing");
+  await writeFile(join(root, "mesh.json"), JSON.stringify({ relays: ["https://a.example;script-src-elem", "https://a.example,b", "https://a'b.example", "https://*", "https://b.example/"] }));
+  const policy = (await serve(get("/"))).headers.get("content-security-policy")!;
+  assert.equal(policy, pageContentSecurityPolicy(["https://b.example/"]), "a host a policy can't hold as it is adds no source and no directive");
+  assert.doesNotMatch(policy, /\*\s|\*;|script-src-elem/);
   await writeFile(join(root, "mesh.json"), "not json");
   assert.equal(await policyOf(), "connect-src 'self' blob: data: https://relay.pikibun.com wss://relay.pikibun.com");
   assert.deepEqual(pageRelaysOf(JSON.stringify({ relays: Array.from({ length: 12 }, (_, index) => `https://r${index}.example/`) })).length, 8, "at most as many as a workspace names");

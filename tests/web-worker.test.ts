@@ -16,6 +16,7 @@ import { answer, BUILD_CACHE_PREFIX, fromBuild, install, KEPT_CACHE, KEPT_KEY, n
 
 const ORIGIN = "https://pikibun.example";
 const WORKER = "self.addEventListener('install', () => {});\n";
+const HOSTILE_RELAYS = ["https://a.example;script-src-elem", "https://a.example;sandbox", "https://a.example,b", "https://a'b.example", "https://*", "https://*.example"];
 
 class Store implements KeptCache {
   readonly entries = new Map<string, { body: Uint8Array<ArrayBuffer>; headers: [string, string][] }>();
@@ -370,6 +371,11 @@ test("the only thing a site changes in a signed policy is the relays its mesh.js
   kept = (await refresh(env, kept)).kept!;
   assert.deepEqual(kept.relays, ["https://b.example/path"]);
   assert.equal(connectSrc((await servedPage(env, kept)).headers.get("content-security-policy")), `${signed} https://b.example wss://b.example`, "what isn't a relay adds nothing");
+  served.overrides.set("/mesh.json", relaysOf([...HOSTILE_RELAYS, "https://ok.example/"]));
+  kept = (await refresh(env, kept)).kept!;
+  assert.deepEqual(kept.relays, ["https://ok.example/"], "a relay whose host a policy can't hold as it is isn't taken");
+  assert.equal((await servedPage(env, kept)).headers.get("content-security-policy"),
+    pagePolicy()["content-security-policy"]!.replace(signed, `${signed} https://ok.example wss://ok.example`), "and adds no directive, nor changes one");
   served.overrides.set("/mesh.json", relaysOf(Array.from({ length: 12 }, (_, index) => `https://r${index}.example/`)));
   kept = (await refresh(env, kept)).kept!;
   assert.equal(kept.relays.length, 8);
@@ -391,7 +397,7 @@ test("the only thing a site changes in a signed policy is the relays its mesh.js
   kept = (await refresh(env, kept)).kept!;
   assert.deepEqual(kept.relays, [], "a site that names none any more: none");
   const store = await env.caches.open(KEPT_CACHE);
-  await store.put(`${ORIGIN}${KEPT_KEY}`, new Response(JSON.stringify({ ...kept, relays: ["https://ok.example/", "https://x.example/ 'unsafe-eval'", "javascript:alert(1)"] })));
+  await store.put(`${ORIGIN}${KEPT_KEY}`, new Response(JSON.stringify({ ...kept, relays: ["https://ok.example/", "https://x.example/ 'unsafe-eval'", "javascript:alert(1)", ...HOSTILE_RELAYS] })));
   assert.deepEqual((await readKept(env))?.relays, ["https://ok.example/"], "a record's relays are checked as they are read");
 });
 
@@ -406,6 +412,10 @@ test("a build that signs no policy keeps the site's as it was taken, relays or n
   assert.equal(withPageRelays("default-src 'self'", ["https://relay.example.com/"]), "default-src 'self'", "a policy with no connect-src isn't given one, which would loosen it");
   assert.equal(withPageRelays("connect-src 'self' https://relay.example.com wss://relay.example.com", ["https://relay.example.com/"]),
     "connect-src 'self' https://relay.example.com wss://relay.example.com", "an origin already there isn't named twice");
+  const policy = pagePolicy()["content-security-policy"]!;
+  for (const relay of HOSTILE_RELAYS) assert.equal(withPageRelays(policy, [relay]), policy, `${relay} adds nothing to the policy`);
+  assert.equal(withPageRelays("connect-src 'self'; worker-src 'self'", [...HOSTILE_RELAYS, "http://[::1]:3340/", "https://ok.example:8443/"]),
+    "connect-src 'self' http://[::1]:3340 ws://[::1]:3340 https://ok.example:8443 wss://ok.example:8443; worker-src 'self'", "the relays beside them are added as before");
 });
 
 test("a build whose signed policy isn't one is refused whole, and nothing kept changes", async t => {
