@@ -214,6 +214,8 @@ describe("settings", () => {
 
   test("a person's environment is written and read as one NAME=value a line", () => {
     expect(parseEnvironment("APP_A=1\n\nAPP_B=x=y\n")).toEqual({ APP_A: "1", APP_B: "x=y" });
+    expect(parseEnvironment("APP_A=1\r\nAPP_B=2\r\n")).toEqual({ APP_A: "1", APP_B: "2" });
+    expect(parseEnvironment("constructor=1")).toEqual({ constructor: "1" });
     expect(environmentText({ APP_A: "1", APP_B: "x=y" })).toBe("APP_A=1\nAPP_B=x=y");
     expect(() => parseEnvironment("APP_A=1\nAPP_A=2")).toThrow("APP_A is set twice.");
     expect(() => parseEnvironment("=1")).toThrow("Line 1 isn't NAME=value.");

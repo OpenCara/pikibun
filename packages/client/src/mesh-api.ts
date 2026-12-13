@@ -47,7 +47,7 @@ import type { CrossSessionSummary, SessionConnections } from "../../shared/src/c
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
-import { preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
+import { environment, preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
 import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
@@ -1741,7 +1741,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       let env: Record<string, string> | undefined;
       if (body.env !== undefined) {
-        try { env = { ...validateUserEnv(body.env) }; } catch (error) { throw invalid(`${error instanceof Error ? error.message : "That isn't an environment"}.`); }
+        try { validateUserEnv(body.env); } catch (error) { throw invalid(`${error instanceof Error ? error.message : "That isn't an environment"}.`); }
+        const given = environment(body.env) ?? {};
+        if (JSON.stringify(given) !== JSON.stringify(environment(before.env) ?? {})) env = given;
       }
       const display = typeof body.displayName === "string" ? text(body.displayName, "A name", 100).trim() : before.displayName;
       const git: { name?: string | null; email?: string | null } = {};

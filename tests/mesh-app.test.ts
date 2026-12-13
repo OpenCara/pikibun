@@ -107,6 +107,7 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   const me = await tablet.api<{ user: UserProfile }>("/api/me");
   assert.deepEqual(me.user, { id: made.person, username: null, githubId: null, githubLogin: null, displayName: "", gitName: "", gitEmail: `${made.person}@person.pikibun.invalid`, env: {}, githubConnected: false });
   assert.equal((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { displayName: " Ana ", gitName: "Ana", gitEmail: me.user.gitEmail, env: {} } })).user.displayName, "Ana");
+  assert.equal("environment" in (await tablet.client.preferences()), false, "saving a profile without an environment keeps none");
   const committing = (await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { gitName: "Ana B.", gitEmail: "ana@example.com" } })).user;
   assert.deepEqual([committing.displayName, committing.gitName, committing.gitEmail], ["Ana", "Ana B.", "ana@example.com"], "the name and address a person commits with are settings of their log");
   await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitEmail: "not an address" } }), refused(400, "invalid_input"));
@@ -119,6 +120,7 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   assert.deepEqual(environment, { APP_REGION: "eu", APP_TEAM: "platform" }, "a person's environment is one of their private preferences");
   assert.deepEqual((await tablet.api<{ preferences: Record<string, unknown> }>("/api/me/preferences")).preferences.environment, { APP_REGION: "eu", APP_TEAM: "platform" });
   assert.deepEqual((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { env: {} } })).user.env, {}, "and an empty one clears it");
+  assert.equal((await tablet.client.preferences()).environment, null);
 
   assert.deepEqual(await tablet.api("/api/me/recovery"), { made: true, kept: true }, "the recovery code is shown only when it is asked for");
   assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: true, code: made.recoveryCode });

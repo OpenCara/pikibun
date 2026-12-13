@@ -312,12 +312,12 @@ export function environmentText(env: Readonly<Record<string, string>> | undefine
 
 export function parseEnvironment(text: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [index, line] of text.split("\n").entries()) {
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
     const at = line.indexOf("=");
     const name = at > 0 ? line.slice(0, at).trim() : "";
     if (!name) throw new Error(`Line ${index + 1} isn't NAME=value.`);
-    if (name in env) throw new Error(`${name} is set twice.`);
+    if (Object.hasOwn(env, name)) throw new Error(`${name} is set twice.`);
     env[name] = line.slice(at + 1);
   }
   return env;
