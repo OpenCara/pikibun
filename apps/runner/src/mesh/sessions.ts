@@ -2332,6 +2332,7 @@ export class MeshSessions {
         if (chosen.some(id => !shared.has(id))) throw new RunnerError(409, "Only messages of the shared conversation are shared by link: side asks and messages gone back from aren't");
         return this.#oneAtATime(hosted.id, async () => {
           const now = await this.#record(hosted.id);
+          if (now.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
           const excerpts = now.excerpts ?? [];
           if (excerpts.length >= excerptLimits.links) throw new RunnerError(409, `A session has at most ${excerptLimits.links} share links of messages: turn one off first`);
           const excerpt: KeptExcerpt = { id: randomBytes(9).toString("base64url"), secret: randomBytes(32).toString("base64url"), createdAt: new Date(this.#now()).toISOString(), entries: chosen };
@@ -2355,6 +2356,7 @@ export class MeshSessions {
         if (kept.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
         return this.#oneAtATime(hosted.id, async () => {
           const now = await this.#record(hosted.id);
+          if (now.archivedAt) throw new RunnerError(409, "An archived session gets no new share link");
           const share = now.share ?? { secret: randomBytes(32).toString("base64url"), createdAt: new Date(this.#now()).toISOString() };
           if (!now.share) await this.#saveRecord(hosted.id, this.#noted({ ...now, share }, asker.person, "session.link.shared"));
           return { link: share };
