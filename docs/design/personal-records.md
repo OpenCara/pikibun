@@ -22,7 +22,7 @@ IDs, how a kept record is read and checked, its order, and its limits.
   still had it.
 - **Changes happen one after another.** Adding, removing, merging what another host sent, and forgetting what other
   hosts gave each wait for the change before them on that host. A removal records the ID as removed before it deletes
-  the file. So a merge that runs at the same moment, carrying the record from a host that still had it, sees the
+  the file, and a merge records what the other host removed before it deletes those files. So a merge that runs at the same moment, carrying the record from a host that still had it, sees the
   removal and doesn't write the record back. Git credentials used to remove the file first and merge with no order,
   so a record could come back that way ([#783](https://github.com/OpenCara/pikibun/issues/783)). Model keys were
   fixed this way when they were built. Both now share the fix.

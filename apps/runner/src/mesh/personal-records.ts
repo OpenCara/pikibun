@@ -142,13 +142,13 @@ export class SealedRecords<T extends { id: string; origin?: string }> {
     return this.serial(async () => {
       const gone = { ...await this.tombstones.read(now), ...removed };
       const mine = await this.list();
+      await this.tombstones.add(removed, now);
       const dropped: string[] = [];
       for (const kept of mine) {
         if (gone[kept.id] === undefined) continue;
         await unlink(this.#path(kept.id)).catch(() => {});
         dropped.push(kept.id);
       }
-      await this.tombstones.add(removed, now);
       const added: string[] = [];
       const replaced: string[] = [];
       let count = mine.length - dropped.length;
