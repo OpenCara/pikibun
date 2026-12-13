@@ -113,7 +113,9 @@ account. Here they are a private preference, `environment`, set under Settings â
   not, as no secret is in it. A Pikibun older than this change refuses a set of preferences with a name it doesn't
   know, so an older host or app takes none of them from a newer one until it is updated, once a person set an
   environment. From the change that added `instructions` and `chat`, a device leaves out a preference it doesn't know
-  and keeps the rest, so preferences added later don't stop the others.
+  and keeps the rest, so preferences added later don't stop the others. It doesn't carry one on either: a merge, a
+  backup or a restore on that device leaves it out, and it reaches the person's newer devices only from those that
+  know it.
 
 ### A person's own instructions
 

@@ -1748,7 +1748,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         const given = (body.instructions ?? "").replace(/\r\n/g, "\n").trim();
         if (given.length > personalInstructionsLimit) throw invalid(`Instructions are at most ${personalInstructionsLimit} characters.`);
         if (given.includes("\0")) throw invalid("Instructions are text.");
-        if (given !== (before.instructions ?? "")) instructions = given || null;
+        if (given !== (before.instructions ?? "").replace(/\r\n/g, "\n").trim()) instructions = given || null;
       }
       let env: Record<string, string> | undefined;
       if (body.env !== undefined) {
