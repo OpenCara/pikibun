@@ -74,7 +74,11 @@ export function Root() {
 
 function Shell() {
   const data = createAppData();
-  followPreferences(appearanceAppliers);
+  followPreferences({
+    current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null },
+    apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value) },
+    pushed: ["theme", "language"],
+  });
   resumeThisComputer();
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;

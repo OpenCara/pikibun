@@ -121,6 +121,18 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   assert.deepEqual((await tablet.api<{ preferences: Record<string, unknown> }>("/api/me/preferences")).preferences.environment, { APP_REGION: "eu", APP_TEAM: "platform" });
   assert.deepEqual((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { env: {} } })).user.env, {}, "and an empty one clears it");
   assert.equal((await tablet.client.preferences()).environment, null);
+  assert.equal("instructions" in (await tablet.client.preferences()), false, "saving a profile without instructions keeps none");
+  const told = (await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { instructions: " Answer briefly.\r\nRun the tests. " } })).user;
+  assert.equal(told.instructions, "Answer briefly.\nRun the tests.", "a person's own instructions are one of their private preferences");
+  assert.equal((await tablet.client.preferences()).instructions, "Answer briefly.\nRun the tests.");
+  await put(tablet.api, "/api/me/preferences", { instructions: "Answer briefly.\r\nRun the tests.\n" });
+  const kept = (await tablet.client.preferences()).instructions;
+  await tablet.api("/api/me", { method: "PATCH", body: { instructions: "Answer briefly.\nRun the tests." } });
+  assert.equal((await tablet.client.preferences()).instructions, kept, "saving the same text again writes nothing, however it was kept");
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { instructions: "x".repeat(8001) } }), refused(400, "invalid_input", /at most 8000/));
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { instructions: 7 } }), refused(400, "invalid_input"));
+  assert.equal("instructions" in (await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { instructions: "" } })).user, false, "and empty ones clear them");
+  assert.equal((await tablet.client.preferences()).instructions, null);
 
   assert.deepEqual(await tablet.api("/api/me/recovery"), { made: true, kept: true }, "the recovery code is shown only when it is asked for");
   assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: true, code: made.recoveryCode });

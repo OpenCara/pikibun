@@ -329,17 +329,19 @@ function ProfileDetails() {
   const gitName = signal(user().gitName ?? "");
   const gitEmail = signal(user().gitEmail ?? "");
   const env = signal(environmentText(user().env));
+  const instructions = signal(user().instructions ?? "");
   const action = createAction();
   function save() {
     void action.run(async () => {
       if (!displayName().trim()) throw new Error("Enter your name.");
-      const body = { displayName: displayName(), gitName: gitName().trim(), gitEmail: gitEmail().trim(), env: parseEnvironment(env()) };
+      const body = { displayName: displayName(), gitName: gitName().trim(), gitEmail: gitEmail().trim(), env: parseEnvironment(env()), instructions: instructions() };
       const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body });
       updateUser(response.user);
       gitName.set(response.user.gitName ?? "");
       gitEmail.set(response.user.gitEmail ?? "");
       env.set(environmentText(response.user.env));
-    }, "Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment stays on your devices and hosts.");
+      instructions.set(response.user.instructions ?? "");
+    }, "Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment and instructions stay on your devices and hosts.");
   }
   return (
     <>
@@ -350,7 +352,7 @@ function ProfileDetails() {
           </CardBody>
         </Section>
         <Section title="Your sessions" testID="profile-sessions"
-          info="What your sessions commit with is a setting in your log, as your name is. Your environment is one of your private preferences: your hosts give it to the sessions they run for you, and nobody else sees it.">
+          info="What your sessions commit with is a setting in your log, as your name is. Your environment and instructions are private preferences: your hosts give them to the sessions they run for you, and nobody else sees them.">
           <CardBody>
             <View style={{ gap: 12 }}>
               <Field label="Commit as" hint="The name your sessions' commits are made with. Left as your name, it follows your name.">
@@ -361,6 +363,9 @@ function ProfileDetails() {
               </Field>
               <Field label="Environment" hint="One NAME=value a line, for the sessions your hosts start for you from now on. Names start with APP_. Not for secrets: names with TOKEN, SECRET, PASSWORD, PRIVATE_KEY or API_KEY are refused, as a session's commands read every value.">
                 <TextField testID="profile-environment" value={env()} onChange={value => env.set(value)} multiline monospace autoCapitalize="none" autoCorrect={false} placeholder="APP_TEAM=platform" />
+              </Field>
+              <Field label="Instructions" hint="Your own AGENTS.md: what every session of yours should know or do, in every workspace, after the workspace's own instructions. Others' sessions never get it.">
+                <TextField testID="profile-instructions" value={instructions()} onChange={value => instructions.set(value)} multiline maxLength={8000} placeholder="Answer in British English. Run the tests before every commit." />
               </Field>
             </View>
           </CardBody>

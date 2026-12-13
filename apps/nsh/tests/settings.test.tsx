@@ -204,9 +204,10 @@ describe("settings", () => {
     await app.clear("id:profile-git-email");
     await app.type("id:profile-git-email", "countess@example.com");
     await app.type("id:profile-environment", "APP_TEAM=analytical\nAPP_EMPTY=");
+    await app.type("id:profile-instructions", "Answer in verse.");
     await app.press("id:profile-save");
-    await app.waitFor("text:Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment stays on your devices and hosts.");
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada", gitName: "Ada", gitEmail: "countess@example.com", env: { APP_TEAM: "analytical", APP_EMPTY: "" } });
+    await app.waitFor("text:Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment and instructions stay on your devices and hosts.");
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada", gitName: "Ada", gitEmail: "countess@example.com", env: { APP_TEAM: "analytical", APP_EMPTY: "" }, instructions: "Answer in verse." });
     await app.type("id:profile-environment", "\nnot a pair");
     await app.press("id:profile-save");
     await app.waitFor("text:Line 3 isn't NAME=value.");

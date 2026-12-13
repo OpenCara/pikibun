@@ -45,7 +45,7 @@ The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now
 | The app asks | What it is |
 |---|---|
 | `GET /api/me` | Who this device is: its person's name and ID, from their log |
-| `PATCH /api/me` | The person's name and the name and address their commits are made with, settings in their log; and their sessions' environment, one of their private preferences |
+| `PATCH /api/me` | The person's name and the name and address their commits are made with, settings in their log; and their sessions' environment and instructions, private preferences of theirs |
 | `GET /api/me/devices` | The person's devices, from their log |
 | `DELETE /api/me/devices/:device` | Removing a device, signed into the person's log |
 | `PUT, DELETE /api/me/claims/github` | Which GitHub account a person says is theirs: a setting in their log that names a public gist of that account, which names their identity. One of their hosts publishes the gist, and a host checks another person's (new) |
@@ -199,7 +199,7 @@ The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now
 |---|---|
 | `PUT /api/workspaces/order` | The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
-| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, and their sessions' environment): kept on this device and passed to their own hosts, in no log (new) |
+| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, and their sessions' environment and instructions): kept on this device and passed to their own hosts, in no log (new) |
 
 ### Gone with the Pikibun server (48)
 

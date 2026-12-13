@@ -48,6 +48,7 @@ export interface UserProfile {
   gitName: string;
   gitEmail: string;
   env: Record<string, string>;
+  instructions?: string;
   githubConnected: boolean;
   instanceAdmin?: true;
   passwordSignIn?: true;

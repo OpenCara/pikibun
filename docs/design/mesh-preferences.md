@@ -86,7 +86,9 @@ device.
 | The order of the workspaces | Yes, `workspaceOrder` | The list is the same on every device |
 | Which workspaces are hidden | Yes, `hiddenWorkspaces` | The same |
 | The environment of the person's sessions | Yes, `environment` | The person's own, for the sessions every host of theirs runs for them |
-| The last model and host chosen, and whether automatically, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
+| The person's own instructions | Yes, `instructions` | The same |
+| The host, model and reasoning level chosen last | Yes, `chat` | A new session starts with them on whichever device the person picks up |
+| Whether Auto chose, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
 | Notifications on this device, its push registration | No | A device's own |
 | Local hosts, the command's updates | No | A computer's own |
 | Drafts, a sign-in to an MCP server under way | No | Of the moment |
@@ -110,7 +112,42 @@ account. Here they are a private preference, `environment`, set under Settings â
 - **Proposed**: it travels as the other preferences do, to every host of the person, trusted with their tokens or
   not, as no secret is in it. A Pikibun older than this change refuses a set of preferences with a name it doesn't
   know, so an older host or app takes none of them from a newer one until it is updated, once a person set an
-  environment.
+  environment. From the change that added `instructions` and `chat`, a device leaves out a preference it doesn't know
+  and keeps the rest, so preferences added later don't stop the others. It doesn't carry one on either: a merge, a
+  backup or a restore on that device leaves it out, and it reaches the person's newer devices only from those that
+  know it.
+
+### A person's own instructions
+
+A person's own AGENTS.md: text they want every session of theirs to follow, in every workspace (how to answer, what
+to run before a commit). It is a private preference, `instructions`, set under Settings â€º Profile (`PATCH /api/me`
+with `instructions`, empty to clear), of at most 8,000 characters with no null byte, its line ends made `\n` and its
+ends trimmed.
+
+- **Only their own sessions get it, from their own hosts.** A host adds its person's instructions to its answer about
+  a workspace (`ownerInstructions`), and its runner adds them to a session's instructions only where the session's
+  owner is the host's person. Another member's session on that host never gets them, and a person's session on
+  another member's host gets none, as that host doesn't have them.
+- **They come after the workspace's own instructions and memory**, under a line saying they are the person's for
+  every session of theirs, followed where the workspace's instructions and the session's rules don't say otherwise.
+  A change applies to a running session's messages sent 30 seconds or more after it, once the person's host has it.
+- **Proposed**: they travel as the other preferences do, to every host of the person, trusted with their tokens or
+  not. They hold no secret, as a session's model reads them.
+
+### The host, model and reasoning level a new session starts with
+
+The app remembered the host, model and reasoning level of the last message a person sent on a device, and started
+the next new session there with them (`pikibun.lastChat`). That choice is now a private preference too, `chat`
+(`connectorId`, `provider`, `modelId` and `thinkingLevel`, each name at most 256 characters), so a new session
+starts with them on the person's other devices as well.
+
+- **A device shares it when it changes**, after a message sent with a model chosen by hand; a message Auto chose a
+  model for changes nothing. A device that remembered one before this change doesn't share it until then, so that
+  nothing is written for a person who never chose again.
+- **Another device takes it as its own last choice.** Where it names a host or a model that device doesn't reach,
+  a new session there starts as it would with no choice: on a host that is online, the person's own first, with the
+  first of its models the workspace offers.
+- Whether Auto chooses, and the sandbox or the computer per host, stay on each device.
 
 ### What a device keeps
 
@@ -197,7 +234,21 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   another member's session on a host whose person set one, which runs without it; `tests/settings.test.tsx` saves it
   from Profile as one `NAME=value` a line with the name and address commits are made with, and refuses a line that
   isn't one.
+- Instructions and the chat default: `tests/mesh-preferences.test.ts` keeps both, refuses empty, overlong or non-text
+  instructions and a chat default with an unknown level, an empty or overlong name, a control character or another
+  field, and leaves out a preference of a later version while keeping the rest; `tests/mesh-app.test.ts` sets
+  instructions through `PATCH /api/me`, trimmed and with `\n` line ends, refuses ones too long or not text, and
+  clears them; `tests/mesh-sessions.test.ts` has a host pass its person's instructions in its answer about a
+  workspace once set; `tests/runner-session-parts.test.ts` gives them to the host person's own session only, never to
+  another member's or one whose host's person isn't known, and puts them in the instructions after their line;
+  `tests/settings.test.tsx` saves them from Profile; `tests/routes.test.tsx` starts a new session with the host,
+  model and level another device chose, writes nothing back for it, and shares the choice once a session starts with
+  one.
 - `tests/mesh-app-map.test.ts`, with the four new names.
+
+Not checked here: a session already running that takes a change of instructions from a later message. Its runner
+keeps its host's answer about a workspace for 30 seconds, so a message sent within that time of the change still
+runs with the instructions from before.
 
 ## Not checked
 

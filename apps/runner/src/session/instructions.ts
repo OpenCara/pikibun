@@ -41,6 +41,13 @@ export interface InstructionsInput {
   hostDirectory?: string;
   skills?: readonly Skill[];
   memory?: WorkspaceMemoryPrompt;
+  personal?: string;
+}
+
+export function personalInstructions(text: string): string {
+  return "The person who owns this session keeps these instructions for every session of theirs, in every workspace. "
+    + "Follow them where they don't conflict with this workspace's instructions or the rules this session runs by, which come first:\n\n"
+    + text.trim();
 }
 
 export const sudoInstructions = "This session runs on its host itself, as its owner, who alone works in it. To run a command as root, "
@@ -120,6 +127,7 @@ export function agentInstructions(input: InstructionsInput): string {
     });
     if (memory) instructions += `\n\n${memory}`;
   }
+  if (input.personal?.trim()) instructions += `\n\n${personalInstructions(input.personal)}`;
   const defined = input.definitions.filter(definition => !off.has(definition.name));
   const sources = input.sources.filter(source => !kindsOff.has(source.kind));
   for (const definition of defined) {
