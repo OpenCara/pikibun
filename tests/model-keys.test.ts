@@ -109,6 +109,12 @@ test("a host keeps its person's model keys sealed in files only its user reads, 
   assert.deepEqual(await other.merge([work], {}), { added: [], removed: [] }, "and doesn't come back from one that still had it");
   assert.deepEqual((await store.removed(() => at + (modelKeyLimits.removedDays + 1) * 86_400_000)), {}, "a forgotten key is remembered for a year");
 
+  const raced = await store.add({ provider: "openai", key: "sk-proj-raceraceRACE", models: ["gpt-5"] }, () => at);
+  const copy = (await store.get(raced.id))!;
+  assert.deepEqual(await Promise.all([store.remove(raced.id, () => at + 30), store.merge([copy], {}, () => at + 30), store.merge([copy], {}, () => at + 30)]),
+    [true, { added: [], removed: [] }, { added: [], removed: [] }]);
+  assert.equal(await store.get(raced.id), undefined, "a key another host passes back while it is being forgotten doesn't come back");
+
   const given = await other.add({ provider: "openai", key: "sk-proj-zzzzzzzz9999", models: ["gpt-5"] }, () => at, device("b"));
   assert.deepEqual(await other.keepOnly(device("b")), [], "a key from no other host stays");
   await store.merge(await other.list(), {});

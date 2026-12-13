@@ -134,10 +134,17 @@ export function withModelKeys(base: Models | undefined, access: ModelKeyAccess, 
 export class HostModelKeys {
   readonly directory: string;
   readonly #seal: StateSeal;
+  #changing: Promise<unknown> = Promise.resolve();
 
   constructor(mesh: string) {
     this.directory = join(mesh, MODEL_KEYS_DIRECTORY);
     this.#seal = StateSeal.for(dirname(mesh));
+  }
+
+  #serial<T>(change: () => Promise<T>): Promise<T> {
+    const done = this.#changing.then(change, change);
+    this.#changing = done.catch(() => undefined);
+    return done;
   }
 
   async list(): Promise<HostModelKey[]> {
@@ -176,7 +183,11 @@ export class HostModelKeys {
     await writePrivate(join(this.directory, REMOVED_FILE), JSON.stringify({ version: 1, removed: Object.fromEntries(all) }), "replace");
   }
 
-  async merge(theirs: readonly HostModelKey[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
+  merge(theirs: readonly HostModelKey[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
+    return this.#serial(() => this.#merge(theirs, removed, now));
+  }
+
+  async #merge(theirs: readonly HostModelKey[], removed: RemovedCredentials, now: () => number): Promise<{ added: string[]; removed: string[] }> {
     const gone = { ...await this.removed(now), ...removed };
     const mine = await this.list();
     const dropped: string[] = [];
@@ -198,7 +209,11 @@ export class HostModelKeys {
     return { added, removed: dropped };
   }
 
-  async keepOnly(origin: string): Promise<string[]> {
+  keepOnly(origin: string): Promise<string[]> {
+    return this.#serial(() => this.#keepOnly(origin));
+  }
+
+  async #keepOnly(origin: string): Promise<string[]> {
     const dropped: string[] = [];
     for (const kept of await this.list()) {
       if (kept.origin === undefined || kept.origin === origin) continue;
@@ -208,7 +223,11 @@ export class HostModelKeys {
     return dropped;
   }
 
-  async add(given: NewModelKey, now: () => number = Date.now, origin?: string): Promise<HostModelKey> {
+  add(given: NewModelKey, now: () => number = Date.now, origin?: string): Promise<HostModelKey> {
+    return this.#serial(() => this.#add(given, now, origin));
+  }
+
+  async #add(given: NewModelKey, now: () => number, origin?: string): Promise<HostModelKey> {
     const provider = typeof given.provider === "string" ? given.provider.trim().toLowerCase() : "";
     if (!modelKeyProvider(provider)) throw new ModelKeyRefused(`A model key is for one of ${Object.keys(modelKeyProviders).join(", ")}`);
     const key = typeof given.key === "string" ? given.key.trim() : "";
@@ -235,14 +254,24 @@ export class HostModelKeys {
     return kept;
   }
 
-  async remove(id: string, now: () => number = Date.now): Promise<boolean> {
+  remove(id: string, now: () => number = Date.now): Promise<boolean> {
+    return this.#serial(() => this.#remove(id, now));
+  }
+
+  async #remove(id: string, now: () => number): Promise<boolean> {
     if (!MODEL_KEY_ID.test(id)) return false;
+    const path = join(this.directory, `${id}.json`);
     try {
-      await unlink(join(this.directory, `${id}.json`));
+      if (!(await lstat(path)).isFile()) return false;
     } catch {
       return false;
     }
     await this.#forget({ [id]: new Date(now()).toISOString() }, now);
+    try {
+      await unlink(path);
+    } catch {
+      return false;
+    }
     return true;
   }
 }
