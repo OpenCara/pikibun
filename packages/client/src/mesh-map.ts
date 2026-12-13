@@ -46,7 +46,7 @@ logs("PUT DELETE", `${C}/shares/:workspace`, "Offering one of the person's hosts
 logs("GET", `${W}/offers`, "What a workspace's members offer it, and what its owners and admins answered", true);
 logs("PUT", `${W}/offers/:offer`, "An owner's or admin's answer to an offer: accepted, disabled or disallowed", true);
 logs("POST", "/api/sync", "Fetching the logs from the peers that are up, now", true);
-logs("GET POST", "/api/workspaces", "The workspaces this device keeps, and founding one");
+logs("GET POST", "/api/workspaces", "The workspaces this device keeps, and founding one, empty or as a copy of one of the person's templates");
 logs("POST", "/api/workspaces/join", "Joining a workspace by a code an owner or admin of it shows", true);
 logs("PATCH", W, "A workspace's name");
 logs("GET", `${W}/members`, "A workspace's members and their roles");
@@ -85,6 +85,8 @@ host("GET POST", "/api/me/model-keys", "A person's keys for model providers, eac
 host("DELETE", "/api/me/model-keys/:key", "Forgetting a model key, on every host of the person's that keeps it", true);
 host("GET POST", "/api/me/library", "A person's library of skills and plugins, kept by their hosts and passed between all of them, which give it to every session of the person's own", true);
 host("DELETE", "/api/me/library/:item", "Taking a skill or a plugin out of a person's library, on every host of theirs that answers", true);
+host("GET POST", "/api/me/templates", "A person's workspace templates: a workspace's settings and extensions, saved by one of their hosts from its log and passed between all of them", true);
+host("DELETE", "/api/me/templates/:template", "Removing a workspace template, on every host of the person's that answers", true);
 logs("GET", `${W}/model-keys`, "The model keys members lend a workspace: offers in its log, each kept by its lender's hosts, which run the members' sessions on it", true);
 logs("PUT DELETE", `${W}/model-keys/:key`, "Lending a model key to a workspace, and taking it back: an offer in the workspace's log", true);
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");

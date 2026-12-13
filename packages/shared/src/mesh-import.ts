@@ -86,7 +86,7 @@ export function importKeepsOn(extension: OfferedExtension): boolean {
     || (defaultWorkspaceExtensions.includes(extension.source) && extension.integrity === defaultExtensionIntegrity[extension.source]);
 }
 
-export function importedExtensionOffers(extensions: ImportedSettings["extensions"], founder: string, id: () => string): WorkspaceOffer[] {
+export function importedExtensionOffers(extensions: ImportedSettings["extensions"], founder: string, id: () => string, own = false): WorkspaceOffer[] {
   return extensions.map(({ enabled, ...extension }) => ({ id: id(), member: founder, name: extensionOfferName(extension.source), value: extensionOfferValue(extension),
-    answer: enabled && importKeepsOn(extension) ? "accepted" as const : "disabled" as const, by: founder }));
+    answer: enabled && (own || importKeepsOn(extension)) ? "accepted" as const : "disabled" as const, by: founder }));
 }

@@ -2105,6 +2105,43 @@ describe("settings", () => {
     expect(admin.shows("id:host-owner-forge-access-use")).toBe(false);
   });
 
+  test("Profile saves a workspace as a template and removes one once confirmed, and a new workspace starts as a copy of one", async () => {
+    const kept = { id: "0123456789abcdef", name: "Team defaults", addedAt: "2026-12-13T12:00:00.000Z", from: { workspace: workspace.id, name: workspace.name },
+      settings: ["agent.notes"], extensions: [{ source: "piki:git", enabled: true }] };
+    let templates: unknown[] = [];
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/templates`]: () => ({ body: { templates, host: "ada-mac" } }),
+      [`POST ${ORIGIN}/api/me/templates`]: () => { templates = [kept]; return { body: { template: kept } }; },
+      [`DELETE ${ORIGIN}/api/me/templates/0123456789abcdef`]: () => { templates = []; return { body: { ok: true, removed: 1 } }; },
+    });
+    await app.waitFor("id:templates-empty");
+    await app.press("id:template-add");
+    await app.press("id:template-workspace");
+    await app.press(`text:${workspace.name}`);
+    await app.type("id:template-name", "Team defaults");
+    await app.press("id:template-save");
+    await app.waitFor("id:template-item-Team defaults");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/templates`)).toEqual({ workspace: workspace.id, name: "Team defaults" });
+    expect(app.texts()).toContain(`From ${workspace.name}: 1 setting and 1 extension`);
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return dialog.title === "Remove Team defaults" ? "Remove" : null; });
+    await app.press("id:template-remove-Team defaults");
+    await app.waitFor("id:templates-empty");
+    expect(asked).toEqual(["Remove Team defaults"]);
+    app.dispose();
+
+    const fresh = await openSettings("workspaces", { [`GET ${ORIGIN}/api/me/templates`]: { body: { templates: [kept], host: "ada-mac" } } });
+    await fresh.waitFor("id:new-workspace");
+    await fresh.press("id:new-workspace");
+    await fresh.type("id:new-workspace-name", "Lab");
+    await fresh.press("id:new-workspace-preset");
+    await fresh.press("text:Your template: Team defaults");
+    await fresh.waitUntil(() => fresh.texts().join(" ").includes(`A copy of your template Team defaults, saved from ${workspace.name}: 1 setting and 1 extension`));
+    await fresh.press("id:new-workspace-create");
+    await fresh.waitUntil(() => bodyOf(fresh, "POST", `${ORIGIN}/api/workspaces`) !== undefined);
+    expect(bodyOf(fresh, "POST", `${ORIGIN}/api/workspaces`)).toEqual({ name: "Lab", template: "0123456789abcdef" });
+  });
+
   test("a new workspace starts as the preset chosen for it, and an existing one takes a preset once confirmed", async () => {
     const app = await openSettings("workspaces", {
       [`POST ${ORIGIN}/api/workspaces/w1/preset`]: { body: { preset: "locked" } },

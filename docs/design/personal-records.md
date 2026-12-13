@@ -63,7 +63,8 @@ These follow, each in its own pull request, in this order:
 5. Host defaults in the profile, which the person's hosts follow unless a setting is changed on the host itself.
    **Built** as a private preference, `hostDefaults`, of the host settings that let no one reach more
    ([preferences](mesh-preferences.md#host-defaults-in-the-profile)).
-6. Personal workspace templates, as copies.
+6. Personal workspace templates, as copies. **Built** as records of this store (`mesh/templates/`): a workspace's
+   settings and extensions, which a new workspace starts as a copy of ([templates](mesh-templates.md)).
 
 ## Tests
 

@@ -24,6 +24,8 @@ A workspace starts ready to work in, and its owners and admins narrow it where t
 
 Presets went with the Pikibun server. **New workspace** still asks what the workspace **starts as**, and **Overview → Presets** still lists **Open**, **Balanced** and **Locked down**. A new workspace starts as above whatever is chosen, and applying a preset to a workspace is refused. Set its network access, your GitHub reach and its extensions one at a time instead.
 
+Or start it from one of **your templates**: a workspace's settings and extensions you saved under **Settings → Profile → Workspace templates** (or with `pikibun mesh template save WORKSPACE NAME`). **New workspace** lists them under **Starts as**, and `pikibun mesh template use TEMPLATE NAME` does the same on a host. The new workspace is a copy: its network access, repositories, instructions and other settings are the template's, with its extensions on or off as they were. Members, sessions and what members offered of their own (hosts, accounts, keys, skills) aren't carried, and later changes to either leave the other as it is. Your hosts keep your templates and pass them between them; nobody else sees them ([how](design/mesh-templates.md)).
+
 Owners and admins rename a workspace with **General → Rename**, or with `pikibun mesh rename WORKSPACE NAME` on a host; everyone in it sees the new name.
 
 Nobody deletes a workspace: a member leaves it, and its first owner hands it to another member (see [Deleting a workspace](#deleting-a-workspace)).

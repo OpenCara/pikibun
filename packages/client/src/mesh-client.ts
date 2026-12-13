@@ -11,6 +11,7 @@ import type { NetworkPolicy } from "../../shared/src/network";
 import type { OfferAnswer, WorkspaceLogState, WorkspaceOffer } from "../../shared/src/workspace-log";
 import { base64url, fromBase64url, IDENTITY_KEY } from "../../shared/src/identity";
 import type { Json } from "../../shared/src/log-rules";
+import type { TemplateParts } from "../../shared/src/mesh-templates";
 import { findLocal, findNearby, hostToken, nearbyPlan, networkPlan, reachedAt, type NearbyAsk, type NearbyHost, type NearbyNetwork } from "../../shared/src/mesh-nearby";
 import {
   decodeMeshAddress, decodeMeshCode, decodeNetworkLink, invitedRoles, isMeshSessionRequest, parseMeshAddress,
@@ -604,6 +605,12 @@ export class MeshClient {
     const workspace = await this.#done(this.logs.foundWorkspace(name));
     this.#soon();
     return workspace;
+  }
+
+  async foundCopy(name: string, parts: TemplateParts): Promise<{ workspace: string; settings: number; extensions: number }> {
+    const made = await this.#done(this.logs.foundCopy(name, parts.settings, parts.extensions, true));
+    this.#soon();
+    return made;
   }
 
   async invite(workspace: string, role: WorkspaceRole = "member"): Promise<string> {

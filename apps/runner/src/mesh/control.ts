@@ -67,6 +67,7 @@ export type MeshCommand =
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
   | { type: "library"; action: "library" | "library-add" | "library-remove"; body?: Json }
+  | { type: "templates"; action: "templates" | "template-save" | "template-remove" | "template-use"; body?: Json }
   | { type: "mcp"; action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish"; body?: Json }
   | { type: "mcp-lend"; workspace: string; name: string; lent: boolean }
   | { type: "source"; action: "sources" | "source-connect" | "source-remove" | "source-resolve"; body?: Json }
@@ -220,6 +221,13 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
   if (command.type === "library") {
     try { return await (given ?? new MeshSessions(logs.directory, logs, undefined)).library.perform(command.action, command.body ?? {}, logs.device); }
+    catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
+  if (command.type === "templates") {
+    try { return await (given ?? new MeshSessions(logs.directory, logs, undefined)).templates.perform(command.action, command.body ?? {}, logs.device); }
     catch (error) {
       if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
       throw error;

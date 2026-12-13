@@ -47,6 +47,7 @@ import type { CrossSessionSummary, SessionConnections } from "../../shared/src/c
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
 import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
+import { parseTemplate, TEMPLATE_ID, templateLimits, templateName, type WorkspaceTemplate } from "../../shared/src/mesh-templates";
 import { environment, preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
 import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
@@ -1029,6 +1030,17 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }));
   }
 
+  async function keptTemplate(id: string): Promise<WorkspaceTemplate> {
+    const hosts = (await client.ownHosts()).filter(item => item.address);
+    for (const host of hosts) {
+      const said = await ownAsk(host, "template-get", { id }).catch(() => undefined);
+      const template = parseTemplate(said?.template);
+      if (template && template.id === id) return template;
+    }
+    throw new ApiError(hosts.length ? 404 : 409, hosts.length ? "not_found" : "no_host",
+      hosts.length ? "None of your hosts that answered keeps that template." : "Your workspace templates are kept by your hosts, and none of them has said where it is reached.");
+  }
+
   async function ownHost(device: string | undefined): Promise<OwnHost> {
     const host = (await client.ownHosts()).find(item => item.device === device);
     if (!host) throw new ApiError(403, "refused", "A host's settings are its own person's: it answers them for that person's devices alone.");
@@ -1404,6 +1416,44 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         if (gone) removed++;
       }
       if (!removed) throw new ApiError(404, "not_found", "None of your hosts that answered keeps that skill or plugin.");
+      return { ok: true, removed };
+    },
+    "GET /api/me/templates": async () => {
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      for (const host of hosts) {
+        const said = await ownAsk(host, "templates").catch(() => undefined);
+        if (said && Array.isArray(said.templates)) return { templates: said.templates, host: host.name };
+      }
+      if (!hosts.length) return { templates: [], host: null };
+      throw new ApiError(502, "host_unreachable", "None of your hosts answered: your workspace templates are kept on them. Start one, or try again in a moment.");
+    },
+    "POST /api/me/templates": async ({ body }) => {
+      const name = templateName(body.name);
+      if (!name) throw invalid(`A template's name is 1 to ${templateLimits.name} characters.`);
+      const held = await state(text(body.workspace, "A workspace", 200));
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      if (!hosts.length) throw new ApiError(409, "no_host", "Your workspace templates are kept by your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      let last: unknown;
+      for (const host of [...hosts.filter(item => item.trusted), ...hosts.filter(item => !item.trusted)]) {
+        try { return { template: (await ownAsk(host, "template-save", { workspace: held.id, name })).template }; }
+        catch (error) {
+          if (!(error instanceof ApiError) || (error.status !== 404 && error.code !== "host_unreachable")) throw error;
+          last = error;
+        }
+      }
+      throw last;
+    },
+    "DELETE /api/me/templates/:template": async ({ params }) => {
+      if (!TEMPLATE_ID.test(params.template!)) throw invalid("A template is removed by its ID.");
+      let removed = 0;
+      for (const host of (await client.ownHosts()).filter(item => item.address)) {
+        const gone = await ownAsk(host, "template-remove", { id: params.template }).then(() => true, (error: unknown) => {
+          if (error instanceof ApiError && (error.status === 404 || error.code === "host_unreachable")) return false;
+          throw error;
+        });
+        if (gone) removed++;
+      }
+      if (!removed) throw new ApiError(404, "not_found", "None of your hosts that answered keeps that template.");
       return { ok: true, removed };
     },
     "GET /api/me/model-keys": async () => {
@@ -1899,8 +1949,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/workspaces": async () => ({ workspaces: await workspaces() }),
     "POST /api/workspaces": async ({ body }) => {
-      const id = await client.foundWorkspace(text(body.name, "A workspace's name", 100).trim());
-      return { workspace: (await workspaces()).find(item => item.id === id) };
+      const name = text(body.name, "A workspace's name", 100).trim();
+      if (body.template === undefined || body.template === null) {
+        const id = await client.foundWorkspace(name);
+        return { workspace: (await workspaces()).find(item => item.id === id) };
+      }
+      if (typeof body.template !== "string" || !TEMPLATE_ID.test(body.template)) throw invalid("A workspace starts from one of your templates, named by its ID.");
+      const template = await keptTemplate(body.template);
+      const made = await client.foundCopy(name, template);
+      return { workspace: (await workspaces()).find(item => item.id === made.workspace), template: { name: template.name, settings: made.settings, extensions: made.extensions } };
     },
     "POST /api/workspaces/join": async ({ body }) => {
       const code = text(body.code, "An invitation's code", 8192).trim();

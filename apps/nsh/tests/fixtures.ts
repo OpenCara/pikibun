@@ -93,6 +93,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/me/model-keys`]: { body: { keys: [], providers: [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }], hosts: [] } },
     [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: {} } },
     [`GET ${ORIGIN}/api/me/library`]: { body: { items: [], host: "ada-mac" } },
+    [`GET ${ORIGIN}/api/me/templates`]: { body: { templates: [], host: "ada-mac" } },
     [`PUT ${ORIGIN}/api/me/preferences`]: (request: Request) => ({ body: { preferences: JSON.parse(request.body ?? "{}") } }),
     [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: true, workspaces: 1, preferences: false } },
     [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: null, hosts: 1, unreachable: [] } },

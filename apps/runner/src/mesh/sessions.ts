@@ -95,6 +95,7 @@ import { PushRequestError, readPushCommands, sessionBranch, sessionBranchRefusal
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { OwnRequests } from "./own.js";
 import { OWN_LIBRARY, PersonalLibrary } from "./personal-library.js";
+import { OWN_TEMPLATES, PersonalTemplates } from "./personal-templates.js";
 import { HostNotifications, type PushSend } from "./notifications.js";
 import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
@@ -422,6 +423,7 @@ export class MeshSessions {
   readonly modelKeys: HostModelKeys;
   readonly bundles: HostBundles;
   readonly library: PersonalLibrary;
+  readonly templates: PersonalTemplates;
   readonly backups: HostBackups;
   readonly claims: HostClaims;
   readonly mcp: HostMcp;
@@ -451,6 +453,7 @@ export class MeshSessions {
     this.bundles = new HostBundles(directory);
     this.library = new PersonalLibrary({ directory, logs, ...(endpoint ? { endpoint } : {}), bundles: this.bundles, now: this.#now, failures: this.#failures,
       describe: (kind, name, files, description) => this.describeBundle(kind, name, files, description) });
+    this.templates = new PersonalTemplates({ directory, logs, ...(endpoint ? { endpoint } : {}), now: this.#now, failures: this.#failures });
     this.backups = new HostBackups(directory);
     this.#parcels = new HostParcels(directory, this.#now);
     this.claims = new HostClaims(logs, this.credentials, this.#now);
@@ -480,11 +483,12 @@ export class MeshSessions {
       off: async (person, device, log) => this.logs.deviceOff((await this.#workspace(log).catch(() => undefined))?.state, person, device),
     }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
-      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || OWN_LIBRARY.includes(action)
+      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || OWN_LIBRARY.includes(action) || OWN_TEMPLATES.includes(action)
         || this.notifications.handles(action),
-      share: () => this.library.share().then(() => undefined),
+      share: () => Promise.all([this.library.share(), this.templates.share()]).then(() => undefined),
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
         : OWN_LIBRARY.includes(action) ? this.library.perform(action, body, peer)
+        : OWN_TEMPLATES.includes(action) ? this.templates.perform(action, body, peer)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
     }, this.claims, undefined, this.modelKeys);
     const hosting = this.#betweenHost();

@@ -128,7 +128,8 @@ What a copy carries, **Proposed**:
   document, a skill or a plugin) goes through their own hosts, and each offers it again. Sessions stay with the
   workspace they were made in. The history stays in the file.
 
-The app doesn't import an export.
+The app doesn't import an export. A person's [workspace templates](mesh-templates.md) are copies made the same way,
+from a workspace's log on one of their hosts rather than from a file.
 
 ## The app and the command line
 

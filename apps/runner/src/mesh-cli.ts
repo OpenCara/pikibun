@@ -33,6 +33,7 @@ import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/n
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
 import { parseWorkspaceExport, WORKSPACE_EXPORT_FORMAT, workspaceExportLimits } from "../../../packages/shared/src/workspace-export.js";
 import { copiedWorkspace, exportLimits, isWorkspaceExport } from "../../../packages/shared/src/mesh-exports.js";
+import type { TemplateSummary } from "../../../packages/shared/src/mesh-templates.js";
 import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./private-file.js";
 import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
@@ -365,6 +366,16 @@ Extensions:
                           --plugin a folder of several (--name names it). One of
                           the same name is replaced
   library remove NAME     Take a skill or a plugin out of it, by its name or ID
+  templates               Your workspace templates: a workspace's settings and
+                          extensions, which your hosts pass between them
+  template save WORKSPACE NAME
+                          Save a workspace's settings and extensions as a
+                          template, in place of one of the same name
+  template use TEMPLATE NAME
+                          Found a new workspace as a copy of a template, by its
+                          name or ID. Later changes to either leave the other
+  template remove TEMPLATE
+                          Remove a template, by its name or ID
 
 Backups:
   backups                 The backups this host keeps of your sessions. A session is
@@ -2019,6 +2030,39 @@ export async function meshMain(given: string[], write: Write = text => { process
     }
     const { item } = await act<{ item: Listed }>(context, { type: "library", action: "library-add", body: { kind, name: values.name ?? basename(folder), files } as unknown as Json }, "dial");
     write(`Your library now has the ${kind} ${item.name}. Every session of yours has it, on each of your hosts once it has its files from this one.\n`);
+    return;
+  }
+  if ((command === "templates" && takes(0)) || (command === "template" && ((rest[0] === "save" && takes(3)) || (rest[0] === "use" && takes(3)) || (rest[0] === "remove" && takes(2))))) {
+    const listed = async () => (await act<{ templates: TemplateSummary[] }>(context, { type: "templates", action: "templates" }, "none")).templates;
+    const named = async (given: string) => {
+      const found = (await listed()).filter(item => item.id === given || item.name.toLowerCase() === given.toLowerCase());
+      if (!found.length) throw new ConnectorSetupError("You keep no template of that name on this host (pikibun mesh templates).");
+      return found[0]!;
+    };
+    if (command === "templates") {
+      const templates = await listed();
+      if (!templates.length) write("You keep no workspace template: \"pikibun mesh template save WORKSPACE NAME\" saves one.\n");
+      for (const item of templates) {
+        write(`${item.name}, from ${item.from.name} on ${item.addedAt.slice(0, 10)}: ${counted(item.settings.length, "setting")} and ${counted(item.extensions.length, "extension")}\n  ${item.id}\n`);
+      }
+      return;
+    }
+    if (rest[0] === "save") {
+      const { workspace } = await workspaceOf(context, rest[1]!);
+      const { template } = await act<{ template: TemplateSummary }>(context, { type: "templates", action: "template-save", body: { workspace, name: rest[2]! } }, "dial");
+      write(`Saved ${template.name}, from ${template.from.name}: ${counted(template.settings.length, "setting")} and ${counted(template.extensions.length, "extension")}. Your other hosts get it as they hear of it.\n`
+        + (template.settings.length ? `Its settings: ${template.settings.join(", ")}.\n` : ""));
+      return;
+    }
+    const template = await named(rest[1]!);
+    if (rest[0] === "remove") {
+      await act(context, { type: "templates", action: "template-remove", body: { id: template.id } }, "dial");
+      write(`Removed the template ${template.name}. Workspaces started from it stay as they are.\n`);
+      return;
+    }
+    const made = await act<{ workspace: string; settings: number; extensions: number }>(context, { type: "templates", action: "template-use", body: { id: template.id, name: rest[2]! } }, "none");
+    write(`Founded workspace ${rest[2]!}, with you as its first owner, as a copy of the template ${template.name}.\n  ${made.workspace}\n`
+      + `Carried into its log: ${counted(made.settings, "setting")} and ${counted(made.extensions, "extension")}, with the extensions on or off as they were. Members join by a code each ("pikibun mesh invite ${made.workspace.slice(0, 8)} --role ROLE").\n`);
     return;
   }
   if ((command === "skill" || command === "plugin") && takes(2)) {
