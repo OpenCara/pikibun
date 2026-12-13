@@ -78,6 +78,8 @@ export type MeshCommand =
   | { type: "serve"; device: string; served: boolean }
   | { type: "forget"; credential: string }
   | { type: "credentials-sync" }
+  | { type: "model-key-forget"; key: string }
+  | { type: "model-key-lend"; workspace: string; key: string; lent: boolean }
   | { type: "offers"; workspace: string }
   | { type: "answer"; workspace: string; offer: string; answer: string | null }
   | { type: "hosted"; workspace: string; host?: string }
@@ -256,6 +258,14 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     await logs.set(servedHostKey(command.device), command.served ? true : null);
     return { served: servedHosts((await logs.me()).state) };
   }
+  if (command.type === "model-key-forget" || command.type === "model-key-lend") {
+    const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
+    try { return command.type === "model-key-lend" ? await sessions.lendModelKey(command.workspace, command.key, command.lent) : await sessions.own.forgetModelKey(command.key); }
+    catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
   if (command.type === "trust" || command.type === "forget" || command.type === "credentials-sync") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "forget") return sessions.own.forget(command.credential);
@@ -279,6 +289,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     const state = await logs.store.workspace(command.workspace);
     const found = (state?.offers ?? []).filter(offer => offer.id === command.offer || (command.offer.length >= 4 && offer.id.startsWith(command.offer)) || offer.name === command.offer
       || (command.offer === "host." && offer.name.startsWith("host.")) || (command.offer.length >= 4 && offer.name.startsWith(`credential.${command.offer}`))
+      || (command.offer.length >= 4 && offer.name.startsWith(`model-key.${command.offer}`))
       || offeredBundle(offer)?.name === command.offer || offeredMcp(offer)?.name.toLowerCase() === command.offer.toLowerCase() || offer.name === `mcp.${command.offer}`
       || offer.name === `source.${command.offer}` || offeredSource(offer)?.title.toLowerCase() === command.offer.toLowerCase());
     if (found.length !== 1) throw new MeshError(404, found.length ? "More than one offer matches: give more of its ID" : "That workspace has no such offer");

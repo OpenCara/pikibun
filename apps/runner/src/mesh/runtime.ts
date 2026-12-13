@@ -24,6 +24,10 @@ import { RunnerError } from "../protocol.js";
 import { runsSandboxed } from "../sandbox-record.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
+import type { Models } from "@earendil-works/pi-ai/models";
+import { parseKeyedProvider } from "../../../../packages/shared/src/model-keys.js";
+import type { ModelDefinition } from "../../../../packages/shared/src/types.js";
+import { keyedModel, keyedThinkingLevel, withModelKeys, type HostModelKey } from "./model-keys.js";
 
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -72,6 +76,7 @@ export interface SessionAuthority {
   pushCredential(session: HostedSession, request: PushCredentialRequest): Promise<PushCredential>;
   pushComplete(session: HostedSession, request: PushCompleteRequest): Promise<PushCompletionResult>;
   activity?(session: HostedSession, activity: SessionActivity): void;
+  modelKey?(session: HostedSession, provider: string, modelId: string): Promise<HostModelKey>;
 }
 
 export interface SessionStart {
@@ -109,7 +114,7 @@ export interface SessionRuntime {
 export interface RunnerRuntimeOptions {
   directory: string;
   device: string;
-  models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"] };
+  models: { manifest(): Promise<LocalModelSummary[]>; resolve: NonNullable<RunnerConfig["resolveModels"]>; compaction?: RunnerConfig["compaction"]; catalog?: Models };
   runner?: Pick<RunnerConfig, "allowFaux" | "allowTestShell" | "resources" | "unsandboxed" | "sessionsLeaveSandbox" | "privateEnvironment" | "sandboxBackend" | "browser" | "browserStatus">;
   tunnels?: RunnerConfig["tunnels"];
   host?: { config(): Promise<HostConfig>; disabled(): Promise<ReadonlySet<string>> };
@@ -237,7 +242,7 @@ export class RunnerRuntime implements SessionRuntime {
       ...(options.runner?.browser !== undefined ? { browser: options.runner.browser } : {}),
       ...(options.runner?.browserStatus ? { browserStatus: options.runner.browserStatus } : {}),
       ...(options.tunnels ? { tunnels: options.tunnels } : {}),
-      resolveModels: model => options.models.resolve(model),
+      resolveModels: (model, session) => this.#resolve(model, authority, session),
       ...(options.models.compaction ? { compaction: options.models.compaction } : {}),
       authorize: request => authority.authorize(request),
       extensions: { installed: () => [], ...options.extensions, workspace: log => (options.extensions?.cached ? options.extensions.cached(log, () => authority.workspace(log)) : authority.workspace(log)) },
@@ -270,6 +275,20 @@ export class RunnerRuntime implements SessionRuntime {
   #started(): Promise<void> {
     this.#ready ??= this.#service.initialize().then(() => this.#service.resume());
     return this.#ready;
+  }
+
+  async #resolve(model: ModelDefinition, authority: SessionAuthority, session?: Parameters<NonNullable<RunnerConfig["resolveModels"]>>[1]): ReturnType<NonNullable<RunnerConfig["resolveModels"]>> {
+    const hosted = session ? hostedSession(session.binding, session.binding.session.id) : undefined;
+    const access = hosted && authority.modelKey ? (provider: string, modelId: string) => authority.modelKey!(hosted, provider, modelId) : undefined;
+    if (!parseKeyedProvider(model.provider)) {
+      const resolved = await this.options.models.resolve(model);
+      return access ? { ...resolved, models: withModelKeys(resolved.models, access) } : resolved;
+    }
+    if (!access) throw new RunnerError(404, "This host runs no model on a person's key for this session");
+    if (!keyedModel(model.provider, model.modelId)) throw new RunnerError(404, "That key's provider has no such model");
+    if (session?.use === "choose") await access(model.provider, model.modelId);
+    const thinkingLevel = keyedThinkingLevel(model.provider, model.modelId);
+    return { models: withModelKeys(this.options.models.catalog, access), provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}) };
   }
 
   async #hostedBy(id: string): Promise<HostedSession> {

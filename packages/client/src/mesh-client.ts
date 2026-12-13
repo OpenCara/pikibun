@@ -1,5 +1,5 @@
 import type { WorkspaceExtension } from "../../shared/src/host-extensions";
-import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type LentSource, type OfferedBundle } from "../../shared/src/mesh-offers";
+import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type LentModelKey, type LentSource, type OfferedBundle } from "../../shared/src/mesh-offers";
 import { isPersonal, personalState } from "../../shared/src/mesh-personal";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
@@ -863,6 +863,10 @@ export class MeshClient {
 
   async lendMcp(workspace: string, mcp: LentMcp | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
     return this.#done(this.logs.lendMcp(await this.logs.current(workspace), mcp, lent));
+  }
+
+  async lendModelKey(workspace: string, key: LentModelKey | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    return this.#done(this.logs.lendModelKey(await this.logs.current(workspace), key, lent));
   }
 
   async offerBundle(workspace: string, bundle: OfferedBundle | { kind: BundleKind; name: string }, offered = true): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {

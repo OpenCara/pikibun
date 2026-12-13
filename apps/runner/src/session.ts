@@ -164,7 +164,7 @@ export type RunnerConfig = {
   pushCredential?: (request: PushCredentialRequest) => Promise<PushCredential | HostPushCredential>;
   pushComplete?: (request: PushCompleteRequest) => Promise<PushCompletionResult>;
   hostGitCredential?: (remote: string, signal?: AbortSignal) => Promise<string>;
-  resolveModels?: (model: ModelDefinition) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
+  resolveModels?: (model: ModelDefinition, session?: { binding: RunnerBinding; use: "open" | "choose" }) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
   repositoryCache?: RepositoryCache;
@@ -609,7 +609,7 @@ export class RunnerSession {
 
   async prepareRestore(manifest: RestoreManifest, { conversationOnly = false }: { conversationOnly?: boolean } = {}): Promise<void> {
     await this.initializeRepositories();
-    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
+    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model, { binding: this.binding, use: "open" })
       : { models: runnerModels(this.binding.model, this.config.allowFaux) };
     const storage = await this.openStorage();
     let harness: Harness;
@@ -659,7 +659,7 @@ export class RunnerSession {
 
   async rebind(sources: readonly string[] = [this.binding.session.id], options: { files?: boolean; interrupted?: string } = {}): Promise<void> {
     if (options.files !== false) await this.initializeRepositories();
-    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
+    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model, { binding: this.binding, use: "open" })
       : { models: runnerModels(this.binding.model, this.config.allowFaux) };
     const storage = await this.openStorage();
     let harness: Harness;
@@ -806,7 +806,7 @@ export class RunnerSession {
       const own = new Set(this.tools.map(tool => tool.name));
       this.#extensionTools = (await this.chosenExtensions().catch(() => [])).flatMap(extension => extension.tools).filter(tool => !own.has(tool.name));
     }
-    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model)
+    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model, { binding: this.binding, use: "open" })
       : { models: runnerModels(this.binding.model, this.config.allowFaux), provider: this.binding.model.provider, modelId: this.binding.model.modelId };
     this.modelRef = { provider: resolved.provider, modelId: resolved.modelId };
     this.models = rememberRequests(resolved.models);
@@ -1302,8 +1302,8 @@ export class RunnerSession {
       const requested = { provider: model.provider, modelId: model.modelId };
       const binding = this.binding.model;
       if (this.config.resolveModels) {
-        const resolved = await this.config.resolveModels({ ...binding, provider: requested.provider, modelId: requested.modelId })
-          .catch(() => { throw invalid("Model is not available on this host"); });
+        const resolved = await this.config.resolveModels({ ...binding, provider: requested.provider, modelId: requested.modelId }, { binding: this.binding, use: "choose" })
+          .catch((error: unknown) => { throw invalid(error instanceof RunnerError ? error.message : "Model is not available on this host"); });
         if (resolved.provider !== requested.provider || resolved.modelId !== requested.modelId) throw invalid("Model is not available on this host");
         if (value.thinkingLevel === undefined && resolved.thinkingLevel) options.thinkingLevel = resolved.thinkingLevel;
       } else if (requested.provider !== binding.provider || requested.modelId !== binding.modelId) throw invalid("This runner serves only the session's pinned model");

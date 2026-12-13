@@ -2,11 +2,11 @@ import { askOwn } from "../../../../packages/shared/src/mesh-asks.js";
 import { ACCOUNT_FILE, AccountBackups, parseAccountSession } from "../../../../packages/shared/src/mesh-account.js";
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import { credentialOfferName } from "../../../../packages/shared/src/mesh-offers.js";
+import { credentialOfferName, modelKeyOfferName } from "../../../../packages/shared/src/mesh-offers.js";
 import { parseKeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
 import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
 import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
-import { browserMayAsk, type MeshOwnRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
+import { browserMayAsk, type MeshAddress, type MeshOwnRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import { CredentialRefused, credentialSummary, forgeAuthorization, parseCredentials, parseRemoved, replacedBySignIn, type HostCredential, type HostCredentials, type NewCredential, type RemovedCredentials } from "./credentials.js";
@@ -18,6 +18,7 @@ import type { HostFacet } from "./host-settings.js";
 import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import type { HostBundles } from "./bundles.js";
 import type { HostClaims } from "./claims.js";
+import { ModelKeyRefused, modelKeySummary, parseModelKeys, type HostModelKey, type HostModelKeys, type NewModelKey } from "./model-keys.js";
 
 const SYNC_TIMEOUT = 20_000;
 const PREFERENCES_EVERY_MS = 5 * 60_000;
@@ -39,7 +40,7 @@ export class OwnRequests {
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
     private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown> },
-    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now)) {}
+    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now), private readonly modelKeys?: HostModelKeys) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -55,7 +56,7 @@ export class OwnRequests {
     try {
       return { type: "session", status: 200, body: await this.#perform(request.action, peer, body) };
     } catch (error) {
-      if (error instanceof CredentialRefused || error instanceof BundleRefused) return { type: "session", status: 400, body: { error: `${error.message}.` } };
+      if (error instanceof CredentialRefused || error instanceof BundleRefused || error instanceof ModelKeyRefused) return { type: "session", status: 400, body: { error: `${error.message}.` } };
       if (!(error instanceof RunnerError)) throw error;
       return { type: "session", status: error.status, body: { error: error.message } };
     }
@@ -107,6 +108,7 @@ export class OwnRequests {
       void this.sync();
       return { credential: credentialSummary(kept) };
     }
+    if (action === "model-keys" || action === "model-key-add" || action === "model-key-remove" || action === "model-keys-sync") return this.#modelKeys(action, peer, body);
     if (action === "github-device") {
       if (fields(body, []) === undefined) throw new RunnerError(400, "A GitHub sign-in starts with nothing to say");
       return { signIn: await this.devices.start() };
@@ -223,6 +225,64 @@ export class OwnRequests {
     for (const id of merged.removed) await this.#withdraw(id);
   }
 
+  #keys(): HostModelKeys {
+    if (!this.modelKeys) throw new RunnerError(501, "This host keeps no model keys");
+    return this.modelKeys;
+  }
+
+  async #modelKeys(action: "model-keys" | "model-key-add" | "model-key-remove" | "model-keys-sync", peer: string, body: unknown): Promise<unknown> {
+    const keys = this.#keys();
+    if (action === "model-keys") return { keys: (await keys.list()).map(modelKeySummary), trusted: await this.trusted() };
+    if (action === "model-key-add") {
+      const input = fields(body, ["provider", "key", "name", "models"]);
+      if (!input || typeof input.provider !== "string" || typeof input.key !== "string" || (input.name !== undefined && typeof input.name !== "string")
+        || (input.models !== undefined && (!Array.isArray(input.models) || input.models.some(item => typeof item !== "string")))) {
+        throw new RunnerError(400, "A model key is a provider and a key, with a name and the models it is limited to where they are wanted");
+      }
+      const kept = await keys.add(input as unknown as NewModelKey, this.now, this.logs.device);
+      void this.sync();
+      return { key: modelKeySummary(kept) };
+    }
+    if (action === "model-key-remove") {
+      const id = fields(body, ["id"])?.id;
+      if (typeof id !== "string" || !/^[0-9a-f]{16}$/.test(id)) throw new RunnerError(400, "A model key is forgotten by its ID");
+      return this.forgetModelKey(id);
+    }
+    const hosts = trustedHosts((await this.logs.me()).state);
+    if (!hosts.includes(this.logs.device) || !hosts.includes(peer)) throw new RunnerError(403, "Model keys go between the hosts their person trusts with them, and this isn't between two of those");
+    const input = fields(body, ["keys", "removed"]);
+    const theirs = parseModelKeys(input?.keys);
+    const removed = parseRemoved(input?.removed);
+    if (!theirs || !removed) throw new RunnerError(400, "That isn't a host's model keys and the ones it forgot");
+    const mine = await keys.list();
+    const gone = await keys.removed(this.now);
+    await this.#mergedKeys(theirs, removed);
+    return { keys: mine, removed: gone };
+  }
+
+  async #mergedKeys(theirs: readonly HostModelKey[], removed: RemovedCredentials): Promise<void> {
+    const merged = await this.#keys().merge(theirs, removed, this.now);
+    for (const id of merged.removed) await this.#withdrawKey(id);
+  }
+
+  async #withdrawKey(id: string): Promise<number> {
+    const { person } = await this.logs.me();
+    let withdrawn = 0;
+    for (const workspace of await this.logs.workspaces()) {
+      const state = workspace.continued ? undefined : await this.logs.store.workspace(workspace.id).catch(() => undefined);
+      if (!state?.offers.some(offer => offer.member === person && offer.name === modelKeyOfferName(id))) continue;
+      await this.logs.lendModelKey(workspace.id, { id }, false).then(() => { withdrawn++; }, error => this.failures.report(`Withdrawing a forgotten model key from workspace ${workspace.id} failed`, error));
+    }
+    return withdrawn;
+  }
+
+  async forgetModelKey(id: string): Promise<{ removed: boolean; withdrawn: number }> {
+    if (!await this.#keys().remove(id, this.now)) throw new RunnerError(404, "This host keeps no model key with that ID");
+    const withdrawn = await this.#withdrawKey(id);
+    void this.sync();
+    return { removed: true, withdrawn };
+  }
+
   async #lent(id: string): Promise<boolean> {
     const { person } = await this.logs.me();
     for (const workspace of await this.logs.workspaces()) {
@@ -303,7 +363,10 @@ export class OwnRequests {
     const hosts = trustedHosts(me.state);
     const trusted = hosts.includes(this.logs.device);
     if (!trusted) {
-      if (this.#trusted) for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
+      if (this.#trusted) {
+        for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
+        for (const id of await this.modelKeys?.keepOnly(this.logs.device) ?? []) await this.#withdrawKey(id);
+      }
       this.#trusted = false;
       return;
     }
@@ -321,6 +384,21 @@ export class OwnRequests {
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
       }
+      if (this.modelKeys) await this.#syncKeys(me.person, device.address);
+    }
+  }
+
+  async #syncKeys(person: string, address: MeshAddress): Promise<void> {
+    const keys = this.#keys();
+    try {
+      const answer = await askOwn(this.endpoint!, person, address, "model-keys-sync", { keys: await keys.list(), removed: await keys.removed(this.now) }, { timeoutMs: SYNC_TIMEOUT });
+      if (answer.status !== 200) return;
+      const said = fields(answer.body, ["keys", "removed"]);
+      const theirs = parseModelKeys(said?.keys);
+      const removed = parseRemoved(said?.removed);
+      if (theirs && removed) await this.#mergedKeys(theirs, removed);
+    } catch (error) {
+      if (!(error instanceof MeshError)) throw error;
     }
   }
 }

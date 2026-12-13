@@ -16,7 +16,7 @@ import { deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceK
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
   bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
-  offeredSource, sourceOfferName, sourceOfferValue, sourceOffers, type LentSource,
+  offeredSource, sourceOfferName, sourceOfferValue, sourceOffers, type LentSource, modelKeyOfferName, modelKeyOfferValue, offeredModelKey, type LentModelKey,
 } from "./mesh-offers.js";
 import { sourceLimits } from "./sources.js";
 import { bundleLimits, type BundleKind } from "./mesh-bundles.js";
@@ -1654,6 +1654,19 @@ export class MeshLogs {
     const { id: _id, ...described } = mcp;
     const value = mcpOfferValue(described);
     if (!offeredMcp({ name, value })) throw new MeshError(400, "That isn't an MCP server a workspace can be lent");
+    return this.#offerOwn(workspace, standing, name, value);
+  }
+
+  async lendModelKey(workspace: string, key: LentModelKey | { id: string }, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean }> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    const name = modelKeyOfferName(key.id);
+    const standing = state.offers.find(offer => offer.member === person && offer.name === name);
+    if (!lent) return this.#offerOwn(workspace, standing, name, null);
+    if (!("provider" in key)) throw new MeshError(400, "A model key is lent with its provider and its name");
+    const { id: _id, ...described } = key;
+    const value = modelKeyOfferValue(described);
+    if (!offeredModelKey({ name, value })) throw new MeshError(400, "That isn't a model key a workspace can be lent");
     return this.#offerOwn(workspace, standing, name, value);
   }
 

@@ -66,7 +66,7 @@ import {
   admission, adoptedBinding, meshRunnerDirectory, movedBinding, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
 } from "./runtime.js";
 import {
-  hostShared, lentBy, mcpOfferName, mcpPrefix, namesBundle, sourceOfferId, sourceOffers, workspaceBundles, workspaceExtensions, workspaceMcp, workspaceSources,
+  hostShared, lentBy, lentModelKeys, mcpOfferName, mcpPrefix, namesBundle, sourceOfferId, sourceOffers, workspaceBundles, workspaceExtensions, workspaceMcp, workspaceSources,
   type BundleOffer, type LentSource, type McpOffer, type OfferedBundle,
 } from "../../../../packages/shared/src/mesh-offers.js";
 import {
@@ -82,6 +82,8 @@ import {
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
 import { apiAuthorization, apiHostOf, credentialLimits, forgeAuthorization, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
+import { HostModelKeys, keyCatalog, keyedModels, type HostModelKey } from "./model-keys.js";
+import { modelKeyKind, parseKeyedProvider } from "../../../../packages/shared/src/model-keys.js";
 import { GitHubApi, tagWorkflowRuns } from "./github.js";
 import type {
   GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, GitPushOperation,
@@ -414,6 +416,7 @@ export class MeshSessions {
   #scheduling?: ReturnType<typeof setInterval>;
 
   readonly credentials: HostCredentials;
+  readonly modelKeys: HostModelKeys;
   readonly bundles: HostBundles;
   readonly backups: HostBackups;
   readonly claims: HostClaims;
@@ -440,6 +443,7 @@ export class MeshSessions {
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
     this.credentials = new HostCredentials(directory);
+    this.modelKeys = new HostModelKeys(directory);
     this.bundles = new HostBundles(directory);
     this.backups = new HostBackups(directory);
     this.#parcels = new HostParcels(directory, this.#now);
@@ -473,7 +477,7 @@ export class MeshSessions {
       handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || this.notifications.handles(action),
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
-    }, this.claims);
+    }, this.claims, undefined, this.modelKeys);
     const hosting = this.#betweenHost();
     const between = recordingUnattended(hosting, new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error)));
     this.#between = new SessionsBetween(directory, between);
@@ -986,7 +990,7 @@ export class MeshSessions {
       brokered: (session, route, request) => this.brokered(session, route, request),
       workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
       cacheWarming: session => this.cacheWarming(session), gitRelay: (session, request) => this.gitRelay(session, request),
-      apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach),
+      apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach), modelKey: (session, provider, modelId) => this.modelKey(session, provider, modelId),
       githubRead: (session, request) => this.githubRead(session, request), githubComment: (session, request) => this.githubComment(session, request),
       githubMerge: (session, request) => this.githubMerge(session, request), githubIssue: (session, request) => this.githubIssue(session, request),
       pushCredential: (session, request) => this.pushCredential(session, request), pushComplete: (session, request) => this.pushComplete(session, request),
@@ -2135,7 +2139,44 @@ export class MeshSessions {
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
     this.#listings.listed(asked.connection, asker.device, workspace.id);
-    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#serving().models() : [], ...(active ? { archived } : {}) };
+    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#modelsFor(asker.person, workspace) : [], ...(active ? { archived } : {}) };
+  }
+
+  async #keyedModels(person: string, workspace: Followed): Promise<MeshModel[]> {
+    const { person: mine } = await this.logs.me();
+    const lent = person === mine ? undefined : new Set(lentModelKeys(workspace.state, mine).map(item => item.id));
+    const keys = (await this.modelKeys.list()).filter(kept => !lent || (lent.has(kept.id) && modelKeyKind(kept.provider, kept.key) === "api"));
+    return keys.flatMap(keyedModels).map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name,
+      ...(model.thinkingLevels?.length ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) }));
+  }
+
+  async #modelsFor(person: string, workspace: Followed): Promise<MeshModel[]> {
+    return [...await this.#serving().models(), ...await this.#keyedModels(person, workspace)].slice(0, meshLimits.models);
+  }
+
+  async lendModelKey(workspace: string, id: string, lent: boolean): Promise<{ workspace: string; offered: boolean; accepted: boolean; name?: string }> {
+    if (!lent) return this.logs.lendModelKey(workspace, { id }, false);
+    const kept = await this.modelKeys.get(id);
+    if (!kept) throw new RunnerError(404, "This host keeps no model key with that ID");
+    if (modelKeyKind(kept.provider, kept.key) === "subscription") throw new RunnerError(403, `${kept.name} is a subscription, which serves its own person's sessions alone: it isn't lent to a workspace`);
+    const lending = await this.logs.lendModelKey(workspace, { id: kept.id, provider: kept.provider, name: kept.name, ...(kept.models ? { models: kept.models } : {}) }, true);
+    return { ...lending, name: kept.name };
+  }
+
+  async modelKey(session: HostedSession, provider: string, modelId: string): Promise<HostModelKey> {
+    const keyed = parseKeyedProvider(provider);
+    if (!keyed) throw new RunnerError(400, "That model doesn't run on a person's key");
+    const kept = await this.modelKeys.get(keyed.id);
+    if (!kept || kept.provider !== keyed.provider) throw new RunnerError(404, "This model ran on a key this host no longer keeps: choose another model");
+    if (!keyCatalog(kept.provider, kept.models).some(model => model.id === modelId)) throw new RunnerError(404, `${kept.name} isn't kept for that model`);
+    const { person } = await this.logs.me();
+    if (session.owner === person) return kept;
+    if (modelKeyKind(kept.provider, kept.key) === "subscription") throw new RunnerError(403, `${kept.name} is a subscription, which serves its own person's sessions alone`);
+    const followed = await this.#workspace(session.workspace);
+    if (!followed || !lentModelKeys(followed.state, person).some(item => item.id === kept.id)) {
+      throw new RunnerError(403, `${kept.name} isn't lent to this session's workspace, or its owners and admins haven't accepted it: choose another model`);
+    }
+    return kept;
   }
 
   async #start(asker: Asker & { device: string }, request: Extract<MeshSessionRequest, { type: "session-create" }>): Promise<MeshResponse> {
@@ -2154,7 +2195,7 @@ export class MeshSessions {
       return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id) } };
     }
     if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
-    if (!(await runtime.models()).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
+    if (!(await this.#modelsFor(asker.person, workspace)).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();
     if (request.onHost && asker.person !== host.person && !(await this.#granted(workspace, asker.person)).sessions) {
