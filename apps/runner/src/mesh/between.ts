@@ -695,7 +695,7 @@ export class SessionsBetween {
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write");
       await this.#keptInSandbox(origin, chain, action, other.session);
-      return { message: await this.#counted(origin, () => this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
+      return { message: await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain, home);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage");
