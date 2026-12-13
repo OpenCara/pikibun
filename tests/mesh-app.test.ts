@@ -1059,6 +1059,57 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   assert.deepEqual((await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.filter(item => item.workspaceId === ws), [], "and leaves none of them open");
 });
 
+test("a session's owner has its agent start a session in another workspace of theirs, which the app lists there and the session hears back from", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  const other = await shared.logs.foundWorkspace("Other");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => [ws, other].every(id => found.some(item => item.id === id)), "the app holding both workspaces");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "The parent" })).session;
+  const origin = parseMeshSessionName(made.id)!.session;
+  let asked = 0;
+  const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const content = `TEST_CALL sessions ${JSON.stringify({ ...args, _: ++asked })}`;
+    await post(ana.api, `/api/sessions/${made.id}/submit`, { content, requestId: `call-${asked}` });
+    const answered = (view: SessionView) => {
+      const from = view.entries.findIndex(entry => entry.role === "user" && entry.text === content);
+      return from < 0 ? undefined : view.entries.slice(from + 1).find(entry => entry.role === "assistant" && /^(Deterministic test provider result:|Denied:)/.test(entry.text))?.text;
+    };
+    const said = answered(await shown(ana, made.id, found => answered(found) !== undefined))!;
+    const body = said.slice(said.indexOf("\n") + 1);
+    try { return JSON.parse(body) as Record<string, unknown>; } catch { return { said: body }; }
+  };
+
+  const listed = await call({ action: "list" });
+  assert.deepEqual((listed.workspaces as { id: string; name: string; current?: boolean }[] | undefined)?.map(item => `${item.name} ${item.id === ws ? "ws" : item.id === other ? "other" : item.id === shared.person ? "person" : item.id}${item.current ? " current" : ""}`).sort(),
+    ["Other other", "Personal person", "Team ws current"], String(listed.said ?? ""));
+
+  const created = await call({ action: "create", workspace: other, title: "Over there", message: "Look into the widget", notify: true });
+  const child = created.session as { id: string; workspace?: string; parentSessionId?: string };
+  const sent = created.message as { id: string; targetSessionId: string };
+  assert.deepEqual([child.workspace, child.parentSessionId, sent.targetSessionId], [other, origin, child.id], String(created.said ?? ""));
+  const childName = `${child.id}.${shared.device}`;
+  const opening = await shown(ana, childName, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  assert.match(opening.entries.find(entry => entry.role === "user")!.text, new RegExp(`^\\[Pikibun cross-session opening message xs:${sent.id} · from session "The parent" \\(${origin}\\)[^\\n]*\\n\\nLook into the widget$`));
+  await shown(ana, made.id, found => !found.busy && found.entries.some(entry => entry.role === "user" && entry.text.includes(`finished message xs:${sent.id}`)));
+
+  const records = (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  assert.deepEqual(records.filter(item => item.title === "Over there").map(item => [item.id, item.workspaceId, item.parentSessionId]), [[childName, other, made.id]],
+    "the app lists the session in the workspace it was started in, naming the one that started it");
+  const connections = await ana.api<{ children: { id: string; workspace?: string }[]; messages: { kind: string; otherTitle: string }[] }>(`/api/sessions/${made.id}/connections`);
+  assert.deepEqual([connections.children.map(item => [item.id, item.workspace]), connections.messages.map(item => [item.kind, item.otherTitle])],
+    [[[childName, other]], [["notify", "Over there"], ["create", "Over there"]]]);
+  assert.equal((await ana.api<{ parent?: { id: string; workspace?: string } }>(`/api/sessions/${childName}/connections`)).parent?.workspace, ws);
+
+  const outcome = await call({ action: "read", session: child.id, message_id: sent.id, limit: 5 });
+  assert.deepEqual([(outcome.session as { workspace?: string }).workspace, (outcome.outcome as { done: boolean }).done], [other, true], String(outcome.said ?? ""));
+  assert.match(String((await call({ action: "create", workspace: "x".repeat(43) })).said), /starts no session of yours in that workspace/);
+  const archived = await call({ action: "archive", session: child.id });
+  assert.equal(archived.archived, child.id, String(archived.said ?? ""));
+});
+
 test("a session's agent works with sessions on the workspace's other hosts, as its person, only where that person lets its host act for them", { ...sessions, timeout: 420_000 }, async t => {
   const [mine, theirs] = await Promise.all([host(t, "Ana's host", { serves: true }), host(t, "Bo's host", { serves: true })]);
   const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);

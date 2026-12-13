@@ -9,20 +9,24 @@ import { text, type ToolContext } from "./context.js";
 
 const WAIT_POLL_MS = 3000;
 const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sessions, as the person whose message you are working on, with exactly their permissions in each session. "
-  + "action list: the sessions they can see (id, title, status, activity, their permissions, parent), the models create can use, with the thinking levels each offers and the host each runs on, the hosts (online, whether you may start sessions there, GPU, CPUs, memory, disk, active sessions, load), and whether this workspace lets create choose models (childModels). "
+  + "action list: the sessions they can see (id, title, status, activity, their permissions, parent), the models create can use, with the thinking levels each offers and the host each runs on, the hosts (online, whether you may start sessions there, GPU, CPUs, memory, disk, active sessions, load), and whether this workspace lets create choose models (childModels); "
+  + "in a message of the session's owner, also the workspaces of theirs create can start a session in on this host (workspaces, this one marked current), where there are others. "
   + "read {session, limit?, message_id?}: a session's latest shared-conversation entries (a failed model turn with why, as far as the host tells); with message_id, also the outcome of a message this session sent it (status, done, reply). "
   + "search {query, limit?}: look through the workspace's earlier sessions they can read for what one did or decided: the words of query (all of them; \"quoted phrases\" kept whole) in titles and shared messages, "
   + "newest sessions first, with the matching messages' entry ids and an excerpt; read a session for the whole conversation. Sessions whose host is offline, or whose readers aren't this session's, are listed as skipped. "
   + "ask {session, message, notify?}: a read-only side question to that session's agent. "
   + "send {session, message, access?, notify?}: a message to that session's agent, as if typed in its chat (access read: inspect only; left out, it acts as that session's tools allow); refused while it is busy. "
   + "wait {session, message_id, timeout_seconds?}: block until a message this session sent finishes (default 300 seconds), then return its outcome and reply. "
-  + "create {message?, title?, model?, thinking?, placement?, host_environment?, access?, notify?}: start a new session for a sub-task, as the same person, and send it message. Where childModels allows, pick the model (one list returns) and thinking level (for its opening message, which its conversation keeps) to suit the sub-task: a capable model with more thinking for hard work, a fast one with less for simple work; what you leave out, and everything where childModels is off, is this session's current model and thinking level. "
+  + "create {message?, title?, workspace?, model?, thinking?, placement?, host_environment?, access?, notify?}: start a new session for a sub-task, as the same person, and send it message. Where childModels allows, pick the model (one list returns) and thinking level (for its opening message, which its conversation keeps) to suit the sub-task: a capable model with more thinking for hard work, a fast one with less for simple work; what you leave out, and everything where childModels is off, is this session's current model and thinking level. "
   + "placement lets Pikibun choose the host: the least loaded online host you may start sessions on that meets every condition given, among hosts offering model (any host offering its provider/model, not only its own), or any of placement models (model ids, provider/model, or globs such as anthropic/*: any match qualifies and load decides among them, so name one model alone to insist on it), or else this session's model: "
   + "{hosts?, models?, gpu?, gpu_vendor?, gpu_memory_gb?, min_cpus?, min_memory_gb?, min_free_memory_gb?, min_free_disk_gb?, platform?, arch?}, such as {gpu: true, min_memory_gb: 32} for a task that needs a GPU, or {} to spread work over the hosts offering the same model. The result names the host chosen. "
   + "host_environment true runs the new session directly on its host, without the sandbox, as a person can start one: only in a message a person sent (not one from another session, nor a scheduled run), "
   + "with placement hosts naming that one host (its id, as list returns it), and only where they may start sessions on that host and it accepts them (Settings → Hosts → the host → Configuration). "
   + "Use it only when the person asked for a session on the host itself. "
   + "Left out, a session started from one that itself runs on its host stays on that host, without the sandbox, where it lands on the same host in a message its owner sent; host_environment false keeps it in the sandbox. "
+  + "workspace (an id list returns under workspaces) starts the new session in another workspace of the session's owner instead of this one, on this session's host, with that workspace's settings: "
+  + "only in a message the owner sent themselves (not a collaborator's, nor one from another session or a scheduled run), and only when they asked for a session there. "
+  + "This session then reads, messages, waits for, stops and archives the sessions it started there by their ids, and reaches no other session of that workspace. "
   + "stop {session}: stop that session's current work. archive {session}: archive a session they own or, as the workspace's owner or an admin, any of its sessions. "
   + "With notify, Pikibun sends this session the outcome as a new message once the other session finishes. Delivered messages start with a line naming this session and the sender; "
   + "chains of messages stop after 3 hops and never loop back to a session they came from. "
@@ -56,6 +60,7 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
       platform: opt(str()), arch: opt(str()),
     })),
     host_environment: opt(bool()),
+    workspace: opt(str()),
     limit: opt(int({ minimum: 1, maximum: crossSessionLimits.readEntries })),
     query: opt(str({ maxLength: crossSessionLimits.queryChars })),
     timeout_seconds: opt(int({ minimum: 1, maximum: crossSessionLimits.waitSeconds })),
@@ -63,8 +68,8 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
     await context.requireSessionTool("sessions");
     const attribution = await calls.actor(api, true);
     const fields = Object.fromEntries(Object.entries({ targetSessionId: args.session, message: args.message, access: args.access, notify: args.notify, title: args.title,
-      modelId: args.model, thinkingLevel: args.thinking, placement: placementRequest(args.placement), hostEnvironment: args.host_environment, messageId: args.message_id, limit: args.limit,
-      query: args.query })
+      modelId: args.model, thinkingLevel: args.thinking, placement: placementRequest(args.placement), hostEnvironment: args.host_environment, workspace: args.workspace, messageId: args.message_id,
+      limit: args.limit, query: args.query })
       .filter(([, value]) => value !== undefined)) as
       Omit<SessionsToolRequest, "sessionId" | "actorId" | "admissionId" | "callId" | "action">;
     if (Object.values(fields).some(value => typeof value === "string" && value.includes("\0"))) throw new RunnerError(400, "Sessions tool fields must not contain NUL characters");

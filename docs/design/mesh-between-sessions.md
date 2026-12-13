@@ -34,7 +34,24 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most
   twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
   choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a
-  sandbox, unless a person sent the message, and one it starts in a personal workspace runs in the sandbox.
+  sandbox, unless a person sent the message, and one it starts in a personal workspace runs in the sandbox. The twenty
+  count the sessions it started in every workspace.
+- **create in another workspace** (`workspace`) starts the session in another workspace of the asking session's
+  owner, on this host: only where the person whose message it is owns the asking session and sent that message
+  themselves (not recorded as unattended: no relay from another session, no schedule's run), and only in a workspace
+  the host starts that person's sessions in (`workspaces`: their personal workspace where the host is theirs, and every
+  workspace it keeps in which they start sessions and it takes theirs, as the app's start asks, leaving out one where
+  the host is turned off). `list` names those to the owner's messages, where there are others than the asking
+  session's own. The rest is a create's: the host starts it in the sandbox (but in a personal workspace, unless the
+  asking session runs in one), under the asking session, with that workspace's settings (whether agents choose the
+  model, its transcripts and auto mode). `placement` naming another host is refused, and a host asked by another host's
+  agent still starts a session only in the workspace its `between` request names (the `workspace` field isn't carried).
+- **A session of another workspace** is found by **read**, **ask**, **send**, **stop** and **archive** (and so
+  **wait**) only where the asking session started it (its record's parent) and the person is the asking session's
+  owner; then the person's permissions in it are decided in its own workspace, as for anyone. Everything else of
+  another workspace stays out of reach: list and search cover the asking session's workspace alone. **Connections**
+  name a parent, a child or a message's other session in another workspace to whoever may read it there, with its
+  workspace.
 - **stop** and **archive** need what a person would need in that session.
 - **notify**: where a message asks for it, the host tells the session that sent it once the other session's work
   on it ended, with the reply, as a new message. It looks every three seconds while any is waiting, and gives up
@@ -125,6 +142,20 @@ that session on Bo's host, her agent reaches her own host's sessions only once s
   worked; was paused. One made by the agent's tool, to run in a new session, was run from the app: the session
   started under the first, got the message, and was archived when the run ended. A viewer made and paused none.
 
+`tests/mesh-app.test.ts`, *a session's owner has its agent start a session in another workspace of theirs*: on one host
+with two workspaces, list named both and the person's personal workspace; a session started in the other workspace with
+a message and a notification got the message, the first was told of the answer, the app listed the new session in its
+own workspace under the first, both sides' connections named the other with its workspace, and the first read it and
+archived it; a workspace of no such ID was refused.
+
+`tests/mesh-between.test.ts`, *the session's owner has its agent start a session in another workspace of theirs*:
+list names the owner's workspaces to their messages only; create starts the session there, in the sandbox for a
+sandboxed session, and the session reads, waits for, messages, stops and archives it, reading it in a scheduled run
+too; refused: a collaborator's create there and read of it, a create from a scheduled run, a session there it didn't
+start, a workspace the host starts none of theirs in, an ID that isn't one, `workspace` on another action, another
+host, and a model where that workspace allows none; naming its own workspace starts the session there, and another
+host's request that names a workspace starts it in the one it came from; connections name it to a reader there only.
+
 `tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
 outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
 one outside a sandbox; a run recorded as unattended though its submission failed, and still so after a restart; the
@@ -134,6 +165,9 @@ session's child asked for in the sandbox. Not run: a real sandbox, and two real 
 through `across`, as the host asked takes it).
 
 ## Not built, not checked
+
+- **Another workspace on another host**: a session an agent starts in another workspace starts on its own host only,
+  and the app lists it in that workspace alone; archiving a session with the ones it started reaches none there.
 
 - **Across hosts**: two hosts on one computer, each with a session, over loopback with no relay. No relay, no
   host that is off while a notification waits, and no third host were run; nor a host that someone else's served

@@ -12,6 +12,8 @@ const PERSON = "p".repeat(43);
 const DEVICE = "h".repeat(43);
 const PEER = "q".repeat(43);
 const WORKSPACE = "w".repeat(43);
+const OTHER = "o".repeat(43);
+const COLLABORATOR = "c".repeat(43);
 const faux = { provider: "faux", modelId: "faux-1" };
 
 interface Stand {
@@ -24,12 +26,14 @@ interface Stand {
   again(): Promise<Stand>;
 }
 
-const hosted = (id: string): HostedSession => ({ id, workspace: WORKSPACE, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
+const hosted = (id: string, workspace = WORKSPACE): HostedSession => ({ id, workspace, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
 
-async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string }): Promise<Stand> {
+async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string; childModels?: Record<string, boolean> }): Promise<Stand> {
   const directory = options.directory ?? await mkdtemp(join(tmpdir(), "mesh-between-"));
   if (!options.directory) t.after(() => rm(directory, { recursive: true, force: true }));
   const sessions = new Map(["sorigin", "starget"].map(id => [id, hosted(id)]));
+  const parents = new Map<string, string>();
+  const archived = new Set<string>();
   const submitted: Stand["submitted"] = [];
   const started: Stand["started"] = [];
   let made = 0;
@@ -37,11 +41,13 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
   const host = recordingUnattended({
     device: DEVICE,
     now: () => Date.now(),
-    listed: async () => [...sessions.values()],
+    listed: async workspace => [...sessions.values()].filter(session => session.workspace === workspace),
+    all: async () => [...sessions.values()],
+    workspaces: async person => [{ id: WORKSPACE, name: "Team" }, ...(person === PERSON ? [{ id: OTHER, name: "Other" }] : [])],
     session: async id => sessions.get(id),
-    workspace: async () => WORKSPACE,
-    permissions: async () => [...permissions],
-    kept: async session => ({ title: session.title, archived: false }),
+    workspace: async session => session.workspace,
+    permissions: async (person, session) => (person === PERSON || session.workspace === WORKSPACE ? [...permissions] : []),
+    kept: async session => ({ title: session.title, archived: archived.has(session.id), ...(parents.has(session.id) ? { parent: parents.get(session.id)! } : {}) }),
     view: async () => view,
     submit: async (session, _person, _mode, input) => {
       options.submit?.();
@@ -49,16 +55,17 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
       return { submissionId: `sub-${submitted.length}`, conversationId: "c", status: "accepted" };
     },
     stop: async () => 0,
-    archive: async () => {},
-    start: async (_origin, _person, input) => {
+    archive: async session => { archived.add(session.id); },
+    start: async (origin, _person, input) => {
       started.push(input.sandboxed ? { sandboxed: input.sandboxed } : {});
-      const child = hosted(`schild${++made}`);
+      const child = hosted(`schild${++made}`, origin.workspace);
       sessions.set(child.id, child);
+      if (origin.id) parents.set(child.id, origin.id);
       return child;
     },
     sandboxed: async session => (session ? options.sandboxed[session.id] : options.sandboxes ?? true),
     models: async () => [{ ...faux, name: "Faux" }],
-    childModels: async () => true,
+    childModels: async session => options.childModels?.[session.workspace] ?? true,
     takes: async () => true,
     name: async () => "Ana",
     admission: (session, person, requestId) => admission(session, person, requestId),
@@ -209,4 +216,55 @@ test("a sandboxed session's agent starts no session outside a sandbox with a mes
   const onHost = await stand(t, { sandboxed: { sorigin: false } });
   await onHost.between.ask(onHost.sessions.get("sorigin")!, request("app-5", { action: "create", title: "Child", message: "Go" }));
   assert.deepEqual([sandboxed.started, onHost.started], [[{ sandboxed: true }], [{}]], "a sandboxed session's child is asked for in the sandbox, whatever the workspace's default");
+});
+
+test("the session's owner has its agent start a session in another workspace of theirs, in a message they sent, and follow up on it there", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: true }, childModels: { [OTHER]: false } });
+  const origin = at.sessions.get("sorigin")!;
+  at.sessions.set("sstranger", hosted("sstranger", OTHER));
+  const theirs = (requestId: string, change: Partial<SessionsToolRequest>) => request(requestId, { actorId: COLLABORATOR, admissionId: admission("sorigin", COLLABORATOR, requestId), ...change });
+  const listed = await at.between.ask(origin, request("app-10", { action: "list" })) as { workspaces?: unknown };
+  assert.deepEqual(listed.workspaces, [{ id: WORKSPACE, name: "Team", current: true }, { id: OTHER, name: "Other" }]);
+  assert.equal((await at.between.ask(origin, theirs("app-11", { action: "list" })) as { workspaces?: unknown }).workspaces, undefined, "a collaborator's message isn't told the owner's workspaces");
+
+  const created = await at.between.ask(origin, request("app-12", { action: "create", workspace: OTHER, title: "Over there", message: "Start", notify: true })) as {
+    session: { id: string; workspace?: string; parentSessionId?: string }; message: { id: string; kind: string; targetSessionId: string; notify?: string } };
+  const child = created.session.id;
+  assert.deepEqual([created.session.workspace, created.session.parentSessionId, created.message.kind, created.message.targetSessionId, created.message.notify], [OTHER, "sorigin", "create", child, "pending"]);
+  assert.deepEqual([at.sessions.get(child)!.workspace, at.started.at(-1), at.submitted.at(-1)!.session], [OTHER, { sandboxed: true }, child],
+    "it starts there, in the sandbox as a sandboxed session's child does, and gets the message");
+
+  const read = await at.between.ask(origin, request("app-13", { action: "read", targetSessionId: child, messageId: created.message.id, limit: 1 })) as { session: { workspace?: string }; message?: { id: string } };
+  assert.deepEqual([read.session.workspace, read.message?.id], [OTHER, created.message.id], "the session reads what it started there, and waits for its message");
+  await at.between.ask(origin, request("app-13", { action: "send", targetSessionId: child, message: "And then" }));
+  assert.deepEqual(await at.between.ask(origin, request("app-13", { action: "stop", targetSessionId: child })), { stopped: 0 });
+  await scheduled(at, "schedule:x:10");
+  await at.between.ask(origin, request("schedule:x:10", { action: "read", targetSessionId: child }));
+
+  await assert.rejects(at.between.ask(origin, request("schedule:x:10", { action: "create", workspace: OTHER, message: "Unattended" })), refusal(403, /only from a message the session's owner sent themselves/));
+  await assert.rejects(at.between.ask(origin, theirs("app-14", { action: "create", workspace: OTHER, title: "Theirs" })), refusal(403, /Only the session's owner/));
+  await assert.rejects(at.between.ask(origin, theirs("app-14", { action: "read", targetSessionId: child })), refusal(404, /no such session of this workspace/),
+    "a collaborator's message doesn't reach what the owner's started there");
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "read", targetSessionId: "sstranger" })), refusal(404, /no such session of this workspace/),
+    "nor does the owner's reach a session there that this one didn't start");
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: "x".repeat(43) })), refusal(404, /starts no session of yours in that workspace/));
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: "not a workspace" })), refusal(404, /no such workspace/));
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "list", workspace: OTHER })), refusal(400, /Only create takes a workspace/));
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: OTHER, placement: { hosts: [PEER] } })), refusal(400, /starts on this session's host/));
+  await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: OTHER, modelId: "faux/faux-1" })), refusal(403, /That workspace runs the sessions agents start on their parent's model/),
+    "that workspace's settings decide");
+  const here = await at.between.ask(origin, request("app-15", { action: "create", workspace: WORKSPACE, modelId: "faux/faux-1" })) as { session: { id: string; workspace?: string } };
+  assert.deepEqual([at.sessions.get(here.session.id)!.workspace, here.session.workspace], [WORKSPACE, undefined], "naming this workspace starts it here");
+  await at.between.across(PEER, PERSON, WORKSPACE, "create", { origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], sandboxed: true, request: { title: "Asked", workspace: OTHER } });
+  assert.equal([...at.sessions.values()].at(-1)!.workspace, WORKSPACE, "another host's agent starts a session in the workspace it asked in only");
+
+  const rows = (summaries: { id: string; workspace?: string }[]) => summaries.map(item => `${item.id} ${item.workspace ?? "here"}`).sort();
+  const connections = await at.between.connections(origin, PERSON);
+  assert.deepEqual(rows(connections.children), [`${child} ${OTHER}`, `${here.session.id} here`]);
+  assert.ok(connections.messages.some(item => item.kind === "create" && item.targetSessionId === child && item.otherTitle === child));
+  const back = (await at.between.connections(at.sessions.get(child)!, PERSON)).parent;
+  assert.deepEqual([back?.id, back?.workspace], ["sorigin", WORKSPACE], "the session started there names the one that started it");
+  assert.deepEqual(rows((await at.between.connections(origin, COLLABORATOR)).children), [`${here.session.id} here`], "to those who may read it there only");
+
+  assert.deepEqual(await at.between.ask(origin, request("app-16", { action: "archive", targetSessionId: child })), { archived: child });
 });
