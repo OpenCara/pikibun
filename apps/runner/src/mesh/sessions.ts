@@ -98,7 +98,7 @@ import { HostNotifications, type PushSend } from "./notifications.js";
 import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
 import type { RelayRequest } from "../egress.js";
-import { servesOn } from "../../../../packages/shared/src/mesh-trust.js";
+import { servesOn, trustsHost } from "../../../../packages/shared/src/mesh-trust.js";
 import { PEER_OFF } from "../../../../packages/shared/src/mesh-peers.js";
 import { heldOn, workspaceHostOf, workspaceKeys } from "../../../../packages/shared/src/mesh-holders.js";
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
@@ -1623,7 +1623,10 @@ export class MeshSessions {
     const address = await this.#via(session, followed, repository, push);
     const me = await this.logs.me();
     if (!address || !this.endpoint) {
-      throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}${session.owner !== me.person ? "" : `. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one (Settings → Profile → Accounts, or pikibun mesh trust), or give it one (pikibun mesh credential ${repository.host})`}`);
+      const advice = session.owner !== me.person ? "" : trustsHost(me.state, this.logs.device)
+        ? `. This host keeps none for it, and no other host you trust has passed it one: trust the host that keeps one too (Settings → Profile → Accounts, or pikibun mesh trust HOST), or give this one a token (pikibun mesh credential ${repository.host})`
+        : `. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one (Settings → Profile → Accounts, or pikibun mesh trust), or give it one (pikibun mesh credential ${repository.host})`;
+      throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}${advice}`);
     }
     const body = request.body instanceof Uint8Array ? request.body : meshBody(request.body);
     try {

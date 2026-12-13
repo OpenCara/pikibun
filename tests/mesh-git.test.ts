@@ -11,6 +11,7 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import { sessionBranchName } from "../packages/shared/src/git-push.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
+import { trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import type { SessionView } from "../packages/shared/src/types.js";
 import { startGitHttpServer } from "./helpers/git-http.js";
 import { linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -118,6 +119,10 @@ test("a session of the mesh clones its workspace's repository through its host a
   const none = await said(laptop, mine, "git clone -q https://github.com/acme/app.git app 2>&1; echo cloned=$?");
   assert.match(none, /cloned=[1-9]/, none);
   assert.match(none, /No host that is up keeps a credential this session may use for github\.com\. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one \(Settings → Profile → Accounts, or pikibun mesh trust\), or give it one \(pikibun mesh credential github\.com\)/, none);
+  await a.logs.set(trustedHostKey(a.device), true);
+  const trusted = await said(laptop, mine, "rm -rf app; git clone -q https://github.com/acme/app.git app 2>&1; echo cloned=$?");
+  assert.match(trusted, /cloned=[1-9]/, trusted);
+  assert.match(trusted, /This host keeps none for it, and no other host you trust has passed it one: trust the host that keeps one too \(Settings → Profile → Accounts, or pikibun mesh trust HOST\), or give this one a token \(pikibun mesh credential github\.com\)/, trusted);
 
   await a.sessions.credentials.add({ host: "github.com", token, account: "ada" });
   const theirs = `s${"1".repeat(32)}`;
