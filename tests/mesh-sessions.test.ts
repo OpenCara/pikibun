@@ -1,5 +1,6 @@
 import { parseApiCredentialGrant } from "../apps/runner/src/api-access.js";
 import { CredentialRefused, credentialSummary } from "../apps/runner/src/mesh/credentials.js";
+import { keyCatalog } from "../apps/runner/src/mesh/model-keys.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import {
   meshRepositoryValue, NETWORK_SETTING, repositorySettingKey, sessionSettingChange, sessionSettingKey, sessionSettingNames, workspaceMemoryStore, workspaceSessionSetting,
@@ -1019,6 +1020,78 @@ test("a person's devices keep tokens on their hosts, and the hosts that person t
   assert.deepEqual(await kept(b), [["gitlab.com", own, "second"]], "and the host it was given to keeps it");
   assert.equal(second.length, 16);
   if (process.platform !== "win32") assert.equal((await stat(join(b.directory, "mesh", "credentials", `${second}.json`))).mode & 0o777, 0o600);
+});
+
+test("a person's model keys run their own sessions on their hosts in every workspace, pass between the hosts they trust, and run other members' sessions once lent and accepted", bounded, async t => {
+  const [a, b, c] = await Promise.all([host(t, "First host"), host(t, "Second host"), host(t, "Bo's host")]);
+  const code = decodeMeshCode(await a.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await b.logs.enrolWith(code), a.person);
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  await b.logs.pull(a.address(), [a.person]);
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, c, "collaborator");
+  const ask = async (from: Host, to: Host, action: Parameters<typeof askOwn>[3], body?: unknown) => {
+    const answer = await askOwn(from.endpoint, a.person, to.address(), action, body);
+    return [answer.status, answer.body] as const;
+  };
+  const kept = async (mesh: Host) => (await mesh.sessions.modelKeys.list()).map(item => [item.provider, item.key]);
+  const token = "sk-proj-abcdefgh1234";
+
+  assert.deepEqual(await ask(b, a, "model-keys"), [200, { keys: [], trusted: false }]);
+  assert.deepEqual(await ask(b, a, "model-key-add", { provider: "openai" }), [400, { error: "A model key is a provider and a key, with a name and the models it is limited to where they are wanted" }]);
+  assert.deepEqual(await ask(b, a, "model-key-add", { provider: "openai", key: token, models: ["none-such"] }), [400, { error: "None of OpenAI's models matches those." }]);
+  const added = await ask(b, a, "model-key-add", { provider: "openai", key: token, name: "Work", models: ["gpt-5*"] });
+  const id = (added[1] as { key: { id: string } }).key.id;
+  assert.equal(added[0], 200);
+  assert.ok(!JSON.stringify(added).includes(token) && !JSON.stringify(await ask(b, a, "model-keys")).includes(token), "a host answers with what it keeps, and never with the key");
+  const subscription = ((await ask(b, a, "model-key-add", { provider: "anthropic", key: "sk-ant-oat01-abcdefgh5678" }))[1] as { key: { id: string; kind: string } }).key;
+  assert.equal(subscription.kind, "subscription");
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(b), [], "a host its person doesn't trust is passed nothing");
+  await a.logs.set(trustedHostKey(a.device), true);
+  await a.logs.set(trustedHostKey(b.device), true);
+  await b.logs.pull(a.address(), [a.person]);
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(b), [["openai", token], ["anthropic", "sk-ant-oat01-abcdefgh5678"]], "the hosts a person trusts keep the same keys");
+  assert.deepEqual(await askOwn(c.endpoint, c.person, a.address(), "model-keys-sync", { keys: [], removed: {} }).then(answer => answer.status, (error: unknown) => (error as MeshError).status), 404,
+    "another person's host is passed none");
+  assert.equal((await ask(b, a, "model-keys-sync", { keys: [{ id: "zz" }], removed: {} }))[0], 400);
+
+  const authority = a.sessions.authority();
+  const session = (owner: string, workspace = ws): HostedSession => ({ id: sessionId(), workspace, owner, title: "Work", createdAt: new Date().toISOString(), model: faux });
+  const [mine, theirs, elsewhere] = [session(a.person), session(c.person), session(a.person, identity("n"))];
+  const provider = `openai.key-${id}`;
+  assert.equal((await authority.modelKey!(mine, provider, "gpt-5")).key, token, "a person's key runs their own sessions");
+  assert.equal((await authority.modelKey!(elsewhere, provider, "gpt-5")).key, token, "in every workspace, with nothing lent");
+  await assert.rejects(authority.modelKey!(mine, provider, "gpt-4o"), /isn't kept for that model/);
+  await assert.rejects(authority.modelKey!(mine, `openai.key-${"f".repeat(16)}`, "gpt-5"), /no longer keeps/);
+  await assert.rejects(authority.modelKey!(mine, `anthropic.key-${id}`, "gpt-5"), /no longer keeps/);
+  await assert.rejects(authority.modelKey!(theirs, provider, "gpt-5"), /isn't lent to this session's workspace/, "another member's session runs on no key that wasn't lent");
+
+  await assert.rejects(a.sessions.lendModelKey(ws, subscription.id, true), (error: unknown) => (error as { status?: number }).status === 403 && /is a subscription/.test((error as Error).message),
+    "a subscription isn't lent");
+  assert.deepEqual(await a.sessions.lendModelKey(ws, id, true), { workspace: ws, offered: true, accepted: true, name: "Work" }, "an owner's key is accepted as it is lent");
+  const offer = (await a.logs.store.workspace(ws))!.offers.find(item => item.name === `model-key.${id}`)!;
+  assert.deepEqual(offer.value, { kind: "model-key", provider: "openai", name: "Work", models: ["gpt-5*"] }, "what is lent names the key, and holds none of it");
+  assert.equal((await authority.modelKey!(theirs, provider, "gpt-5")).key, token, "a key lent and accepted runs the workspace's other members' sessions on the lender's hosts");
+  await assert.rejects(authority.modelKey!(theirs, `anthropic.key-${subscription.id}`, keyCatalog("anthropic")[0]!.id), /is a subscription/);
+  await a.logs.answerOffer(ws, offer.id, "disabled");
+  await assert.rejects(authority.modelKey!(theirs, provider, "gpt-5"), /haven't accepted it/, "a lent key that is disabled serves no other member");
+  await a.logs.answerOffer(ws, offer.id, "accepted");
+
+  assert.deepEqual(await ask(b, a, "model-key-remove", { id }), [200, { removed: true, withdrawn: 1 }], "a key forgotten is withdrawn from the workspaces it was lent to");
+  assert.equal((await a.logs.store.workspace(ws))!.offers.some(item => item.name === `model-key.${id}` && item.answer === "accepted" && item.value !== null), false);
+  assert.deepEqual(await ask(b, a, "model-key-remove", { id }), [404, { error: "This host keeps no model key with that ID" }]);
+  await assert.rejects(authority.modelKey!(mine, provider, "gpt-5"), /no longer keeps/, "a key that was forgotten serves nothing from then on");
+  await a.sessions.own.sync();
+  assert.deepEqual(await kept(b), [["anthropic", "sk-ant-oat01-abcdefgh5678"]], "a key forgotten on one is forgotten on the others");
+
+  await a.logs.set(trustedHostKey(b.device), null);
+  await b.logs.pull(a.address(), [a.person]);
+  await b.sessions.own.sync();
+  assert.deepEqual(await kept(b), [], "a host that is no longer trusted forgets what another gave it");
+  assert.deepEqual(await kept(a), [["anthropic", "sk-ant-oat01-abcdefgh5678"]], "and the host it was given to keeps it");
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {

@@ -18,7 +18,7 @@ import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
 import { HostBackups } from "./mesh/backups.js";
-import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredModelKey, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
@@ -26,6 +26,8 @@ import { readBundleDirectory } from "./mesh/bundles.js";
 import { servedHosts, trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { githubClaim, type GithubClaim } from "../../../packages/shared/src/mesh-claims.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
+import { HostModelKeys, keyedModels, ModelKeyRefused, modelKeySummary } from "./mesh/model-keys.js";
+import { modelKeyProviderName } from "../../../packages/shared/src/model-keys.js";
 import { meshRepositoryRemote, workspaceNetwork, type MeshRepository } from "../../../packages/shared/src/mesh-workspace.js";
 import { networkModes, type NetworkPolicy } from "../../../packages/shared/src/network.js";
 import type { WorkspaceOffer } from "../../../packages/shared/src/workspace-log.js";
@@ -272,6 +274,25 @@ Credentials:
                           sessions' branches. With --read-only, to clone only. The
                           token stays on this host. With --withdraw, take the offer
                           back. CREDENTIAL is its ID, the start of it, or its host
+
+Model keys:
+  model-keys              Your keys for model providers this host keeps, without the keys
+  model-key PROVIDER      Keep a key for a model provider (anthropic, openai, google,
+                          openrouter, ...), read from standard input or from --key-file:
+                          an API key, or a Claude subscription's token from "claude
+                          setup-token". This host and the hosts you trust run your own
+                          sessions on its models, beside Pi's. --name names it; --model
+                          limits it to a model's ID, or a beginning and * (give it
+                          several times)
+  model-key ID --remove   Forget one, on the hosts you trust too, and withdraw it from the
+                          workspaces it was lent to
+  model-key lend WORKSPACE KEY
+                          Offer a key to a workspace: once an owner or admin accepts,
+                          which this does as well where you are one, the hosts that keep
+                          it run the workspace's other members' sessions on its models
+                          too. The key stays on your hosts. A subscription isn't lent.
+                          With --withdraw, take the offer back. KEY is its ID or the
+                          start of it
 
 MCP servers:
   mcp                     The remote MCP servers this host keeps for you, without what it
@@ -1085,7 +1106,8 @@ export async function meshMain(given: string[], write: Write = text => { process
     relay: { type: "string", multiple: true }, bind: { type: "string" }, role: { type: "string" }, "recovery-code": { type: "string" }, "recovery-code-file": { type: "string" }, forget: { type: "boolean" },
     host: { type: "string" }, member: { type: "string" }, as: { type: "string" }, give: { type: "boolean" }, browser: { type: "boolean" }, session: { type: "string" },
     ref: { type: "string" }, lfs: { type: "boolean" }, provider: { type: "string" }, remove: { type: "boolean" }, "no-registries": { type: "boolean" },
-    account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" },
+    account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" }, "key-file": { type: "string" },
+    model: { type: "string", multiple: true },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, stop: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
@@ -1535,6 +1557,55 @@ export async function meshMain(given: string[], write: Write = text => { process
       + (values["state-dir"] === undefined ? appHostsNote(context.directory, await appHostFolders()) : ""));
     return;
   }
+  if (command === "model-keys" && takes(0)) {
+    await mine(context);
+    const kept = await new HostModelKeys(meshDirectory(context.directory)).list();
+    if (!kept.length) write("This host keeps no model keys of yours: your sessions here run on the models Pi on it is signed in to.\n");
+    for (const key of kept.map(modelKeySummary)) {
+      write(`${key.name}, ${modelKeyProviderName(key.provider)}${key.kind === "subscription" ? " subscription" : ""}, …${key.hint}\n  ${key.models ? `for ${key.models.join(", ")}` : "for all its models"}, kept since ${key.createdAt}\n  ${key.id}\n`);
+    }
+    return;
+  }
+  if (command === "model-key" && (takes(1) || (rest[0] === "lend" && takes(3)))) {
+    await mine(context);
+    const store = new HostModelKeys(meshDirectory(context.directory));
+    if (rest[0] === "lend" && takes(3)) {
+      const { workspace } = await workspaceOf(context, rest[1]!);
+      const found = (await store.list()).filter(item => item.id === rest[2] || (rest[2]!.length >= 4 && item.id.startsWith(rest[2]!)));
+      const id = found.length === 1 ? found[0]!.id : values.withdraw && /^[0-9a-f]{16}$/.test(rest[2]!) ? rest[2]! : undefined;
+      if (!id) throw new ConnectorSetupError(found.length ? "More than one of this host's model keys matches: give its ID." : "This host keeps no such model key. \"pikibun mesh model-keys\" lists them.");
+      const lent = await refusing(() => act<{ offered: boolean; accepted: boolean; name?: string }>(context, { type: "model-key-lend", workspace, key: id, lent: values.withdraw !== true }, "dial"));
+      write(!lent.offered ? "Withdrew that key from the workspace. It serves your own sessions only again.\n"
+        : lent.accepted ? `Your hosts that keep ${lent.name ?? "that key"} now run that workspace's members' sessions on its models too. The key stays on your hosts.\n`
+          : `${lent.name ?? "That key"} is offered to that workspace. Your hosts run its members' sessions on it once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${id.slice(0, 8)}").\n`);
+      return;
+    }
+    if (values.remove) {
+      if (!(await store.get(rest[0]!))) throw new ConnectorSetupError("This host keeps no model key with that ID. \"pikibun mesh model-keys\" lists them.");
+      const { withdrawn } = await refusing(() => act<{ withdrawn: number }>(context, { type: "model-key-forget", key: rest[0]! }, "dial"));
+      write(`Forgot that key. No session runs on it from its next request, and the hosts you trust forget it as they hear of it.${withdrawn ? ` Withdrew it from ${withdrawn} workspace${withdrawn === 1 ? "" : "s"} it was lent to.` : ""}\n`);
+      return;
+    }
+    let key: string;
+    try { key = values["key-file"] === undefined ? await input() : await readFile(resolve(values["key-file"]), "utf8"); }
+    catch (error) {
+      if (error instanceof ConnectorSetupError) throw new ConnectorSetupError("Give the key on standard input, or name a file that holds it with --key-file.");
+      throw new ConnectorSetupError("That file with the key couldn't be read.");
+    }
+    let kept;
+    try {
+      kept = await store.add({ provider: rest[0]!, key, ...(values.name === undefined ? {} : { name: values.name }), ...(values.model?.length ? { models: values.model } : {}) },
+        Date.now, (await deviceKey(context.directory)).publicKey);
+      await act(context, { type: "credentials-sync" }, "dial").catch(() => undefined);
+    } catch (error) {
+      if (error instanceof ModelKeyRefused) throw new ConnectorSetupError(`${error.message}.`);
+      throw error;
+    }
+    const summary = modelKeySummary(kept);
+    write(`Kept ${summary.name}, ${summary.kind === "subscription" ? "a subscription" : "a key"} for ${modelKeyProviderName(summary.provider)}, for ${keyedModels(kept).length} of its models.\n  ${summary.id}\n`
+      + "This host runs your own sessions on them, beside Pi's, and passes the key to the hosts you trust. It is a file only this computer's user reads, and it is in no log.\n");
+    return;
+  }
   if (command === "host" && (takes(0) || takes(2))) {
     if (takes(2)) {
       let value: Json;
@@ -1938,6 +2009,7 @@ export async function meshMain(given: string[], write: Write = text => { process
         : offeredExtension(answered.offer) ? `the extension ${offeredExtension(answered.offer)!.source}`
           : offeredBundle(answered.offer) ? `the ${offeredBundle(answered.offer)!.kind} ${offeredBundle(answered.offer)!.name}`
             : offeredMcp(answered.offer) ? `the MCP server ${offeredMcp(answered.offer)!.name}`
+            : offeredModelKey(answered.offer) ? `the model key ${offeredModelKey(answered.offer)!.name}, for ${modelKeyProviderName(offeredModelKey(answered.offer)!.provider)}`
               : offeredSource(answered.offer) ? `the ${documentKindNames[offeredSource(answered.offer)!.provider]} ${offeredSource(answered.offer)!.type} ${JSON.stringify(offeredSource(answered.offer)!.title)}` : answered.offer.name}.\n${reached(answered)}\n`);
     return;
   }

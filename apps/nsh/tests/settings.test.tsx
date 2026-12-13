@@ -494,6 +494,68 @@ describe("settings", () => {
     expect(app.requests().some(item => item.url === `${ORIGIN}/api/mcp-connections/mc1/shares/w2`)).toBe(false);
   });
 
+  test("Profile's Accounts keeps a model key on the person's hosts, lends it to a workspace once confirmed, and forgets it", async () => {
+    const at = "2026-12-13T10:00:00.000Z";
+    const providers = [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }];
+    const hosts = [{ id: "d1", name: "Studio Mac", trusted: true, reached: true }];
+    let keys: unknown[] = [];
+    let lent = "none";
+    const mine = () => ({ id: "0123456789abcdef", provider: "openai", name: "Work", kind: "api", hint: "wxyz", models: ["gpt-5*"], createdAt: at, hosts: ["d1"],
+      workspaces: [{ id: "w1", name: workspace.name, state: lent }] });
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/model-keys`]: () => ({ body: { keys, providers, hosts } }),
+      [`POST ${ORIGIN}/api/me/model-keys`]: () => { keys = [mine()]; return { body: { key: mine() } }; },
+      [`PUT ${ORIGIN}/api/workspaces/w1/model-keys/0123456789abcdef`]: () => { lent = "accepted"; keys = [mine()]; return { body: { lent: { offered: true, accepted: true } } }; },
+      [`DELETE ${ORIGIN}/api/me/model-keys/0123456789abcdef`]: () => { keys = []; return { body: { ok: true, removed: 1 } }; },
+    });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:model-keys-empty");
+    await app.press("id:model-key-add");
+    await app.waitFor("id:model-key-sheet");
+    await app.press("id:model-key-provider");
+    await app.press("text:OpenAI");
+    await app.type("id:model-key-value", "sk-proj-abcdwxyz");
+    await app.type("id:model-key-name", "Work");
+    await app.type("id:model-key-models", "gpt-5*");
+    await app.press("id:model-key-save");
+    await app.waitFor("id:model-key-0123456789abcdef");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/model-keys`)).toEqual({ provider: "openai", key: "sk-proj-abcdwxyz", name: "Work", models: ["gpt-5*"] });
+    await app.waitUntil(() => app.texts().join(" ").includes("OpenAI · …wxyz · gpt-5* · kept by Studio Mac"));
+
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return dialog.title?.startsWith("Lend ") ? "Lend" : dialog.title === "Forget model key" ? "Forget" : null; });
+    await app.press("id:model-key-lend-0123456789abcdef");
+    await app.waitFor("id:model-key-lend-sheet");
+    await app.press("id:model-key-lend-toggle-0123456789abcdef-w1");
+    await app.waitFor(`text:Work is offered to ${workspace.name}.`);
+    expect(asked).toEqual([`Lend Work to ${workspace.name}?`]);
+    expect(app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/workspaces/w1/model-keys/0123456789abcdef`)).toBe(true);
+    await app.waitFor("text:Lent: its members' sessions on your hosts run on it");
+    await app.press("text:Done");
+
+    await app.press("id:model-key-remove-0123456789abcdef");
+    await app.waitFor("id:model-keys-empty");
+    expect(asked).toEqual([`Lend Work to ${workspace.name}?`, "Forget model key"]);
+    expect(app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/me/model-keys/0123456789abcdef`)).toBe(true);
+  });
+
+  test("a Claude subscription's token is kept as a subscription, which the app offers to lend to no workspace", async () => {
+    const key = { id: "fedcba9876543210", provider: "anthropic", name: "Claude Max", kind: "subscription", hint: "abcd", createdAt: "2026-12-13T10:00:00.000Z", hosts: ["d1"],
+      workspaces: [{ id: "w1", name: workspace.name, state: "none" }] };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/model-keys`]: { body: { keys: [key], providers: [{ id: "anthropic", name: "Anthropic" }], hosts: [{ id: "d1", name: "Studio Mac", trusted: true, reached: true }] } },
+    });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:model-key-fedcba9876543210");
+    await app.waitFor("text:Subscription");
+    expect(app.shows("id:model-key-lend-fedcba9876543210")).toBe(false);
+    await app.press("id:model-key-add");
+    await app.press("id:model-key-provider");
+    await app.press("text:Anthropic");
+    await app.type("id:model-key-value", "sk-ant-oat01-token");
+    await app.waitFor("id:model-key-subscription");
+  });
+
   test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let asked = false;

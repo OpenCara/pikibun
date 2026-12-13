@@ -28,8 +28,9 @@ import { findMeshRow, meshRefusal } from "./mesh-map";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import {
   bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
-  type LentSource, type OfferedBundle,
+  modelKeyOffers, type LentSource, type OfferedBundle,
 } from "../../shared/src/mesh-offers";
+import { modelKeyProvider, modelKeyProviderName, modelKeyProviders, parseModelKeySummary, type ModelKeySummary } from "../../shared/src/model-keys";
 import { documentKind } from "../../shared/src/sources";
 import { fileUploadLimits } from "../../shared/src/file-uploads";
 import { keptElsewhere, memoryPlace, repositoryFromAddress, sessionSettingNames, workspaceMemoryStore, type MeshRepository } from "../../shared/src/mesh-workspace";
@@ -1091,6 +1092,38 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return removed;
   }
 
+  async function keptModelKeys(): Promise<{ keys: (ModelKeySummary & { hosts: string[] })[]; hosts: OwnHost[]; unreachable: string[] }> {
+    const hosts = await client.ownHosts();
+    const keys = new Map<string, ModelKeySummary & { hosts: string[] }>();
+    const unreachable: string[] = [];
+    await Promise.all(hosts.map(async host => {
+      if (!host.address) { unreachable.push(host.name); return; }
+      let said: Record<string, unknown>;
+      try { said = await ownAsk(host, "model-keys"); }
+      catch (error) {
+        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
+        unreachable.push(host.name);
+        return;
+      }
+      for (const item of Array.isArray(said.keys) ? said.keys : []) {
+        const summary = parseModelKeySummary(item);
+        if (!summary) continue;
+        const known = keys.get(summary.id);
+        if (known) known.hosts.push(host.device);
+        else keys.set(summary.id, { ...summary, hosts: [host.device] });
+      }
+    }));
+    const listed = [...keys.values()].sort((left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1));
+    return { keys: listed, hosts, unreachable: unreachable.sort() };
+  }
+
+  async function keptModelKey(id: string): Promise<{ key: ModelKeySummary & { hosts: string[] }; hosts: OwnHost[] }> {
+    const { keys, hosts } = await keptModelKeys();
+    const key = keys.find(item => item.id === id);
+    if (!key) throw new ApiError(404, "not_found", "None of your hosts that are up keeps that model key.");
+    return { key, hosts };
+  }
+
   async function accountRepositories(id: string, path?: string | null): Promise<Record<string, unknown>> {
     const { accounts, hosts } = await keptAccounts();
     const kept = accounts.find(account => account.id === id);
@@ -1333,6 +1366,47 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { status: "connected", account: { id: made.id, provider: "github", host: "github.com", organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null } };
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
+    "GET /api/me/model-keys": async () => {
+      const kept = await keptModelKeys();
+      const { person } = await identity();
+      const lending = await Promise.all((await workspaces()).filter(item => !item.personal && item.role !== "viewer")
+        .map(async item => ({ item, held: await state(item.id).catch(() => undefined) })));
+      const lent = (id: string) => lending.map(({ item, held }) => {
+        const found = held ? modelKeyOffers(held.state).find(offer => offer.offer.member === person && offer.key.id === id) : undefined;
+        return { id: item.id, name: item.name, state: found ? found.offer.answer ?? "offered" : "none" };
+      });
+      return {
+        keys: kept.keys.map(key => ({ ...key, workspaces: lent(key.id) })), providers: Object.entries(modelKeyProviders).map(([id, name]) => ({ id, name })),
+        hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })),
+      };
+    },
+    "POST /api/me/model-keys": async ({ body }) => {
+      if (!modelKeyProvider(body.provider)) throw invalid(`A model key is for one of ${Object.values(modelKeyProviders).join(", ")}.`);
+      if (typeof body.key !== "string" || !body.key.trim()) throw invalid("A model key is a provider and the key it gave you.");
+      if (body.name !== undefined && typeof body.name !== "string") throw invalid("A key's name is text.");
+      const models = Array.isArray(body.models) ? body.models.filter((item): item is string => typeof item === "string" && item.trim() !== "").map(item => item.trim()) : [];
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "A model key is kept by one of your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = await ownAsk(chosen, "model-key-add", {
+        provider: body.provider, key: body.key, ...(typeof body.name === "string" && body.name.trim() ? { name: body.name.trim() } : {}), ...(models.length ? { models } : {}),
+      });
+      const made = parseModelKeySummary(said.key);
+      if (!made) throw new ApiError(502, "invalid_answer", `${chosen.name}'s answer wasn't understood.`);
+      return { key: { ...made, hosts: [chosen.device] }, ...(chosen.trusted ? {} : { untrusted: true }) };
+    },
+    "DELETE /api/me/model-keys/:key": async ({ params }) => {
+      const { key, hosts } = await keptModelKey(params.key!);
+      let removed = 0;
+      for (const device of key.hosts) {
+        const gone = await ownAsk(hosts.find(host => host.device === device)!, "model-key-remove", { id: key.id }).then(() => true, (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404 && /keeps no model key/.test(error.message)) return false;
+          throw error;
+        });
+        if (gone) removed++;
+      }
+      return { ok: true, removed };
+    },
     "GET /api/git/accounts/:account/repositories": async ({ params, query }) => accountRepositories(params.account!, query.get("path")),
     "GET /api/served-hosts": async () => ({ hosts: (await client.servedHosts()).map(device => ({ connectorId: device })) }),
     "PUT /api/served-hosts/:host": async ({ params }) => {
@@ -1581,6 +1655,36 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (found.offer.member === person) await client.offerBundle(held.id, { kind: found.bundle.kind, name: found.bundle.name }, false);
       else if (managesOffers(held.state, person)) await client.answerOffer(held.id, found.offer.id, "disallowed");
       else throw new ApiError(403, "refused", "Only whoever offered a skill withdraws it. An owner or admin disables or disallows it.");
+      forget(held.id);
+      return { ok: true };
+    },
+    "GET /api/workspaces/:workspace/model-keys": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
+      const keys = modelKeyOffers(held.state).map(({ offer, key }) => ({
+        id: offer.id, keyId: key.id, provider: key.provider, providerName: modelKeyProviderName(key.provider), name: key.name, ...(key.models ? { models: key.models } : {}),
+        memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member), state: offer.answer ?? "offered",
+        ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person,
+      })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : left.id < right.id ? -1 : 1));
+      return { keys, answers: managesOffers(held.state, person) };
+    },
+    "PUT /api/workspaces/:workspace/model-keys/:key": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { key } = await keptModelKey(params.key!);
+      if (key.kind === "subscription") throw new ApiError(403, "refused", `${key.name} is a subscription, which serves your own sessions alone: it isn't lent to a workspace.`);
+      const lent = await client.lendModelKey(held.id, { id: key.id, provider: key.provider, name: key.name, ...(key.models ? { models: key.models } : {}) }, true);
+      forget(held.id);
+      return { lent };
+    },
+    "DELETE /api/workspaces/:workspace/model-keys/:key": async ({ params }) => {
+      const held = await state(params.workspace!);
+      const { person } = await identity();
+      const found = modelKeyOffers(held.state).find(item => item.key.id === params.key || item.offer.id === params.key);
+      if (!found) throw new ApiError(404, "not_found", "That workspace was lent no such model key.");
+      if (found.offer.member === person) await client.lendModelKey(held.id, { id: found.key.id }, false);
+      else if (managesOffers(held.state, person)) await client.answerOffer(held.id, found.offer.id, "disallowed");
+      else throw new ApiError(403, "refused", "Only whoever lent a model key takes it back. An owner or admin disables or disallows it.");
       forget(held.id);
       return { ok: true };
     },

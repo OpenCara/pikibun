@@ -23,7 +23,7 @@ An [account service](self-hosting.md) can keep the file for you instead: `pikibu
 
 **Settings → Profile → Devices** lists your devices, and shows a code that enrols another as text, a link and a QR code; on a host, `pikibun mesh enrol` does. A code works once, for fifteen minutes, and only while the device that showed it stays open.
 
-- An app or a host is enrolled until you remove it. A browser is enrolled for seven days by a code made for one (Settings → Profile → Devices → Enrol a browser in the app, or `pikibun mesh enrol --browser` on a host), and its key can't be copied out of it. A browser starts and uses sessions on your hosts, and keeps your notifications and preferences, but your hosts refuse it Git accounts and credentials, MCP servers and document accounts, a host's settings, the account service a host is signed in to (and the backup kept there), claims, skills and plugins, and former sessions: use the app or the host for those ([why](design/mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
+- An app or a host is enrolled until you remove it. A browser is enrolled for seven days by a code made for one (Settings → Profile → Devices → Enrol a browser in the app, or `pikibun mesh enrol --browser` on a host), and its key can't be copied out of it. A browser starts and uses sessions on your hosts, and keeps your notifications and preferences, but your hosts refuse it Git accounts and credentials, model keys, MCP servers and document accounts, a host's settings, the account service a host is signed in to (and the backup kept there), claims, skills and plugins, and former sessions: use the app or the host for those ([why](design/mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 - A device removes the ones enrolled after it, and itself. The recovery code removes any.
 - A removal reaches a host when it next hears of it; until then that host still answers the removed device ([what that means](design/mesh.md#what-it-doesnt-protect-against)).
 
@@ -32,6 +32,7 @@ An [account service](self-hosting.md) can keep the file for you instead: `pikibu
 **Settings → Profile** holds:
 
 - **Identity**: your **Display name**, and the **Git author name** and **Git author email** that commits in sessions you own are made with. All three are settings of your log, which everyone you share a workspace with reads. Without the last two you commit by your name, at an address that leads nowhere. New sessions pick up a change.
+- **Models**: your own keys for model providers, an API key or a Claude subscription's token, which your hosts keep and run your sessions on, and which you may lend to a workspace ([Hosts](hosts.md#your-own-model-keys)). They are in no log.
 - **Git accounts**: the tokens your hosts keep for Git hosts, added and forgotten from any of your devices ([Hosts](hosts.md#tokens-for-git-hosts)). They are in no log.
 - **Documents** and **Remote MCP servers**: the document accounts and the MCP servers you sign in to, which one of your hosts keeps the same way and makes each call with itself ([Hosts](hosts.md#mcp-servers-and-documents)).
 - **Devices** and the **Recovery code**, as above.

@@ -46,6 +46,24 @@ A host can also offer the models a Pi extension provides (a proxy, a subscriptio
 
 Sessions on a host also follow Pi's `compaction` settings (`enabled`, `reserveTokens`, `keepRecentTokens`, and `compaction.modelOverrides` per exact `provider/modelId`), which decide when a long conversation is summarized. Pi's defaults apply where these are unset, with one exception: a reasoning model keeps a tenth of its context window, between 16K and 64K tokens, as `reserveTokens` instead of Pi's 16K. The host's own `compaction` setting replaces each count it sets; its fields in Settings → Hosts take a plain number or one with a K or M suffix (`64K`, `0.1M`). Compaction starts in the background, a `backgroundTokens` margin (a pi-durable setting) before the conversation comes within `reserveTokens` of the context window, and the next message waits for a summary once it is within the reserve. Pikibun reads that margin from pi-durable's `DEFAULT_COMPACTION_POLICY` (32K tokens as of pi-durable 1.8), and a session's Context panel shows where its model starts.
 
+## Your own model keys
+
+You can also give your hosts a key of your own for a model provider: an API key, or the token of a Claude Pro or Max subscription that `claude setup-token` prints. In the app, **Settings → Profile → Accounts → Models → Add key**; on a host:
+
+```sh
+pikibun mesh model-key openai --name Work < key.txt          # or --key-file key.txt
+pikibun mesh model-key openrouter --model 'anthropic/*' --model 'openai/gpt-5*' < key.txt
+pikibun mesh model-keys                                      # what your hosts keep, without the keys
+pikibun mesh model-key ID --remove
+```
+
+- The key's models then show in the model menu of every session you start on that host, in every workspace you have a role in, beside the host's own, named with the key's name (`GPT-5 (Work)`). You need no Pi sign-in on the host for them.
+- The providers are the ones a key alone reaches: Anthropic, OpenAI, Google (Gemini API), OpenRouter, xAI, Groq, Mistral, DeepSeek, Cerebras, Fireworks, Together, Hugging Face, Moonshot AI, Z.ai, MiniMax, NVIDIA, Vercel AI Gateway and OpenCode. `--model` (or **Models** in the app) limits a key to some of a provider's models, by ID or a beginning and `*`. A key serves at most 100 models, so a provider with more, such as OpenRouter, needs one.
+- A host keeps the key in a file only its user reads, sealed like its other secrets, and passes it to [the hosts you trust with your tokens](#tokens-for-git-hosts), which forget it when you stop trusting them or forget it on any of them. Your devices keep none, and no log holds it. A session gets the key for each request it makes, below what Pikibun records, and the host checks again each time that the session may use it.
+- Sign-ins that renew themselves (ChatGPT, GitHub Copilot, Gemini CLI) stay Pi's sign-ins on each host: sign Pi in there.
+
+To let a workspace's other members use a key, lend it: the app's **Lend** beside the key, or `pikibun mesh model-key lend WORKSPACE KEY` (`--withdraw` takes it back). Once an owner or admin of the workspace accepts it, which lending does itself where you are one, its models show to the workspace's members on your hosts that keep the key and are [shared with the workspace](#sharing-a-host), and every request they make on them is paid with your key. The key stays on your hosts; nobody sees it. A subscription is never lent: subscriptions are for their own person, and their terms usually forbid sharing them.
+
 ## Sharing a host
 
 A host runs your sessions in every workspace you have a role in, and nobody else's. To let a workspace's members start their own sessions on it, offer it to the workspace: **Settings → Hosts →** the host **→ Sharing**, or `pikibun mesh share WORKSPACE` on the host. It takes their sessions once an owner or admin of the workspace accepted the offer, which sharing does itself where you are one. `pikibun mesh unshare WORKSPACE`, or the same switch, withdraws it; the sessions members started stay.

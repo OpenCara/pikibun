@@ -90,6 +90,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/git/accounts`]: { body: { accounts: [] } },
     [`GET ${ORIGIN}/api/source-accounts`]: { body: { accounts: [], oauth: [] } },
     [`GET ${ORIGIN}/api/mcp-connections`]: { body: { connections: [] } },
+    [`GET ${ORIGIN}/api/me/model-keys`]: { body: { keys: [], providers: [{ id: "anthropic", name: "Anthropic" }, { id: "openai", name: "OpenAI" }], hosts: [] } },
     [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: {} } },
     [`PUT ${ORIGIN}/api/me/preferences`]: (request: Request) => ({ body: { preferences: JSON.parse(request.body ?? "{}") } }),
     [`GET ${ORIGIN}/api/me/backup`]: { body: { recovery: true, kept: true, workspaces: 1, preferences: false } },

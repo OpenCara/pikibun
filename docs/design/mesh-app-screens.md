@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 47 are new: 39 the logs', 6 asked of a host, and 2 the device's.
+The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 53 are new: 42 the logs', 9 asked of a host, and 2 the device's.
 
-### Asked of the logs this device keeps (94)
+### Asked of the logs this device keeps (97)
 
 | The app asks | What it is |
 |---|---|
@@ -83,6 +83,8 @@ The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET, PUT /api/workspaces/:workspace/attachments` | How large a file attached in a workspace may be, a setting in its log |
 | `GET /api/connectors` | The hosts of this person and of their workspaces' members: the devices of kind host in their logs |
 | `DELETE /api/connectors/:host` | Removing a host of one's own: a device removed in its person's log |
+| `GET /api/workspaces/:workspace/model-keys` | The model keys members lend a workspace: offers in its log, each kept by its lender's hosts, which run the members' sessions on it (new) |
+| `PUT, DELETE /api/workspaces/:workspace/model-keys/:key` | Lending a model key to a workspace, and taking it back: an offer in the workspace's log (new) |
 | `GET /api/trusted-hosts`<br>`PUT, DELETE /api/trusted-hosts/:host` | The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts |
 | `GET /api/served-hosts` | The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, and which act for them on the workspace's other hosts, a setting in their log (new) |
 | `PUT, DELETE /api/served-hosts/:host` | Letting a person's tokens serve their own sessions on another member's host, and that host act for them on the workspace's other hosts, and stopping: it asks one of the person's hosts, which keeps the tokens (new) |
@@ -106,7 +108,7 @@ The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (99)
+### Asked of a host (102)
 
 | The app asks | What it is |
 |---|---|
@@ -117,6 +119,8 @@ The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/git/accounts/github/device/:code` | Whether GitHub granted the sign-in yet, asked by the host it started on |
 | `DELETE /api/git/accounts/:account` | Forgetting a token, on every host of the person's that keeps it |
 | `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it |
+| `GET, POST /api/me/model-keys` | A person's keys for model providers, each kept by their own hosts and passed between the hosts they trust, which run their sessions on its models (new) |
+| `DELETE /api/me/model-keys/:key` | Forgetting a model key, on every host of the person's that keeps it (new) |
 | `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
 | `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
 | `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |
@@ -266,7 +270,7 @@ The table has 273 names. 226 are ones the app asked a Pikibun server: 55 are now
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
-| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. **Backup**: a file sealed on the device ([backups in the app](mesh-preferences.md#making-a-backup-in-the-app)); kept in an account through one of the person's hosts that is signed in to one ([from the app](mesh-account-backup.md#from-the-app)); the app itself signs in to none. Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
+| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. **Backup**: a file sealed on the device ([backups in the app](mesh-preferences.md#making-a-backup-in-the-app)); kept in an account through one of the person's hosts that is signed in to one ([from the app](mesh-account-backup.md#from-the-app)); the app itself signs in to none. **Models**: the person's own keys for model providers, kept by their trusted hosts and lent to a workspace from there ([model keys](mesh-model-keys.md#from-a-persons-devices)). Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
 | Settings › Password | Gone |
 | Settings › Notifications, and showing them | The preferences and the browsers told: kept by the person's own hosts. Showing them: the feeds of the hosts that run the sessions, and Web Push from the person's own hosts ([notifications](mesh-notifications.md)). The iPhone app's pushes while closed: not built |
 | Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |

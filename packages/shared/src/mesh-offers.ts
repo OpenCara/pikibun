@@ -8,6 +8,7 @@ import type { Json } from "./log-rules.js";
 import { DEVICE_KEY } from "./mesh-log.js";
 import { BUNDLE_DIGEST, BUNDLE_NAME, bundleKinds, bundleLimits, type BundleKind } from "./mesh-bundles.js";
 import { remoteMcpLimits, remoteMcpToolKey, validRemoteMcpPrefix } from "./remote-mcp.js";
+import { modelKeyProvider, validModelKeyName, validModelPatterns } from "./model-keys.js";
 import { documentItemTypes, documentKind, sourceLimits, type DocumentItemType, type DocumentKind } from "./sources.js";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "./repositories.js";
 import type { WorkspaceLogState, WorkspaceOffer } from "./workspace-log.js";
@@ -85,6 +86,39 @@ export function credentialOffers(state: WorkspaceLogState): CredentialOffer[] {
 
 export function lentBy(state: WorkspaceLogState, person: string, writes: boolean): LentCredential[] {
   return credentialOffers(state).filter(item => item.offer.member === person && item.offer.answer === "accepted" && (!writes || item.credential.writes)).map(item => item.credential);
+}
+
+const MODEL_KEY_NAME = /^model-key\.([0-9a-f]{16})$/;
+
+export interface LentModelKey { id: string; provider: string; name: string; models?: string[] }
+
+export interface ModelKeyOffer { offer: WorkspaceOffer; key: LentModelKey }
+
+export const modelKeyOfferName = (id: string): string => `model-key.${id}`;
+
+export function modelKeyOfferValue(key: Omit<LentModelKey, "id">): Json {
+  return { kind: "model-key", provider: key.provider, name: key.name, ...(key.models?.length ? { models: [...key.models] } : {}) };
+}
+
+export function offeredModelKey(offer: Pick<WorkspaceOffer, "name" | "value">): LentModelKey | undefined {
+  const id = MODEL_KEY_NAME.exec(offer.name)?.[1];
+  const value = offer.value;
+  if (!id || !value || typeof value !== "object" || Array.isArray(value) || value.kind !== "model-key") return undefined;
+  if (Object.keys(value).some(key => !["kind", "provider", "name", "models"].includes(key)) || !modelKeyProvider(value.provider) || !validModelKeyName(value.name)
+    || (value.models !== undefined && !validModelPatterns(value.models))) return undefined;
+  return { id, provider: value.provider, name: value.name, ...(value.models !== undefined ? { models: [...value.models as string[]] } : {}) };
+}
+
+export function modelKeyOffers(state: Pick<WorkspaceLogState, "offers">): ModelKeyOffer[] {
+  return state.offers.flatMap(offer => {
+    const key = offeredModelKey(offer);
+    return key ? [{ offer, key }] : [];
+  });
+}
+
+export function lentModelKeys(state: Pick<WorkspaceLogState, "offers" | "roles">, person: string): LentModelKey[] {
+  if (!state.roles[person]) return [];
+  return modelKeyOffers(state).filter(item => item.offer.member === person && item.offer.answer === "accepted").map(item => item.key);
 }
 
 const MCP_NAME = /^mcp\.([0-9a-f]{16})$/;

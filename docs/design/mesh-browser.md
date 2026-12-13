@@ -430,7 +430,8 @@ person's own hosts, the owner decided (#750, from finding 108 of the architectur
   | Its notifications and its person's private preferences | `notify-config`, `notify-preferences`, `notify-subscribe`, `notify-unsubscribe`, `notify-test`, `preferences` |
 
   Everything else is refused: credentials and signing in to GitHub (`credentials`, `credential-*`,
-  `credentials-sync`, `github-device*`), MCP servers and document accounts, which keep what they signed in with
+  `credentials-sync`, `github-device*`), model keys (`model-keys`, `model-key-*`, `model-keys-sync`,
+  [model keys](mesh-model-keys.md)), MCP servers and document accounts, which keep what they signed in with
   (`mcp*`, `source*`), claims (`claim-github`, `claims-check`), bundles (`bundle-put`), the host's settings
   (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
   (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), and the backup keys that open

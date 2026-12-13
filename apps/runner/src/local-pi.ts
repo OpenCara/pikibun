@@ -21,6 +21,7 @@ export interface LocalModels {
   resolve(model: ModelDefinition): Promise<ResolvedLocalModel>;
   readonly compaction?: CompactionSettings;
   readonly modelRegistry?: ModelRegistry;
+  readonly catalog?: Models;
   provide?(sources: readonly ProviderSource[]): Promise<ProvidedModels[]>;
 }
 
@@ -256,6 +257,7 @@ export async function loadLocalPiModels(options: LocalPiOptions = {}): Promise<L
   return {
     manifest,
     provide,
+    catalog: runtime,
     ...(modelRegistry ? { modelRegistry } : {}),
     ...(options.compaction ? { compaction: options.compaction } : {}),
     async resolve(model) {

@@ -1,126 +1,151 @@
-# A person's own model providers
+# A person's own model keys, on their hosts, lent to a workspace
 
-Status: **proposed**, nothing of it is built. A person sets up model providers on their profile (a provider and an
-API key), chooses one of its models in the chat box, and the host that runs the message runs it with that key. Today
-a host offers only the models Pi on it is signed in to, and everyone who runs a session there uses its owner's
-accounts. Every choice below that is the owner's to make is marked **Proposed**; the
-[decisions for the owner](#decisions-for-the-owner) list them.
+Status: **built** for a person's own sessions on their hosts and for other members' sessions on the hosts of a person
+who lent a key; a call through the lender's host from another host, and a person's MCP sign-ins passed between their
+trusted hosts, are [the next parts](#not-built). Every choice here that changes what people may do or what others can
+read is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
-Built beside this note, in the same pull request: a host now tells members the reasoning levels each of its models
+A person keeps their own keys for model providers (an API key, or a subscription's long-lived token) on their own
+hosts, from the app or the command line. Their hosts then run their sessions on those keys' models, beside the models
+Pi on each host is signed in to; the hosts they trust pass the keys to each other; and a key they lend to a workspace
+serves the workspace's other members' sessions on their hosts too. Before, a host offered only the models Pi on it was
+signed in to, and everyone who ran a session there spent its owner's accounts.
+
+It follows [decision 6](mesh.md#decisions), as [Git credentials](mesh-credentials.md) and
+[MCP sign-ins](mesh-connections.md) do: a key is in no log, it is kept by its person's hosts and goes to no one
+else's, and lending one is an offer in a workspace's log that names the key and never holds it.
+
+Built earlier, beside the first version of this note: a host tells members the reasoning levels each of its models
 runs at (`MeshModel.thinkingLevels` and `thinkingLevel`, in its `sessions` answer), so the chat box's **Reasoning**
-chip and `/thinking` work on the mesh. Before, the answer held a model's provider, ID and name only, and the chip
-never showed.
+chip and `/thinking` work on the mesh.
 
-## What is there today
+## What a host keeps
 
-- **A host's models are its own.** The connector reads Pi's `auth.json` and `models.json` on its computer and offers
-  the models with a sign-in (`LocalModels.manifest` in `apps/runner/src/local-pi.ts`), less those its owner turned
-  off. A member who runs a session there spends the host owner's account.
-- **Model sign-ins never leave the host** ([connections](connections.md#what-isnt-here-yet)), and in the mesh a
-  person's secrets live on the hosts they trust and never go to another person's host
-  ([decision 6](mesh.md#decisions), [credentials](mesh-credentials.md#the-hosts-a-person-trusts)).
-- **Pi takes a key per request.** `Models.streamSimple(model, context, { apiKey })` uses that key for the request
-  whatever the host has stored for the provider, and Pi's built-in catalog lists every built-in provider's models
-  without a sign-in (`getModels(provider)`), with their reasoning levels. So a host can run a model it has no account
-  for, given a key, without writing anything to `auth.json`.
+One sealed file for each key, in `mesh/model-keys` in the host's state directory (`0600`, in a `0700` directory),
+sealed as Git credentials are: its ID, its provider, a name the person gives it, the key, the models it is limited
+to, when it was added and the host it was first given to.
 
-## Where the key is kept
+- **Providers**: those of Pi's built-in providers that take a plain key and need nothing else, listed in
+  `modelKeyProviders` (`packages/shared/src/model-keys.ts`): Anthropic, OpenAI, Google Gemini, OpenRouter, xAI, Groq,
+  Mistral, DeepSeek, Cerebras, Fireworks, Together AI, Hugging Face, Moonshot AI, Z.ai, MiniMax, NVIDIA, Vercel AI
+  Gateway and OpenCode Zen. One that needs an endpoint, a region or a cloud sign-in (Bedrock, Azure, Vertex,
+  Cloudflare) isn't, nor is one an extension or `models.json` defines, whose address and use of the key are the
+  host's own.
+- **A subscription's long-lived token** is kept as a key is: Claude's, which `claude setup-token` prints
+  (`sk-ant-oat…`), runs on Pi's Anthropic provider as Claude Code's sign-in. The app and `pikibun mesh model-keys`
+  call it a subscription. A sign-in that renews itself with a refresh token used once (ChatGPT's and Codex's, GitHub
+  Copilot's, Gemini's) can't be kept by more than one host, so it stays Pi's sign-in on one host, which that host
+  offers as it does today.
+- **A key is kept as it was given.** The host doesn't ask the provider whether it works: the first message says.
+  It is printable ASCII with no space, at most 4,096 characters.
+- **Which models**: the provider's models in Pi's built-in catalog, or those of them the person names (exact IDs, or
+  a prefix and `*`, at most 50). A key serves at most 100 models: a provider with more (OpenRouter, Vercel AI Gateway,
+  Hugging Face, OpenCode Zen) is kept only with the models named.
+- **At most 50 keys** a host.
 
-**Proposed**: on the device it was typed on, and nowhere else at rest.
+## The hosts a person trusts
 
-- **In the device's own storage**, beside its logs: `model-keys.json` in what the device keeps (Native Shell's data
-  folder, a browser's IndexedDB), with the person's ID, as `preferences.json` is. A file of another person is read
-  as none. Each entry: an ID, the provider, the key, a name the person gives it, and when it was added.
-- **Never in a log, and not passed between the person's devices.** Private preferences travel through the person's
-  hosts ([how](mesh-preferences.md#how-they-travel)); a key would then rest on every one of their hosts, which is
-  what keeping it on the device avoids. A person types it on each device they chat from.
-- **Not in a backup.** A backup is a file people copy to drives and messages; sealed, but guessable offline from a
-  weak passphrase. A restored device asks for its keys again.
+The hosts a person trusts with their Git tokens (`trusted.<device>` in their log, [credentials](mesh-credentials.md#the-hosts-a-person-trusts))
+keep the same keys, by the same rules and with their own request, `model-keys-sync`, so that a host that doesn't know
+it answers nothing and syncs its Git tokens as before:
 
-The alternative is to keep it like a Git token, on the person's trusted hosts ([credentials](mesh-credentials.md)),
-added from the profile and synced between those hosts. A session on the person's own host would then need no key
-from the app, and scheduled prompts would keep working; but the key would still have to travel for a session on
-another person's host, which is the point of the request. Both can come: the device's copy first, the hosts' later.
+- each sends the others what it keeps and the IDs of what it forgot (kept a year), when one is added or forgotten,
+  when its person's log changes, and once an hour;
+- a key forgotten on one is forgotten on all, and doesn't come back from one that still had it;
+- a host that isn't trusted is sent nothing and answers no such request; a host that is no longer trusted forgets
+  what another host gave it, and withdraws it from the workspaces it was lent to.
 
-## How it reaches the host
+**Proposed**: the same trust as Git tokens, not a setting of its own. A person who trusts a host with their tokens
+trusts it with their keys.
 
-**Proposed**: with the message that uses it, and only then.
+## Whose sessions it serves
 
-- **The chat box sends it.** A message (`submit`, and a side question, `ask`) whose model is one of the person's own
-  carries `options.key` beside `options.model`. The door adds it from the device's storage as it passes the message
-  to the host (`POST /api/sessions/:session/submit` in `packages/client/src/mesh-api.ts`); the screens never hold
-  it. It crosses the connection iroh encrypts between the device and the host, as a Git token does.
-- **The host keeps it in memory, for that session and that provider**, and gives it to Pi with each of the
-  session's requests to the provider. It isn't written to disk: not to the session's record, its transcript, the
-  host's logs or its prompt-cache refreshes, which keep a request's options to replay them (the key is added below
-  that layer, in `cache-warming.ts`'s terms).
-- **It lasts until the host restarts or the session is packed or moved.** The next message from the person's app
-  brings it again. Until then, anything that runs the session without a message from the app (a scheduled prompt, a
-  message from another session through the `sessions` tool, a retry after a restart) fails its model request with
-  the reason in words: this model runs on its person's own key, which the host no longer holds; send a message from
-  the app.
-- **A session starts on one of the host's own models**, as today, and the first message switches it to the chosen
-  one. A session's starting model is what its host reopens it with after a restart, and a host can't open one on a
-  model it has no key for.
+A host lists a key's models in its `sessions` answer, and takes a session or a message on one of them, for:
 
-## Which models are offered
+- **its own person**, in every workspace, for their own sessions;
+- **another member of a workspace the key is lent to**, once an owner or admin accepted the offer, for their sessions
+  on this host, which they reach as they do today: the host is shared with the workspace.
 
-- **The host says which it can run with a key.** The `sessions` request gains `providers`, the IDs of the providers
-  the asking person holds keys for (at most 16), and the answer gains `keyed`: the models of Pi's built-in catalog for
-  those providers, with their reasoning levels, at most 200. A provider is offered only if it is one of Pi's built-in
-  providers that take an API key (Anthropic, OpenAI, Google, OpenRouter, xAI, Groq, Mistral, DeepSeek and the rest);
-  one an extension or `models.json` defines isn't, as its address and its use of the key are the host's own.
-- **The chat box lists them apart**: the host's models, then "Your keys" with the provider's name. A model the host
-  also offers on its own account is listed twice, and the person picks whose account pays.
-- **Refused before anything runs**: a key for a provider the host doesn't run with keys, a model outside that
-  provider's catalog, a reasoning level the model doesn't take, and a key that isn't printable ASCII without spaces
-  or is over 4 KiB.
+A key's models are named apart from the host's own: the provider is `<provider>.key-<the key's ID>`
+(`anthropic.key-0123456789abcdef`), and the name is the model's with the key's name after it
+(`Claude Sonnet 4.5 (Work)`). A model the host also offers on Pi's sign-in is listed twice, and the person picks whose
+account pays. The host's own models come first, and the list is cut at 200.
 
-## Who it serves
+**Proposed: a person's own key serves their own sessions in every workspace**, without lending. It is their account,
+on their host.
 
-- **Proposed: only the session's owner sends a key.** A member who may write to someone else's session and chooses
-  their own key is refused in words. While the owner's key is held, every message in that session that uses that
-  provider's models runs with it, a member's included, as they use the session's model today.
-- **A conversation on a model the host doesn't offer never falls back to the host's account.** Without a key held,
-  its requests fail as above, even where the host is signed in to that provider and only turned the model off.
-- **Proposed: a person's own hosts get the key without asking; another person's host after a question.** The first
-  time the chat box would send a key to a host that isn't the person's, it says whose host it is and that they can
-  read the key, and sends it once the person agrees; the device remembers that answer for that host. This departs
-  from [decision 6](mesh.md#decisions) (a secret never goes to another person's host), and is the reason for this
-  note.
+**Proposed: a subscription isn't lent.** A personal subscription's terms usually forbid sharing it, so the app and
+the command line refuse to lend a key the host recognizes as one (Claude's `sk-ant-oat…`). It still serves its
+person's own sessions on every host they trust.
 
-## The app
+## How a session uses it
 
-- **Settings › Profile › Model providers**: the list of the device's keys, each with its provider, its name and the
-  key's last four characters; **Add** (a provider from Pi's list, the key, a name) and **Remove**. The door's names:
-  `GET` and `POST /api/me/model-keys`, `DELETE /api/me/model-keys/:id`.
-- **The chat box**: the model picker as above, with the **Reasoning** chip for a keyed model as for any other; the
-  question before a key first goes to another person's host.
+The session's model calls go to Pi's built-in provider for the key, with the key given for that request
+(`apiKey` in the request's options, which wins over anything the host has stored for the provider). Nothing is
+written to Pi's `auth.json`.
+
+- **The key is read at each request**, from the host's files, and checked against the logs: that the session's owner
+  is the host's person, or that the key is lent to the session's workspace and the offer accepted. A key forgotten,
+  withdrawn, disabled or disallowed serves no request from the next one; the request fails saying why, and the next
+  message can choose another model.
+- **The key is added below what is recorded.** A session's prompt-cache refreshes keep a request's options to replay
+  them; the key is added inside that layer, so it is in no record, no transcript and no log of the host's.
+- **A session can start on a key's model**, and reopens on it after the host restarts. Opening it doesn't need the
+  key: a session whose key is gone opens, and its next request says the key is gone.
+- **Choosing a key's model in a message** is refused before anything runs unless the key serves that session, the
+  model is one the key serves, and its reasoning level is one the model takes.
+
+## From a person's devices
+
+Three more `own` actions, for the devices of the host's own person and not a browser's key (as for Git tokens):
+
+| Action | What |
+|---|---|
+| `model-keys` | What the host keeps, without the keys: each key's ID, provider, name, kind (`api` or `subscription`), last four characters (none for a key shorter than 12), models and when it was added; and whether its person trusts it |
+| `model-key-add` | A provider, a key, a name and the models it is limited to. The key crosses the connection iroh encrypts between the device and the host, and is kept nowhere else |
+| `model-key-remove` | Forgets one, and withdraws it from the workspaces it was lent to |
+| `model-keys-sync` | Between two hosts their person trusts |
+
+The app's door answers `GET` and `POST /api/me/model-keys` and `DELETE /api/me/model-keys/:key`, asking every host of
+the person that says where it is reached and showing each key once with the hosts that keep it; a key added goes to
+the first host the person trusts, or the first that is up. `GET`, `PUT` and `DELETE
+/api/workspaces/:workspace/model-keys/:key` list what is lent to a workspace, lend a key and take it back.
+
+**Settings → Profile → Accounts → Models** lists them, adds one (a provider, the key, a name and, optionally, the
+models), forgets one, and lends one to a workspace or takes it back; a subscription offers no **Lend**.
+
+```
+pikibun mesh model-keys                                         what this host keeps
+pikibun mesh model-key PROVIDER [--name NAME] [--model ID]...  keeps a key, read from standard input or --key-file
+pikibun mesh model-key ID --remove
+pikibun mesh model-key lend WORKSPACE ID [--withdraw]
+```
+
+## Lending one to a workspace
+
+`pikibun mesh model-key lend`, or the app, signs [an offer](mesh-offers.md) named `model-key.` and the key's ID, whose
+value names the provider, the key's name and its models, and holds nothing of the key:
+`{ "kind": "model-key", "provider", "name", "models"? }`. An owner's or admin's own is accepted as it is lent; any
+other member's waits for an owner or admin, who accepts, disables or disallows it. Forgetting the key withdraws it.
 
 ## What it doesn't protect against
 
-- **The host's owner reads the key**: in the host's memory, and by pointing the provider somewhere else in Pi's
-  `models.json` on that computer. Sending a key to a host trusts its owner with it until the person replaces the key.
-- **A key wider than its use.** A provider's key usually spends without a limit; a person who lends one to another
-  person's host should make one with a spending limit for it.
-- **The device's storage**, which anyone who reads it reads, as with the device's own key.
+- **The host's own user**, and anything that runs as them, reads the keys, as with Git tokens.
+- **A key wider than its use.** A provider's key usually spends without a limit. A person who lends one should make
+  one with a spending limit for it.
+- **A lent key's spending**: every member whose session runs on it spends from it, at whatever rate their sessions
+  run; nothing in Pikibun counts or caps it.
 
-## Phases
+## Not built
 
-1. Reasoning levels in the `sessions` answer and the chat box (built, above).
-2. The device's keys: `model-keys.json`, `MeshClient.modelKeys` and `setModelKeys`, the door's names, and the
-   profile's section.
-3. The host: `providers` and `keyed` in the `sessions` request and answer; `options.key` in the runner's chat options
-   (`apps/runner/src/session.ts`), the session's keys in memory, and the wrapper around its `Models` that adds them and
-   refuses a model the host doesn't offer without one.
-4. The chat box's picker, the door adding the key to `submit` and `ask`, and the question before another person's
-   host. User docs: [sessions](../sessions.md#chat-options) and [models and tools](../models-and-tools.md).
-
-## Decisions for the owner
-
-1. Keys on the device only (above), or on the person's trusted hosts as Git tokens are, or both.
-2. Sending a key to another person's host at all, and if so after a question remembered per host.
-3. Only the session's owner sends a key for their session.
-4. Keys left out of a backup.
-5. A held key lasts until the host restarts or the session is packed or moved, and nothing that runs without the app
-   (scheduled prompts, other sessions) gets one.
+- **A call through the lender's host.** A member's session on a host that doesn't keep the key (their own host, or
+  another member's) doesn't get its models. The next part streams the model call through the lender's host over the
+  endpoint's pipe, as Git is carried, the lender's host deciding as it does for a lent MCP server.
+- **A person's MCP sign-ins on their trusted hosts.** A server kept with a token, a header, a user name and password
+  or nothing can be passed between trusted hosts as keys are; one signed in with OAuth stays on the host that renews
+  it ([why](mesh-connections.md#signing-in-with-oauth)).
+- **Keys on the device alone**, sent with the message that uses them, which the first version of this note proposed
+  for sessions on another person's host. Keeping keys on hosts lets scheduled prompts and other sessions use them,
+  which a key sent with a message couldn't.
+- **The `sessions` tool and workspace schedules** start sessions on the host's own models only.
+- **Spending limits** of Pikibun's own.
