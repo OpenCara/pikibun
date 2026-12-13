@@ -109,8 +109,22 @@ test("a preference is the latest one set, by when it was set and then by which d
   for (const wrong of [
     { theme: { value: "dark", at: "2026-12-03T12:00:00.000Z" } }, { theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: A, more: 1 } },
     { theme: { value: "dark", at: "yesterday", by: A } }, { theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: "me" } },
-    { font: { value: "big", at: "2026-12-03T12:00:00.000Z", by: A } }, [], "theme",
+    { font: "big" }, [], "theme",
   ]) assert.equal(parseKeptPreferences(wrong), undefined, JSON.stringify(wrong));
+  assert.deepEqual(parseKeptPreferences({ font: { value: "big", at: "2026-12-03T12:00:00.000Z", by: A }, theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: A } }),
+    { theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: A } }, "a preference of a later version is left out, and the rest are kept");
+});
+
+test("a person's chat default, the host, model and reasoning level their sessions start with, is a private preference", () => {
+  const chat = { connectorId: A, provider: "anthropic", modelId: "claude-opus-5-5", thinkingLevel: "high" };
+  const set = changePreferences({}, { chat }, A, NOON);
+  assert.deepEqual(preferenceValues(set.kept), { chat });
+  assert.deepEqual(parseKeptPreferences(JSON.parse(JSON.stringify(set.kept))), set.kept);
+  assert.equal(changePreferences(set.kept, { chat: { ...chat } }, A, NOON + 1).changed, false);
+  assert.deepEqual(preferenceValues(changePreferences({}, { chat: { connectorId: A, provider: "faux", modelId: "m" } }, A, NOON).kept).chat, { connectorId: A, provider: "faux", modelId: "m" }, "a model without reasoning levels has none");
+  for (const wrong of [{ ...chat, thinkingLevel: "huge" }, { ...chat, modelId: "" }, { ...chat, provider: 7 }, { ...chat, access: "read" }, { provider: "a", modelId: "b" }, { ...chat, modelId: "x".repeat(257) }, { ...chat, modelId: "a\nb" }, "claude"]) {
+    assert.throws(() => changePreferences({}, { chat: wrong }, A, NOON), refused(400, /chat/), JSON.stringify(wrong));
+  }
 });
 
 test("a person's environment for their sessions is a private preference of APP_ names, none of them a secret's", () => {
@@ -122,6 +136,16 @@ test("a person's environment for their sessions is a private preference of APP_ 
     assert.throws(() => changePreferences({}, { environment: wrong }, A, NOON), refused(400, /environment/), JSON.stringify(wrong));
   }
   assert.equal(preferenceValues(changePreferences(set.kept, { environment: null }, B, NOON + 5).kept).environment, null, "a cleared one travels as cleared");
+});
+
+test("a person's own instructions for their sessions are a private preference of bounded text", () => {
+  const set = changePreferences({}, { instructions: "Answer briefly." }, A, NOON);
+  assert.deepEqual(preferenceValues(set.kept), { instructions: "Answer briefly." });
+  assert.deepEqual(parseKeptPreferences(JSON.parse(JSON.stringify(set.kept))), set.kept);
+  for (const wrong of ["", "  ", 7, ["x"], "a\u0000b", "x".repeat(8001)]) {
+    assert.throws(() => changePreferences({}, { instructions: wrong as string }, A, NOON), refused(400, /instructions/), JSON.stringify(wrong));
+  }
+  assert.equal(preferenceValues(changePreferences(set.kept, { instructions: null }, B, NOON + 5).kept).instructions, null, "cleared ones travel as cleared");
 });
 
 test("a device keeps its person's preferences in one file, which another person's preferences replace, and reads the order and hiding it kept before", async () => {

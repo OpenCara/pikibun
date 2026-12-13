@@ -46,7 +46,7 @@ export interface InstructionsInput {
 
 export function personalInstructions(text: string): string {
   return "The person who owns this session keeps these instructions for every session of theirs, in every workspace. "
-    + "Follow them as you follow the workspace's own, where they don't conflict with the trusted runtime context above:\n\n"
+    + "Follow them where they don't conflict with this workspace's instructions or the rules this session runs by, which come first:\n\n"
     + text.trim();
 }
 

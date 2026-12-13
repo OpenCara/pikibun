@@ -4,6 +4,7 @@ import {
   type SessionRecord, type Workspace,
 } from "../shared";
 import { session } from "./auth";
+import { sharePreference } from "./preferences";
 import { createResource, inBackground } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
 
@@ -71,6 +72,7 @@ export interface AppData {
   setLastWorkspaceId: (id: string) => void;
   lastChat: Accessor<ChatPreference | undefined>;
   rememberChat: (host: ConnectorInfo | undefined, selection: ChatSelection, current?: Parameters<typeof chatPreference>[2]) => void;
+  followChat: (value: ChatPreference | null | undefined) => void;
   lastAuto: Accessor<AutoPreference>;
   rememberAuto: (value: AutoPreference) => void;
   environmentChosen: (hostId: string | undefined) => EnvironmentChoice | undefined;
@@ -197,6 +199,14 @@ export function createAppData(): AppData {
     lastChat,
     rememberChat(host, selection, current) {
       const preference = chatPreference(host, selection, current);
+      if (!preference) return;
+      const before = untracked(lastChat);
+      lastChat.set(preference);
+      Storage.setItem(LAST_CHAT_KEY, JSON.stringify(preference)).catch(() => undefined);
+      if (JSON.stringify(before ?? null) !== JSON.stringify(preference)) sharePreference({ chat: preference });
+    },
+    followChat(value) {
+      const preference = parseChatPreference(value ? JSON.stringify(value) : null);
       if (!preference) return;
       lastChat.set(preference);
       Storage.setItem(LAST_CHAT_KEY, JSON.stringify(preference)).catch(() => undefined);

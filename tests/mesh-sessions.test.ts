@@ -538,7 +538,9 @@ test("a member starts a session on another member's host, sends it a message and
   await assert.rejects(d.sessions.startAt(to, { ...start, session: sessionId() }), refused(403, /viewer/));
   await assert.rejects(b.sessions.startAt(to, { ...start, model: { provider: "faux", modelId: "other" } }), refused(400, /no such model/));
 
-  await a.logs.preferences.change(a.person, { environment: { APP_HOST: "fay" } }, a.device, Date.now());
+  assert.equal((await a.sessions.workspace(ws)).ownerInstructions, undefined, "a host whose person keeps no instructions passes none");
+  await a.logs.preferences.change(a.person, { environment: { APP_HOST: "fay" }, instructions: "Answer as Fay likes." }, a.device, Date.now());
+  assert.equal((await a.sessions.workspace(ws)).ownerInstructions, "Answer as Fay likes.", "the host passes its person's own instructions, which its runner gives only to that person's sessions");
   const made = await b.sessions.startAt(to, start);
   assert.deepEqual({ ...made, createdAt: "" }, { id, workspace: ws, owner: b.person, title: "Write the notes", createdAt: "", model: faux });
   assert.deepEqual(await b.sessions.startAt(to, start), made, "asking twice starts one session");

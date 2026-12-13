@@ -40,7 +40,7 @@ import type { WorkspaceConnection } from "../../shared/src/workspace-connections
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
 import { gpuKinds, type GpuKind, type HostConfig } from "../../shared/src/host-config";
-import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
+import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, personalInstructionsLimit, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import { checkMediaRange, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
@@ -392,8 +392,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   async function profile(found: MeshIdentity): Promise<UserProfile> {
     const name = found.name ?? "";
-    const env = (await client.preferences()).environment ?? {};
-    return { id: found.person, username: null, githubId: found.github ? String(found.github.id) : null, githubLogin: found.github?.login ?? null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env, githubConnected: false };
+    const kept = await client.preferences();
+    const env = kept.environment ?? {};
+    return { id: found.person, username: null, githubId: found.github ? String(found.github.id) : null, githubLogin: found.github?.login ?? null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env,
+      ...(kept.instructions ? { instructions: kept.instructions } : {}), githubConnected: false };
   }
 
   async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
@@ -1737,7 +1739,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PATCH /api/me": async ({ body }) => {
       const before = await profile(await identity());
       for (const field of Object.keys(body)) {
-        if (field !== "displayName" && field !== "gitName" && field !== "gitEmail" && field !== "env") throw invalid("A person's profile is their name, the name and address their commits are made with, and their sessions' environment.");
+        if (field !== "displayName" && field !== "gitName" && field !== "gitEmail" && field !== "env" && field !== "instructions")
+          throw invalid("A person's profile is their name, the name and address their commits are made with, and their sessions' environment and instructions.");
+      }
+      let instructions: string | null | undefined;
+      if (body.instructions !== undefined) {
+        if (body.instructions !== null && typeof body.instructions !== "string") throw invalid("Instructions are text.");
+        const given = (body.instructions ?? "").replace(/\r\n/g, "\n").trim();
+        if (given.length > personalInstructionsLimit) throw invalid(`Instructions are at most ${personalInstructionsLimit} characters.`);
+        if (given.includes("\0")) throw invalid("Instructions are text.");
+        if (given !== (before.instructions ?? "")) instructions = given || null;
       }
       let env: Record<string, string> | undefined;
       if (body.env !== undefined) {
@@ -1759,7 +1770,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       if (typeof body.displayName === "string") await client.setName(display);
       if (Object.keys(git).length) await client.setGitIdentity(git);
-      if (env) await client.setPreferences({ environment: Object.keys(env).length ? env : null });
+      if (env || instructions !== undefined) await client.setPreferences({ ...(env ? { environment: Object.keys(env).length ? env : null } : {}), ...(instructions !== undefined ? { instructions } : {}) });
       return { user: await profile(await identity()) };
     },
     "GET /api/me/devices": async () => {

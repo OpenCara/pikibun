@@ -126,6 +126,28 @@ describe("on a device", () => {
     expect(puts(mine)[1]).toEqual({ theme: "light" });
   });
 
+  test("the host, model and reasoning a person chats with last are a private preference, which their other devices start new sessions with", async () => {
+    const puts = (app: { requests(): { method: string; url: string; body?: string | null }[] }) =>
+      app.requests().filter(item => item.method === "PUT" && item.url === `${ORIGIN}/api/me/preferences`).map(item => JSON.parse(item.body ?? "{}"));
+    const chat = { connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet", thinkingLevel: "high" };
+    const theirs = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: { chat } } } }), storage: signedIn });
+    await theirs.waitUntil(() => theirs.storage()["pikibun.lastChat"] !== undefined);
+    expect(JSON.parse(theirs.storage()["pikibun.lastChat"]!)).toEqual(chat);
+    await theirs.press("id:new-session");
+    await theirs.waitFor("id:chat-reasoning");
+    await theirs.waitFor("text:High");
+    expect(puts(theirs)).toEqual([]);
+    theirs.dispose();
+    const mine = await open("../TestApp.tsx", { network: server(), storage: signedIn });
+    await mine.press("id:new-session");
+    await mine.waitFor("text:What should we work on?");
+    await mine.type("id:new-message", "Add a dark mode");
+    await mine.waitUntil(() => mine.enabled("id:new-start"));
+    await mine.press("id:new-start");
+    await mine.waitUntil(() => puts(mine).some(item => item.chat));
+    expect(puts(mine).find(item => item.chat)).toEqual({ chat: { connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" } });
+  });
+
   test("language: the device's first, chosen in Appearance, kept on the device", async () => {
     const chinese = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-CN" });
     await chinese.press("id:open-settings");

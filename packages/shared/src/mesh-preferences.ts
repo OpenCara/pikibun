@@ -4,9 +4,10 @@ import { OPERATION_ID } from "./mesh-log.js";
 import type { MeshKeep } from "./mesh-storage.js";
 import { validateUserEnv } from "./policy.js";
 import { personalInstructionsLimit } from "./host-extensions.js";
+import { thinkingLevels, type ThinkingLevel } from "./types.js";
 
 export const PREFERENCES_FILE = "preferences.json";
-export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions"] as const;
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions", "chat"] as const;
 export type PreferenceName = (typeof preferenceNames)[number];
 export const themes = ["light", "dark", "pikibun"] as const;
 export type Theme = (typeof themes)[number];
@@ -18,9 +19,17 @@ export interface Preferences {
   hiddenWorkspaces?: string[] | null;
   environment?: Record<string, string> | null;
   instructions?: string | null;
+  chat?: ChatDefault | null;
 }
 
-export type PreferenceValue = Theme | string | string[] | Record<string, string>;
+export interface ChatDefault {
+  connectorId: string;
+  provider: string;
+  modelId: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
+export type PreferenceValue = Theme | string | string[] | Record<string, string> | ChatDefault;
 
 export interface KeptPreference {
   value: PreferenceValue | null;
@@ -30,7 +39,7 @@ export interface KeptPreference {
 
 export type KeptPreferences = Partial<Record<PreferenceName, KeptPreference>>;
 
-export const preferenceLimits = { workspaces: 512, language: 35 } as const;
+export const preferenceLimits = { workspaces: 512, language: 35, chatName: 256 } as const;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
@@ -53,12 +62,25 @@ export function environment(value: unknown): Record<string, string> | undefined 
   return Object.fromEntries(Object.entries(checked).sort(([left], [right]) => (left < right ? -1 : 1)));
 }
 
+export function chatDefault(value: unknown): ChatDefault | undefined {
+  const input = record(value);
+  if (!input) return undefined;
+  const keys = Object.keys(input);
+  if (!keys.every(key => ["connectorId", "provider", "modelId", "thinkingLevel"].includes(key))) return undefined;
+  const name = (item: unknown) => typeof item === "string" && item.length > 0 && item.length <= preferenceLimits.chatName && !/[\u0000-\u001f]/.test(item);
+  if (!name(input.connectorId) || !name(input.provider) || !name(input.modelId)) return undefined;
+  if (input.thinkingLevel !== undefined && !(thinkingLevels as readonly unknown[]).includes(input.thinkingLevel)) return undefined;
+  return { connectorId: input.connectorId as string, provider: input.provider as string, modelId: input.modelId as string,
+    ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}) };
+}
+
 export function preferenceValue(name: PreferenceName, value: unknown): PreferenceValue | null | undefined {
   if (value === null) return null;
   if (name === "theme") return (themes as readonly unknown[]).includes(value) ? value as Theme : undefined;
   if (name === "language") return typeof value === "string" && value.length <= preferenceLimits.language && LANGUAGE.test(value) ? value : undefined;
   if (name === "environment") return environment(value);
   if (name === "instructions") return typeof value === "string" && value.trim() && value.length <= personalInstructionsLimit && !value.includes("\0") ? value : undefined;
+  if (name === "chat") return chatDefault(value);
   return workspaceList(value);
 }
 
@@ -70,7 +92,8 @@ export function parseKeptPreferences(value: unknown): KeptPreferences | undefine
   const kept: KeptPreferences = {};
   for (const [name, item] of Object.entries(input)) {
     const entry = record(item);
-    if (!isName(name) || !entry) return undefined;
+    if (!entry) return undefined;
+    if (!isName(name)) continue;
     const keys = Object.keys(entry).sort();
     if (keys.join() !== "at,by,value" || typeof entry.at !== "string" || !ISO_TIME.test(entry.at) || typeof entry.by !== "string" || !IDENTITY_KEY.test(entry.by)) return undefined;
     const parsed = preferenceValue(name, entry.value);

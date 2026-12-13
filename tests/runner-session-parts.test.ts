@@ -37,7 +37,7 @@ import { contextView, extensionView, lastRequest, sessionView, SessionUsage, usa
 import { INPUT_EMPTY, RunQueue, steersInto, submissionRequestId, type RunContent, type RunQueueOptions } from "../apps/runner/src/session/run-queue.js";
 import { ConversationIdle, type ConversationId } from "@earendil-works/pi-durable";
 import { ToolAvailability, type ToolAvailabilityOptions } from "../apps/runner/src/session/availability.js";
-import type { WorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
+import { parseWorkspaceExtensionsAnswer, type WorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import type { Run } from "../apps/runner/src/session.js";
 
 async function directory(t: TestContext): Promise<string> {
@@ -1344,6 +1344,20 @@ test("availability: a session of the host's person gets the memory its host read
   assert.equal((await availability({ binding: bound("p2", "p1") }, answer).workspaceMemory())?.memory, "members");
   assert.equal(await availability({ binding: bound("p2", "p1") }, { ...answer, membersMemory: undefined }).workspaceMemory(), undefined, "and none where the host read none for others");
   assert.equal(await availability({ binding: bound("p2") }, answer).workspaceMemory().then(found => found?.memory), "members", "a session whose host's person isn't known isn't taken for theirs");
+});
+
+test("availability: a person's own instructions go only to their own sessions on their own host", async () => {
+  const bound = (owner: string, host?: string) => ({ session: { workspaceId: "w", ...(host ? { connectorOwnerId: host } : {}) }, owner: { id: owner } }) as unknown as RunnerBinding;
+  const answer = { ownerInstructions: "Answer briefly." };
+  assert.equal(await availability({ binding: bound("p1", "p1") }, answer).ownerInstructions(), "Answer briefly.");
+  assert.equal(await availability({ binding: bound("p2", "p1") }, answer).ownerInstructions(), undefined, "another member's session never gets the host person's");
+  assert.equal(await availability({ binding: bound("p2") }, answer).ownerInstructions(), undefined, "nor one whose host's person isn't known");
+  assert.equal(await availability({ binding: bound("p1", "p1") }).ownerInstructions(), undefined);
+  assert.equal(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerInstructions: "  " }).ownerInstructions, undefined);
+  assert.equal(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerInstructions: "Hi" }).ownerInstructions, "Hi");
+  assert.match(instructions({ personal: " Answer briefly. " }), /keeps these instructions for every session of theirs[^\n]*\n\nAnswer briefly\.$/);
+  assert.doesNotMatch(instructions(), /keeps these instructions/);
+  assert.doesNotMatch(instructions({ personal: "  " }), /keeps these instructions/);
 });
 
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {

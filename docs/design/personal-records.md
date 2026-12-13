@@ -52,8 +52,11 @@ These follow, each in its own pull request, in this order:
    in it, such as `pi-web-access`'s `web-search.json`). The rule so far is that a secret stays outside the sandbox and
    is used there by the host. Letting one in would change that rule, and lending one to a workspace would hand it to
    every member's sessions. Until then, a host's own extension files stay a host setting (`extensionFiles`).
-3. Personal instructions and session defaults (model, reasoning level, chat options), kept in the person's private
-   preferences.
+3. Personal instructions and session defaults, kept in the person's private preferences. **Built**: a person's own
+   instructions, which their hosts add to their own sessions only, and the host, model and reasoning level they
+   chatted with last, which their other devices start new sessions with
+   ([preferences](mesh-preferences.md#a-persons-own-instructions)). Whether Auto chooses, and the sandbox or the
+   computer per host, stay on each device.
 4. A personal library of skills and plugins on the person's hosts, used by their own sessions in every workspace.
 5. Host defaults in the profile, which the person's hosts follow unless a setting is changed on the host itself.
 6. Personal workspace templates, as copies.
