@@ -1,7 +1,7 @@
 import { effect, openUrl, platform, signal, untracked, View, type JSX } from "nsh";
 import type { UserProfile } from "../../../../packages/shared/src/types";
 import { encodeQr } from "../lib/qr";
-import { findMeshRow, meshRefusal, segment, toldText, type MeshDeviceRow, type MeshDevices, type MeshTold } from "../shared";
+import { segment, toldText, type MeshDeviceRow, type MeshDevices, type MeshTold } from "../shared";
 import { refreshIdentity, session, updateUser } from "../lib/auth";
 import { timestamp } from "../lib/format";
 import { meshLink } from "../lib/mesh";
@@ -306,16 +306,40 @@ export function Profile(props: SectionProps) {
   return <TabbedPage tab={tab} tabs={profileTabs} pages={pages} prefix="profile" testID="settings-profile" />;
 }
 
+export function environmentText(env: Readonly<Record<string, string>> | undefined): string {
+  return Object.entries(env ?? {}).map(([name, value]) => `${name}=${value}`).join("\n");
+}
+
+export function parseEnvironment(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    const at = line.indexOf("=");
+    const name = at > 0 ? line.slice(0, at).trim() : "";
+    if (!name) throw new Error(`Line ${index + 1} isn't NAME=value.`);
+    if (Object.hasOwn(env, name)) throw new Error(`${name} is set twice.`);
+    env[name] = line.slice(at + 1);
+  }
+  return env;
+}
+
 function ProfileDetails() {
   const user = () => session().user;
   const displayName = signal(user().displayName);
+  const gitName = signal(user().gitName ?? "");
+  const gitEmail = signal(user().gitEmail ?? "");
+  const env = signal(environmentText(user().env));
   const action = createAction();
   function save() {
     void action.run(async () => {
       if (!displayName().trim()) throw new Error("Enter your name.");
-      const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { displayName: displayName() } });
+      const body = { displayName: displayName(), gitName: gitName().trim(), gitEmail: gitEmail().trim(), env: parseEnvironment(env()) };
+      const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body });
       updateUser(response.user);
-    }, "Saved. Everyone you share a workspace with reads this name.");
+      gitName.set(response.user.gitName ?? "");
+      gitEmail.set(response.user.gitEmail ?? "");
+      env.set(environmentText(response.user.env));
+    }, "Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment stays on your devices and hosts.");
   }
   return (
     <>
@@ -324,7 +348,22 @@ function ProfileDetails() {
           <CardBody>
             <Field label="Name"><TextField testID="profile-display-name" value={displayName()} onChange={value => displayName.set(value)} maxLength={100} onSubmit={save} /></Field>
           </CardBody>
-          <Row testID="profile-git-waits" title="Git author name and email, and environment" hint={meshRefusal({ ...findMeshRow("GET", "/api/git/accounts")!, what: "What your sessions commit and run with" })} />
+        </Section>
+        <Section title="Your sessions" testID="profile-sessions"
+          info="What your sessions commit with is a setting in your log, as your name is. Your environment is one of your private preferences: your hosts give it to the sessions they run for you, and nobody else sees it.">
+          <CardBody>
+            <View style={{ gap: 12 }}>
+              <Field label="Commit as" hint="The name your sessions' commits are made with. Left as your name, it follows your name.">
+                <TextField testID="profile-git-name" value={gitName()} onChange={value => gitName.set(value)} maxLength={100} autoCorrect={false} onSubmit={save} />
+              </Field>
+              <Field label="Commit email" hint="The address your sessions' commits are made with.">
+                <TextField testID="profile-git-email" value={gitEmail()} onChange={value => gitEmail.set(value)} maxLength={254} autoCapitalize="none" autoCorrect={false} onSubmit={save} />
+              </Field>
+              <Field label="Environment" hint="One NAME=value a line, for the sessions your hosts start for you from now on. Names start with APP_. Not for secrets: names with TOKEN, SECRET, PASSWORD, PRIVATE_KEY or API_KEY are refused, as a session's commands read every value.">
+                <TextField testID="profile-environment" value={env()} onChange={value => env.set(value)} multiline monospace autoCapitalize="none" autoCorrect={false} placeholder="APP_TEAM=platform" />
+              </Field>
+            </View>
+          </CardBody>
         </Section>
         <SettingsActions action={action} label={action.busy() ? "Saving…" : "Save"} onPress={save} testID="profile-save" />
       </View>

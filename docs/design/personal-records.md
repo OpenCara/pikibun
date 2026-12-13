@@ -45,9 +45,13 @@ These follow, each in its own pull request, in this order:
    on the host that made it, and the person's other hosts list a server's tools, call it and read a document through
    that host, as another member's host does ([connections](mesh-connections.md)). No copy is kept on another host,
    because an OAuth refresh token works only once, and so that both kinds of sign-in behave alike.
-2. A **Secrets** section in the profile: environment variables and extension settings for the person's own sessions.
-   Lending one to a workspace is marked as the riskier kind, since a secret that enters the sandbox can be read by
-   whatever runs there.
+2. Environment variables for the person's own sessions. **Built** as a private preference, with the Pikibun server's
+   bounds: `APP_` names and no secret's name, since a session's commands read every value
+   ([preferences](mesh-preferences.md#the-environment-of-a-persons-sessions)). **Not built, for the owner to decide**:
+   secrets that enter the sandbox (a token as an environment variable, an extension's settings file with an API key
+   in it, such as `pi-web-access`'s `web-search.json`). The rule so far is that a secret stays outside the sandbox and
+   is used there by the host. Letting one in would change that rule, and lending one to a workspace would hand it to
+   every member's sessions. Until then, a host's own extension files stay a host setting (`extensionFiles`).
 3. Personal instructions and session defaults (model, reasoning level, chat options), kept in the person's private
    preferences.
 4. A personal library of skills and plugins on the person's hosts, used by their own sessions in every workspace.

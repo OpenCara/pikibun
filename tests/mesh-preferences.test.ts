@@ -113,6 +113,17 @@ test("a preference is the latest one set, by when it was set and then by which d
   ]) assert.equal(parseKeptPreferences(wrong), undefined, JSON.stringify(wrong));
 });
 
+test("a person's environment for their sessions is a private preference of APP_ names, none of them a secret's", () => {
+  const set = changePreferences({}, { environment: { APP_TEAM: "platform", APP_REGION: "eu" } }, A, NOON);
+  assert.deepEqual(preferenceValues(set.kept), { environment: { APP_REGION: "eu", APP_TEAM: "platform" } }, "kept in the order of its names");
+  assert.equal(changePreferences(set.kept, { environment: { APP_REGION: "eu", APP_TEAM: "platform" } }, A, NOON + 1).changed, false);
+  assert.deepEqual(parseKeptPreferences(JSON.parse(JSON.stringify(set.kept))), set.kept);
+  for (const wrong of [{ HOME: "/tmp" }, { APP_API_KEY: "k" }, { APP_TOKEN: "t" }, { APP_X: 7 }, { APP_X: "a\u0000b" }, Object.fromEntries(Array.from({ length: 33 }, (_, at) => [`APP_${at}`, "x"])), ["APP_X"]]) {
+    assert.throws(() => changePreferences({}, { environment: wrong }, A, NOON), refused(400, /environment/), JSON.stringify(wrong));
+  }
+  assert.equal(preferenceValues(changePreferences(set.kept, { environment: null }, B, NOON + 5).kept).environment, null, "a cleared one travels as cleared");
+});
+
 test("a device keeps its person's preferences in one file, which another person's preferences replace, and reads the order and hiding it kept before", async () => {
   const keep = new MemoryKeep();
   const kept = new MeshPreferences(keep);

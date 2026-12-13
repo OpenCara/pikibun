@@ -2,9 +2,10 @@ import { canonicalJson, IDENTITY_KEY } from "./identity.js";
 import { MeshError } from "./mesh-endpoint.js";
 import { OPERATION_ID } from "./mesh-log.js";
 import type { MeshKeep } from "./mesh-storage.js";
+import { validateUserEnv } from "./policy.js";
 
 export const PREFERENCES_FILE = "preferences.json";
-export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces"] as const;
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment"] as const;
 export type PreferenceName = (typeof preferenceNames)[number];
 export const themes = ["light", "dark", "pikibun"] as const;
 export type Theme = (typeof themes)[number];
@@ -14,9 +15,10 @@ export interface Preferences {
   language?: string | null;
   workspaceOrder?: string[] | null;
   hiddenWorkspaces?: string[] | null;
+  environment?: Record<string, string> | null;
 }
 
-export type PreferenceValue = Theme | string | string[];
+export type PreferenceValue = Theme | string | string[] | Record<string, string>;
 
 export interface KeptPreference {
   value: PreferenceValue | null;
@@ -43,10 +45,17 @@ function workspaceList(value: unknown): string[] | undefined {
   return [...value] as string[];
 }
 
+export function environment(value: unknown): Record<string, string> | undefined {
+  let checked: Record<string, string>;
+  try { checked = validateUserEnv(value); } catch { return undefined; }
+  return Object.fromEntries(Object.entries(checked).sort(([left], [right]) => (left < right ? -1 : 1)));
+}
+
 export function preferenceValue(name: PreferenceName, value: unknown): PreferenceValue | null | undefined {
   if (value === null) return null;
   if (name === "theme") return (themes as readonly unknown[]).includes(value) ? value as Theme : undefined;
   if (name === "language") return typeof value === "string" && value.length <= preferenceLimits.language && LANGUAGE.test(value) ? value : undefined;
+  if (name === "environment") return environment(value);
   return workspaceList(value);
 }
 
