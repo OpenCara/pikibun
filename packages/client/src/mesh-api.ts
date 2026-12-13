@@ -1399,8 +1399,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { key, hosts } = await keptModelKey(params.key!);
       let removed = 0;
       for (const device of key.hosts) {
-        await ownAsk(hosts.find(host => host.device === device)!, "model-key-remove", { id: key.id });
-        removed++;
+        const gone = await ownAsk(hosts.find(host => host.device === device)!, "model-key-remove", { id: key.id }).then(() => true, (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404 && /keeps no model key/.test(error.message)) return false;
+          throw error;
+        });
+        if (gone) removed++;
       }
       return { ok: true, removed };
     },

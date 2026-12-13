@@ -24,6 +24,7 @@ import { newBrowserKey } from "../packages/shared/src/mesh-keys.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
 import { sessionBranchName } from "../packages/shared/src/git-push.js";
 import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
+import { trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
@@ -1571,6 +1572,60 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
   await assert.rejects(ana.api(`/api/git/accounts/${made.id}`, { method: "DELETE" }), refused(404, "not_found"));
   assert.deepEqual((await put<{ account: { host: string } }>(ana.api, "/api/git/accounts/github", { token })).account.host, "github.com");
   assert.deepEqual(await ana.api("/api/git/accounts/github", { method: "DELETE" }), { ok: true, removed: 1 });
+});
+
+test("a person keeps model keys on their hosts from an app, lends one to a workspace but no subscription, and forgets one kept by several hosts at once", bounded, async t => {
+  const [mine, second, other] = await Promise.all([host(t, "My host"), host(t, "My second host"), host(t, "Their host")]);
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.enrol(await other.logs.enrolCode());
+  const code = decodeMeshCode(await mine.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  await second.logs.enrolWith(code);
+  await until(async () => { await ana.client.sync(); return ana.client.ownHosts(); }, hosts => hosts.length === 2 && hosts.every(item => item.address), "the app knowing where its person's hosts are reached");
+  const token = "sk-proj-abcdefgh1234";
+  type Listed = { keys: { id: string; name: string; kind: string; hint: string; hosts: string[]; workspaces: { id: string; state: string }[] }[]; providers: { id: string }[] };
+
+  const empty = await ana.api<Listed>("/api/me/model-keys");
+  assert.deepEqual(empty.keys, []);
+  assert.ok(empty.providers.some(item => item.id === "openrouter"));
+  await assert.rejects(post(ana.api, "/api/me/model-keys", { provider: "nope", key: token }), refused(400, "invalid_input"));
+  await assert.rejects(post(ana.api, "/api/me/model-keys", { provider: "openai", key: token, models: ["none-such"] }), refused(400, "refused", /None of OpenAI's models matches those/));
+  await assert.rejects(post(bo.api, "/api/me/model-keys", { provider: "openai", key: token, connectorId: mine.device }), refused(409, "no_host"), "nobody keeps a key on another person's host");
+  const made = (await post<{ key: { id: string; hosts: string[] } }>(ana.api, "/api/me/model-keys", { provider: "openai", key: token, name: "Work", models: ["gpt-5*"], connectorId: mine.device })).key;
+  const max = (await post<{ key: { id: string; kind: string } }>(ana.api, "/api/me/model-keys", { provider: "anthropic", key: "sk-ant-oat01-abcdefgh5678", connectorId: mine.device })).key;
+  assert.equal(max.kind, "subscription");
+  assert.deepEqual((await mine.sessions.modelKeys.list()).map(item => item.key), [token, "sk-ant-oat01-abcdefgh5678"], "the key is on the host, and the app keeps none");
+  const listed = await ana.api<Listed>("/api/me/model-keys");
+  assert.ok(!JSON.stringify(listed).includes(token) && !JSON.stringify(listed).includes("sk-ant-oat"));
+  assert.deepEqual(listed.keys.map(item => [item.id, item.name, item.kind, item.hint, item.hosts]), [[made.id, "Work", "api", "1234", [mine.device]], [max.id, "Anthropic", "subscription", "5678", [mine.device]]]);
+
+  const ws = await mine.logs.foundWorkspace("Team");
+  await bo.client.join(await mine.logs.inviteCode(ws, "collaborator"));
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  assert.deepEqual((await ana.api<Listed>("/api/me/model-keys")).keys[0]!.workspaces.map(item => [item.id, item.state]), [[ws, "none"]]);
+  await assert.rejects(ana.api(`/api/workspaces/${ws}/model-keys/${max.id}`, { method: "PUT" }), refused(403, "refused", /is a subscription/), "a subscription isn't lent");
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/model-keys/${made.id}`, { method: "PUT" }), { lent: { workspace: ws, offered: true, accepted: true } });
+  assert.deepEqual((await ana.api<Listed>("/api/me/model-keys")).keys[0]!.workspaces.map(item => [item.id, item.state]), [[ws, "accepted"]]);
+  await until(async () => { await bo.client.sync(); return bo.api<{ keys: { keyId: string; mine: boolean; state: string }[] }>(`/api/workspaces/${ws}/model-keys`); },
+    read => read.keys.length === 1 && read.keys[0]!.keyId === made.id && !read.keys[0]!.mine && read.keys[0]!.state === "accepted", "the other member reading the lent key");
+  assert.ok(!JSON.stringify((await mine.logs.store.workspace(ws))!.offers).includes(token));
+  await assert.rejects(bo.api(`/api/workspaces/${ws}/model-keys/${made.id}`, { method: "DELETE" }), refused(403, "refused"));
+  assert.deepEqual(await ana.api(`/api/workspaces/${ws}/model-keys/${made.id}`, { method: "DELETE" }), { ok: true });
+  assert.deepEqual((await ana.api<Listed>("/api/me/model-keys")).keys[0]!.workspaces.map(item => [item.id, item.state]), [[ws, "none"]], "taken back, it is lent no more");
+
+  await mine.logs.set(trustedHostKey(mine.device), true);
+  await mine.logs.set(trustedHostKey(second.device), true);
+  await second.logs.pull(mine.address(), [mine.person]);
+  await mine.sessions.own.sync();
+  assert.deepEqual((await ana.api<Listed>("/api/me/model-keys")).keys.find(item => item.id === made.id)!.hosts.sort(), [mine.device, second.device].sort(), "a key the hosts a person trusts pass on is listed once, with each host that keeps it");
+  const own = second.sessions.own;
+  const forget = own.forgetModelKey.bind(own);
+  own.forgetModelKey = async id => { await second.sessions.modelKeys.remove(id); return forget(id); };
+  assert.deepEqual(await ana.api(`/api/me/model-keys/${made.id}`, { method: "DELETE" }), { ok: true, removed: 1 },
+    "a host that forgot the key as the door asks it, as the first host's sync makes it do, is no error");
+  assert.deepEqual([...await mine.sessions.modelKeys.list(), ...await second.sessions.modelKeys.list()].map(item => item.id).filter(id => id === made.id), []);
+  await assert.rejects(ana.api(`/api/me/model-keys/${made.id}`, { method: "DELETE" }), refused(404, "not_found"));
 });
 
 test("a person signs in to GitHub from an app by a code, and one of their hosts keeps the token GitHub grants", bounded, async t => {
