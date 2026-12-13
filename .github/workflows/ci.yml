@@ -320,6 +320,7 @@ jobs:
           tests/mesh-relay-token.test.ts
           tests/mesh-served.test.ts
           tests/mesh-sessions.test.ts
+          tests/mesh-templates.test.ts
           tests/mesh-transport.test.ts
           tests/mesh-workspace-relays.test.ts
           tests/mesh.test.ts

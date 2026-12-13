@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 282 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 56 are new: 42 the logs', 12 asked of a host, and 2 the device's.
+The table has 285 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 59 are new: 42 the logs', 15 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -57,7 +57,7 @@ The table has 282 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
 | `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
 | `POST /api/sync` | Fetching the logs from the peers that are up, now (new) |
-| `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one |
+| `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one, empty or as a copy of one of the person's templates |
 | `POST /api/workspaces/join` | Joining a workspace by a code an owner or admin of it shows (new) |
 | `PATCH /api/workspaces/:workspace` | A workspace's name |
 | `GET /api/workspaces/:workspace/members` | A workspace's members and their roles |
@@ -108,7 +108,7 @@ The table has 282 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (105)
+### Asked of a host (108)
 
 | The app asks | What it is |
 |---|---|
@@ -123,6 +123,8 @@ The table has 282 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `DELETE /api/me/model-keys/:key` | Forgetting a model key, on every host of the person's that keeps it (new) |
 | `GET, POST /api/me/library` | A person's library of skills and plugins, kept by their hosts and passed between all of them, which give it to every session of the person's own (new) |
 | `DELETE /api/me/library/:item` | Taking a skill or a plugin out of a person's library, on every host of theirs that answers (new) |
+| `GET, POST /api/me/templates` | A person's workspace templates: a workspace's settings and extensions, saved by one of their hosts from its log and passed between all of them (new) |
+| `DELETE /api/me/templates/:template` | Removing a workspace template, on every host of the person's that answers (new) |
 | `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
 | `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
 | `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |

@@ -140,7 +140,7 @@ export class PersonalTemplates {
       if (!input || typeof input.id !== "string" || !TEMPLATE_ID.test(input.id) || typeof input.name !== "string") throw new RunnerError(400, "A workspace is founded from a template by the template's ID, with a name");
       const found = await this.store.get(input.id);
       if (!found) throw new RunnerError(404, "This host keeps no template of yours with that ID");
-      try { return { ...await this.options.logs.foundCopy(input.name, found.settings, found.extensions), template: found.name }; }
+      try { return { ...await this.options.logs.foundCopy(input.name, found.settings, found.extensions, true), template: found.name }; }
       catch (error) {
         if (error instanceof MeshError) throw new RunnerError(error.status, error.message);
         throw error;
