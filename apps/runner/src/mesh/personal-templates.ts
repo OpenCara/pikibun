@@ -62,6 +62,15 @@ export class HostTemplates {
   }
 
   async merge(theirs: readonly KeptTemplate[], removed: RemovedRecords, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
+    const superseded = await this.#records.serial(async () => {
+      const gone = { ...await this.#records.tombstones.read(now), ...removed };
+      const coming = theirs.filter(item => gone[item.id] === undefined);
+      const dropped: string[] = [];
+      for (const item of await this.list()) {
+        if (coming.some(other => other.id !== item.id && same(other, item) && newer(other, item)) && await this.#records.drop(item.id, now)) dropped.push(item.id);
+      }
+      return dropped;
+    });
     const merged = await this.#records.merge(theirs, removed, now);
     const replaced = await this.#records.serial(async () => {
       const kept = await this.list();
@@ -71,7 +80,7 @@ export class HostTemplates {
       }
       return dropped;
     });
-    return { added: merged.added.filter(id => !replaced.includes(id)), removed: [...merged.removed, ...replaced] };
+    return { added: merged.added.filter(id => !replaced.includes(id)), removed: [...superseded, ...merged.removed, ...replaced] };
   }
 
   add(name: string, from: WorkspaceTemplate["from"], parts: TemplateParts, now: () => number = Date.now, origin?: string): Promise<KeptTemplate> {

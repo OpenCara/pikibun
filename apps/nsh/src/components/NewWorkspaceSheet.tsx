@@ -19,13 +19,15 @@ export function NewWorkspaceSheet(props: { open: boolean; onClose: () => void; c
   const action = createAction();
   const template = () => start().startsWith(TEMPLATE) ? templates.data()?.templates.find(item => `${TEMPLATE}${item.id}` === start()) : undefined;
   const preset = () => (workspacePresets as readonly string[]).includes(start()) ? start() as WorkspacePreset : defaultWorkspacePreset;
+  const lost = () => start().startsWith(TEMPLATE) && !template();
   const hint = () => {
     const chosen = template();
+    if (lost()) return "That template couldn't be read from your hosts just now: choose it again, or another";
     return chosen ? `A copy of your template ${chosen.name}, saved from ${chosen.from.name}: ${counted(chosen.settings.length, "setting")} and ${counted(chosen.extensions.length, "extension")}. Changing either later leaves the other as it is`
       : `${workspacePreset(preset()).summary}. Every part of it is a setting you can change afterwards`;
   };
   function create() {
-    if (action.busy() || !name().trim()) return;
+    if (action.busy() || !name().trim() || lost()) return;
     const chosen = template();
     void action.run(async () => {
       const result = await session().api<{ workspace: Workspace }>("/api/workspaces", { method: "POST",
@@ -42,7 +44,7 @@ export function NewWorkspaceSheet(props: { open: boolean; onClose: () => void; c
     <FormSheet open={props.open} title="New workspace" onClose={() => { if (!action.busy()) props.onClose(); }} testID="new-workspace-sheet"
       footer={<>
         <Button label="Cancel" disabled={action.busy()} onPress={props.onClose} />
-        <Button testID="new-workspace-create" variant="primary" label={action.busy() ? "Creating…" : "Create workspace"} disabled={action.busy() || !name().trim()} onPress={create} />
+        <Button testID="new-workspace-create" variant="primary" label={action.busy() ? "Creating…" : "Create workspace"} disabled={action.busy() || !name().trim() || lost()} onPress={create} />
       </>}>
       <Field label="Name" hint="A shared home for repositories, people, agents and sessions">
         <TextField testID="new-workspace-name" value={name()} onChange={value => name.set(value)} maxLength={120} placeholder="The field studio" autoFocus onSubmit={create} />

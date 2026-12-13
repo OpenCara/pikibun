@@ -104,6 +104,14 @@ test("a host keeps one template of a name, the latest, through a merge too, and 
   assert.equal(await store.remove(older.id, at(0)), true);
   await store.merge([older], {}, at(0));
   assert.deepEqual((await store.list()).map(item => item.name), ["Team defaults"], "a removed template doesn't come back");
+
+  const full = new HostTemplates(join(await directory(t), "mesh"));
+  for (let index = 0; index < templateLimits.templates; index++) await full.add(`T${index}`, { workspace: W, name: "Team" }, { settings: {}, extensions: [] }, at(index));
+  const newer = template("3333333333333333", "T0", "2026-12-14T00:00:00.000Z");
+  await full.merge([newer, template("4444444444444444", "Extra", "2026-12-14T00:00:00.000Z")], {}, at(0));
+  const names = await full.list();
+  assert.equal(names.length, templateLimits.templates, "a full host takes no new name");
+  assert.equal(names.find(item => item.name === "T0")!.id, newer.id, "but takes a newer template of a name it has");
 });
 
 test("templates saved through the door go to every host of the person, start new workspaces as copies, and leave with removal", { timeout: 240_000 }, async t => {
