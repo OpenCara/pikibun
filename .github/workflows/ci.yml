@@ -303,6 +303,7 @@ jobs:
           tests/mesh-git.test.ts
           tests/mesh-github.test.ts
           tests/mesh-host-alone.test.ts
+          tests/mesh-host-defaults.test.ts
           tests/mesh-import.test.ts
           tests/mesh-library.test.ts
           tests/mesh-logs.test.ts

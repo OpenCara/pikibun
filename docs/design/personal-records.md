@@ -61,6 +61,8 @@ These follow, each in its own pull request, in this order:
    **Built** as records of this store (`mesh/library/`), whose files are the bundles skills offered to a workspace
    are, passed between all of the person's hosts ([skills and plugins](mesh-skills.md#a-persons-own-library)).
 5. Host defaults in the profile, which the person's hosts follow unless a setting is changed on the host itself.
+   **Built** as a private preference, `hostDefaults`, of the host settings that let no one reach more
+   ([preferences](mesh-preferences.md#host-defaults-in-the-profile)).
 6. Personal workspace templates, as copies.
 
 ## Tests

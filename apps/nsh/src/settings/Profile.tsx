@@ -15,6 +15,7 @@ import { createTab, TabbedPage } from "./tabs";
 import { ProfileNetwork } from "./profile-network";
 import { ConnectedAccountsSection } from "./accounts";
 import { LibrarySection } from "./library";
+import { HostDefaultsSection } from "./host-defaults";
 import { SettingsActions, type SectionProps } from "./parts";
 import { QrCode } from "../components/QrCode";
 
@@ -299,7 +300,7 @@ function BackupSection() {
 export function Profile(props: SectionProps) {
   const tab = createTab<ProfileTab>("profile", () => undefined, profileTabs);
   const pages: Record<ProfileTab, () => JSX.Element> = {
-    profile: () => <><ProfileDetails /><LibrarySection /></>,
+    profile: () => <><ProfileDetails /><LibrarySection /><HostDefaultsSection /></>,
     accounts: () => <ConnectedAccountsSection />,
     devices: () => <><DevicesSection /><RecoverySection /><BackupSection /></>,
     network: () => <ProfileNetwork go={props.go} />,

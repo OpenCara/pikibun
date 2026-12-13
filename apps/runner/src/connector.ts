@@ -144,6 +144,8 @@ export class LocalConnector {
     await this.applySettings(await this.settings.config());
     this.hostMesh = await this.startMesh(this.options.mesh ?? {}, linuxSandboxed || seatbeltSandboxed || this.options.sandboxBackend !== undefined);
     this.lifetime.signal.throwIfAborted();
+    const mesh = this.hostMesh;
+    this.settings.follow(() => mesh.hostDefaults());
     if (this.options.resources) {
       try { await recoverResourceOrphans(this.options.resources); }
       catch { this.options.onWarning?.("resources-unavailable"); }
@@ -257,10 +259,11 @@ export class LocalConnector {
         const gpu = this.gpu();
         const extensions = this.hostExtensions;
         await extensions?.refreshIfChanged().catch(() => {});
+        const profile = await settings.profile();
         return {
           config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(gpu ? { gpu } : {}), ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
-          grants: await settings.grants(), ...(extensions ? { extensions: extensions.describedReport() } : {}),
+          grants: await settings.grants(), ...(profile ? { profile } : {}), ...(extensions ? { extensions: extensions.describedReport() } : {}),
           ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
           extensionFileWorkspaces: true,
         };

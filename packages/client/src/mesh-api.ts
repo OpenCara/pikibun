@@ -39,7 +39,7 @@ import { gitProviderHosts, gitProviderNames, gitProviders, repositoryFullName, t
 import type { WorkspaceConnection } from "../../shared/src/workspace-connections";
 import type { OwnHost } from "./mesh-client";
 import type { LocalModelSummary } from "../../shared/src/connector";
-import { gpuKinds, type GpuKind, type HostConfig } from "../../shared/src/host-config";
+import { gpuKinds, parseHostProfileSettings, type GpuKind, type HostConfig } from "../../shared/src/host-config";
 import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, personalInstructionsLimit, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
 import { checkMediaRange, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
@@ -1004,8 +1004,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const said = host ? await describedQuickly(host) : undefined;
       if (!said) return row;
       const sandboxed = said.sandbox === true && said.unsandboxed !== true;
+      const profile = parseHostProfileSettings(said.profile);
       return {
         ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
+        ...(profile ? { profileSettings: profile } : {}),
         ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
         ...(models && Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
         ...(typeof said.version === "string" ? { version: said.version } : {}),

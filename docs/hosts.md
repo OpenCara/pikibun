@@ -156,6 +156,8 @@ How a host runs its sessions is the host's own: a file in its state directory, w
 
 Sessions pick up a change within a minute. [What a host keeps, and who changes it](design/mesh-host-settings.md).
 
+Some of them can be set once for all your hosts, under **Settings → Profile → Your hosts' defaults**: the command time limit, the service lifetime, the preview size, prompt cache warming and the built-in tools. Every host of yours follows those, except a setting changed on the host itself, which it keeps until you choose **Follow profile** in its configuration (or `pikibun mesh host NAME null`). `pikibun mesh host` says which of its settings come from your profile ([how](design/mesh-preferences.md#host-defaults-in-the-profile)).
+
 ## Where a session runs: what each supports
 
 A session runs in the host's sandbox (bubblewrap on Linux; Seatbelt on macOS and an MXC process container on Windows, both [experimental](#experimental-sandboxes-on-macos-and-windows)) or [on the host](#sessions-on-the-host) itself. A session on an [unsandboxed host](#running-without-the-sandbox) is like one on the host. "Commands" are what the program tools (`git`, `node`, `python`, `rust`, `make`, `gh`, …) run; there is no shell tool.
