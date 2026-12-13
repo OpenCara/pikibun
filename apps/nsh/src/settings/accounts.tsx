@@ -6,13 +6,14 @@ import {
 import { documentKindNames, documentKinds, secretKinds, type DocumentKind, type FeishuDomain, type SourceAccountList } from "../../../../packages/shared/src/sources";
 import { ApiError, errorMessage, segment } from "../shared";
 import { session } from "../lib/auth";
-import { createAction, createResource } from "../lib/resource";
+import { createAction, createResource, type Resource } from "../lib/resource";
 import { Icon } from "../icons";
 import { palette, text, weight } from "../theme";
 import { Field, Select, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
 import { McpConnectionsGroup } from "./mcp-connections";
 import { ModelKeysGroup } from "./model-keys";
+import { TokenHostsGroup, type TokenHost } from "./token-trust";
 
 const tokenProviders = gitProviders.filter((provider): provider is TokenGitProvider => provider !== "github");
 
@@ -31,6 +32,15 @@ function providerHost(provider: TokenGitProvider): string {
   if (provider === "git") return "Any server over HTTPS, without pull requests";
   const hosts = gitProviderHosts[provider];
   return hosts.fixed ?? (hosts.default ? `${hosts.default} or self-managed` : "Self-hosted");
+}
+
+type KeptGitAccount = GitAccount & { hosts?: string[] };
+
+interface GitAccountList { accounts: KeptGitAccount[]; hosts?: TokenHost[] }
+
+function keptBy(kept: readonly string[], hosts: readonly TokenHost[] | undefined): string {
+  const names = [...new Set(kept)].map(id => hosts?.find(host => host.id === id)?.name ?? id.slice(0, 8));
+  return names.length ? `kept by ${names.join(", ")}` : "";
 }
 
 export function gitAccountLabel(account: GitAccount): string {
@@ -54,14 +64,15 @@ export function Card(props: { children?: JSX.Element; testID?: string }) {
   );
 }
 
-function GitAccountsGroup() {
-  const accounts = createResource<{ accounts: GitAccount[] }>(() => "/api/git/accounts");
+function GitAccountsGroup(props: { accounts: Resource<GitAccountList> }) {
+  const accounts = props.accounts;
   const action = createAction();
   const connecting = signal<TokenGitProvider | null>(null);
   const pastingGitHub = signal(false);
   const signingInToGitHub = signal(false);
   const github = () => accounts.data()?.accounts.filter(account => account.provider === "github") ?? [];
   const githubLogins = () => github().map(account => account.login).filter(login => login && login !== gitProviderHosts.github.default).map(login => `@${login}`);
+  const githubKept = () => keptBy(github().flatMap(account => account.hosts ?? []), accounts.data()?.hosts);
   async function gitHubConnected() {
     accounts.refresh();
   }
@@ -89,7 +100,7 @@ function GitAccountsGroup() {
       <GroupTitle>Git</GroupTitle>
       <Card>
         <Row testID="github-account" leading={<Icon name="github" size={16} color={palette().muted} />} title={gitProviderNames.github}
-          hint={github().length ? `${gitProviderHosts.github.default} · ${githubLogins().length ? `${githubLogins().join(", ")} · ` : ""}connected` : `${gitProviderHosts.github.default} · Not connected`}
+          hint={github().length ? `${gitProviderHosts.github.default} · ${githubLogins().length ? `${githubLogins().join(", ")} · ` : ""}connected${githubKept() ? ` · ${githubKept()}` : ""}` : `${gitProviderHosts.github.default} · Not connected`}
           trailing={<>
             <If when={github().length > 0}><Badge tone="success">Connected</Badge></If>
             <Button small variant={github().length ? "ghost" : "outline"} label={github().length ? "Sign in again" : "Sign in with GitHub"} testID="connect-github"
@@ -113,7 +124,8 @@ function GitAccountsGroup() {
                     </>} />
                   <Each of={connected()} key={account => account.id}>
                     {account => (
-                      <Row leading={<View style={{ width: 16 }} />} title={`${account().host}${account().organization ? `/${account().organization}` : ""}`} hint={account().login}
+                      <Row testID={`git-account-${account().id}`} leading={<View style={{ width: 16 }} />} title={`${account().host}${account().organization ? `/${account().organization}` : ""}`}
+                        hint={[account().login, keptBy(account().hosts ?? [], accounts.data()?.hosts)].filter(Boolean).join(" · ")}
                         trailing={<Button small variant="ghost" label="Remove" disabled={action.busy()} onPress={() => void remove(account())} />} />
                     )}
                   </Each>
@@ -535,19 +547,22 @@ export function ConnectDocumentSheet(props: {
 }
 
 export function ConnectedAccountsSection() {
+  const gitAccounts = createResource<GitAccountList>(() => "/api/git/accounts");
   return (
     <Section bare title="Connected accounts" testID="connected-accounts"
       info={<View style={{ gap: 8 }}>
         <Note>Sessions you own work on the workspaces' sources with your own accounts here, through Pikibun.</Note>
         <Note>Models: add your own API key for a model provider, or a Claude subscription's token, and your sessions run on its models beside the ones your hosts are signed in to. Your hosts keep it and pass it to the hosts you trust with your tokens; it never goes to other people's hosts. Lent to a workspace, it runs the other members' sessions on your hosts too, paid with your key.</Note>
         <Note>{gitAccountsInfo}</Note>
+        <Note>A token or key is kept by one of your hosts, and a session uses only the ones its own host keeps. Under Hosts that keep your tokens, trust each host whose sessions should use them: hosts you trust pass them to each other.</Note>
         <Note>Documents are read with your own connections: sign in to a provider, or for Notion, Google Drive and Feishu/Lark paste a secret. Their tokens and secrets are kept encrypted on the host of yours that signed in, refreshed there, and never sent to other people's hosts. Each provider lets its connection read only what you share with it, and sessions read only what lies under the workspace's sources.</Note>
         <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is kept encrypted on your host and never sent to other people's hosts or to any other address.</Note>
         <Note>Connecting an account doesn't change how you sign in; viewing a session, sharing a host or publishing an agent never grants access to your accounts.</Note>
       </View>}>
       <View style={{ gap: 24 }}>
         <ModelKeysGroup />
-        <GitAccountsGroup />
+        <GitAccountsGroup accounts={gitAccounts} />
+        <If when={gitAccounts.data()?.hosts}>{hosts => <TokenHostsGroup hosts={hosts()} changed={gitAccounts.refresh} />}</If>
         <DocumentAccountsGroup />
         <McpConnectionsGroup />
       </View>
