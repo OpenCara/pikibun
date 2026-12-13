@@ -101,7 +101,7 @@ Three more `own` actions, for the devices of the host's own person and not a bro
 
 | Action | What |
 |---|---|
-| `model-keys` | What the host keeps, without the keys: each key's ID, provider, name, kind (`api` or `subscription`), last four characters, models and when it was added; and whether its person trusts it |
+| `model-keys` | What the host keeps, without the keys: each key's ID, provider, name, kind (`api` or `subscription`), last four characters (none for a key shorter than 12), models and when it was added; and whether its person trusts it |
 | `model-key-add` | A provider, a key, a name and the models it is limited to. The key crosses the connection iroh encrypts between the device and the host, and is kept nowhere else |
 | `model-key-remove` | Forgets one, and withdraws it from the workspaces it was lent to |
 | `model-keys-sync` | Between two hosts their person trusts |
@@ -111,12 +111,12 @@ the person that says where it is reached and showing each key once with the host
 the first host the person trusts, or the first that is up. `GET`, `PUT` and `DELETE
 /api/workspaces/:workspace/model-keys/:key` list what is lent to a workspace, lend a key and take it back.
 
-**Settings → Profile → Model keys** lists them, adds one (a provider, the key, a name and, optionally, the models),
-forgets one, and lends one to a workspace or takes it back.
+**Settings → Profile → Accounts → Models** lists them, adds one (a provider, the key, a name and, optionally, the
+models), forgets one, and lends one to a workspace or takes it back; a subscription offers no **Lend**.
 
 ```
 pikibun mesh model-keys                                         what this host keeps
-pikibun mesh model-key PROVIDER [--name NAME] [--models IDS]    keeps a key, read from standard input or --key-file
+pikibun mesh model-key PROVIDER [--name NAME] [--model ID]...  keeps a key, read from standard input or --key-file
 pikibun mesh model-key ID --remove
 pikibun mesh model-key lend WORKSPACE ID [--withdraw]
 ```

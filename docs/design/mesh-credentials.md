@@ -86,6 +86,9 @@ proved it, and only for the actions a browser may ask for, none of those below a
 | `github-device` | Starts signing in to GitHub by a code: the host asks GitHub for a device code and a user code, and answers with the user code alone (below) |
 | `github-device-check` | Whether GitHub granted that sign-in yet; once it has, the host keeps the token as a github.com credential and answers with it, without the token |
 
+A person's keys for model providers are kept the same way, by actions of their own (`model-keys`, `model-key-add`,
+`model-key-remove`, `model-keys-sync`), between the same trusted hosts: [model keys](mesh-model-keys.md).
+
 The app's Git accounts (Settings › Profile) ask every host of the person that says where it is reached, and show
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
 or the first that is up, or the one the request names.

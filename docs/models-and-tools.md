@@ -1,6 +1,6 @@
 # Models and tools
 
-You can use the models of your own hosts and of hosts [shared with the workspace](hosts.md#sharing-a-host), except those the host's person [turned off](hosts.md#models). Each host reports the models it offers when the app asks it. No Pikibun server keeps a list, so a host that is off offers none until it runs again. A session starts from a host and one of its models, and its agent gets every tool that host supports and its workspace has, with no extra instructions. Nothing asks before it runs: see [Chat options](sessions.md#chat-options) for what a message may do.
+You can use the models of your own hosts and of hosts [shared with the workspace](hosts.md#sharing-a-host), except those the host's person [turned off](hosts.md#models), and on your own hosts the models of [your own keys](hosts.md#your-own-model-keys), and of the keys members lent the workspace on theirs. Each host reports the models it offers when the app asks it. No Pikibun server keeps a list, so a host that is off offers none until it runs again. A session starts from a host and one of its models, and its agent gets every tool that host supports and its workspace has, with no extra instructions. Nothing asks before it runs: see [Chat options](sessions.md#chat-options) for what a message may do.
 
 The tools an agent can use:
 
