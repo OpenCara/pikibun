@@ -183,8 +183,10 @@ export class PersonalLibrary {
   async skills(): Promise<WorkspaceSkills[]> {
     const loose: WorkspaceSkill[] = [];
     const found: WorkspaceSkills[] = [];
-    for (const item of await this.store.list()) {
-      const bundle = await this.bundle(item);
+    const items = await this.store.list();
+    const bundles = await Promise.all(items.map(item => this.bundle(item)));
+    for (const [index, item] of items.entries()) {
+      const bundle = bundles[index];
       if (!bundle) continue;
       const skills = bundledSkills(item.kind, bundle, item.name);
       if (item.kind === "plugin") { if (skills.length) found.push({ source: pluginSource(item.name), skills }); }

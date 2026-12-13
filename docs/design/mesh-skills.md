@@ -109,7 +109,9 @@ skills, as an offer says them, with an ID of its own and when it was added. Reco
   none of these.
 - **To sessions**: a host adds its library to its answer about a workspace (`ownerSkills`), and its runner writes it
   into the worktrees of its own person's sessions only, after the workspace's skills: a skill at
-  `.pikibun/skills/personal/<name>/`, a plugin's skills at `.pikibun/skills/<plugin>/<name>/`. Another member's
+  `.pikibun/skills/personal/<name>/` (twenty skills a folder, so the twenty-first goes in `personal-2/`, and so on),
+  a plugin's skills at `.pikibun/skills/<plugin>/<name>/`. A host that lacks some files fetches them all at once
+  before it answers. Another member's
   session on that host never gets it, and the person's session on another member's host runs without it. It is
   listed to the model as any other skill. A change reaches a running session within the half minute its runner
   keeps that answer.
