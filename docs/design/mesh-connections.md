@@ -114,7 +114,9 @@ host answers when:
    workspace.
 
 A session gets a workspace's servers and no other: **a person's server reaches their own sessions by being lent to
-their workspace**, a workspace of one included.
+their workspace**, a workspace of one included. It reaches them on each of their hosts in that workspace. A host
+that doesn't keep the server lists its tools and calls it through one of the person's other hosts, under the same
+three conditions, just as for another member's session. The sign-in stays on the host that keeps it.
 
 ## Document accounts
 
@@ -154,7 +156,8 @@ comes as text, a folder or database as its items. **A source is the item that wa
 host checks an item's ancestry with the provider and refuses what is beside it. An answer is at most 96 KB.
 
 The read is made by the lender's host with the account it keeps, as for an MCP call (`lent`, action
-`source-read`), under the same three conditions.
+`source-read`), under the same three conditions. This includes a read for the lender's own session on another
+of their hosts that doesn't keep the account.
 
 ## Proposed
 
@@ -163,8 +166,10 @@ The read is made by the lender's host with the account it keeps, as for an MCP c
   their account's reach of it, to every member, through their host. It is what "lent" means in decision 6, and it
   is a wider grant than the server's default.
 - **A sign-in stays on one host.** Git tokens pass between the hosts a person trusts; these don't. For OAuth that
-  is decision 6's own rule; for a token or a document secret it is a choice, made so that both kinds behave alike.
-  The cost: a lent server or document is unreachable while that one host is off.
+  is decision 6's own rule: a refresh token that works once can't be kept by two hosts. For a token or a document
+  secret it is a choice, made so that both kinds behave alike. The person's other hosts reach the server or
+  document through the one that keeps it. The cost: a lent server or document is unreachable while that one host
+  is off ([a person's records](personal-records.md)).
 - **OAuth by a page that comes back to the host.** It needs no server, and it means a host accepts a connection on
   loopback for ten minutes. The address pasted by hand is as secret as the sign-in until it is used.
 - **The lender says which tools only read.** A Pikibun server let a workspace's owners and admins mark them. Here
@@ -210,6 +215,9 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - Three hosts: a lent server's tools on the lender's host and on another member's; a call from that host made by
   the lender's, with the lender's token; refusals for a host outside the workspace, for a viewer's session, for a
   member whose sessions the asking host doesn't take; forgetting a server withdraws it.
+- Two hosts of one person: the server's tools on the host that doesn't keep it, and a call from that host made
+  by the other with its token. Once the keeping host is off in the workspace, the call fails, saying none of the
+  person's other hosts could be reached.
 - A session whose model calls two of a lent server's tools by name, and whose invalid arguments never leave the
   host.
 - `pikibun mesh mcp` against a running host, and the app's door.
@@ -222,6 +230,8 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - Hosts: a lent document read on the lender's host and, through it, from another member's; the same refusals as
   above; the provider rejecting the account reaching the session that asked; forgetting an account withdraws what
   it read.
+- Two hosts of one person: a lent document read for their session on the host that keeps no account, by the
+  other.
 - A session whose model calls `source_read`.
 - `pikibun mesh source` and the app's door.
 

@@ -41,8 +41,10 @@ store is only what each host does with its own files.
 
 These follow, each in its own pull request, in this order:
 
-1. MCP servers and document accounts are passed between a person's trusted hosts. A sign-in whose refresh token works
-   only once stays on the host that made it, and the person's other hosts call through it.
+1. MCP servers and document accounts serve the person's own sessions on all their hosts. **Built**: a sign-in stays
+   on the host that made it, and the person's other hosts list a server's tools, call it and read a document through
+   that host, as another member's host does ([connections](mesh-connections.md)). No copy is kept on another host,
+   because an OAuth refresh token works only once, and so that both kinds of sign-in behave alike.
 2. A **Secrets** section in the profile: environment variables and extension settings for the person's own sessions.
    Lending one to a workspace is marked as the riskier kind, since a secret that enters the sandbox can be read by
    whatever runs there.

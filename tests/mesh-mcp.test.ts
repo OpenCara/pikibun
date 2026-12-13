@@ -393,6 +393,33 @@ test("a member lends a workspace an MCP server, and a session on another member'
   assert.equal(server.calls.length, calls);
 });
 
+test("a person's MCP server lent to a workspace serves their own sessions on their other hosts, through the host that keeps its sign-in", bounded, async t => {
+  const server = standIn();
+  server.tokens.add("anas-token");
+  const [home, laptop] = await Promise.all([host(t, "Ana's host", { mcp: server.transport }), host(t, "Ana's laptop")]);
+  const code = decodeMeshCode(await home.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await laptop.logs.enrolWith(code), home.person);
+  await until(async () => (await home.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  const ws = await home.logs.foundWorkspace("Mine");
+  const kept = await home.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "token", token: "anas-token" } });
+  await home.sessions.mcp.readOnly(kept.id, ["echo"]);
+  await home.sessions.lendMcp(ws, "Notes", true);
+
+  const listed = await until(async () => { await laptop.sync(); return laptop.sessions.workspace(ws); }, answer => answer.remoteTools !== undefined, "the laptop asking the host that keeps the server for its tools");
+  assert.deepEqual(listed.remoteTools?.map(tool => [tool.name, tool.write]), [["notes_echo", false], ["notes_write_note", true]]);
+  assert.deepEqual(await laptop.sessions.mcp.list(), [], "the laptop keeps no copy of the server or its sign-in");
+
+  const session: HostedSession = { id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner: home.person, title: "On the laptop", createdAt: new Date().toISOString(), model: faux };
+  const route = `mcp/notes/${remoteMcpToolKey("echo")}`;
+  assert.deepEqual(await laptop.sessions.brokered(session, route, { arguments: { text: "from the laptop" } }), { result: "echo: from the laptop" });
+  assert.deepEqual(server.calls.at(-1), { tool: "echo", arguments: { text: "from the laptop" }, authorization: "Bearer anas-token" }, "the host that keeps the sign-in makes the call");
+
+  await home.logs.setPeer(ws, home.device, "inactive");
+  await until(async () => { await laptop.sync(); return laptop.logs.store.workspace(ws); }, state => peerState(state, home.person, home.device) === "inactive", "the laptop hearing that the other host is off in the workspace");
+  await assert.rejects(laptop.sessions.brokered(session, route, { arguments: { text: "while it is off" } }), refusedRunner(502, /None of your other hosts that keeps Notes could be reached/));
+});
+
 test("a session calls a lent MCP server's tools by their names, and the server is sent no arguments its tool's schema refuses", sessions, async t => {
   const server = standIn();
   const ana = await host(t, "Ana's host", { mcp: server.transport, serves: true });
