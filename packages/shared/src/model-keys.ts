@@ -58,7 +58,7 @@ export function modelKeyKind(provider: string, key: string): ModelKeyKind {
   return provider === "anthropic" && key.startsWith("sk-ant-oat") ? "subscription" : "api";
 }
 
-export const modelKeyHint = (key: string): string => key.slice(-4);
+export const modelKeyHint = (key: string): string => (key.length >= 12 ? key.slice(-4) : "");
 
 export function modelMatches(patterns: readonly string[] | undefined, modelId: string): boolean {
   if (!patterns) return true;

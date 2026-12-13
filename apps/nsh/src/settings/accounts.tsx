@@ -12,6 +12,7 @@ import { palette, text, weight } from "../theme";
 import { Field, Select, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
 import { McpConnectionsGroup } from "./mcp-connections";
+import { ModelKeysGroup } from "./model-keys";
 
 const tokenProviders = gitProviders.filter((provider): provider is TokenGitProvider => provider !== "github");
 
@@ -538,12 +539,14 @@ export function ConnectedAccountsSection() {
     <Section bare title="Connected accounts" testID="connected-accounts"
       info={<View style={{ gap: 8 }}>
         <Note>Sessions you own work on the workspaces' sources with your own accounts here, through Pikibun.</Note>
+        <Note>Models: add your own API key for a model provider, or a Claude subscription's token, and your sessions run on its models beside the ones your hosts are signed in to. Your hosts keep it and pass it to the hosts you trust with your tokens; it never goes to other people's hosts. Lent to a workspace, it runs the other members' sessions on your hosts too, paid with your key.</Note>
         <Note>{gitAccountsInfo}</Note>
         <Note>Documents are read with your own connections: sign in to a provider, or for Notion, Google Drive and Feishu/Lark paste a secret. Their tokens and secrets are kept encrypted on the host of yours that signed in, refreshed there, and never sent to other people's hosts. Each provider lets its connection read only what you share with it, and sessions read only what lies under the workspace's sources.</Note>
         <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is kept encrypted on your host and never sent to other people's hosts or to any other address.</Note>
         <Note>Connecting an account doesn't change how you sign in; viewing a session, sharing a host or publishing an agent never grants access to your accounts.</Note>
       </View>}>
       <View style={{ gap: 24 }}>
+        <ModelKeysGroup />
         <GitAccountsGroup />
         <DocumentAccountsGroup />
         <McpConnectionsGroup />

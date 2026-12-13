@@ -81,6 +81,10 @@ host("POST", "/api/git/accounts/github/device", "Signing in to GitHub by a code 
 host("POST", "/api/git/accounts/github/device/:code", "Whether GitHub granted the sign-in yet, asked by the host it started on");
 host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host of the person's that keeps it");
 host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it");
+host("GET POST", "/api/me/model-keys", "A person's keys for model providers, each kept by their own hosts and passed between the hosts they trust, which run their sessions on its models", true);
+host("DELETE", "/api/me/model-keys/:key", "Forgetting a model key, on every host of the person's that keeps it", true);
+logs("GET", `${W}/model-keys`, "The model keys members lend a workspace: offers in its log, each kept by its lender's hosts, which run the members' sessions on it", true);
+logs("PUT DELETE", `${W}/model-keys/:key`, "Lending a model key to a workspace, and taking it back: an offer in the workspace's log", true);
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("PUT DELETE", "/api/trusted-hosts/:host", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");
 logs("GET", "/api/served-hosts", "The other members' hosts on which a person's own sessions are served by the tokens their own hosts keep, and which act for them on the workspace's other hosts, a setting in their log", true);
