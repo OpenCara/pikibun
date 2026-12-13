@@ -1,8 +1,9 @@
 # A person's own model keys, on their hosts, lent to a workspace
 
 Status: **built** for a person's own sessions on their hosts and for other members' sessions on the hosts of a person
-who lent a key; a call through the lender's host from another host, and a person's MCP sign-ins passed between their
-trusted hosts, are [the next parts](#not-built). Every choice here that changes what people may do or what others can
+who lent a key; a call through the lender's host from another host is [the next part](#not-built). A person's MCP
+servers and document accounts serve their sessions on all their hosts through the host that keeps them, rather than
+being copied ([a person's records](personal-records.md)). Every choice here that changes what people may do or what others can
 read is marked **Proposed**: it is built that way, and it is the owner's to confirm.
 
 A person keeps their own keys for model providers (an API key, or a subscription's long-lived token) on their own
@@ -141,9 +142,6 @@ other member's waits for an owner or admin, who accepts, disables or disallows i
 - **A call through the lender's host.** A member's session on a host that doesn't keep the key (their own host, or
   another member's) doesn't get its models. The next part streams the model call through the lender's host over the
   endpoint's pipe, as Git is carried, the lender's host deciding as it does for a lent MCP server.
-- **A person's MCP sign-ins on their trusted hosts.** A server kept with a token, a header, a user name and password
-  or nothing can be passed between trusted hosts as keys are; one signed in with OAuth stays on the host that renews
-  it ([why](mesh-connections.md#signing-in-with-oauth)).
 - **Keys on the device alone**, sent with the message that uses them, which the first version of this note proposed
   for sessions on another person's host. Keeping keys on hosts lets scheduled prompts and other sessions use them,
   which a key sent with a message couldn't.

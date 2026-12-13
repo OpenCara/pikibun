@@ -11,7 +11,7 @@ import { HostMcp, mcpSummary } from "./mcp/store.js";
 import { publicHttpsTransport } from "./mcp/transport.js";
 import { documentAdapter, hostDocumentKinds, HostSources } from "./sources/store.js";
 import type { BoundItem } from "./sources/document-http.js";
-import { documentKindNames, documentKinds, validSourceItem, type GrantSource } from "../../../../packages/shared/src/sources.js";
+import { documentKinds, validSourceItem, type GrantSource } from "../../../../packages/shared/src/sources.js";
 import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type RemoteMcpSessionServer, type RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
@@ -1146,7 +1146,7 @@ export class MeshSessions {
     const servers: RemoteMcpSessionServer[] = [];
     for (const item of lent) {
       const kept = item.offer.member === me ? await this.mcp.get(item.mcp.id) : undefined;
-      const listed = kept ? { tools: kept.tools, readOnlyTools: kept.readOnlyTools } : item.offer.member === me ? undefined : await this.#lentListing(followed, item);
+      const listed = kept ? { tools: kept.tools, readOnlyTools: kept.readOnlyTools } : await this.#lentListing(followed, item);
       if (listed?.tools.length) servers.push({ name: item.mcp.name, prefix: item.mcp.prefix, ...listed });
     }
     return servers;
@@ -1201,7 +1201,8 @@ export class MeshSessions {
       if (answer.status === 200) return answer.body;
       throw new RunnerError(answer.status, plain((answer.body as { error?: unknown } | null)?.error, 1000, `${lent.name} couldn't be reached through its lender's host`));
     }
-    throw new RunnerError(502, `No host of the member who lends ${lent.name} could be reached, and what it signs in with is on none other. Nothing ran`);
+    throw new RunnerError(502, lent.member === me.person ? `None of your other hosts that keeps ${lent.name} could be reached, and what it signs in with is on none other. Nothing ran`
+      : `No host of the member who lends ${lent.name} could be reached, and what it signs in with is on none other. Nothing ran`);
   }
 
   async brokered(session: HostedSession, route: string, request: Record<string, unknown>): Promise<unknown> {
@@ -1214,7 +1215,6 @@ export class MeshSessions {
       if (!lent) throw new RunnerError(404, "This workspace has no such source, or it is a repository (clone those with Git)");
       const item = request.item === undefined ? null : (request.item as string).trim();
       if (lent.offer.member === me.person && await this.sources.has(lent.source.provider)) return this.sources.read(lent.source.provider, boundItem(lent.source), item);
-      if (lent.offer.member === me.person) throw new RunnerError(409, `The ${documentKindNames[lent.source.provider]} account that reads this source is on another of its lender's hosts, which this one doesn't ask`);
       return this.#throughLender({ member: lent.offer.member, id: lent.source.id, name: lent.source.title }, followed, session, "source-read", item === null ? {} : { item });
     }
     if (route === "memory") return this.#memoryTool(session, followed, request);
@@ -1224,7 +1224,7 @@ export class MeshSessions {
     if (!lent) throw new RunnerError(403, "That MCP server is no longer lent to this workspace. Nothing ran");
     const key = route.split("/")[2]!;
     const args = request.arguments && typeof request.arguments === "object" && !Array.isArray(request.arguments) ? request.arguments as Record<string, unknown> : {};
-    if (lent.offer.member === me.person) return this.mcp.call(lent.mcp.id, key, args);
+    if (lent.offer.member === me.person && await this.mcp.get(lent.mcp.id)) return this.mcp.call(lent.mcp.id, key, args);
     return this.#throughLender({ member: lent.offer.member, id: lent.mcp.id, name: lent.mcp.name }, followed, session, "mcp-call", { tool: key, arguments: args });
   }
 

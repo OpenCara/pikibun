@@ -302,6 +302,25 @@ test("a member lends a workspace a document, and a session on another member's h
   await assert.rejects(bo.sessions.brokered(session(bo.person), "sources/read", { source: id }), refusedRunner(404));
 });
 
+test("a person's document lent to a workspace is read for their own sessions on their other hosts, through the host that keeps the account", bounded, async t => {
+  notion(t);
+  const [home, laptop] = await Promise.all([host(t, "Ana's host"), host(t, "Ana's laptop")]);
+  const code = decodeMeshCode(await home.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await laptop.logs.enrolWith(code), home.person);
+  await until(async () => (await home.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  const ws = await home.logs.foundWorkspace("Mine");
+  await home.sessions.sources.connect("notion", { provider: "notion", token: TOKEN });
+  await home.sessions.lendSource(ws, "notion", PAGE, true);
+  const id = sourceOfferId("notion", PAGE);
+  await until(async () => { await laptop.sync(); return laptop.logs.store.workspace(ws).then(state => (state ? workspaceSources(state).length : 0)); }, count => count === 1, "the offer reaching the laptop");
+  assert.equal(await laptop.sessions.sources.has("notion"), false, "the laptop keeps no copy of the account");
+  const session: HostedSession = { id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner: home.person, title: "On the laptop", createdAt: new Date().toISOString(), model: faux };
+  const read = await laptop.sessions.brokered(session, "sources/read", { source: id }) as SourceReadView;
+  assert.match(read.content ?? "", /Ship small/, "the host that keeps the account reads it");
+  assert.ok(!JSON.stringify(read).includes(TOKEN));
+});
+
 test("a session reads a lent document with source_read, an item under it, and nothing beside it", sessions, async t => {
   notion(t);
   const ana = await host(t, "Ana's host", { serves: true });
