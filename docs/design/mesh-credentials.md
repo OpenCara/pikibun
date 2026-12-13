@@ -129,7 +129,8 @@ the app (Settings › Hosts) or with `pikibun mesh trust`. It starts off for eve
 - **Trusted hosts keep the same tokens.** Each sends the others what it keeps and the IDs of what it forgot (kept
   a year), when one is added or forgotten, when its person's log changes, and once an hour; whichever was down
   catches up at the next of those. A token forgotten on one is forgotten on all, and doesn't come back from one
-  that still had it.
+  that still had it, even from a sync that arrives while it is being forgotten: the host's changes to its tokens
+  run one after another, in the store tokens share with model keys ([a person's records](personal-records.md)).
 - **A host that isn't trusted is sent nothing**, and answers no such request. It keeps what was given to it
   directly.
 - **A host that is no longer trusted forgets what another host gave it**, the next time it hears of the change,
