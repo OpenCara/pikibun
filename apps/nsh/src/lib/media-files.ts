@@ -15,6 +15,7 @@ interface KeptFile {
 const JOIN_MS = 120_000;
 const files = new Map<string, Promise<KeptFile>>();
 const sizes = new Map<string, KeptFile>();
+const held = new Map<string, number>();
 let emptied: Promise<void> | undefined;
 let made = 0;
 
@@ -59,9 +60,14 @@ async function keep(link: MediaLink): Promise<KeptFile> {
   const blob = await (await fetch(link.url)).blob();
   const name = keptName(++made, link.path);
   const path = inFolder(dir, name);
-  if (blob.size <= WRITE_BYTES) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
-  else await joined(dir, name, blob);
-  if ((await stat(path)).size !== blob.size) throw new Error("The file couldn't be saved whole to play.");
+  try {
+    if (blob.size <= WRITE_BYTES) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+    else await joined(dir, name, blob);
+    if ((await stat(path)).size !== blob.size) throw new Error("The file couldn't be saved whole to play.");
+  } catch (error) {
+    try { await unlink(path); } catch { }
+    throw error;
+  }
   return { path, bytes: blob.size };
 }
 
@@ -70,12 +76,21 @@ function trim(newest: string): void {
   for (const file of sizes.values()) total += file.bytes;
   for (const [url, file] of sizes) {
     if (total <= mediaLimits.keptBytes) break;
-    if (url === newest) continue;
+    if (url === newest || held.has(fileUrl(file.path, platform.os))) continue;
     sizes.delete(url);
     files.delete(url);
     total -= file.bytes;
     unlink(file.path).catch(() => undefined);
   }
+}
+
+export function holdPlayable(url: string): () => void {
+  held.set(url, (held.get(url) ?? 0) + 1);
+  return () => {
+    const left = (held.get(url) ?? 1) - 1;
+    if (left > 0) held.set(url, left);
+    else held.delete(url);
+  };
 }
 
 export async function playableLink(link: MediaLink): Promise<MediaLink> {

@@ -2,7 +2,7 @@ import { AudioPlayer, cleanup, effect, Image, signal, Text, Video, View } from "
 import { Button as BaseButton } from "nsh/base";
 import { mediaType, type MediaKind } from "../../../../packages/shared/src/media";
 import { errorMessage } from "../shared";
-import { playableLink } from "../lib/media-files";
+import { holdPlayable, playableLink } from "../lib/media-files";
 import { mediaLink, type MediaLink } from "../lib/media-links";
 import { inTerminal } from "../lib/terminal";
 import { ModelMedia } from "./ModelMedia";
@@ -129,6 +129,7 @@ function ImageMedia(props: { link: MediaLink; alt?: string; onError: (message: s
 
 function VideoMedia(props: { link: MediaLink; alt?: string; onError: (message: string) => void }) {
   const ratio = signal(16 / 9);
+  effect(() => holdPlayable(props.link.url));
   return (
     <View style={{ gap: 4, width: 480, maxWidth: "100%", alignSelf: "flex-start" }}>
       <View style={{ width: "100%", aspectRatio: ratio(), borderRadius: radius.medium, overflow: "hidden", backgroundColor: "#000000" }}>
@@ -147,6 +148,7 @@ function AudioMedia(props: { link: MediaLink; alt?: string; onError: (message: s
   const position = signal(0);
   const duration = signal(Number.NaN);
   let player: AudioPlayer | undefined;
+  effect(() => holdPlayable(props.link.url));
   const release = () => {
     const current = player;
     player = undefined;
