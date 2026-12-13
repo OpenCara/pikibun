@@ -375,7 +375,7 @@ test("the only thing a site changes in a signed policy is the relays its mesh.js
   kept = (await refresh(env, kept)).kept!;
   assert.deepEqual(kept.relays, ["https://ok.example/"], "a relay whose host a policy can't hold as it is isn't taken");
   assert.equal((await servedPage(env, kept)).headers.get("content-security-policy"),
-    pagePolicy()["content-security-policy"]!.replace(signed, `${signed} https://ok.example wss://ok.example`), "and adds no directive, nor changes one");
+    pageContentSecurityPolicy(["https://ok.example/"]), "and adds no directive, nor changes one");
   served.overrides.set("/mesh.json", relaysOf(Array.from({ length: 12 }, (_, index) => `https://r${index}.example/`)));
   kept = (await refresh(env, kept)).kept!;
   assert.equal(kept.relays.length, 8);
