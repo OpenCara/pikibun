@@ -580,6 +580,29 @@ describe("settings", () => {
     expect(app.shows("id:library-item-notes")).toBe(true);
   });
 
+  test("Profile's host defaults are a private preference, set a setting at a time and cleared back to each host's own", async () => {
+    let preferences: Record<string, unknown> = { hostDefaults: { previewMiB: 25 } };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/preferences`]: () => ({ body: { preferences } }),
+      [`PUT ${ORIGIN}/api/me/preferences`]: (request: { body?: string | null }) => { preferences = { ...preferences, ...JSON.parse(request.body ?? "{}") }; return { body: { preferences } }; },
+    });
+    await app.waitFor("id:profile-host-defaults");
+    await app.waitFor("text:25 MB");
+    await app.press("id:profile-host-time-limit");
+    await app.press("text:No limit");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/me/preferences`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/me/preferences`)).toEqual({ hostDefaults: { previewMiB: 25, commandTimeoutUnlimited: true } });
+    await app.waitFor("text:No limit");
+    await app.press("id:profile-host-preview");
+    await app.press("text:Each host's own >> nth=3");
+    await app.waitUntil(() => app.requests().filter(item => item.method === "PUT").length === 2);
+    expect(JSON.parse(app.requests().filter(item => item.method === "PUT")[1]!.body ?? "{}")).toEqual({ hostDefaults: { commandTimeoutUnlimited: true } });
+    await app.press("id:profile-host-time-limit");
+    await app.press("text:Each host's own >> nth=4");
+    await app.waitUntil(() => app.requests().filter(item => item.method === "PUT").length === 3);
+    expect(JSON.parse(app.requests().filter(item => item.method === "PUT")[2]!.body ?? "{}")).toEqual({ hostDefaults: null });
+  });
+
   test("a Claude subscription's token is kept as a subscription, which the app offers to lend to no workspace", async () => {
     const key = { id: "fedcba9876543210", provider: "anthropic", name: "Claude Max", kind: "subscription", hint: "abcd", createdAt: "2026-12-13T10:00:00.000Z", hosts: ["d1"],
       workspaces: [{ id: "w1", name: workspace.name, state: "none" }] };
@@ -1916,6 +1939,21 @@ describe("settings", () => {
     await app.press("id:host-config-save");
     await app.waitUntil(() => bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`) !== undefined);
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ commandTimeoutUnlimited: true });
+  });
+
+  test("a host's settings say which it follows from its owner's profile, and Follow profile drops the ones it keeps of its own", async () => {
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0",
+        capabilities: { ...host.capabilities, hostConfig: true }, profileSettings: { follows: ["previewMiB"], overrides: ["commandTimeoutSeconds", "commandTimeoutUnlimited", "cacheWarming"] } }] } },
+      [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
+    });
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
+    await app.waitFor("id:host-profile-defaults");
+    expect(app.texts()).toContain("Follows your profile for the preview size limit. Keeps its own command time limit, prompt cache warming instead of your profile's.");
+    await app.press("id:host-profile-follow");
+    await app.waitUntil(() => bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`) !== undefined);
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ commandTimeoutSeconds: null, commandTimeoutUnlimited: null, cacheWarming: null });
   });
 
   test("Hosts let their owner turn prompt cache warming off, and show admins the owner's choice read-only", async () => {

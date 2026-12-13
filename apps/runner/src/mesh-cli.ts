@@ -388,7 +388,8 @@ This host's own settings:
                           models it offers
   host NAME VALUE         Change one of them: the value is JSON (true, 600,
                           "owner", {"mode":"off"}). Sessions pick it up within a
-                          minute; the repository cache changes at its next start
+                          minute; the repository cache changes at its next start.
+                          null makes one your profile sets follow it again
   keychain                Whether this host's secrets are sealed with a key the
                           operating system keeps (the macOS keychain, Windows' data
                           protection, or the desktop's Secret Service), and whether
@@ -1619,12 +1620,16 @@ export async function meshMain(given: string[], write: Write = text => { process
       try { value = JSON.parse(rest[1]!) as Json; }
       catch { throw new ConnectorSetupError(`A setting's value is JSON: true, 600, "owner" or {"mode":"off"}, not ${rest[1]!.slice(0, 60)}`); }
       await refusing(() => act(context, { type: "host-config", change: { [rest[0]!]: value } }, "none"));
-      write(`Set ${rest[0]}. Sessions on this host pick it up within a minute.\n`);
+      write(value === null ? `${rest[0]} follows your profile again. Sessions on this host pick it up within a minute.\n` : `Set ${rest[0]}. Sessions on this host pick it up within a minute.\n`);
       return;
     }
-    const described = await act<{ config: Record<string, unknown>; models?: { provider: string; modelId: string }[]; disabledModels?: { provider: string; modelId: string }[]; disabled?: string[] }>(context, { type: "host" }, "none");
+    const described = await act<{ config: Record<string, unknown>; models?: { provider: string; modelId: string }[]; disabledModels?: { provider: string; modelId: string }[]; disabled?: string[];
+      profile?: { follows: string[]; overrides: string[] } }>(context, { type: "host" }, "none");
     write("This host's settings (\"pikibun mesh host NAME VALUE\" changes one):\n");
-    for (const [name, value] of Object.entries(described.config)) write(`  ${name.padEnd(24)} ${JSON.stringify(value)}\n`);
+    for (const [name, value] of Object.entries(described.config)) {
+      const from = described.profile?.follows.includes(name) ? "  (your profile's)" : described.profile?.overrides.includes(name) ? "  (this host's own, not your profile's)" : "";
+      write(`  ${name.padEnd(24)} ${JSON.stringify(value)}${from}\n`);
+    }
     if (described.models) write(`It offers ${described.models.length} model${described.models.length === 1 ? "" : "s"}${described.models.length ? `: ${described.models.map(model => `${model.provider}/${model.modelId}`).join(", ")}` : ""}.\n`);
     const off = described.disabledModels?.map(model => `${model.provider}/${model.modelId}`) ?? described.disabled ?? [];
     if (off.length) write(`Turned off: ${off.join(", ")}.\n`);

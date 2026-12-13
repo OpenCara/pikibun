@@ -88,6 +88,7 @@ device.
 | The environment of the person's sessions | Yes, `environment` | The person's own, for the sessions every host of theirs runs for them |
 | The person's own instructions | Yes, `instructions` | The same |
 | The host, model and reasoning level chosen last | Yes, `chat` | A new session starts with them on whichever device the person picks up |
+| Host settings for all of the person's hosts | Yes, `hostDefaults` | Set once rather than on each host |
 | Whether Auto chose, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
 | Notifications on this device, its push registration | No | A device's own |
 | Local hosts, the command's updates | No | A computer's own |
@@ -148,6 +149,30 @@ starts with them on the person's other devices as well.
   a new session there starts as it would with no choice: on a host that is online, the person's own first, with the
   first of its models the workspace offers.
 - Whether Auto chooses, and the sandbox or the computer per host, stay on each device.
+
+### Host defaults in the profile
+
+Some of a host's settings, set once for every host of the person: a private preference, `hostDefaults`, set under
+Settings › Profile › Your hosts' defaults (`PUT /api/me/preferences`).
+
+- **Which settings**: the command time limit (`commandTimeoutSeconds`, `commandTimeoutUnlimited`), the service
+  lifetime, the preview size limit, prompt cache warming and the built-in tools (tool search, code mode), with the
+  bounds a host's own setting has (`profileHostSettings` in `packages/shared/src/host-config.ts`). **Proposed**: none
+  that lets anyone reach more, or that names something of one machine, so not the GPU, Git credentials, sessions on
+  the host, forge access, the repository and build caches, the browser and tunnels, the fake-IP proxy, extensions
+  and the files shared with them, or compaction. Those stay on each host. Any other name, or a value out of bounds,
+  is refused, whole.
+- **A setting changed on a host wins there.** A host's file keeps only what was changed on it (`host.json`), so a
+  host takes each profile setting its file doesn't have, and keeps its own for the rest. The two parts of the time
+  limit go together: a host that keeps either keeps the profile's out of both. **Follow profile** in the host's
+  configuration, or `pikibun mesh host NAME null`, drops the host's own so it follows the profile again; `null` is
+  refused for a setting the profile can't set.
+- **The host says which**: its description (`profile`, `follows` and `overrides`) lists the profile settings it
+  follows and the ones it keeps of its own, which the host's configuration in the app and `pikibun mesh host` show.
+- **When it applies**: a host reads the preference whenever it reads its settings, so running sessions pick up a
+  change within the minute they pick up the host's own, once that host has it.
+- **Proposed**: it travels as the other preferences do, to every host of the person, trusted with their tokens or
+  not, as nothing in it is a secret or widens anyone's reach. An older host leaves it out and keeps its own settings.
 
 ### What a device keeps
 
@@ -245,6 +270,14 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   model and level another device chose, writes nothing back for it, and shares the choice once a session starts with
   one.
 - `tests/mesh-app-map.test.ts`, with the four new names.
+- Host defaults: `tests/mesh-host-defaults.test.ts` takes only the settings above, refuses every other one and a
+  value out of bounds, and says which a host follows and which it keeps, the time limit's two parts together; a
+  host's own setting wins, `null` makes it follow again and is refused for a setting the profile can't set, and a
+  profile that can't be read leaves the host's own; a phone sets them through the door, one host keeps them and
+  passes them to the other, whose settings follow them, `pikibun mesh host` says which come from the profile and
+  makes one follow again, and clearing them reaches the hosts. `tests/settings.test.tsx` sets one from Profile and
+  clears them a setting at a time, and has a host's configuration list what it follows and send `null` for what it
+  keeps.
 
 Not checked here: a session already running that takes a change of instructions from a later message. Its runner
 keeps its host's answer about a workspace for 30 seconds, so a message sent within that time of the change still
@@ -259,4 +292,6 @@ runs with the instructions from before.
 - **Two computers**, and a host that is off while a preference changes: it gets the change when another host passes
   it on, at most five minutes after its logs next change, or within the hour.
 - **The web build's download**, which `scripts/web-smoke.ts` doesn't drive.
+- **A connector's own host following host defaults**: the tests give a host's settings that host's preferences as the
+  connector does once its endpoint is open, rather than starting a connector.
 - **Not built**: the app's screens that sign in to an account and keep a backup there, above.

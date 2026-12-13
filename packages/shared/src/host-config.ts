@@ -354,6 +354,14 @@ export function parseHostDefaults(value: unknown): HostDefaults | undefined {
   catch { return undefined; }
 }
 
+export function parseHostProfileSettings(value: unknown): HostProfileSettings | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const list = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === "string" && isProfileHostSetting(item)) ? items as ProfileHostSetting[] : undefined;
+  const follows = list(value.follows);
+  const overrides = list(value.overrides);
+  return follows && overrides && follows.length + overrides.length ? { follows, overrides } : undefined;
+}
+
 export function applyHostDefaults(own: Record<string, unknown>, defaults: HostDefaults): { config: Record<string, unknown>; profile?: HostProfileSettings } {
   const set = (Object.keys(defaults) as ProfileHostSetting[]).filter(isProfileHostSetting);
   if (!set.length) return { config: own };

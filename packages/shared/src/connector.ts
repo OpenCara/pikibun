@@ -1,5 +1,5 @@
 import type { HostCommandLevel, RunnerBinding, RunnerTicket, ThinkingLevel } from "./types.js";
-import type { GpuKind, HostConfig } from "./host-config.js";
+import type { GpuKind, HostConfig, HostProfileSettings } from "./host-config.js";
 import type { ReportedHardware } from "./hardware.js";
 
 export interface LocalModelSummary {
@@ -101,6 +101,7 @@ export interface ConnectorInfo {
   admins?: ConnectorAdmin[];
   hostGrants?: HostCommandGrant[];
   config?: HostConfig;
+  profileSettings?: HostProfileSettings;
   hostSessions?: true;
   disabledModels?: LocalModelSummary[];
   hostCommandAccess?: "owner" | HostCommandLevel;

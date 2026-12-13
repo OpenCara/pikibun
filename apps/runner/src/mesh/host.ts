@@ -266,7 +266,7 @@ export class HostMesh {
   get device(): string { return this.endpoint.device; }
 
   async hostDefaults(): Promise<HostDefaults> {
-    return parseHostDefaults((await this.logs.preferences.kept(this.person)).hostDefaults?.value) ?? {};
+    return parseHostDefaults((await this.logs.preferences.kept(await this.logs.person())).hostDefaults?.value) ?? {};
   }
 
   get nearbyPort(): number | undefined { return this.#nearby?.port; }

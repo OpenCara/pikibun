@@ -1,7 +1,7 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { ConnectorInfo, HostCommandGrant, LocalModelSummary } from "../../../../packages/shared/src/connector";
 import {
-  defaultHostConfig, hostConfigLimits, ownerOnlyHostConfig, type CompactionTokens, type HostCompaction, type HostConfig, type RepositoryCacheMode,
+  defaultHostConfig, hostConfigLimits, ownerOnlyHostConfig, type CompactionTokens, type HostCompaction, type HostConfig, type ProfileHostSetting, type RepositoryCacheMode,
 } from "../../../../packages/shared/src/host-config";
 import { buildCacheLimits, buildCacheModes, type BuildCacheMode } from "../../../../packages/shared/src/build-caches";
 import type { HostCommandLevel } from "../../../../packages/shared/src/types";
@@ -16,12 +16,19 @@ import { Checkbox, Select, TextField } from "../form";
 import { Badge, Button, CardBody, CollapsibleRow, confirm, Feedback, Note, Row, Section, Segmented, Small } from "../ui";
 import { Card } from "./accounts";
 
-const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
-const NO_LIMIT = 0;
-const lifetimes = [900, 1800, 3600, 7200, 14_400, 28_800, 43_200, 86_400];
-const previewSizes = [1, 2, 5, 10, 25, 50, 100, 256];
+export const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
+export const NO_LIMIT = 0;
+export const lifetimes = [900, 1800, 3600, 7200, 14_400, 28_800, 43_200, 86_400];
+export const previewSizes = [1, 2, 5, 10, 25, 50, 100, 256];
 
-function duration(seconds: number): string {
+export const profileSettingNames: Record<ProfileHostSetting, string> = {
+  commandTimeoutSeconds: "command time limit", commandTimeoutUnlimited: "command time limit", serviceLifetimeSeconds: "service lifetime",
+  previewMiB: "preview size limit", cacheWarming: "prompt cache warming", builtinExtensions: "built-in tools",
+};
+
+const namesOf = (keys: readonly ProfileHostSetting[]) => [...new Set(keys.map(key => profileSettingNames[key]))].join(", ");
+
+export function duration(seconds: number): string {
   if (seconds % 3600 === 0) return seconds === 3600 ? "1 hour" : `${seconds / 3600} hours`;
   if (seconds % 60 === 0) return seconds === 60 ? "1 minute" : `${seconds / 60} minutes`;
   return `${seconds} seconds`;
@@ -115,6 +122,14 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
       props.refresh();
     }, "Configuration saved. Running sessions pick it up within a minute.");
   }
+  async function follow() {
+    const overrides = props.connector.profileSettings?.overrides ?? [];
+    if (!overrides.length) return;
+    await action.run(async () => {
+      await session().api(`/api/connectors/${segment(props.connector.id)}/config`, { method: "PATCH", body: Object.fromEntries(overrides.map(key => [key, null])) });
+      props.refresh();
+    }, "This host follows your profile again. Running sessions pick it up within a minute.");
+  }
   const choices = () => [...new Set([...timeouts, saved().commandTimeoutSeconds])].sort((a, b) => a - b);
   const lifetimeChoices = () => [...new Set([...lifetimes, saved().serviceLifetimeSeconds])].sort((a, b) => a - b);
   const previewKnown = () => typeof saved().previewMiB === "number";
@@ -190,6 +205,16 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         trailing={owner() ? <Checkbox label="Trust for every host" testID="host-fake-ip-trust" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
           onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
           : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
+      <If when={owner() && props.connector.profileSettings}>
+        <Row title="Your profile's defaults" testID="host-profile-defaults"
+          hint={[
+            props.connector.profileSettings?.follows.length ? `Follows your profile for the ${namesOf(props.connector.profileSettings.follows)}.` : "",
+            props.connector.profileSettings?.overrides.length ? `Keeps its own ${namesOf(props.connector.profileSettings.overrides)} instead of your profile's.` : "",
+          ].filter(Boolean).join(" ")}
+          trailing={<If when={props.connector.profileSettings?.overrides.length}>
+            <Button small variant="outline" label="Follow profile" testID="host-profile-follow" disabled={!editable()} onPress={() => void follow()} />
+          </If>} />
+      </If>
       <If when={!capabilities().hostConfig}>
         <Row title="Update the host's connector" hint="This host's connector predates configuration in Pikibun and keeps its connect options until it is updated (npx pikibun@latest connect). What you save here applies then." />
       </If>
