@@ -495,6 +495,8 @@ export class MeshSessions {
         for (const hosted of await this.#serving().sessions()) if (await this.#current(hosted.workspace) === workspace) listed.push(hosted);
         return listed;
       },
+      all: () => this.#serving().sessions(),
+      workspaces: person => this.#startsFor(person),
       session: id => this.#serving().session(id),
       workspace: async session => (await this.#workspace(session.workspace))?.id,
       permissions: async (person, session) => {
@@ -1105,6 +1107,18 @@ export class MeshSessions {
     if (!startsSessions(workspace.state, person)) return false;
     const mine = (await this.logs.me()).person;
     return person === mine || hostShared(workspace.state, mine, this.logs.device);
+  }
+
+  async #startsFor(person: string): Promise<{ id: string; name: string }[]> {
+    const { person: mine } = await this.logs.me();
+    const logs = [...(person === mine ? [person] : []), ...(await this.logs.workspaces()).filter(item => !item.continued).map(item => item.id)];
+    const found: { id: string; name: string }[] = [];
+    for (const log of logs) {
+      const followed = await this.#workspace(log);
+      if (!followed || !await this.#takes(person, followed) || await this.logs.deviceOff(followed.state, mine, this.logs.device)) continue;
+      found.push({ id: followed.id, name: plain(followed.state.name, 100, "A workspace") });
+    }
+    return found;
   }
 
   async shared(): Promise<string[]> {

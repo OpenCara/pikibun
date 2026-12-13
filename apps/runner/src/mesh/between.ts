@@ -29,6 +29,7 @@ const SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?:\.[A-Za-z0-9_-]{43})?$/;
 const BARE_SESSION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 const MESSAGE = /^[A-Za-z0-9_-]{1,120}$/;
+const WORKSPACE = /^[A-Za-z0-9_-]{1,64}$/;
 const AWAY_HOSTS = 16;
 
 function fairly<T>(groups: T[][][], limit: number): T[] {
@@ -99,6 +100,8 @@ export interface BetweenHost {
   readonly device: string;
   now(): number;
   listed(workspace: string): Promise<HostedSession[]>;
+  all(): Promise<HostedSession[]>;
+  workspaces(person: string): Promise<{ id: string; name: string }[]>;
   session(id: string): Promise<HostedSession | undefined>;
   workspace(session: HostedSession): Promise<string | undefined>;
   permissions(person: string, session: HostedSession): Promise<Permission[]>;
@@ -371,16 +374,36 @@ export class SessionsBetween {
     return found;
   }
 
-  async #other(origin: Origin, workspace: string, person: string, id: string, permission: Permission): Promise<{ session: HostedSession; permissions: Permission[] }> {
+  async #other(origin: Origin, workspace: string, person: string, id: string, permission: Permission): Promise<{ session: HostedSession; permissions: Permission[]; elsewhere?: string }> {
     if (id === origin.id) throw new RunnerError(409, "That is this session itself.");
     const session = BARE_SESSION.test(id) ? await this.host.session(id) : undefined;
-    if (!session || await this.host.workspace(session) !== workspace) {
+    const there = session ? await this.host.workspace(session) : undefined;
+    if (!session || (there !== workspace && !await this.#startedElsewhere(origin, person, session))) {
       throw new RunnerError(404, "That host has no such session of this workspace. list shows the sessions of every host it reaches, a session on another host with its host after a dot: name it as list does.");
     }
     const permissions = await this.host.permissions(person, session);
     if (!hasPermission(permissions, "read")) throw new RunnerError(404, "This session's host has no such session of this workspace.");
     if (!hasPermission(permissions, permission)) throw new RunnerError(403, `Session ${permission} permission is required there.`);
-    return { session, permissions };
+    return { session, permissions, ...(there !== workspace && there ? { elsewhere: there } : {}) };
+  }
+
+  async #startedElsewhere(origin: Origin, person: string, session: HostedSession): Promise<boolean> {
+    return origin.local !== undefined && person === origin.local.owner && (await this.host.kept(session)).parent === origin.id;
+  }
+
+  async #home(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<string> {
+    const named = request.workspace;
+    if (named === undefined || named === workspace) return workspace;
+    if (!origin.local || request.actorId !== origin.local.owner) {
+      throw new RunnerError(403, "Only the session's owner has its agent start a session in another workspace, and this message is someone else's: start it in this workspace, or ask the owner.");
+    }
+    if (!chain.person) {
+      throw new RunnerError(403, "A session in another workspace starts only from a message the session's owner sent themselves, not one from another session or a scheduled run. "
+        + "Tell the person what you would start there, so they ask for it in a message of their own.");
+    }
+    const found = (await this.host.workspaces(request.actorId)).find(item => item.id === named);
+    if (!found) throw new RunnerError(404, "This host starts no session of yours in that workspace: list names the ones it does under workspaces.");
+    return found.id;
   }
 
   async #chain(origin: HostedSession, request: SessionsToolRequest): Promise<Chain> {
@@ -429,15 +452,17 @@ export class SessionsBetween {
     const away = request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
     if (away?.host && away.host !== self) return this.#away(away.host, from, workspace, { ...request, targetSessionId: away.session }, chain);
     const local = away ? { ...request, targetSessionId: away.session } : request;
+    const home = request.action === "create" ? await this.#home(from, workspace, request, chain) : workspace;
     const hosts = request.placement?.hosts;
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
+      if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
       if (hosts.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
       const { hosts: _hosts, ...rest } = request.placement!;
       return this.#away(hosts[0]!, from, workspace, { ...request, placement: rest }, chain);
     }
     if (request.action === "list") return this.#everywhere("list", from, workspace, local, chain, await this.#perform(from, workspace, local, chain));
     if (request.action === "search") return this.#everywhere("search", from, workspace, local, chain, await this.#perform(from, workspace, local, chain));
-    return this.#perform(from, workspace, local, chain);
+    return this.#perform(from, workspace, local, chain, home);
   }
 
   #checked(request: SessionsToolRequest): void {
@@ -445,6 +470,10 @@ export class SessionsBetween {
     const target = request.targetSessionId;
     if (["read", "ask", "send", "stop", "archive"].includes(action) && target === undefined) throw new RunnerError(400, `A ${action} names the other session.`);
     if (target !== undefined && (typeof target !== "string" || !SESSION.test(target))) throw new RunnerError(404, "There is no such session: name it as list does.");
+    if (request.workspace !== undefined && action !== "create") throw new RunnerError(400, "Only create takes a workspace.");
+    if (request.workspace !== undefined && (typeof request.workspace !== "string" || !WORKSPACE.test(request.workspace))) {
+      throw new RunnerError(404, "There is no such workspace: name it as list does under workspaces.");
+    }
     const message = request.message;
     if ((action === "ask" || action === "send") && message === undefined) throw new RunnerError(400, `A ${action} carries a message.`);
     if (message !== undefined && (typeof message !== "string" || !message.trim() || message.length > 50_000)) throw new RunnerError(400, "The message is empty, or longer than 50,000 characters.");
@@ -656,7 +685,7 @@ export class SessionsBetween {
     }
   }
 
-  async #perform(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+  async #perform(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, home = workspace): Promise<SessionsToolResult> {
     const { action } = request;
     const target = request.targetSessionId;
     const message = request.message;
@@ -668,7 +697,7 @@ export class SessionsBetween {
       await this.#keptInSandbox(origin, chain, action, other.session);
       return { message: await this.#counted(origin, () => this.#deliver(origin, workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
     }
-    if (action === "create") return this.#create(origin, workspace, request, chain);
+    if (action === "create") return this.#create(origin, workspace, request, chain, home);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage");
     if (action === "stop") return { stopped: await this.host.stop(other.session, request.actorId) };
     await this.host.archive(other.session, request.actorId);
@@ -681,8 +710,10 @@ export class SessionsBetween {
     const host = await this.host.host();
     const models = (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
       ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
+    const workspaces = origin.local && person === origin.local.owner
+      ? (await this.host.workspaces(person)).map(item => ({ ...item, ...(item.id === workspace ? { current: true as const } : {}) })) : [];
     return {
-      sessions, models, childModels: await this.host.childModels(origin),
+      sessions, models, childModels: await this.host.childModels(origin), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
       hosts: [{ id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true, agentMayStart: !origin.host || await this.host.takes(workspace, person),
         sandbox: host.sandboxed ? "sandbox" : "unsandboxed", gpu: false, activeSessions: sessions.filter(item => item.status !== "archived").length, load: 0 }],
     };
@@ -702,7 +733,8 @@ export class SessionsBetween {
     const entries = this.#shared(view).slice(-limit).map(entry => ({
       id: entry.id, role: entry.role, kind: entry.kind, ...(entry.actorId ? { actorId: entry.actorId } : {}), text: cut(entry.text, crossSessionLimits.entryChars), ...(entry.error ? { error: entry.error } : {}),
     }));
-    return { session: await this.#summary(other.session, other.permissions), busy: view.busy, entries, ...(message ? { message: shown(message), outcome: messageOutcome(view, message) } : {}) };
+    return { session: { ...await this.#summary(other.session, other.permissions), ...(other.elsewhere ? { workspace: other.elsewhere } : {}) }, busy: view.busy, entries,
+      ...(message ? { message: shown(message), outcome: messageOutcome(view, message) } : {}) };
   }
 
   async #search(origin: Origin, workspace: string, person: string, query: string, limit: number): Promise<SessionsToolResult> {
@@ -772,34 +804,36 @@ export class SessionsBetween {
     return shown(made);
   }
 
-  async #create(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+  async #create(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, home: string): Promise<SessionsToolResult> {
     if (request.hostEnvironment) throw new RunnerError(403, "A session an agent starts runs in its host's sandbox. A person starts one that runs directly on a host themselves.");
     const placement = request.placement;
     if (placement?.hosts?.length && !placement.hosts.includes(this.host.device)) {
       throw new RunnerError(403, "Name one host in placement hosts, as list returns it.");
     }
     if (placement?.models?.length && request.modelId !== undefined) throw new RunnerError(400, "Name a model, or models in placement, not both.");
-    const children = (await Promise.all((await this.host.listed(workspace)).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
+    const children = (await Promise.all((await this.host.all()).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
-    if (request.message === undefined) return this.#started(origin, workspace, request, chain);
+    if (request.message === undefined) return this.#started(origin, workspace, request, chain, home);
     this.#sendable(origin, chain, null);
     await this.#keptInSandbox(origin, chain, "create", null);
-    return this.#counted(origin, () => this.#started(origin, workspace, request, chain));
+    return this.#counted(origin, () => this.#started(origin, workspace, request, chain, home));
   }
 
-  async #started(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+  async #started(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, home: string): Promise<SessionsToolResult> {
     const placement = request.placement;
     const offered = await this.host.models();
+    const elsewhere = home !== workspace;
+    const place = elsewhere ? home : origin.local?.workspace ?? workspace;
     let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
     if (request.modelId === "auto") {
-      const pool = this.host.autoModels ? await this.host.autoModels(origin.local?.workspace ?? workspace, request.actorId) : undefined;
+      const pool = this.host.autoModels ? await this.host.autoModels(place, request.actorId) : undefined;
       if (!pool) throw new RunnerError(403, "Auto mode is turned off in this workspace (piki:auto-mode): name a model, as list shows them.");
       auto = autoPick(request.message ?? request.title ?? origin.title, pool);
       if (!auto) throw new RunnerError(409, "None of this host's models is one Auto may choose here: name a model.");
     }
     const named = auto ? `${auto.model.provider}/${auto.model.modelId}` : request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
-    if ((request.modelId !== undefined || request.thinkingLevel !== undefined || placement?.models?.length) && !await this.host.childModels(origin)) {
-      throw new RunnerError(403, "This workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.");
+    if ((request.modelId !== undefined || request.thinkingLevel !== undefined || placement?.models?.length) && !await this.host.childModels(elsewhere ? { workspace: home } : origin)) {
+      throw new RunnerError(403, `${elsewhere ? "That" : "This"} workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.`);
     }
     const current = await this.#originModel(origin);
     const inherited = current && offered.find(model => model.provider === current.provider && model.modelId === current.modelId) ? { provider: current.provider, modelId: current.modelId } : origin.local?.model;
@@ -810,13 +844,13 @@ export class SessionsBetween {
     const title = (request.title ?? cut(`${origin.title} · sub-task`, 190).split("\n")[0]!).trim();
     if (!title || title.length > 200 || /[\x00-\x1f\x7f]/.test(title)) throw new RunnerError(400, "The title is one non-empty line.");
     const thinkingLevel = request.thinkingLevel ?? (request.message !== undefined && named === undefined ? current?.thinkingLevel : undefined);
-    const started = await this.host.start({ id: origin.id, workspace: origin.local?.workspace ?? workspace }, request.actorId,
+    const started = await this.host.start({ id: origin.id, workspace: place }, request.actorId,
       { title, model: { provider: model.provider, modelId: model.modelId }, ...(origin.sandboxed ? { sandboxed: true as const } : {}) });
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
-      : await this.#deliver(origin, workspace, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);
+      : await this.#deliver(origin, home, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);
     return {
-      session: await this.#summary(started, permissions), model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
+      session: { ...await this.#summary(started, permissions), ...(elsewhere ? { workspace: home } : {}) }, model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
         ...(auto ? { auto: { complexity: auto.complexity, reasons: auto.reasons } } : {}) },
       ...(sent ? { message: sent } : {}),
     };
@@ -889,15 +923,16 @@ export class SessionsBetween {
       if (away) id = away[1]!;
       if (!summaries.has(id)) {
         const other = await this.host.session(id);
-        const permissions = other && await this.host.workspace(other) === workspace ? await this.host.permissions(person, other) : [];
-        summaries.set(id, other && hasPermission(permissions, "read") ? await this.#summary(other, permissions) : null);
+        const there = other ? await this.host.workspace(other) : undefined;
+        const permissions = other && there ? await this.host.permissions(person, other) : [];
+        summaries.set(id, other && hasPermission(permissions, "read") ? { ...await this.#summary(other, permissions), ...(there !== workspace ? { workspace: there } : {}) } : null);
       }
       return summaries.get(id) ?? null;
     };
     const parent = record.parent ? await open(record.parent) : null;
     const children: CrossSessionSummary[] = [];
     if (workspace) {
-      for (const other of (await this.host.listed(workspace)).sort((left, right) => (left.createdAt < right.createdAt ? 1 : -1))) {
+      for (const other of (await this.host.all()).sort((left, right) => (left.createdAt < right.createdAt ? 1 : -1))) {
         if (children.length >= 100) break;
         if ((await this.host.kept(other)).parent !== session.id) continue;
         const summary = await open(other.id);
