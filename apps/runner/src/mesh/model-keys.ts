@@ -1,6 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { InMemoryCredentialStore, type Api, type AssistantMessageEventStream, type Model } from "@earendil-works/pi-ai";
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import { clampThinkingLevel, getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models";
@@ -11,14 +9,10 @@ import {
   validModelPatterns, type ModelKeySummary,
 } from "../../../../packages/shared/src/model-keys.js";
 import { labelledName, modelSummary } from "../local-pi.js";
-import { writePrivate } from "../private-file.js";
-import { parseRemoved, type RemovedCredentials } from "./credentials.js";
-import { StateSeal } from "./sealed.js";
+import { RecordsFull, SealedRecords, validOrigin, type RemovedRecords } from "./personal-records.js";
 
 export const MODEL_KEYS_DIRECTORY = "model-keys";
 
-const REMOVED_FILE = "removed.json";
-const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 const DEFAULT_LEVEL = "medium";
 
 export interface HostModelKey {
@@ -50,7 +44,7 @@ function parsed(id: string, value: unknown): HostModelKey | undefined {
   const input = value as Record<string, unknown>;
   if (input.version !== 1 || input.id !== id || !modelKeyProvider(input.provider) || !validModelKeyName(input.name) || !validModelKey(input.key)
     || (input.models !== undefined && !validModelPatterns(input.models)) || typeof input.createdAt !== "string" || !Number.isFinite(Date.parse(input.createdAt))
-    || (input.origin !== undefined && (typeof input.origin !== "string" || !DEVICE.test(input.origin)))) return undefined;
+    || (input.origin !== undefined && !validOrigin(input.origin))) return undefined;
   return {
     id, provider: input.provider, name: input.name, key: input.key, ...(input.models !== undefined ? { models: [...input.models as string[]] } : {}),
     createdAt: input.createdAt, ...(input.origin !== undefined ? { origin: input.origin as string } : {}),
@@ -132,102 +126,41 @@ export function withModelKeys(base: Models | undefined, access: ModelKeyAccess, 
 }
 
 export class HostModelKeys {
-  readonly directory: string;
-  readonly #seal: StateSeal;
-  #changing: Promise<unknown> = Promise.resolve();
+  readonly #records: SealedRecords<HostModelKey>;
 
   constructor(mesh: string) {
-    this.directory = join(mesh, MODEL_KEYS_DIRECTORY);
-    this.#seal = StateSeal.for(dirname(mesh));
+    this.#records = new SealedRecords(mesh, MODEL_KEYS_DIRECTORY, {
+      id: MODEL_KEY_ID, limits: { records: modelKeyLimits.keys, fileBytes: modelKeyLimits.fileBytes, removed: modelKeyLimits.removed, removedDays: modelKeyLimits.removedDays },
+      parse: parsed, order: (left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1),
+    });
   }
 
-  #serial<T>(change: () => Promise<T>): Promise<T> {
-    const done = this.#changing.then(change, change);
-    this.#changing = done.catch(() => undefined);
-    return done;
+  get directory(): string {
+    return this.#records.directory;
   }
 
-  async list(): Promise<HostModelKey[]> {
-    let names: string[];
-    try { names = await readdir(this.directory); } catch { return []; }
-    const found: HostModelKey[] = [];
-    for (const name of names.sort()) {
-      const id = /^([0-9a-f]{16})\.json$/.exec(name)?.[1];
-      if (!id) continue;
-      try {
-        const path = join(this.directory, name);
-        const stat = await lstat(path);
-        if (!stat.isFile() || stat.size > modelKeyLimits.fileBytes) continue;
-        const kept = parsed(id, JSON.parse(await this.#seal.read(path)));
-        if (kept) found.push(kept);
-      } catch { }
-    }
-    return found.sort((left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1));
+  list(): Promise<HostModelKey[]> {
+    return this.#records.list();
   }
 
-  async get(id: string): Promise<HostModelKey | undefined> {
-    return MODEL_KEY_ID.test(id) ? (await this.list()).find(item => item.id === id) : undefined;
+  get(id: string): Promise<HostModelKey | undefined> {
+    return this.#records.get(id);
   }
 
-  async removed(now: () => number = Date.now): Promise<RemovedCredentials> {
-    let kept: RemovedCredentials = {};
-    try { kept = parseRemoved((JSON.parse(await readFile(join(this.directory, REMOVED_FILE), "utf8")) as { removed?: unknown } | null)?.removed) ?? {}; } catch { }
-    const oldest = now() - modelKeyLimits.removedDays * 86_400_000;
-    return Object.fromEntries(Object.entries(kept).filter(([, at]) => Date.parse(at) > oldest));
+  removed(now: () => number = Date.now): Promise<RemovedRecords> {
+    return this.#records.removed(now);
   }
 
-  async #forget(ids: RemovedCredentials, now: () => number): Promise<void> {
-    if (!Object.keys(ids).length) return;
-    const all = Object.entries({ ...ids, ...await this.removed(now) }).sort(([, left], [, right]) => (left < right ? 1 : -1)).slice(0, modelKeyLimits.removed);
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await writePrivate(join(this.directory, REMOVED_FILE), JSON.stringify({ version: 1, removed: Object.fromEntries(all) }), "replace");
-  }
-
-  merge(theirs: readonly HostModelKey[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
-    return this.#serial(() => this.#merge(theirs, removed, now));
-  }
-
-  async #merge(theirs: readonly HostModelKey[], removed: RemovedCredentials, now: () => number): Promise<{ added: string[]; removed: string[] }> {
-    const gone = { ...await this.removed(now), ...removed };
-    const mine = await this.list();
-    const dropped: string[] = [];
-    for (const kept of mine) {
-      if (gone[kept.id] === undefined) continue;
-      await unlink(join(this.directory, `${kept.id}.json`)).catch(() => {});
-      dropped.push(kept.id);
-    }
-    await this.#forget(removed, now);
-    const added: string[] = [];
-    let count = mine.length - dropped.length;
-    for (const kept of theirs) {
-      if (gone[kept.id] !== undefined || mine.some(item => item.id === kept.id) || count >= modelKeyLimits.keys) continue;
-      await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await this.#seal.write(join(this.directory, `${kept.id}.json`), JSON.stringify({ version: 1, ...kept }), "replace");
-      added.push(kept.id);
-      count++;
-    }
-    return { added, removed: dropped };
+  async merge(theirs: readonly HostModelKey[], removed: RemovedRecords, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
+    const merged = await this.#records.merge(theirs, removed, now);
+    return { added: merged.added, removed: merged.removed };
   }
 
   keepOnly(origin: string): Promise<string[]> {
-    return this.#serial(() => this.#keepOnly(origin));
+    return this.#records.keepOnly(origin);
   }
 
-  async #keepOnly(origin: string): Promise<string[]> {
-    const dropped: string[] = [];
-    for (const kept of await this.list()) {
-      if (kept.origin === undefined || kept.origin === origin) continue;
-      await unlink(join(this.directory, `${kept.id}.json`)).catch(() => {});
-      dropped.push(kept.id);
-    }
-    return dropped;
-  }
-
-  add(given: NewModelKey, now: () => number = Date.now, origin?: string): Promise<HostModelKey> {
-    return this.#serial(() => this.#add(given, now, origin));
-  }
-
-  async #add(given: NewModelKey, now: () => number, origin?: string): Promise<HostModelKey> {
+  async add(given: NewModelKey, now: () => number = Date.now, origin?: string): Promise<HostModelKey> {
     const provider = typeof given.provider === "string" ? given.provider.trim().toLowerCase() : "";
     if (!modelKeyProvider(provider)) throw new ModelKeyRefused(`A model key is for one of ${Object.keys(modelKeyProviders).join(", ")}`);
     const key = typeof given.key === "string" ? given.key.trim() : "";
@@ -245,33 +178,18 @@ export class HostModelKeys {
     if (catalog.length > modelKeyLimits.models) {
       throw new ModelKeyRefused(`${modelKeyProviderName(provider)} has ${whole} models${models ? `, and those match ${catalog.length}` : ""}: name at most ${modelKeyLimits.models} of them to use with this key`);
     }
-    if ((await this.list()).length >= modelKeyLimits.keys) throw new ModelKeyRefused(`A host keeps at most ${modelKeyLimits.keys} model keys`);
     const kept: HostModelKey = {
       id: randomBytes(8).toString("hex"), provider, name, key, ...(models ? { models } : {}), createdAt: new Date(now()).toISOString(), ...(origin !== undefined ? { origin } : {}),
     };
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await this.#seal.write(join(this.directory, `${kept.id}.json`), JSON.stringify({ version: 1, ...kept }), "create");
-    return kept;
+    try {
+      return await this.#records.insert(kept);
+    } catch (error) {
+      if (error instanceof RecordsFull) throw new ModelKeyRefused(`A host keeps at most ${modelKeyLimits.keys} model keys`);
+      throw error;
+    }
   }
 
   remove(id: string, now: () => number = Date.now): Promise<boolean> {
-    return this.#serial(() => this.#remove(id, now));
-  }
-
-  async #remove(id: string, now: () => number): Promise<boolean> {
-    if (!MODEL_KEY_ID.test(id)) return false;
-    const path = join(this.directory, `${id}.json`);
-    try {
-      if (!(await lstat(path)).isFile()) return false;
-    } catch {
-      return false;
-    }
-    await this.#forget({ [id]: new Date(now()).toISOString() }, now);
-    try {
-      await unlink(path);
-    } catch {
-      return false;
-    }
-    return true;
+    return this.#records.remove(id, now);
   }
 }

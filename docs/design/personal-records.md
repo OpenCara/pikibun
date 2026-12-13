@@ -1,0 +1,70 @@
+# A person's records on their hosts: one store, synced between trusted hosts
+
+Status: **built** for Git credentials and model keys. MCP servers, document accounts, secrets for sessions and the
+other settings a person keeps in their profile come next, each in its own change, onto the same store
+([what comes next](#what-comes-next)).
+
+A person's hosts keep some things that belong to the person rather than to a workspace or a host: their
+[Git tokens](mesh-credentials.md) and their [model keys](mesh-model-keys.md) so far. Each kind used to have its
+own store, and the two did the same things in slightly different ways. Now both use one store,
+`SealedRecords` (`apps/runner/src/mesh/personal-records.ts`). Each kind supplies what is its own: the form of its
+IDs, how a kept record is read and checked, its order, and its limits.
+
+## What the store does
+
+- **One sealed file per record**, `<id>.json` in the kind's directory under `mesh/` in the host's state directory
+  (`0600`, in a `0700` directory). It is sealed with the host's key once the host keeps one in a keychain
+  ([sealed state](mesh-credentials.md)). A file that is too large, isn't a plain file or doesn't read as the kind's
+  record is skipped.
+- **What was removed is remembered**, in `removed.json` beside the records: each ID with when it was removed. Each
+  kind sets how many are kept and for how many days (a year for tokens and keys). A host passes this list along with
+  its records, so that a record removed on one host is removed on the others and doesn't come back from a host that
+  still had it.
+- **Changes happen one after another.** Adding, removing, merging what another host sent, and forgetting what other
+  hosts gave each wait for the change before them on that host. A removal records the ID as removed before it deletes
+  the file, and a merge records what the other host removed before it deletes those files. So a merge that runs at the same moment, carrying the record from a host that still had it, sees the
+  removal and doesn't write the record back. Git credentials used to remove the file first and merge with no order,
+  so a record could come back that way ([#783](https://github.com/OpenCara/pikibun/issues/783)). Model keys were
+  fixed this way when they were built. Both now share the fix.
+- **Merging** writes what this host lacks, up to the kind's limit, and drops what either host removed. A kind whose
+  records change (an MCP sign-in renews its token, for example) can name when each was last changed. A newer copy
+  then replaces the one kept. Tokens and keys don't change once kept, so their kinds name nothing, and a copy never
+  replaces the one kept.
+- **Forgetting what another host gave**: when a host is no longer trusted, it drops every record that names another
+  host as its origin, and keeps the ones it was given directly or that have no origin.
+
+The requests that carry records between hosts stay those of each kind (`credentials-sync`, `model-keys-sync`), with
+their own checks of what they are sent. A host that knows one kind and not another answers what it knows. The
+store is only what each host does with its own files.
+
+## What comes next
+
+These follow, each in its own pull request, in this order:
+
+1. MCP servers and document accounts are passed between a person's trusted hosts. A sign-in whose refresh token works
+   only once stays on the host that made it, and the person's other hosts call through it.
+2. A **Secrets** section in the profile: environment variables and extension settings for the person's own sessions.
+   Lending one to a workspace is marked as the riskier kind, since a secret that enters the sandbox can be read by
+   whatever runs there.
+3. Personal instructions and session defaults (model, reasoning level, chat options), kept in the person's private
+   preferences.
+4. A personal library of skills and plugins on the person's hosts, used by their own sessions in every workspace.
+5. Host defaults in the profile, which the person's hosts follow unless a setting is changed on the host itself.
+6. Personal workspace templates, as copies.
+
+## Tests
+
+`tests/personal-records.test.ts`:
+
+- a store keeps records up to its limit, refuses a second record with an existing ID, and passes what another host
+  lacks;
+- a newer copy replaces an older one, and an older copy doesn't;
+- a removed record is removed on the other host and doesn't come back from one that had it;
+- a removal is remembered for the kind's days only;
+- a host no longer trusted forgets what another gave it;
+- changes run one after another, and a change that fails doesn't stop the next one;
+- a Git credential being removed while two merges carry it back stays removed (#783), and credentials added at the
+  same moment are all kept.
+
+`tests/model-keys.test.ts` and the credential tests in `tests/mesh-sessions.test.ts` run unchanged on the shared
+store.

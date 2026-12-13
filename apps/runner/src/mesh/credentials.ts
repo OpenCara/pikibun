@@ -1,17 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { gitProviderHosts, gitProviders, validGitHost, type GitProvider } from "../../../../packages/shared/src/repositories.js";
 import { credentialedApiProviders, type CredentialedApiProvider } from "../../../../packages/shared/src/network.js";
-import { writePrivate } from "../private-file.js";
-import { StateSeal } from "./sealed.js";
+import { parseTombstones, RecordsFull, SealedRecords, validOrigin, type RemovedRecords } from "./personal-records.js";
 
 export const CREDENTIALS_DIRECTORY = "credentials";
 
 export const credentialLimits = { credentials: 200, token: 4096, account: 100, patterns: 50, fileBytes: 64 * 1024, removed: 2000, removedDays: 365 } as const;
-
-const REMOVED_FILE = "removed.json";
-const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 
 const ID = /^[0-9a-f]{16}$/;
 const TOKEN = /^[\x21-\x7e]+$/;
@@ -34,7 +28,7 @@ export interface HostCredential {
 
 export type CredentialSummary = Omit<HostCredential, "token">;
 
-export type RemovedCredentials = Record<string, string>;
+export type RemovedCredentials = RemovedRecords;
 
 export interface NewCredential {
   host: string;
@@ -62,7 +56,7 @@ function parsed(id: string, value: unknown): HostCredential | undefined {
     || typeof input.account !== "string" || !ACCOUNT.test(input.account) || typeof input.token !== "string" || input.token.length > credentialLimits.token || !TOKEN.test(input.token)
     || (input.username !== undefined && (typeof input.username !== "string" || !USERNAME.test(input.username)))
     || typeof input.createdAt !== "string" || !Number.isFinite(Date.parse(input.createdAt))
-    || (input.origin !== undefined && (typeof input.origin !== "string" || !DEVICE.test(input.origin)))) return undefined;
+    || (input.origin !== undefined && !validOrigin(input.origin))) return undefined;
   const patterns = input.repositories;
   if (patterns !== undefined && (!Array.isArray(patterns) || !patterns.length || patterns.length > credentialLimits.patterns || patterns.some(item => typeof item !== "string" || !PATTERN.test(item)))) return undefined;
   return {
@@ -77,12 +71,7 @@ export function parseCredentials(value: unknown): HostCredential[] | undefined {
   return found.every(item => item !== undefined) ? found as HostCredential[] : undefined;
 }
 
-export function parseRemoved(value: unknown): RemovedCredentials | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > credentialLimits.removed || entries.some(([id, at]) => !ID.test(id) || typeof at !== "string" || at.length > 40 || !Number.isFinite(Date.parse(at)))) return undefined;
-  return Object.fromEntries(entries) as RemovedCredentials;
-}
+export const parseRemoved = (value: unknown): RemovedCredentials | undefined => parseTombstones(value, ID, credentialLimits.removed);
 
 function specificity(credential: HostCredential, fullName: string): number {
   if (!credential.repositories) return 1;
@@ -125,76 +114,34 @@ export const apiHostOf = (repository: { provider: GitProvider; host: string }): 
   });
 
 export class HostCredentials {
-  readonly directory: string;
-  readonly #seal: StateSeal;
+  readonly #records: SealedRecords<HostCredential>;
 
   constructor(mesh: string) {
-    this.directory = join(mesh, CREDENTIALS_DIRECTORY);
-    this.#seal = StateSeal.for(dirname(mesh));
+    this.#records = new SealedRecords(mesh, CREDENTIALS_DIRECTORY, {
+      id: ID, limits: { records: credentialLimits.credentials, fileBytes: credentialLimits.fileBytes, removed: credentialLimits.removed, removedDays: credentialLimits.removedDays },
+      parse: parsed, order: (left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1),
+    });
   }
 
-  async list(): Promise<HostCredential[]> {
-    let names: string[];
-    try { names = await readdir(this.directory); } catch { return []; }
-    const found: HostCredential[] = [];
-    for (const name of names.sort()) {
-      const id = /^([0-9a-f]{16})\.json$/.exec(name)?.[1];
-      if (!id) continue;
-      try {
-        const path = join(this.directory, name);
-        const stat = await lstat(path);
-        if (!stat.isFile() || stat.size > credentialLimits.fileBytes) continue;
-        const credential = parsed(id, JSON.parse(await this.#seal.read(path)));
-        if (credential) found.push(credential);
-      } catch { }
-    }
-    return found.sort((left, right) => (left.host < right.host ? -1 : left.host > right.host ? 1 : left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : left.id < right.id ? -1 : 1));
+  get directory(): string {
+    return this.#records.directory;
   }
 
-  async removed(now: () => number = Date.now): Promise<RemovedCredentials> {
-    let kept: RemovedCredentials = {};
-    try { kept = parseRemoved((JSON.parse(await readFile(join(this.directory, REMOVED_FILE), "utf8")) as { removed?: unknown } | null)?.removed) ?? {}; } catch { }
-    const oldest = now() - credentialLimits.removedDays * 86_400_000;
-    return Object.fromEntries(Object.entries(kept).filter(([, at]) => Date.parse(at) > oldest));
+  list(): Promise<HostCredential[]> {
+    return this.#records.list();
   }
 
-  async #forget(ids: RemovedCredentials, now: () => number): Promise<void> {
-    if (!Object.keys(ids).length) return;
-    const all = Object.entries({ ...ids, ...await this.removed(now) }).sort(([, left], [, right]) => (left < right ? 1 : -1)).slice(0, credentialLimits.removed);
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await writePrivate(join(this.directory, REMOVED_FILE), JSON.stringify({ version: 1, removed: Object.fromEntries(all) }), "replace");
+  removed(now: () => number = Date.now): Promise<RemovedCredentials> {
+    return this.#records.removed(now);
   }
 
   async merge(theirs: readonly HostCredential[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
-    const gone = { ...await this.removed(now), ...removed };
-    const mine = await this.list();
-    const dropped: string[] = [];
-    for (const credential of mine) {
-      if (gone[credential.id] === undefined) continue;
-      await unlink(join(this.directory, `${credential.id}.json`)).catch(() => {});
-      dropped.push(credential.id);
-    }
-    await this.#forget(removed, now);
-    const added: string[] = [];
-    let count = mine.length - dropped.length;
-    for (const credential of theirs) {
-      if (gone[credential.id] !== undefined || mine.some(item => item.id === credential.id) || count >= credentialLimits.credentials) continue;
-      await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await this.#seal.write(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "replace");
-      added.push(credential.id);
-      count++;
-    }
-    return { added, removed: dropped };
+    const merged = await this.#records.merge(theirs, removed, now);
+    return { added: merged.added, removed: merged.removed };
   }
 
-  async keepOnly(origin: string): Promise<string[]> {
-    const dropped: string[] = [];
-    for (const credential of await this.list()) {
-      if (credential.origin === undefined || credential.origin === origin) continue;
-      await unlink(join(this.directory, `${credential.id}.json`)).catch(() => {});
-      dropped.push(credential.id);
-    }
-    return dropped;
+  keepOnly(origin: string): Promise<string[]> {
+    return this.#records.keepOnly(origin);
   }
 
   async add(given: NewCredential, now: () => number = Date.now, origin?: string): Promise<HostCredential> {
@@ -213,25 +160,20 @@ export class HostCredentials {
     if (patterns?.length && (patterns.length > credentialLimits.patterns || patterns.some(item => !PATTERN.test(item)))) {
       throw new CredentialRefused("A credential is limited to repositories by their names, such as owner/name, or owner/* for all of an owner's");
     }
-    if ((await this.list()).length >= credentialLimits.credentials) throw new CredentialRefused(`A host keeps at most ${credentialLimits.credentials} credentials`);
     const credential: HostCredential = {
       id: randomBytes(8).toString("hex"), provider, host, account, token, ...(given.username !== undefined ? { username: given.username } : {}),
       ...(patterns?.length ? { repositories: patterns } : {}), createdAt: new Date(now()).toISOString(), ...(origin !== undefined ? { origin } : {}),
     };
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    await this.#seal.write(join(this.directory, `${credential.id}.json`), JSON.stringify({ version: 1, ...credential }), "create");
-    return credential;
+    try {
+      return await this.#records.insert(credential);
+    } catch (error) {
+      if (error instanceof RecordsFull) throw new CredentialRefused(`A host keeps at most ${credentialLimits.credentials} credentials`);
+      throw error;
+    }
   }
 
-  async remove(id: string, now: () => number = Date.now): Promise<boolean> {
-    if (!ID.test(id)) return false;
-    try {
-      await unlink(join(this.directory, `${id}.json`));
-    } catch {
-      return false;
-    }
-    await this.#forget({ [id]: new Date(now()).toISOString() }, now);
-    return true;
+  remove(id: string, now: () => number = Date.now): Promise<boolean> {
+    return this.#records.remove(id, now);
   }
 
   async for(repository: { provider: GitProvider; host: string; fullName: string }, among?: ReadonlySet<string>): Promise<HostCredential | undefined> {
