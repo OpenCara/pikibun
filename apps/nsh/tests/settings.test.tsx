@@ -3,6 +3,7 @@ import { defaultHostConfig } from "../../../packages/shared/src/host-config";
 import { httpApiPreset } from "../../../packages/shared/src/http-api-presets";
 import { host, ORIGIN, server, signedIn, toolGroups, workspace } from "./fixtures";
 import { sharesOf } from "./harness/share";
+import { environmentText, parseEnvironment } from "../src/settings/Profile";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -200,10 +201,22 @@ describe("settings", () => {
     await app.waitFor("id:profile-display-name");
     await app.clear("id:profile-display-name");
     await app.type("id:profile-display-name", "Countess Ada");
+    await app.clear("id:profile-git-email");
+    await app.type("id:profile-git-email", "countess@example.com");
+    await app.type("id:profile-environment", "APP_TEAM=analytical\nAPP_EMPTY=");
     await app.press("id:profile-save");
-    await app.waitFor("text:Saved. Everyone you share a workspace with reads this name.");
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada" });
-    expect(app.shows("id:profile-git-waits")).toBe(true);
+    await app.waitFor("text:Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment stays on your devices and hosts.");
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/me`)).toEqual({ displayName: "Countess Ada", gitName: "Ada", gitEmail: "countess@example.com", env: { APP_TEAM: "analytical", APP_EMPTY: "" } });
+    await app.type("id:profile-environment", "\nnot a pair");
+    await app.press("id:profile-save");
+    await app.waitFor("text:Line 3 isn't NAME=value.");
+  });
+
+  test("a person's environment is written and read as one NAME=value a line", () => {
+    expect(parseEnvironment("APP_A=1\n\nAPP_B=x=y\n")).toEqual({ APP_A: "1", APP_B: "x=y" });
+    expect(environmentText({ APP_A: "1", APP_B: "x=y" })).toBe("APP_A=1\nAPP_B=x=y");
+    expect(() => parseEnvironment("APP_A=1\nAPP_A=2")).toThrow("APP_A is set twice.");
+    expect(() => parseEnvironment("=1")).toThrow("Line 1 isn't NAME=value.");
   });
 
   test("Devices shows a code that enrols a host or an app, and another that enrols a browser, each with the links that work for it", async () => {

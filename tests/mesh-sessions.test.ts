@@ -326,6 +326,9 @@ test("a session of the mesh is bound to its workspace's log, its owner's person 
   assert.deepEqual([binding.owner.displayName, binding.owner.gitName, binding.owner.gitEmail], ["Cy", "Cy", "cy@example.test"]);
   const named = meshBinding({ id, workspace: workspace!, title: "Fix it", model: faux, owner: { person: person!, name: "Cy", email: "cy@work.example", gitName: "Cy Young" }, host: { device, person: hostPerson! } }, "2026-11-30T10:00:00.000Z");
   assert.deepEqual([named.owner.displayName, named.owner.gitName, named.owner.gitEmail], ["Cy", "Cy Young", "cy@work.example"], "it commits by the name and address its owner's log gives for that");
+  assert.deepEqual(binding.owner.env, {});
+  const env = meshBinding({ id, workspace: workspace!, title: "Fix it", model: faux, owner: { person: person!, name: "Cy", email: "cy@example.test", env: { APP_TEAM: "platform" } }, host: { device, person: hostPerson! } }, "2026-11-30T10:00:00.000Z");
+  assert.deepEqual(env.owner.env, { APP_TEAM: "platform" }, "and runs with the environment its owner's host gave it");
   assert.deepEqual(hostedSession(binding, id), { id, workspace, owner: person, title: "Fix it", createdAt: "2026-11-30T10:00:00.000Z", model: faux, branch: binding.session.branch });
   assert.equal(hostedSession(binding, "other"), undefined);
   assert.equal(hostedSession({ ...binding, session: { ...binding.session, workspaceId: "a-server-row" } }, id), undefined, "a session a Pikibun server made isn't one of the mesh's");
@@ -535,6 +538,7 @@ test("a member starts a session on another member's host, sends it a message and
   await assert.rejects(d.sessions.startAt(to, { ...start, session: sessionId() }), refused(403, /viewer/));
   await assert.rejects(b.sessions.startAt(to, { ...start, model: { provider: "faux", modelId: "other" } }), refused(400, /no such model/));
 
+  await a.logs.preferences.change(a.person, { environment: { APP_HOST: "fay" } }, a.device, Date.now());
   const made = await b.sessions.startAt(to, start);
   assert.deepEqual({ ...made, createdAt: "" }, { id, workspace: ws, owner: b.person, title: "Write the notes", createdAt: "", model: faux });
   assert.deepEqual(await b.sessions.startAt(to, start), made, "asking twice starts one session");
@@ -545,6 +549,7 @@ test("a member starts a session on another member's host, sends it a message and
   const binding = JSON.parse(await readFile(join(a.directory, "mesh", "runner", "sessions", id, "binding.json"), "utf8")) as { session: Record<string, unknown>; owner: Record<string, unknown> };
   assert.deepEqual([binding.session.workspaceId, binding.session.ownerId, binding.session.connectorId, binding.session.connectorOwnerId, binding.owner.gitName],
     [ws, b.person, a.device, a.person, "Cy"], "the session's record names the log, the person and the host's device");
+  assert.deepEqual(binding.owner.env, {}, "another member's session runs without the environment of the host's person");
 
   const first = await b.sessions.actAt(to, id, "view", {});
   assert.equal(first.status, 200, JSON.stringify(first.body));

@@ -64,7 +64,9 @@ import { AllowedLedger, type Allowance, type Allowed, type Refused, type Refusin
 import { shapedAnswer } from "./answers.js";
 import {
   admission, adoptedBinding, meshRunnerDirectory, movedBinding, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
+  type SessionStart as RuntimeStart,
 } from "./runtime.js";
+import { environment } from "../../../../packages/shared/src/mesh-preferences.js";
 import {
   hostShared, lentBy, lentModelKeys, mcpOfferName, mcpPrefix, namesBundle, sourceOfferId, sourceOffers, workspaceBundles, workspaceExtensions, workspaceMcp, workspaceSources,
   type BundleOffer, type LentSource, type McpOffer, type OfferedBundle,
@@ -561,9 +563,12 @@ export class MeshSessions {
     };
   }
 
-  #owner(person: string, settings: Readonly<Record<string, unknown>> | undefined): { person: string; name: string; email: string; gitName?: string } {
+  async #owner(person: string, settings: Readonly<Record<string, unknown>> | undefined): Promise<RuntimeStart["owner"]> {
     const git = gitIdentity(settings);
-    return { person, name: plain(settings?.name, 100, "Pikibun member"), email: git.email ?? `${person}@person.pikibun.invalid`, ...(git.name ? { gitName: git.name } : {}) };
+    const mine = person === (await this.logs.me()).person;
+    const env = mine ? environment((await this.logs.preferences.kept(person)).environment?.value) : undefined;
+    return { person, name: plain(settings?.name, 100, "Pikibun member"), email: git.email ?? `${person}@person.pikibun.invalid`, ...(git.name ? { gitName: git.name } : {}),
+      ...(env && Object.keys(env).length ? { env } : {}) };
   }
 
   async #startChild(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession> {
@@ -575,7 +580,7 @@ export class MeshSessions {
     const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false && input.sandboxed !== true;
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
-      owner: this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
+      owner: await this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
       ...(onHost ? { onHost: true as const } : {}),
     });
     this.#allow({ person }, workspace.id, STARTED, hosted);
@@ -2233,14 +2238,14 @@ export class MeshSessions {
     try {
       const same = received?.binding.session.connectorId === this.logs.device;
       const hosted = received
-        ? await runtime.restore!(movedBinding(received.binding, { id: request.session, title: request.title, model: request.model, owner: this.#owner(asker.person, user?.settings),
+        ? await runtime.restore!(movedBinding(received.binding, { id: request.session, title: request.title, model: request.model, owner: await this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person }, same }, planned.createdAt),
         { session: received.binding.session.id, sha256: request.from!.sha256, size: request.from!.size, migration: !same }, received.bytes).catch(error => {
           throw error instanceof RunnerError ? new MeshError(error.status, plain(error.message, 300, "The session couldn't be made from what the other host sent")) : error;
         })
         : await runtime.start({
           id: request.session, workspace: workspace.id, title: request.title, model: request.model,
-          owner: this.#owner(asker.person, user?.settings),
+          owner: await this.#owner(asker.person, user?.settings),
           host: { device: this.logs.device, person: host.person },
           ...(onHost ? { onHost: true as const } : {}), ...(request.directory ? { directory: request.directory } : {}),
           ...(chosen.length ? { instructions: startingRepositories(chosen), clones: startingClones(chosen) } : {}),

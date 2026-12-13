@@ -9,7 +9,7 @@ import {
 import { meshLink, meshNetworkNames, type MeshLink, type MeshNetwork } from "../../shared/src/mesh-network";
 import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
-import { sessionRoleOf, sessionRolePermissions } from "../../shared/src/policy";
+import { sessionRoleOf, sessionRolePermissions, validateUserEnv } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
 import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
@@ -390,9 +390,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
-  function profile(found: MeshIdentity): UserProfile {
+  async function profile(found: MeshIdentity): Promise<UserProfile> {
     const name = found.name ?? "";
-    return { id: found.person, username: null, githubId: found.github ? String(found.github.id) : null, githubLogin: found.github?.login ?? null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env: {}, githubConnected: false };
+    const env = (await client.preferences()).environment ?? {};
+    return { id: found.person, username: null, githubId: found.github ? String(found.github.id) : null, githubLogin: found.github?.login ?? null, displayName: name, gitName: found.git.name ?? name, gitEmail: found.git.email ?? `${found.person}@person.pikibun.invalid`, env, githubConnected: false };
   }
 
   async function preferences(): Promise<{ order: string[]; hidden: string[] }> {
@@ -1732,14 +1733,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (offer.member !== person) throw new ApiError(403, "refused", "Only its lender's hosts read with a lent account, so only its lender lists what it reaches.");
       return accountRepositories(lent.id, query.get("path"));
     },
-    "GET /api/me": async () => ({ user: profile(await identity()) }),
+    "GET /api/me": async () => ({ user: await profile(await identity()) }),
     "PATCH /api/me": async ({ body }) => {
-      const before = profile(await identity());
+      const before = await profile(await identity());
       for (const field of Object.keys(body)) {
-        if (field === "displayName" || field === "gitName" || field === "gitEmail") continue;
-        if (field !== "env" || JSON.stringify(body.env) !== "{}") {
-          throw new ApiError(501, "waits", meshRefusal({ method: "PATCH", path: "/api/me", fate: "waits", step: "later", what: "A person's environment variables for their sessions" }));
-        }
+        if (field !== "displayName" && field !== "gitName" && field !== "gitEmail" && field !== "env") throw invalid("A person's profile is their name, the name and address their commits are made with, and their sessions' environment.");
+      }
+      let env: Record<string, string> | undefined;
+      if (body.env !== undefined) {
+        try { env = { ...validateUserEnv(body.env) }; } catch (error) { throw invalid(`${error instanceof Error ? error.message : "That isn't an environment"}.`); }
       }
       const display = typeof body.displayName === "string" ? text(body.displayName, "A name", 100).trim() : before.displayName;
       const git: { name?: string | null; email?: string | null } = {};
@@ -1755,7 +1757,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
       if (typeof body.displayName === "string") await client.setName(display);
       if (Object.keys(git).length) await client.setGitIdentity(git);
-      return { user: profile(await identity()) };
+      if (env) await client.setPreferences({ environment: Object.keys(env).length ? env : null });
+      return { user: await profile(await identity()) };
     },
     "GET /api/me/devices": async () => {
       const mine = await identity();

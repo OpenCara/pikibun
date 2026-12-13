@@ -85,6 +85,7 @@ device.
 | The language (`pikibun.language`) | Yes, `language` | The same |
 | The order of the workspaces | Yes, `workspaceOrder` | The list is the same on every device |
 | Which workspaces are hidden | Yes, `hiddenWorkspaces` | The same |
+| The environment of the person's sessions | Yes, `environment` | The person's own, for the sessions every host of theirs runs for them |
 | The last model and host chosen, and whether automatically, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
 | Notifications on this device, its push registration | No | A device's own |
 | Local hosts, the command's updates | No | A computer's own |
@@ -92,6 +93,24 @@ device.
 
 A device keeps the theme and the language where it did (Native Shell's storage), so the app shows them before any
 mesh is open; the mesh's copy is what goes between devices.
+
+### The environment of a person's sessions
+
+A Pikibun server kept a person's environment variables (`APP_` names, given to every session they own) with their
+account. Here they are a private preference, `environment`, set under Settings › Profile (`PATCH /api/me` with
+`env`, or `PUT /api/me/preferences`).
+
+- **The bounds are the server's** (`validateUserEnv`): at most 32 names of `APP_` and capitals, digits or
+  underscores, values of at most 2,048 characters with no null byte. A name with `TOKEN`, `SECRET`, `PASSWORD`,
+  `PRIVATE_KEY` or `API_KEY` in it is refused. A session's commands read every value, so no secret goes in one;
+  secrets go in connected accounts and model keys, which stay outside the sandbox.
+- **A host gives it to the sessions it starts for its own person** (`owner.env` in the session's binding, which the
+  sandbox sets for the session's commands), and to nobody else's: another member's session on that host runs
+  without it. A session started before a change keeps the environment it started with.
+- **Proposed**: it travels as the other preferences do, to every host of the person, trusted with their tokens or
+  not, as no secret is in it. A Pikibun older than this change refuses a set of preferences with a name it doesn't
+  know, so an older host or app takes none of them from a newer one until it is updated, once a person set an
+  environment.
 
 ### What a device keeps
 
@@ -171,6 +190,13 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   nobody's restored from a picked file and its passphrase, a file that is no backup and a wrong passphrase refused in
   words, and a browser not offered it; and `tests/routes.test.tsx`, the theme and the language taken from the
   person's preferences, a cleared one cleared, and a device's own given to the others and changed from Appearance.
+- The environment: `tests/mesh-preferences.test.ts` keeps it in the order of its names and refuses a name that isn't
+  `APP_`, a secret's name, a value that isn't text or has a null byte, and more than 32; `tests/mesh-app.test.ts` sets
+  it through `PATCH /api/me`, reads it back there and in `/api/me/preferences`, clears it, refuses what the bounds
+  refuse, and starts a person's session on their host with it in the binding; `tests/mesh-sessions.test.ts` starts
+  another member's session on a host whose person set one, which runs without it; `tests/settings.test.tsx` saves it
+  from Profile as one `NAME=value` a line with the name and address commits are made with, and refuses a line that
+  isn't one.
 - `tests/mesh-app-map.test.ts`, with the four new names.
 
 ## Not checked

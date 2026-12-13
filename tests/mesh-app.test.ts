@@ -112,7 +112,13 @@ test("a device is nobody's until it founds a person or is enrolled, and then its
   await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitEmail: "not an address" } }), refused(400, "invalid_input"));
   await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { gitName: "Ana <a@b.c>" } }), refused(400, "invalid_input"));
   assert.deepEqual((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { gitName: "Ana", gitEmail: "" } })).user.gitEmail, `${made.person}@person.pikibun.invalid`, "and without them a person commits by their name, at an address that is nobody's");
-  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { env: { TOKEN: "x" } } }), refused(501, "waits", /environment variables/));
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { env: { APP_TOKEN: "x" } } }), refused(400, "invalid_input", /Credentials belong in connected accounts/), "a secret goes in no environment");
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { env: { HOME: "/tmp" } } }), refused(400, "invalid_input", /start with APP_/));
+  await assert.rejects(tablet.api("/api/me", { method: "PATCH", body: { shell: "zsh" } }), refused(400, "invalid_input"));
+  const environment = (await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { env: { APP_TEAM: "platform", APP_REGION: "eu" } } })).user.env;
+  assert.deepEqual(environment, { APP_REGION: "eu", APP_TEAM: "platform" }, "a person's environment is one of their private preferences");
+  assert.deepEqual((await tablet.api<{ preferences: Record<string, unknown> }>("/api/me/preferences")).preferences.environment, { APP_REGION: "eu", APP_TEAM: "platform" });
+  assert.deepEqual((await tablet.api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { env: {} } })).user.env, {}, "and an empty one clears it");
 
   assert.deepEqual(await tablet.api("/api/me/recovery"), { made: true, kept: true }, "the recovery code is shown only when it is asked for");
   assert.deepEqual(await tablet.api("/api/me/recovery?show=1"), { made: true, kept: true, code: made.recoveryCode });
@@ -1300,6 +1306,8 @@ test("a new session may name the workspace's repositories it starts on, each at 
   const added = await post<{ repository: { id: string } }>(ana.api, `/api/workspaces/${ws}/repositories`, { address: "https://github.com/acme/widget" });
   await until(async () => (await shared.logs.store.workspace(ws))?.settings[`repository.${added.repository.id}`], value => value !== undefined, "the host hearing of the repository");
   const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  await ana.api("/api/me", { method: "PATCH", body: { env: { APP_TEAM: "platform" } } });
+  await until(async () => (await shared.logs.preferences.kept((await shared.logs.me()).person)).environment?.value, found => found !== undefined, "the host keeping its person's environment");
   const start = (repositories: unknown) => post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Pinned", repositories });
   await assert.rejects(start([{ id: "f".repeat(16) }]), refused(404, "refused", /not one of this workspace's/));
   await assert.rejects(start([{ id: added.repository.id, ref: "a b; rm -rf" }]), refused(400, "invalid_input", /branch, tag or commit/));
@@ -1312,7 +1320,8 @@ test("a new session may name the workspace's repositories it starts on, each at 
   await assert.rejects(start([{ id: added.repository.id, ref: "nope" }]), refused(404, "refused", /has no branch or tag nope/), "a ref the repository lacks fails the start");
   const made = (await start([{ id: added.repository.id, ref: "v1.2.0" }, { id: other.repository.id }])).session;
   assert.deepEqual(checked, ["https://github.com/acme/widget.git nope", "https://github.com/acme/widget.git v1.2.0"], "the host checks each named ref before the session starts");
-  const binding = JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { agent: { instructions: string } };
+  const binding = JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { agent: { instructions: string }; owner: { env: Record<string, string> } };
+  assert.deepEqual(binding.owner.env, { APP_TEAM: "platform" }, "a person's own session runs with the environment they set, which their host was passed");
   assert.match(binding.agent.instructions, /Its host clones each into the worktree before the first message/);
   assert.deepEqual((JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(made.id)!.session, "binding.json"), "utf8")) as { session: { startClones?: unknown } }).session.startClones,
     [{ path: "acme-widget", url: "https://github.com/acme/widget.git", ref: "v1.2.0" }, { path: "other-widget", url: "https://github.com/other/widget.git", ref: null }], "the session's binding names what its host clones");
