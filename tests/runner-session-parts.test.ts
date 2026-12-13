@@ -1360,6 +1360,18 @@ test("availability: a person's own instructions go only to their own sessions on
   assert.doesNotMatch(instructions({ personal: "  " }), /keeps these instructions/);
 });
 
+test("availability: a person's library of skills goes only to their own sessions on their own host, after the workspace's", async () => {
+  const bound = (owner: string, host?: string) => ({ session: { workspaceId: "w", ...(host ? { connectorOwnerId: host } : {}) }, owner: { id: owner } }) as unknown as RunnerBinding;
+  const entry = (source: string) => ({ source, skills: [{ name: "notes", description: "Keeps notes.", disableModelInvocation: false, file: "SKILL.md", files: [{ path: "SKILL.md", text: "x" }] }] });
+  const answer = { skills: [entry("workspace:workspace")], ownerSkills: [entry("personal:personal")] };
+  assert.deepEqual((await availability({ binding: bound("p1", "p1") }, answer).offeredSkills()).map(item => item.source), ["workspace:workspace", "personal:personal"]);
+  assert.deepEqual((await availability({ binding: bound("p2", "p1") }, answer).offeredSkills()).map(item => item.source), ["workspace:workspace"], "another member's session gets the workspace's alone");
+  assert.deepEqual((await availability({ binding: bound("p2") }, answer).offeredSkills()).map(item => item.source), ["workspace:workspace"]);
+  assert.deepEqual(await availability({ config: {} }).offeredSkills(), []);
+  assert.deepEqual(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerSkills: [entry("personal:personal"), { source: "bad source", skills: [] }] }).ownerSkills?.map(item => item.source),
+    ["personal:personal"], "they cross from the host to its runner as the workspace's skills do");
+});
+
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {
   assert.equal(availability({ sandbox: { browser: {} } as never }).browserUnavailable(), undefined);
   assert.equal(availability({ onHost: true, platform: "win32" }).browserUnavailable(), "on-host", "a Windows host runs no browser on itself");

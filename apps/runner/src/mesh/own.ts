@@ -39,7 +39,7 @@ export class OwnRequests {
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
-    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown> },
+    private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown>; share?(): Promise<void> },
     private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now), private readonly modelKeys?: HostModelKeys) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
@@ -346,6 +346,7 @@ export class OwnRequests {
     if (this.now() - this.#sharedAt >= PREFERENCES_EVERY_MS) {
       this.#sharedAt = this.now();
       void this.sharePreferences();
+      void this.more?.share?.();
     }
     if (this.#syncing) {
       this.#again ??= this.#syncing.then(() => {

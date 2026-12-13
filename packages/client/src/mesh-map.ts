@@ -83,6 +83,8 @@ host("DELETE", "/api/git/accounts/:account", "Forgetting a token, on every host 
 host("GET", "/api/git/accounts/:account/repositories", "What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it");
 host("GET POST", "/api/me/model-keys", "A person's keys for model providers, each kept by their own hosts and passed between the hosts they trust, which run their sessions on its models", true);
 host("DELETE", "/api/me/model-keys/:key", "Forgetting a model key, on every host of the person's that keeps it", true);
+host("GET POST", "/api/me/library", "A person's library of skills and plugins, kept by their hosts and passed between all of them, which give it to every session of the person's own", true);
+host("DELETE", "/api/me/library/:item", "Taking a skill or a plugin out of a person's library, on every host of theirs that answers", true);
 logs("GET", `${W}/model-keys`, "The model keys members lend a workspace: offers in its log, each kept by its lender's hosts, which run the members' sessions on it", true);
 logs("PUT DELETE", `${W}/model-keys/:key`, "Lending a model key to a workspace, and taking it back: an offer in the workspace's log", true);
 logs("GET", "/api/trusted-hosts", "The hosts a person trusts with their tokens, a setting in their log: tokens go between those hosts");

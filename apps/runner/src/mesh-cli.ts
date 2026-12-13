@@ -358,6 +358,13 @@ Extensions:
   plugin WORKSPACE FOLDER Offer a plugin likewise: a folder of several skills, each
                           at skills/<name>/SKILL.md. --name names it where the
                           folder's own name won't do
+  library                 Your own library of skills and plugins, which your hosts
+                          pass between them and give every session of yours, in
+                          every workspace
+  library add FOLDER      Add a skill to it, a folder with a SKILL.md, or with
+                          --plugin a folder of several (--name names it). One of
+                          the same name is replaced
+  library remove NAME     Take a skill or a plugin out of it, by its name or ID
 
 Backups:
   backups                 The backups this host keeps of your sessions. A session is
@@ -1109,7 +1116,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     account: { type: "string" }, username: { type: "string" }, repository: { type: "string", multiple: true }, "token-file": { type: "string" }, "key-file": { type: "string" },
     model: { type: "string", multiple: true },
     "read-only": { type: "boolean" }, withdraw: { type: "boolean" }, untrust: { type: "boolean" }, stop: { type: "boolean" }, sessions: { type: "boolean" }, days: { type: "string" },
-    set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" },
+    set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" }, plugin: { type: "boolean" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
     "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
@@ -1976,6 +1983,37 @@ export async function meshMain(given: string[], write: Write = text => { process
       const holds = bundle.kind === "plugin" ? `, with ${bundle.skills.map(skill => skill.name).join(", ")}` : "";
       write(`${bundle.kind} ${bundle.name}${holds}\n  ${bundle.description}\n  offered by ${offer.memberName ?? offer.member.slice(0, 8)}, ${offer.answer ? `${offer.answer} by ${offer.byName ?? offer.by?.slice(0, 8)}` : "not answered"}\n  ${offer.id}\n`);
     }
+    return;
+  }
+  if (command === "library" && (takes(0) || (rest[0] === "add" && takes(2)) || (rest[0] === "remove" && takes(2)))) {
+    type Listed = { id: string; kind: BundleKind; name: string; description: string; skills: { name: string }[] };
+    if (!rest.length) {
+      const { items } = await act<{ items: Listed[] }>(context, { type: "library", action: "library" }, "none");
+      if (!items.length) write("Your library holds no skill and no plugin: \"pikibun mesh library add FOLDER\" adds one, which every session of yours then has.\n");
+      for (const item of items) {
+        write(`${item.kind} ${item.name}${item.kind === "plugin" ? `, with ${item.skills.map(skill => skill.name).join(", ")}` : ""}\n  ${item.description}\n  ${item.id}\n`);
+      }
+      return;
+    }
+    if (rest[0] === "remove") {
+      const { items } = await act<{ items: Listed[] }>(context, { type: "library", action: "library" }, "none");
+      const named = rest[1]!;
+      const found = items.filter(item => item.id === named || item.name.toLowerCase() === named.toLowerCase());
+      if (found.length !== 1) throw new ConnectorSetupError(found.length ? "A skill and a plugin have that name: give its ID (pikibun mesh library)." : "Your library holds no skill or plugin of that name on this host.");
+      await act(context, { type: "library", action: "library-remove", body: { id: found[0]!.id } }, "dial");
+      write(`Took the ${found[0]!.kind} ${found[0]!.name} out of your library. Your sessions lose it as your hosts hear of it.\n`);
+      return;
+    }
+    const folder = resolve(rest[1]!);
+    const kind: BundleKind = values.plugin ? "plugin" : "skill";
+    let files;
+    try { files = await readBundleDirectory(folder); }
+    catch (error) {
+      if (error instanceof BundleRefused) throw new ConnectorSetupError(`${error.message}.`);
+      throw new ConnectorSetupError("That folder couldn't be read.");
+    }
+    const { item } = await act<{ item: Listed }>(context, { type: "library", action: "library-add", body: { kind, name: values.name ?? basename(folder), files } as unknown as Json }, "dial");
+    write(`Your library now has the ${kind} ${item.name}. Every session of yours has it, on each of your hosts once it has its files from this one.\n`);
     return;
   }
   if ((command === "skill" || command === "plugin") && takes(2)) {

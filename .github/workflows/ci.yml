@@ -304,6 +304,7 @@ jobs:
           tests/mesh-github.test.ts
           tests/mesh-host-alone.test.ts
           tests/mesh-import.test.ts
+          tests/mesh-library.test.ts
           tests/mesh-logs.test.ts
           tests/mesh-mcp.test.ts
           tests/mesh-media.test.ts

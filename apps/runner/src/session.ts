@@ -403,7 +403,7 @@ export class RunnerSession {
     this.#skills = new SessionSkills({ find, read, text: piText, providedText: path => skillFiles.text(path), provided: async () => {
       const host = this.#hostExtensions;
       if (this.closing || this.#packed) return [];
-      const offered = this.config.extensions ? (await this.config.extensions.workspace(this.binding.session.workspaceId).catch(() => undefined))?.skills ?? [] : [];
+      const offered = await this.#availability.offeredSkills();
       if (!host || !this.config.extensions) return skillFiles.sync(offered);
       const sources = (await this.extensionChoice()).chosen.map(item => item.source).filter(source => host.isOpen(source));
       return skillFiles.sync([...await host.skills(sources), ...offered]);

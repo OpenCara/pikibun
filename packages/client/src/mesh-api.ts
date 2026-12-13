@@ -1369,6 +1369,41 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { status: "connected", account: { id: made.id, provider: "github", host: "github.com", organization: "", login: String(made.account), createdAt: typeof made.createdAt === "string" ? made.createdAt : null } };
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
+    "GET /api/me/library": async () => {
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      for (const host of hosts) {
+        const said = await ownAsk(host, "library").catch(() => undefined);
+        if (said && Array.isArray(said.items)) return { items: said.items, host: host.name };
+      }
+      if (!hosts.length) return { items: [], host: null };
+      throw new ApiError(502, "host_unreachable", "None of your hosts answered: your library is kept on them. Start one, or try again in a moment.");
+    },
+    "POST /api/me/library": async ({ body }) => {
+      const kind = body.kind === "plugin" ? "plugin" : body.kind === "skill" || body.kind === undefined ? "skill" : undefined;
+      if (!kind) throw invalid("Your library holds skills and plugins.");
+      const files = typeof body.text === "string" && body.files === undefined ? [{ path: "SKILL.md", text: body.text }] : body.files;
+      if (!Array.isArray(files) || !files.length) throw invalid("A skill is its SKILL.md: paste it, or add a folder with pikibun mesh library add on a host.");
+      const named = typeof body.name === "string" && body.name.trim() ? body.name.trim() : kind === "skill" ? "skill" : "";
+      if (!named) throw invalid("A plugin needs a name.");
+      const hosts = (await client.ownHosts()).filter(item => item.address);
+      const chosen = hosts.find(item => item.trusted) ?? hosts[0];
+      if (!chosen) throw new ApiError(409, "no_host", "Your library is kept by your hosts, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
+      const said = await ownAsk(chosen, "library-add", { kind, name: named, files });
+      return { item: said.item };
+    },
+    "DELETE /api/me/library/:item": async ({ params }) => {
+      if (!/^[0-9a-f]{16}$/.test(params.item!)) throw invalid("A skill or a plugin leaves your library by its ID.");
+      let removed = 0;
+      for (const host of (await client.ownHosts()).filter(item => item.address)) {
+        const gone = await ownAsk(host, "library-remove", { id: params.item }).then(() => true, (error: unknown) => {
+          if (error instanceof ApiError && (error.status === 404 || error.code === "host_unreachable")) return false;
+          throw error;
+        });
+        if (gone) removed++;
+      }
+      if (!removed) throw new ApiError(404, "not_found", "None of your hosts that answered keeps that skill or plugin.");
+      return { ok: true, removed };
+    },
     "GET /api/me/model-keys": async () => {
       const kept = await keptModelKeys();
       const { person } = await identity();
