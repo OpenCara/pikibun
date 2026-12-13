@@ -65,6 +65,7 @@ export type MeshCommand =
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
   | { type: "extension"; workspace: string; extension: Json; offered: boolean }
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
+  | { type: "library"; action: "library" | "library-add" | "library-remove"; body?: Json }
   | { type: "mcp"; action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish"; body?: Json }
   | { type: "mcp-lend"; workspace: string; name: string; lent: boolean }
   | { type: "source"; action: "sources" | "source-connect" | "source-remove" | "source-resolve"; body?: Json }
@@ -214,6 +215,13 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "lend") return logs.lendCredential(command.workspace, command.credential, command.lent);
   if (command.type === "extension") return logs.offerExtension(command.workspace, command.extension, command.offered);
   if (command.type === "bundle") return (given ?? new MeshSessions(logs.directory, logs, undefined)).offerBundle(command.workspace, command.kind, command.name, command.files, command.offered);
+  if (command.type === "library") {
+    try { return await (given ?? new MeshSessions(logs.directory, logs, undefined)).library.perform(command.action, command.body ?? {}, logs.device); }
+    catch (error) {
+      if (error instanceof RunnerError) throw new MeshError(error.status, error.message);
+      throw error;
+    }
+  }
   if (command.type === "mcp" || command.type === "mcp-lend" || command.type === "source" || command.type === "source-lend") {
     const sessions = given ?? new MeshSessions(logs.directory, logs, undefined);
     if (command.type === "mcp-lend") return sessions.lendMcp(command.workspace, command.name, command.lent);

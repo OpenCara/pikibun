@@ -416,6 +416,7 @@ export interface WorkspaceExtensionsAnswer {
   memory?: WorkspaceMemoryPrompt;
   membersMemory?: WorkspaceMemoryPrompt;
   ownerInstructions?: string;
+  ownerSkills?: WorkspaceSkills[];
 }
 
 function parseRemoteTools(value: unknown): BrokeredToolDefinition[] {
@@ -454,5 +455,6 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
     ...(value.remoteTools !== undefined ? { remoteTools: parseRemoteTools(value.remoteTools) } : {}),
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
     ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
-    ...(typeof value.ownerInstructions === "string" && value.ownerInstructions.trim() ? { ownerInstructions: value.ownerInstructions.slice(0, personalInstructionsLimit) } : {}) };
+    ...(typeof value.ownerInstructions === "string" && value.ownerInstructions.trim() ? { ownerInstructions: value.ownerInstructions.slice(0, personalInstructionsLimit) } : {}),
+    ...(value.ownerSkills !== undefined ? { ownerSkills: parseWorkspaceSkills(value.ownerSkills) } : {}) };
 }

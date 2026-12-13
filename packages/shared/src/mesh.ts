@@ -97,6 +97,7 @@ export interface MeshBody {
 
 export const meshOwnActions = ["credentials", "credential-add", "credential-remove", "credential-repositories", "credentials-sync",
   "model-keys", "model-key-add", "model-key-remove", "model-keys-sync", "host", "host-config", "host-model", "host-directories", "host-grant", "host-grant-remove", "host-extension", "bundle-put",
+  "library", "library-add", "library-remove", "library-sync", "library-bundle",
   "backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish",
@@ -107,6 +108,7 @@ export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Objec
   "credentials": false, "credential-add": false, "credential-remove": false, "credential-repositories": false, "credentials-sync": false,
   "model-keys": false, "model-key-add": false, "model-key-remove": false, "model-keys-sync": false,
   "host": true, "host-config": false, "host-model": false, "host-directories": true, "host-grant": false, "host-grant-remove": false, "host-extension": false, "bundle-put": false,
+  "library": false, "library-add": false, "library-remove": false, "library-sync": false, "library-bundle": false,
   "backups": true, "backup-take": true, "backup-hand": true, "backup-remove": true, "backup-keys": false, "host-storage": false, "claim-github": false, "claims-check": false, "github-device": false, "github-device-check": false,
   "mcp": false, "mcp-add": false, "mcp-remove": false, "mcp-discover": false, "mcp-read-only": false, "mcp-sign-in": false, "mcp-sign-in-finish": false,
   "sources": false, "source-connect": false, "source-remove": false, "source-resolve": false, "source-sign-in": false, "source-sign-in-finish": false,

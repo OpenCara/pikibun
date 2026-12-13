@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 53 are new: 42 the logs', 9 asked of a host, and 2 the device's.
+The table has 282 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 56 are new: 42 the logs', 12 asked of a host, and 2 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -108,7 +108,7 @@ The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (102)
+### Asked of a host (105)
 
 | The app asks | What it is |
 |---|---|
@@ -121,6 +121,8 @@ The table has 279 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/git/accounts/:account/repositories` | What a github.com token reaches, or one repository any forge's token reads, asked of the forge by a host that keeps it |
 | `GET, POST /api/me/model-keys` | A person's keys for model providers, each kept by their own hosts and passed between the hosts they trust, which run their sessions on its models (new) |
 | `DELETE /api/me/model-keys/:key` | Forgetting a model key, on every host of the person's that keeps it (new) |
+| `GET, POST /api/me/library` | A person's library of skills and plugins, kept by their hosts and passed between all of them, which give it to every session of the person's own (new) |
+| `DELETE /api/me/library/:item` | Taking a skill or a plugin out of a person's library, on every host of theirs that answers (new) |
 | `GET /api/workspaces/:workspace/connections/:connection/repositories` | What a lent github.com account reaches, asked by its lender of a host that keeps it |
 | `GET /api/workspaces/:workspace/connectors` | A workspace's hosts, named by its members' logs and each asked what it offers |
 | `GET /api/workspaces/:workspace/models` | The models a workspace's hosts offer the asking person |

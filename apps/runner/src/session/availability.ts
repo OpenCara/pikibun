@@ -1,5 +1,5 @@
 import { browserUnavailableReason, type BrowserUnavailableReason, type HostBrowserStatus } from "../../../../packages/shared/src/browser.js";
-import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import type { WorkspaceExtensionsAnswer, WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
 import { documentKindsOff, extensionSwitchOn, sessionToolExtensions, sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
 import { programInstallStep } from "../../../../packages/shared/src/program-install.js";
 import type { DocumentKind } from "../../../../packages/shared/src/sources.js";
@@ -33,6 +33,11 @@ export interface ToolAvailabilityOptions {
   platform?: NodeJS.Platform;
   definitions(): readonly ToolDefinition[];
   toolNames(): string[];
+}
+
+export function offeredSkills(answer: Pick<WorkspaceExtensionsAnswer, "skills" | "ownerSkills"> | undefined, binding: Pick<RunnerBinding, "session" | "owner">): WorkspaceSkills[] {
+  const own = binding.session.connectorOwnerId === binding.owner.id;
+  return [...answer?.skills ?? [], ...(own ? answer?.ownerSkills ?? [] : [])];
 }
 
 export class ToolAvailability {
@@ -161,6 +166,12 @@ export class ToolAvailability {
     const answer = await config.workspace(session.workspaceId).catch(() => undefined);
     const memory = session.connectorOwnerId === owner.id ? answer?.memory : answer?.membersMemory;
     return memory && answer && extensionSwitchOn("piki:memory", answer.extensions) ? memory : undefined;
+  }
+
+  async offeredSkills(): Promise<WorkspaceSkills[]> {
+    const config = this.options.config.extensions;
+    if (!config) return [];
+    return offeredSkills(await config.workspace(this.options.binding.session.workspaceId).catch(() => undefined), this.options.binding);
   }
 
   async ownerInstructions(): Promise<string | undefined> {

@@ -58,6 +58,8 @@ These follow, each in its own pull request, in this order:
    ([preferences](mesh-preferences.md#a-persons-own-instructions)). Whether Auto chooses, and the sandbox or the
    computer per host, stay on each device.
 4. A personal library of skills and plugins on the person's hosts, used by their own sessions in every workspace.
+   **Built** as records of this store (`mesh/library/`), whose files are the bundles skills offered to a workspace
+   are, passed between all of the person's hosts ([skills and plugins](mesh-skills.md#a-persons-own-library)).
 5. Host defaults in the profile, which the person's hosts follow unless a setting is changed on the host itself.
 6. Personal workspace templates, as copies.
 

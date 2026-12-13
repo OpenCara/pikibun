@@ -88,6 +88,40 @@ The app's door answers `GET` and `POST /api/workspaces/:workspace/skills` and
 (`PUT /api/workspaces/:workspace/offers/:offer`). **The app has no screen for them**: they are offered and answered
 from the command line.
 
+## A person's own library
+
+A person also keeps skills and plugins of their own, for their own sessions in every workspace, without offering
+them to any workspace. They are the same bundles, kept by the same hosts in `mesh/bundles/`. What names them is a
+record of the person's (`apps/runner/src/mesh/library.ts`): the bundle's kind, name, description, digest, size and
+skills, as an offer says them, with an ID of its own and when it was added. Records are kept with
+[the personal records](personal-records.md) (`mesh/library/`, sealed where the host seals its secrets), at most 80.
+
+- **Adding** one whose kind and name (in any case) the library already holds replaces it: the old record is removed
+  and a new one, with a new ID, takes its place. A removal is remembered for 90 days, so a host that still had the
+  old record doesn't bring it back, and an ID never comes back, so the tombstone of one removed can't remove one
+  added again.
+- **Between the person's hosts**, all of them, trusted with their tokens or not, as the files are no secret: a host
+  passes its records and its removals to each of its person's other hosts (the own request `library-sync`) when
+  they change, and again with the preferences, at most every five minutes as its logs change; of two of a name it
+  keeps the one added last. A host fetches the
+  files a record names from the person's other hosts, the one it was added on first (`library-bundle`, by digest),
+  as soon as it has the record, and answers only for a digest its own copy of the library names. A browser asks for
+  none of these.
+- **To sessions**: a host adds its library to its answer about a workspace (`ownerSkills`), and its runner writes it
+  into the worktrees of its own person's sessions only, after the workspace's skills: a skill at
+  `.pikibun/skills/personal/<name>/`, a plugin's skills at `.pikibun/skills/<plugin>/<name>/`. Another member's
+  session on that host never gets it, and the person's session on another member's host runs without it. It is
+  listed to the model as any other skill. A change reaches a running session within the half minute its runner
+  keeps that answer.
+- **From the command line and the app**: `pikibun mesh library`, `library add FOLDER` (`--plugin`, `--name`) and
+  `library remove NAME`; the door's `GET`, `POST` and `DELETE /api/me/library`; and Settings › Profile › Your
+  skills, which lists them, removes one once confirmed, and adds a skill from a pasted `SKILL.md`. A skill of several
+  files and a plugin are added from a folder on a host.
+
+**Proposed**: the library goes to every host of the person, as preferences do, rather than only those trusted with
+their tokens; and it reaches only the person's own sessions, so offering one to a workspace stays an offer, which
+its owners and admins answer.
+
 ## Proposed
 
 - **Any member reads an offered skill's files**, accepted or not, from any host that keeps them. The other reading
@@ -116,9 +150,23 @@ from the command line.
 - A session on a host, started by another member: it reads a skill's file and a plugin's skill's file from its
   worktree, with the deterministic test provider.
 
+The library: `tests/mesh-library.test.ts` keeps one item of a kind and a name, the latest, on a host and through a
+merge, keeps a removed one removed and one added again apart from it, and parses a host's library strictly; on
+three hosts on one computer, a person's library goes from one of their hosts to the other, the other fetches its
+files and gives them in its answer for its own sessions and not as the workspace's, another person's host never has
+it, a removal and a skill added again travel back, and a host gives no files its library no longer names;
+`pikibun mesh library` adds a folder without its dot files, lists and removes it, and the door adds a pasted
+`SKILL.md`, refuses one without a header and a plugin without a name, and removes one.
+`tests/runner-session-parts.test.ts` gives the library to the host person's own session only, after the
+workspace's skills; `tests/settings.test.tsx` adds, lists and removes from Profile; `tests/mesh-browser.test.ts`
+refuses a browser every `library` action.
+
 ## Not built, not checked
 
-- **The app's screen** for skills and plugins.
+- **The app's screen** for skills and plugins a workspace is offered.
+- **A real session reading a skill of the library**: the checks stop at the host's answer and the runner's choice;
+  writing them into the worktree is the code that writes the workspace's.
+- **Removing a library's files from a host** once nothing names them.
 - **A package of an extension travelling beside the log.** An extension is still fetched from npm or its Git host
   by each host. The bundle is text files; a tarball would need its own bound and its own check against the digest
   npm publishes.

@@ -94,6 +94,7 @@ import type {
 import { PushRequestError, readPushCommands, sessionBranch, sessionBranchRefusal, validSessionBranch } from "../../../../packages/shared/src/git-push.js";
 import { repositoryPath } from "../../../../packages/shared/src/repositories.js";
 import { OwnRequests } from "./own.js";
+import { OWN_LIBRARY, PersonalLibrary } from "./personal-library.js";
 import { HostNotifications, type PushSend } from "./notifications.js";
 import { meshBody, pipedHeaders, webBody } from "./through.js";
 import { DirectGit } from "../git-direct.js";
@@ -420,6 +421,7 @@ export class MeshSessions {
   readonly credentials: HostCredentials;
   readonly modelKeys: HostModelKeys;
   readonly bundles: HostBundles;
+  readonly library: PersonalLibrary;
   readonly backups: HostBackups;
   readonly claims: HostClaims;
   readonly mcp: HostMcp;
@@ -447,6 +449,8 @@ export class MeshSessions {
     this.credentials = new HostCredentials(directory);
     this.modelKeys = new HostModelKeys(directory);
     this.bundles = new HostBundles(directory);
+    this.library = new PersonalLibrary({ directory, logs, ...(endpoint ? { endpoint } : {}), bundles: this.bundles, now: this.#now, failures: this.#failures,
+      describe: (kind, name, files, description) => this.describeBundle(kind, name, files, description) });
     this.backups = new HostBackups(directory);
     this.#parcels = new HostParcels(directory, this.#now);
     this.claims = new HostClaims(logs, this.credentials, this.#now);
@@ -476,8 +480,11 @@ export class MeshSessions {
       off: async (person, device, log) => this.logs.deviceOff((await this.#workspace(log).catch(() => undefined))?.state, person, device),
     }, options.push);
     this.own = new OwnRequests(logs, endpoint, this.credentials, this.#now, this.#failures, options.host, this.bundles, {
-      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || this.notifications.handles(action),
+      handles: action => OWN_BACKUPS.includes(action) || OWN_MCP.includes(action) || OWN_SOURCES.includes(action) || OWN_FORMER.includes(action) || OWN_LIBRARY.includes(action)
+        || this.notifications.handles(action),
+      share: () => this.library.share().then(() => undefined),
       perform: (action, body, peer) => (this.notifications.handles(action) ? this.notifications.perform(action, body, peer) : OWN_MCP.includes(action) ? this.ownMcp(action, body)
+        : OWN_LIBRARY.includes(action) ? this.library.perform(action, body, peer)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer) : this.#ownBackups(action as "backups", body)),
     }, this.claims, undefined, this.modelKeys);
     const hosting = this.#betweenHost();
@@ -1124,10 +1131,11 @@ export class MeshSessions {
     return this.logs.shareHost(followed.id, this.logs.device, shared);
   }
 
-  async #ownerInstructions(): Promise<{ ownerInstructions?: string }> {
+  async #ownerInstructions(): Promise<{ ownerInstructions?: string; ownerSkills?: WorkspaceSkills[] }> {
     const { person } = await this.logs.me();
     const kept = (await this.logs.preferences.kept(person)).instructions?.value;
-    return typeof kept === "string" && kept.trim() ? { ownerInstructions: kept } : {};
+    const skills = await this.library.skills().catch(error => { this.#failures.report("Reading this host's person's library of skills failed", error); return []; });
+    return { ...(typeof kept === "string" && kept.trim() ? { ownerInstructions: kept } : {}), ...(skills.length ? { ownerSkills: skills } : {}) };
   }
 
   async workspace(log: string): Promise<WorkspaceExtensionsAnswer> {

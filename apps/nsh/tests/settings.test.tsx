@@ -555,6 +555,31 @@ describe("settings", () => {
     expect(app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/me/model-keys/0123456789abcdef`)).toBe(true);
   });
 
+  test("Profile's library adds a pasted SKILL.md, lists the person's skills and plugins, and removes one once confirmed", async () => {
+    const plugin = { id: "1111111111111111", kind: "plugin", name: "kit", description: "2 skills: lint, test", skills: [{ name: "lint", description: "Lints." }, { name: "test", description: "Tests." }] };
+    const notes = { id: "2222222222222222", kind: "skill", name: "notes", description: "Keeps notes.", skills: [{ name: "notes", description: "Keeps notes." }] };
+    let items: unknown[] = [plugin];
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/library`]: () => ({ body: { items, host: "ada-mac" } }),
+      [`POST ${ORIGIN}/api/me/library`]: () => { items = [notes, plugin]; return { body: { item: notes } }; },
+      [`DELETE ${ORIGIN}/api/me/library/1111111111111111`]: () => { items = [notes]; return { body: { ok: true, removed: 1 } }; },
+    });
+    await app.waitFor("id:library-item-kit");
+    await app.waitFor("text:Plugin: lint, test");
+    await app.press("id:library-add");
+    const text = "---\nname: notes\ndescription: Keeps notes.\n---\nWrite it down.";
+    await app.type("id:library-text", text);
+    await app.press("id:library-save");
+    await app.waitFor("id:library-item-notes");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/library`)).toEqual({ text });
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return dialog.title === "Remove kit" ? "Remove" : null; });
+    await app.press("id:library-remove-kit");
+    await app.waitUntil(() => !app.shows("id:library-item-kit"));
+    expect(asked).toEqual(["Remove kit"]);
+    expect(app.shows("id:library-item-notes")).toBe(true);
+  });
+
   test("a Claude subscription's token is kept as a subscription, which the app offers to lend to no workspace", async () => {
     const key = { id: "fedcba9876543210", provider: "anthropic", name: "Claude Max", kind: "subscription", hint: "abcd", createdAt: "2026-12-13T10:00:00.000Z", hosts: ["d1"],
       workspaces: [{ id: "w1", name: workspace.name, state: "none" }] };
