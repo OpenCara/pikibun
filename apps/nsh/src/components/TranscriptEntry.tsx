@@ -1,7 +1,7 @@
 import { computed, effect, platform, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, TextView, Tooltip, type TextViewCodeAction, type TextViewImage } from "nsh/base";
 import {
-  callHeadline, COMPACTION_FAILED_TITLE, compactionFailureText, copyText, publishedArtifact, resultOutcome, resultOutput, shownImages, splitToolCalls, textBesideImages, toolCallRows,
+  callHeadline, choosableEntry, COMPACTION_FAILED_TITLE, compactionFailureText, copyText, publishedArtifact, resultOutcome, resultOutput, shownImages, splitToolCalls, textBesideImages, toolCallRows,
   type ArtifactSource, type EntryView,
 } from "../shared";
 import type { ArtifactRef } from "../../../../packages/shared/src/artifacts";
@@ -198,8 +198,9 @@ function ActionButton(props: { icon: IconName; label: string; onPress: () => voi
   );
 }
 
-function Footer(props: { entry: EntryView; meta: string; actions?: MessageActions; onCopy?: (entry: EntryView) => Promise<void>; end?: boolean }) {
+function Footer(props: { entry: EntryView; meta: string; actions?: MessageActions; onCopy?: (entry: EntryView) => Promise<void>; onShare?: (entry: EntryView) => void; end?: boolean }) {
   const copyable = () => Boolean(props.onCopy) && copyText(props.entry) !== "";
+  const shareable = () => Boolean(props.onShare) && choosableEntry(props.entry);
   const offered = computed((): ReturnType<MessageActions> => (props.actions ? props.actions(props.entry) : {}));
   const copied = signal<string | null>(null);
   effect(() => {
@@ -214,13 +215,16 @@ function Footer(props: { entry: EntryView; meta: string; actions?: MessageAction
     void props.onCopy?.(props.entry).then(() => copied.set(id), () => {});
   }
   return (
-    <If when={props.meta || copyable() || offered().revert || offered().fork}>
+    <If when={props.meta || copyable() || shareable() || offered().revert || offered().fork}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: pointer ? 2 : 4, justifyContent: props.end ? "flex-end" : "flex-start" }}>
         <If when={props.meta}>
           <Text style={{ fontSize: text.caption, color: palette().muted, marginRight: 4 }}>{props.meta}</Text>
         </If>
         <If when={copyable()}>
           <ActionButton testID={testID("copy")} icon={justCopied() ? "check" : "copy"} label={justCopied() ? "Copied" : "Copy message"} onPress={copy} />
+        </If>
+        <If when={shareable()}>
+          <ActionButton testID={testID("share")} icon="share" label="Share messages…" onPress={() => props.onShare?.(props.entry)} />
         </If>
         <If when={offered().revert}>
           {revert => <ActionButton testID={testID("revert")} icon="history" label={revert().label} disabled={revert().disabled} onPress={() => revert().run()} />}
@@ -236,6 +240,7 @@ function Footer(props: { entry: EntryView; meta: string; actions?: MessageAction
 export function TranscriptEntry(props: {
   entry: EntryView; userId: string; expanded: (id: string) => boolean; toggle: (id: string) => void; shared?: boolean;
   onCopy?: (entry: EntryView) => Promise<void>;
+  onShare?: (entry: EntryView) => void;
   actions?: MessageActions;
   imagesOf?: string;
   results?: readonly (EntryView | undefined)[];
@@ -314,7 +319,7 @@ export function TranscriptEntry(props: {
                 </Each>
               </View>
             </If>
-            <Footer entry={props.entry} meta="" onCopy={props.onCopy} actions={props.actions} end />
+            <Footer entry={props.entry} meta="" onCopy={props.onCopy} onShare={props.onShare} actions={props.actions} end />
           </View>
         )}
       </If>
@@ -328,7 +333,7 @@ export function TranscriptEntry(props: {
             <If when={assistant().tools.length}>
               <View style={{ gap: 8 }}>{toolRows()}</View>
             </If>
-            <Footer entry={props.entry} meta={assistant().meta} onCopy={props.onCopy} actions={props.actions} />
+            <Footer entry={props.entry} meta={assistant().meta} onCopy={props.onCopy} onShare={props.onShare} actions={props.actions} />
           </>
         )}
       </If>

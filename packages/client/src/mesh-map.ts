@@ -248,8 +248,10 @@ host("GET", `${S}/pull-request`, "A pull request's files and commits, read in th
 const shared = "A page for someone who is no member";
 waits("open", "PUT", `${S}/audience-sharing`, shared);
 host("GET PUT DELETE", `${S}/link`, "A session's read-only share link: a secret its host keeps beside the session's roles, which its owner makes and its owner or a manager turns off");
-host("GET", "/api/shared", "The session a share link opens, asked of its host with the link's secret: its title, its owner's name and whether it is archived");
-host("GET", "/api/shared/view", "What a share link's reader sees: the session's shared conversation, as a viewer would, without side asks or who sent each message");
+host("POST", `${S}/link/excerpts`, "A read-only share link of some of a session's messages, which its owner chose: a secret its host keeps beside the session's roles", true);
+host("DELETE", `${S}/link/excerpts/:excerpt`, "Turning off a share link of some of a session's messages, by its owner or a manager", true);
+host("GET", "/api/shared", "The session a share link opens, asked of its host with the link's secret: its title, its owner's name, whether it is archived, and how many messages a link of some of them shows");
+host("GET", "/api/shared/view", "What a share link's reader sees: the session's shared conversation, or the messages a link of some of them names, as a viewer would, without side asks or who sent each message");
 waits("open", "GET", "/api/shared/artifacts", shared);
 host("GET", "/api/notifications/config", "A person's notification preferences and the browsers told of them, kept by their own hosts, with the Web Push key of the one that pushes to their browsers");
 host("PUT", "/api/notifications/preferences", "Which events a person is told of, and whether sessions' titles show, kept by each of their own hosts");

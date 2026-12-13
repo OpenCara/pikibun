@@ -12,7 +12,7 @@ import { PageHeader } from "./PageHeader";
 
 export const sharedTiming = { busyMs: 3_000, idleMs: 15_000, firstBackoffMs: 5_000, maxBackoffMs: 60_000 } as const;
 
-interface SharedRecord { title: string; ownerName: string; status: string; createdAt: string }
+interface SharedRecord { title: string; ownerName: string; status: string; createdAt: string; excerpt?: { messages: number; createdAt: string } }
 interface SharedView { busy: boolean; entries: EntryView[] }
 
 export function SharedSession(props: { token: string }) {
@@ -73,8 +73,11 @@ export function SharedSession(props: { token: string }) {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
+  const excerpt = () => record()?.excerpt;
+  const messages = () => (excerpt()?.messages === 1 ? "1 message" : `${excerpt()?.messages ?? 0} messages`);
   const badge = () => (error() ? <Badge tone="warning" dot>Reconnecting</Badge>
     : !view() ? <Badge dot>Connecting</Badge>
+    : excerpt() ? <Badge testID="shared-excerpt">{messages()}</Badge>
     : view()!.busy ? <Badge tone="running" dot>Working</Badge>
     : record()?.status === "archived" ? <Badge>Archived</Badge>
     : <Badge tone="success" dot>Live</Badge>);
@@ -96,7 +99,7 @@ export function SharedSession(props: { token: string }) {
             </View>
           </If>
         }>
-        <PageHeader leading={<Logo size={22} />} title={record()?.title ?? ""} subtitle={`Shared by ${record()?.ownerName ?? ""}`} testID="shared-header"
+        <PageHeader leading={<Logo size={22} />} title={record()?.title ?? ""} subtitle={excerpt() ? `${messages()} shared by ${record()?.ownerName ?? ""}` : `Shared by ${record()?.ownerName ?? ""}`} testID="shared-header"
           actions={<View style={{ flexDirection: "row", gap: 4 }}>{badge()}<Badge>Read-only</Badge></View>} />
         <If when={error() && view()}>
           <View style={{ paddingTop: 12, paddingHorizontal: 16 }}>
@@ -107,7 +110,9 @@ export function SharedSession(props: { token: string }) {
           else={<View style={{ flex: 1 }}><If when={error()} else={<Loading />}><EmptyState title="The conversation isn't available right now">The session's host may be off. This page keeps trying.</EmptyState></If></View>}>
           <List each={entries()} keyExtractor={entry => entry.id} testID="shared-transcript" style={{ flex: 1 }} accessibilityLabel="Shared session history"
             contentStyle={{ paddingHorizontal: 16, paddingVertical: 24 }} maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
-            empty={() => <EmptyState title="The conversation begins here">Messages and tool results appear here as the work goes on</EmptyState>}>
+            empty={() => (excerpt()
+              ? <EmptyState title="These messages are gone">The conversation no longer holds the messages this link shared: they may have been gone back from</EmptyState>
+              : <EmptyState title="The conversation begins here">Messages and tool results appear here as the work goes on</EmptyState>)}>
             {entry => (
               <View style={{ width: "100%", maxWidth: layout.chat, alignSelf: "center" }}>
                 <TranscriptEntry entry={entry()} userId="" shared expanded={id => expanded().has(id)} toggle={toggle} results={transcript().results.get(entry().id)} />
@@ -117,7 +122,8 @@ export function SharedSession(props: { token: string }) {
         </If>
         <View style={{ borderTopWidth: 1, borderColor: palette().border, paddingVertical: 10, paddingHorizontal: 16, paddingBottom: Math.max(10, safeArea().bottom) }}>
           <Text style={{ width: "100%", maxWidth: layout.chat, alignSelf: "center", fontSize: text.caption, color: palette().muted }}>
-            {`${view()?.busy ? "Working… · " : view() ? "Idle · " : ""}Read-only, shared by link, while its host is on · Started ${record() ? timestamp(record()!.createdAt) : ""}`}
+            {excerpt() ? `Read-only, ${messages()} of a session, shared by link, while its host is on · Shared ${timestamp(excerpt()!.createdAt)}`
+              : `${view()?.busy ? "Working… · " : view() ? "Idle · " : ""}Read-only, shared by link, while its host is on · Started ${record() ? timestamp(record()!.createdAt) : ""}`}
           </Text>
         </View>
       </If>

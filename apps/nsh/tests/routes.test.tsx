@@ -57,6 +57,25 @@ describe("in a browser", () => {
     await app.waitFor("text:Make the widget blue");
     expect(app.shows("text:Read-only")).toBe(true);
   });
+
+  test("a link to chosen messages says how many it shares, and that it isn't the whole session", async () => {
+    const app = await open("../TestApp.tsx", {
+      platform: "web",
+      network: server({
+        [`GET ${ORIGIN}/api/shared?token=some`]: { body: { session: { title: "Fix the widget", ownerName: "Ana", status: "ready", createdAt: "2026-12-01T10:00:00.000Z",
+          excerpt: { messages: 2, createdAt: "2026-12-02T10:00:00.000Z" } } } },
+        [`GET ${ORIGIN}/api/shared/view?token=some`]: { body: { view: { busy: false, entries: [
+          { id: "0:1", role: "user", kind: "pi.user", text: "Make the widget blue", createdAt: "2026-12-01T10:00:01.000Z" },
+          { id: "0:2", role: "assistant", kind: "pi.assistant", text: "It is blue now.", createdAt: "2026-12-01T10:00:02.000Z" },
+        ] } } },
+      }),
+      host: { handlers: { "page.route": "#/shared/some", "page.setRoute": null, "page.open": null } },
+    });
+    await app.waitFor("text:It is blue now.");
+    expect(app.shows("text:2 messages shared by Ana")).toBe(true);
+    expect(app.shows("id:shared-excerpt")).toBe(true);
+    expect(app.shows("text:Live")).toBe(false);
+  });
 });
 
 describe("on a device", () => {

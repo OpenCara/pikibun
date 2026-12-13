@@ -2,7 +2,7 @@ import { cleanup, computed, effect, Keyboard, keyboardFrame, List, platform, saf
 import { Button as BaseButton, NavPage } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
 import {
-  activeStatuses, autoChatOptionsBody, browserUnavailableText, chatOptionsBody, compactRefusal, CONNECTOR_UPDATE_HINT, copyText, findModel,
+  activeStatuses, ApiError, autoChatOptionsBody, browserUnavailableText, chatOptionsBody, choosableEntry, compactRefusal, CONNECTOR_UPDATE_HINT, copyText, excerptText, findModel,
   hostCommand, hostCommands, initialSelection, levelLabels, managesSession, messageCut, modelUnavailable, offeredLevels, pairToolResults, parseSlashDraft, preparingRepositories,
   REDACTED, redactSecrets, resendText, rewindable, seesEntryImages, segment, selectModel, slashCommand, slashLevel, slashModel, slashSuggestions,
   type ChatSelection, type ConnectorInfo, type EntryView, type SessionRecord, type SlashCommandName, type SubmitResult,
@@ -37,6 +37,9 @@ import type { PageRoute } from "../lib/page";
 import { panelTabs, SessionPanel } from "../session-panel";
 import { createSessionActions } from "../lib/session-actions";
 import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
+import { excerptLimits, type SessionExcerptLink } from "../../../../packages/shared/src/sharing";
+import { CheckControl } from "../form";
+import { shareSheet } from "../lib/share";
 
 const releaseChatBox = platform.desktop ? () => Keyboard.dismiss() : undefined;
 
@@ -405,6 +408,7 @@ function Conversation(props: {
   const rewinding = createAction();
   const copying = createAction();
   const commanding = createAction();
+  const sharing = createAction();
   const receipt = signal<SubmitResult | null>(null);
   const list = signal<ListRef>();
   const expanded = signal<ReadonlySet<string>>(new Set());
@@ -547,6 +551,74 @@ function Conversation(props: {
     if (!await copying.run(() => writeClipboard(copyText(entry)), "Message copied")) throw new Error("Not copied");
   }
 
+  const choosing = signal(false);
+  const chosen = signal<ReadonlySet<string>>(new Set());
+  const chosenEntries = computed(() => entries().filter(entry => chosen().has(entry.id) && choosableEntry(entry)));
+  const choosable = computed(() => entries().filter(choosableEntry));
+  const allChosen = () => choosable().length > 0 && chosenEntries().length === choosable().length;
+  const toggleChosen = (id: string) => chosen.update(set => { const next = new Set(set); if (!next.delete(id)) next.add(id); return next; });
+  function startChoosing(entry?: EntryView) {
+    sharing.clear();
+    copying.clear();
+    commanding.clear();
+    chosen.set(new Set(entry ? [entry.id] : []));
+    choosing.set(true);
+  }
+  function stopChoosing() {
+    choosing.set(false);
+    chosen.set(new Set());
+  }
+  let choosingIn: string | undefined;
+  effect(() => {
+    const thread = `${actualMode()}:${conversationId()}`;
+    if (thread === choosingIn) return;
+    choosingIn = thread;
+    untracked(stopChoosing);
+  });
+  const excerptRefusal = () => (!owner() ? "Only the session's owner shares messages by link. Copy them to share them yourself."
+    : current().status === "archived" ? "An archived session gets no new share link."
+    : actualMode() === "ask" ? "Side asks aren't shared by link. Copy them to share them yourself." : undefined);
+  const linkRefusal = () => excerptRefusal()
+    ?? (chosenEntries().length > excerptLimits.messages ? `A link shares at most ${excerptLimits.messages} messages: choose fewer, or share the whole session from its details.` : undefined);
+  const speaker = (entry: EntryView) => (entry.role === "assistant" ? "Agent" : entry.actorId ? name(entry.actorId) : "User");
+  function copyChosen() {
+    const picked = untracked(chosenEntries);
+    if (!picked.length) return;
+    const text = excerptText(picked, speaker);
+    void sharing.run(async () => {
+      if (!text) throw new Error("The chosen messages have no text to copy: share them by link instead.");
+      await writeClipboard(text);
+      stopChoosing();
+    }, picked.length === 1 ? "Message copied" : `${picked.length} messages copied`);
+  }
+  async function shareChosen() {
+    const ids = untracked(chosenEntries).map(entry => entry.id);
+    if (!ids.length || untracked(linkRefusal) || untracked(sharing.busy)) return;
+    const them = ids.length === 1 ? "this message" : `these ${ids.length} messages`;
+    if (!await confirm({
+      title: ids.length === 1 ? "Share this message by link?" : `Share ${ids.length} messages by link?`, confirmLabel: "Create link",
+      message: `Anyone with the link will be able to view ${them}, with the agent's tool calls and their output under ${ids.length === 1 ? "it" : "them"}, read-only, without signing in. The session title and your display name are shown with ${ids.length === 1 ? "it" : "them"}, but not the rest of the conversation, side asks, who sent each message, or the host. Values that look like passwords, tokens or keys are hidden, but anyone who has the link can pass it on, so check ${ids.length === 1 ? "it" : "them"} for other sensitive content first. You can turn the link off at any time in the session's details.`,
+    })) return;
+    let notice = "";
+    await sharing.run(async () => {
+      let made: SessionExcerptLink;
+      try {
+        made = (await session().api<{ excerpt: SessionExcerptLink }>(`/api/sessions/${segment(props.id)}/link/excerpts`, { method: "POST", body: { entries: ids } })).excerpt;
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 400 && /is read, made or turned off/.test(reason.message)) {
+          throw new Error("This session's host can't share chosen messages by link yet: its owner updates its connector (npx pikibun@latest connect).");
+        }
+        throw reason;
+      }
+      stopChoosing();
+      const sheet = await shareSheet();
+      const shown = sheet ? await sheet.show({ title: current().title, url: made.url }).catch(() => undefined) : undefined;
+      if (shown?.action === "shared") { notice = `Link shared. Anyone who has it can view ${them}.`; return; }
+      const copied = await writeClipboard(made.url).then(() => true, () => false);
+      notice = copied ? `Link copied. Anyone who has it can view ${them}. Turn it off in the session's details.` : `Link created: ${made.url}`;
+    }, () => notice);
+  }
+
   const messageActions: MessageActions = entry => {
     const cut = rewindable(view()) && !readOnly() ? messageCut(entry) : undefined;
     if (!cut) return {};
@@ -667,6 +739,8 @@ function Conversation(props: {
     add({ id: "chat-copy-reply", title: "Copy latest reply", group: "Chat", icon: "copy",
       disabled: latestReply() ? undefined : "The agent hasn't replied yet",
       run: () => { const reply = latestReply(); if (reply) void copying.run(() => writeClipboard(copyText(reply)), "Reply copied"); } });
+    add({ id: "chat-share-messages", title: "Share messages…", group: "Sharing", icon: "share", keywords: ["select", "choose", "copy", "link", "excerpt"],
+      disabled: choosing() ? "Already choosing messages" : choosable().length ? undefined : "There are no messages to share yet", run: () => startChoosing() });
     if (!readOnly() && (owner() || canWrite())) {
       add({ id: "chat-fork", title: "Fork from the latest reply", group: "Chat", icon: "git-fork", keywords: ["clone"],
         disabled: cloneRefusal() ?? (clonePoint() ? undefined : "The agent has no finished reply to fork from yet"),
@@ -785,13 +859,31 @@ function Conversation(props: {
           </EmptyState>
         )}
         footer={() => <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>{props.pinned}</View>}>
-        {entry => (
-          <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>
-            <TranscriptEntry entry={entry()} userId={user.id} imagesOf={imagesOf()} expanded={id => expanded().has(id)} onCopy={copyMessage} actions={messageActions}
+        {entry => {
+          const shown = () => (
+            <TranscriptEntry entry={entry()} userId={user.id} imagesOf={imagesOf()} expanded={id => expanded().has(id)}
+              onCopy={choosing() ? undefined : copyMessage} onShare={choosing() ? undefined : startChoosing} actions={choosing() ? undefined : messageActions}
               results={transcript().results.get(entry().id)} artifacts={sessionArtifacts(props.id)}
               toggle={id => expanded.update(set => { const next = new Set(set); if (!next.delete(id)) next.add(id); return next; })} />
-          </View>
-        )}
+          );
+          const picked = () => chosen().has(entry().id);
+          return (
+            <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>
+              <If when={choosing() && choosableEntry(entry())} else={shown()}>
+                <BaseButton testID={`message-choose-${entry().id.replace(/[^\w-]/g, "-")}`} accessibilityLabel={picked() ? "Leave this message out" : "Choose this message"}
+                  onPress={() => toggleChosen(entry().id)}
+                  style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, marginHorizontal: -8, paddingHorizontal: 8, paddingTop: 8, borderRadius: radius.large,
+                    backgroundColor: picked() ? palette().selection : "transparent" }}
+                  hoverStyle={picked() ? undefined : { backgroundColor: palette().hover }}>
+                  <View style={{ paddingTop: 2 }}>
+                    <CheckControl label={picked() ? "Leave this message out" : "Choose this message"} checked={picked()} onChange={() => toggleChosen(entry().id)} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>{shown()}</View>
+                </BaseButton>
+              </If>
+            </View>
+          );
+        }}
       </List>
       <If when={scrolledUp()}>
         <View style={{ position: "absolute", bottom: 12, left: 0, right: 0, alignItems: "center" }}>
@@ -854,6 +946,26 @@ function Conversation(props: {
               <View style={{ flexDirection: "row" }}><Button small icon="refresh" label="Refresh queue" onPress={props.live.refresh} /></View>
             </View>
           </If>
+          <If when={choosing()}>
+            <View testID="message-selection" style={{ gap: 8, padding: 12, borderRadius: radius.large, borderWidth: 1, borderColor: palette().border, backgroundColor: palette().surface }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <Text testID="message-selection-count" style={{ fontSize: text.body, color: palette().text }}>
+                  {chosenEntries().length === 0 ? "Choose messages to share" : chosenEntries().length === 1 ? "1 message chosen" : `${chosenEntries().length} messages chosen`}
+                </Text>
+                <View style={{ flex: 1 }} />
+                <Button small variant="ghost" testID="message-selection-all" label={allChosen() ? "Choose none" : "Choose all"} disabled={!choosable().length || sharing.busy()}
+                  onPress={() => chosen.set(allChosen() ? new Set() : new Set(choosable().map(entry => entry.id)))} />
+                <Button small variant="outline" icon="copy" testID="message-selection-copy" label="Copy" disabled={!chosenEntries().length || sharing.busy()} onPress={copyChosen} />
+                <If when={owner()}>
+                  <Button small variant="primary" icon="link" testID="message-selection-link" label="Share link" busy={sharing.busy()}
+                    disabled={!chosenEntries().length || Boolean(linkRefusal())} onPress={() => void shareChosen()} />
+                </If>
+                <Button small variant="ghost" testID="message-selection-cancel" label="Cancel" disabled={sharing.busy()} onPress={stopChoosing} />
+              </View>
+              <Small>{linkRefusal() ?? "Anyone with the link sees only the messages you choose, with the agent's tool calls under them, read-only, without signing in."}</Small>
+            </View>
+          </If>
+          <If when={!choosing()}>
           <Composer value={content()} onChange={value => content.set(value)} onSubmit={() => void submit()} busy={submission.busy()} disabled={!permitted()}
             onStop={canStop() ? stop : undefined} stopping={stopping.busy()} attachments={attachments}
             onRecall={permitted() && editable().length > 0 && !editBlocked() ? recall : undefined} suggestions={suggestCommands}
@@ -885,11 +997,12 @@ function Conversation(props: {
                 </If>
               </If>
             } />
-          <If when={draftHasSecret()}>
+          </If>
+          <If when={draftHasSecret() && !choosing()}>
             <Small testID="draft-secret" tone="warning">{`This message looks like it holds a secret. Everyone, you included, sees it as ${REDACTED} in the transcript, but the agent and its host receive it as typed.`}</Small>
           </If>
-          <Feedback error={submission.error() || stopping.error() || withdrawing.error() || rewinding.error() || copying.error() || commanding.error()}
-            notice={withdrawNotice() || rewinding.notice() || copying.notice() || commanding.notice()} />
+          <Feedback error={submission.error() || stopping.error() || withdrawing.error() || rewinding.error() || copying.error() || commanding.error() || sharing.error()}
+            notice={withdrawNotice() || rewinding.notice() || copying.notice() || commanding.notice() || sharing.notice()} />
         </View>
       </View>
     </View>
