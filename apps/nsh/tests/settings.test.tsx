@@ -571,6 +571,64 @@ describe("settings", () => {
     await app.waitFor("id:model-key-subscription");
   });
 
+  test("Profile's Accounts says which hosts keep each Git token, and trusts a host of yours with your tokens once you confirm, or stops trusting one at once", async () => {
+    let trusted = ["d1"];
+    const hosts = () => [{ id: "d1", name: "Studio Mac", trusted: trusted.includes("d1"), reached: true }, { id: "d2", name: "build-vm", trusted: trusted.includes("d2"), reached: false }];
+    const azure = { id: "0123456789abcdef", provider: "azure-devops", host: "dev.azure.com", organization: "", login: "shiningpie", createdAt: "2026-12-12T10:00:00.000Z", hosts: ["d1"] };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/git/accounts`]: () => ({ body: { accounts: [azure], hosts: hosts() } }),
+      [`PUT ${ORIGIN}/api/trusted-hosts/d2`]: () => { trusted = [...trusted, "d2"]; return { body: { ok: true } }; },
+      [`DELETE ${ORIGIN}/api/trusted-hosts/d1`]: () => { trusted = trusted.filter(id => id !== "d1"); return { body: { ok: true } }; },
+    });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:git-account-0123456789abcdef");
+    await app.waitUntil(() => app.texts().join(" ").includes("shiningpie · kept by Studio Mac"));
+    await app.waitFor("id:token-host-d2");
+    await app.waitFor("text:Not trusted: keeps only the tokens and keys given to it, and passes them to no other host · not reached now");
+    await app.waitFor("text:Trusted: keeps the same tokens and model keys as the other hosts you trust");
+
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(`${dialog.title}: ${dialog.message}`); return asked.length === 1 ? "Cancel" : "Trust host"; });
+    await app.press("id:token-host-toggle-d2");
+    await app.waitUntil(() => asked.length === 1);
+    expect(asked[0]).toContain("Trust build-vm with your tokens?");
+    expect(asked[0]).toContain("Whoever controls build-vm can read them while they are valid.");
+    expect(app.requests().some(item => item.method === "PUT")).toBe(false);
+    await app.press("id:token-host-toggle-d2");
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/d2`));
+    await app.waitFor("text:build-vm now keeps the tokens and model keys of the other host you trust.");
+
+    await app.press("id:token-host-toggle-d1");
+    await app.waitUntil(() => app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/trusted-hosts/d1`));
+    await app.waitFor("text:Studio Mac no longer gets your tokens. It forgets the ones another host gave it.");
+    expect(asked.length).toBe(2);
+  });
+
+  test("a host's Access tab trusts it with your tokens once you confirm, and an admin of someone else's host isn't offered that", async () => {
+    let trusted: string[] = [];
+    const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", role: "admin", connectedWorkspaceIds: ["w1"] };
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"] }, theirs] } },
+      [`GET ${ORIGIN}/api/trusted-hosts`]: () => ({ body: { hosts: trusted.map(connectorId => ({ connectorId, trustedAt: "" })) } }),
+      [`PUT ${ORIGIN}/api/trusted-hosts/c1`]: () => { trusted = ["c1"]; return { body: { ok: true } }; },
+    });
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "access");
+    await app.waitFor("id:host-token-trust");
+    await app.waitFor("text:Not trusted: keeps only the tokens and keys given to it, and passes them to no other host");
+    app.onDialog(dialog => (dialog.title === "Trust ada-mac with your tokens?" ? "Trust host" : null));
+    await app.press("id:host-token-trust-toggle");
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/c1`));
+    await app.waitFor("text:ada-mac is trusted. Trust another of your hosts too: trusted hosts pass your tokens to each other.");
+    await app.waitFor("text:Trusted: keeps the same tokens and model keys as the other hosts you trust");
+
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c2");
+    await openTab(app, "host", "access");
+    await app.waitFor("id:host-sharing");
+    expect(app.shows("id:host-token-trust")).toBe(false);
+  });
+
   test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let asked = false;

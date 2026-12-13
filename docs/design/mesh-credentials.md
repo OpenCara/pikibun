@@ -124,7 +124,11 @@ route that was gone, and the only way in was a token made on GitHub and pasted, 
 ## The hosts a person trusts
 
 Which of their hosts a person trusts with their tokens is a setting of their log (`trusted.<device>`), written from
-the app (Settings › Hosts) or with `pikibun mesh trust`. It starts off for every host.
+the app (Settings › Profile › Accounts › Hosts that keep your tokens, or Settings › Hosts › the host › Access › Your tokens) or with
+`pikibun mesh trust`. It starts off for every host. Until two are trusted, a token stays on the one host that got
+it: a session on another host of the same person doesn't reach it, since a host asks another host to make a call
+only for a session that isn't its own person's ([below](#a-call-through-another-host)), and the error a clone gets
+then says to trust the host or give it the token.
 
 - **Trusted hosts keep the same tokens.** Each sends the others what it keeps and the IDs of what it forgot (kept
   a year), when one is added or forgotten, when its person's log changes, and once an hour; whichever was down

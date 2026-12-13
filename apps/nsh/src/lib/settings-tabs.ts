@@ -31,7 +31,7 @@ export type HostTab = "overview" | "models" | "access" | "setup";
 export const hostTabs: readonly TabInfo<HostTab>[] = [
   { value: "overview", label: "Overview", hint: "Its status, its connection and what it is" },
   { value: "models", label: "Models", hint: "The models it offers" },
-  { value: "access", label: "Access", hint: "Who uses it: the workspaces it is shared with, host command access and its admins" },
+  { value: "access", label: "Access", hint: "Who uses it: the workspaces it is shared with, host command access, its admins and your tokens" },
   { value: "setup", label: "Setup", hint: "How it runs sessions: its configuration, compaction and extensions" },
 ];
 

@@ -1621,8 +1621,10 @@ export class MeshSessions {
     if (!followed || !repository) throw new RunnerError(403, "That repository is not one of this workspace's");
     const push = request.service === "receive-refs" || request.service === "receive-pack";
     const address = await this.#via(session, followed, repository, push);
-    if (!address || !this.endpoint) throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}`);
     const me = await this.logs.me();
+    if (!address || !this.endpoint) {
+      throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}${session.owner !== me.person ? "" : `. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one (Settings → Profile → Accounts, or pikibun mesh trust), or give it one (pikibun mesh credential ${repository.host})`}`);
+    }
     const body = request.body instanceof Uint8Array ? request.body : meshBody(request.body);
     try {
       const answer = await this.endpoint.pipe(address, {

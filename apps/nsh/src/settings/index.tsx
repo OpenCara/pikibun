@@ -37,11 +37,11 @@ type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "desktop
 
 const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
-    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Person"] },
+    keywords: ["Identity", "Display name", "Git author name", "Git author email", "Environment variables", "Person", "Hosts that keep your tokens"] },
   { id: "notifications", icon: "bell", scope: "server", Component: Notifications,
     keywords: ["Notifications on this device", "Notify me when", "Devices"] },
   { id: "hosts", icon: "server", scope: "server", Component: Hosts,
-    keywords: ["Pair a host", "Shared with you", "Trust with my account", "Host sharing", "Host configuration", "Command time limit", "Sessions on the host", "Compaction",
+    keywords: ["Pair a host", "Shared with you", "Trust with my account", "Trust with my tokens", "Host sharing", "Host configuration", "Command time limit", "Sessions on the host", "Compaction",
       "Host admins", "Host command access", "Host models", "Host extensions", "Revoke host"] },
   { id: "workspaces", icon: "users", scope: "server", Component: Workspaces, keywords: ["New workspace", "Deleted workspaces"] },
   { id: "desktop", icon: "monitor", scope: "device", desktop: true, Component: ThisComputer,

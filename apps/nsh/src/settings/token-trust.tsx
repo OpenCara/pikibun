@@ -43,16 +43,16 @@ function TokenTrustToggle(props: { host: TokenHost; action: Action; others: numb
   );
 }
 
-export function TokenHostsGroup(props: { hosts: TokenHost[] | null; changed: () => void }) {
+export function TokenHostsGroup(props: { hosts: TokenHost[]; changed: () => void }) {
   const action = createAction();
-  const trustedOthers = (host: TokenHost) => (props.hosts ?? []).filter(item => item.trusted && item.id !== host.id).length;
+  const trustedOthers = (host: TokenHost) => props.hosts.filter(item => item.trusted && item.id !== host.id).length;
   return (
     <View testID="token-hosts" style={{ gap: 8 }}>
       <GroupTitle>Hosts that keep your tokens</GroupTitle>
       <Card>
-        <If when={props.hosts?.length} else={<Row testID="token-hosts-empty" leading={<Icon name="server" size={16} color={palette().muted} />} title="No hosts of yours"
+        <If when={props.hosts.length} else={<Row testID="token-hosts-empty" leading={<Icon name="server" size={16} color={palette().muted} />} title="No hosts of yours"
           hint="Your tokens and keys are kept by your hosts: pair one under Hosts" />}>
-          <Each of={props.hosts ?? []} key={host => host.id}>
+          <Each of={props.hosts} key={host => host.id}>
             {host => (
               <Row testID={`token-host-${host().id}`} leading={<Icon name="server" size={16} color={palette().muted} />} title={host().name} hint={tokenTrustHint(host())}
                 trailing={<TokenTrustToggle host={host()} action={action} others={trustedOthers(host())} changed={props.changed} testID={`token-host-toggle-${host().id}`} />} />

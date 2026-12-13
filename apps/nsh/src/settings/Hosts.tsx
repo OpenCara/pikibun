@@ -18,6 +18,7 @@ import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
+import { HostTokenTrustSection } from "./token-trust";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
@@ -299,6 +300,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
       </Section>
       <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
       <HostAdminsSection connector={connector()} refresh={props.refresh} />
+      <If when={owner() && !connector().revokedAt}><HostTokenTrustSection id={connector().id} name={connector().name} /></If>
     </>
   );
   const setup = () => (
