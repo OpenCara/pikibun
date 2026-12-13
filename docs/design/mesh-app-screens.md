@@ -504,7 +504,9 @@ screens were written for.
 - **Tests that went with no replacement**: desktop notifications fed by a Pikibun server's events, an MCP server's
   sign-in opened from the app, and two of a host that is off. What they covered waits with the names the door says
   wait. The panel's video from a session's media is checked below the screens instead (`tests/mesh-media.test.ts`):
-  the door reads it from a real host, and no player in a window plays it.
+  the door reads it from a real host, and no player in a window plays it. Off the web the app hands the player a
+  file it wrote from that blob, as no native player plays the engine's `blob:` URLs
+  ([upstream workarounds](upstream-workarounds.md)); the headless test checks the file and its URL only.
 - **The page's policy against iroh's public relays**, whose names end in a dot
   ([relays a browser can use](mesh-browser.md#relays-a-browser-can-use)): the policy was tried with a relay on
   the same computer only.

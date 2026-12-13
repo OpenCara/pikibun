@@ -2,6 +2,7 @@ import { AudioPlayer, cleanup, effect, Image, signal, Text, Video, View } from "
 import { Button as BaseButton } from "nsh/base";
 import { mediaType, type MediaKind } from "../../../../packages/shared/src/media";
 import { errorMessage } from "../shared";
+import { playableLink } from "../lib/media-files";
 import { mediaLink, type MediaLink } from "../lib/media-links";
 import { inTerminal } from "../lib/terminal";
 import { ModelMedia } from "./ModelMedia";
@@ -62,7 +63,7 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
     link.set(null);
     error.set("");
     if (sessionId === undefined || !mediaType(path)) return;
-    mediaLink(sessionId, path).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
+    mediaLink(sessionId, path).then(playableLink).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
     return () => { live = false; };
   });
   const failed = (message: string) => error.set(message);

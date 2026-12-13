@@ -337,6 +337,49 @@ describe("a session's panel", () => {
     await app.waitFor("id:media-model-large");
   });
 
+  test("a reply's video and sound the app holds in memory go to its players as files in its data folder, which a headless run has none of", async () => {
+    const reply = { id: "0:m4", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)\n\n![Demo run](out/demo.mp4)" };
+    const held: Record<string, { url: string; kind: string; mimeType: string; bytes: number[] }> = {
+      "out/beep.wav": { url: "data:audio/wav;base64,UklGRg==", kind: "audio", mimeType: "audio/wav", bytes: [82, 73, 70, 70] },
+      "out/demo.mp4": { url: "data:video/mp4;base64,AAAAGGZ0eXBtcDQy", kind: "video", mimeType: "video/mp4", bytes: [0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50] },
+    };
+    const written = new Map<string, number[]>();
+    const removed: string[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) => {
+          const path = JSON.parse(request.body ?? "{}").path as string;
+          const file = held[path]!;
+          return { body: { media: { url: file.url, path, kind: file.kind, mimeType: file.mimeType, expiresAt: Date.now() + 3600000 } } };
+        },
+      }),
+      storage: signedIn, platform: "macos", width: 1280, height: 820,
+      modules: {
+        "fs/promises": {
+          mkdir: () => undefined,
+          readdir: (path: string) => (path === "/data/pikibun/media" ? ["left-from-before.mp4"] : []),
+          unlink: (path: string) => { removed.push(path); },
+          writeFile: (path: string, data: string | Record<string, number>) => { written.set(path, typeof data === "string" ? [...new TextEncoder().encode(data)] : Object.values(data)); },
+          stat: (path: string) => ({ size: written.get(path)?.length ?? 0 }),
+        },
+        process: { "default.dataDir": "/data/pikibun" },
+      },
+    });
+    const media = () => [...written.keys()].filter(path => path.startsWith("/data/pikibun/media/"));
+    await app.press("id:session-row-s1");
+    await app.waitUntil(() => media().length === 2);
+    expect(removed.filter(path => path.startsWith("/data/pikibun/media/"))).toEqual(["/data/pikibun/media/left-from-before.mp4"]);
+    const wav = media().find(path => /\/media\/[0-9a-z]+-\d+\.wav$/.test(path));
+    const mp4 = media().find(path => /\/media\/[0-9a-z]+-\d+\.mp4$/.test(path));
+    expect(written.get(wav!)).toEqual(held["out/beep.wav"]!.bytes);
+    expect(written.get(mp4!)).toEqual(held["out/demo.mp4"]!.bytes);
+    await app.waitFor("text:This app isn't allowed to load this video.");
+    await app.press("id:media-audio-toggle");
+    await app.waitFor("text:the source is not granted by capabilities.fs");
+    expect(app.texts().some(text => text.includes("couldn't be played"))).toBe(false);
+  });
+
   test("a viewer sees a reply's worktree media as its path, without asking for a link", async () => {
     const reply = { id: "0:m2", kind: "message", role: "assistant", conversationId: "0", text: "![Demo run](out/demo.mp4)" };
     const app = await open("../TestApp.tsx", { network: server({
