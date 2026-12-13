@@ -88,14 +88,17 @@ opens their page, as it did. What it keeps is in the browser's Cache Storage of 
 - **The relays, the one thing read from the site.** At each check (as it installs, and on a navigation at most once a
   minute) the worker reads the site's `mesh.json` too, and keeps the relays it names by the rules the Pikibun server
   reads them by (`pageRelaysOf`): each an address the page itself would take as a relay's (`validRelayUrl`: `https://`,
-  or `http://` for one without a certificate, no user, query or fragment, no space), at most eight. A site that doesn't
+  or `http://` for one without a certificate, no user, query or fragment, no space) whose host a policy can hold as it
+  is (`pageRelay`: letters, digits, hyphens and dots, or an IP literal, and a port; never a `;`, `,`, `'` or `*`, which
+  would add or replace a directive), at most eight. A site that doesn't
   answer, or answers with an error but 404 or 410 (a 5xx, a rate limit, an edge's refusal), leaves them as they were;
   one whose `mesh.json` isn't there (404, 410, or the page in its place), or isn't JSON, names none.
   The record's relays are checked again as it is read.
 - **What it answers.** Every navigation in its scope with the kept page (the app's routes are in the address's
   fragment), with the build's signed policy where it has one, read from the kept `web-policy.json` and checked against
   the manifest each time, and the relays it keeps added to that policy's `connect-src` as origins (`https://` and
-  `wss://`, or `http://` and `ws://`; `withPageRelays`), which is all the site changes in it. A policy without a
+  `wss://`, or `http://` and `ws://`; `withPageRelays`), which is all the site changes in it: a result whose directives
+  aren't the signed ones, `connect-src` aside, is dropped for the signed policy as it was. A policy without a
   `connect-src` is given none, which would loosen what `default-src` allows. A build that a worker of an earlier
   release took, and kept with the site's policy, is served with the policy it signed all the same. A build without a
   signed policy is served with the policy it was kept with, and no relay added, as before. It answers a file of the

@@ -1,6 +1,5 @@
-import { validRelayUrl } from "../packages/shared/src/mesh.ts";
 import { MOST_NAMED_RELAYS } from "../packages/shared/src/mesh-relays.ts";
-import { PAGE_RELAYS_FILE, pageRelaysOf, withPageRelays } from "../packages/shared/src/page-policy.ts";
+import { PAGE_RELAYS_FILE, pageRelay, pageRelaysOf, withPageRelays } from "../packages/shared/src/page-policy.ts";
 import { buildFile, compareVersions, parseWebBuild, parseWebPolicy, POLICY_HEADERS, precompressed, sha256Hex, verifyWebBuild, WEB_BUILD, WEB_BUILD_SIGNATURE, WEB_POLICY, WEB_WORKER, type WebBuild, type WebBuildFile } from "./web-build.mjs";
 
 export const KEPT_CACHE = "pikibun-web";
@@ -133,7 +132,7 @@ export async function siteRelays(env: Pick<KeeperEnvironment, "origin" | "fetch"
 }
 
 export function keptRelays(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter(validRelayUrl).slice(0, MOST_NAMED_RELAYS) : [];
+  return Array.isArray(value) ? value.filter(pageRelay).slice(0, MOST_NAMED_RELAYS) : [];
 }
 
 export function decide(kept: Kept | null, offer: Offer): Decision {
