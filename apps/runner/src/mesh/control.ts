@@ -12,6 +12,7 @@ import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
 import { backupLimits } from "../../../../packages/shared/src/mesh-backup.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import { parseKeptPreferences, type KeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
+import { parseHostDefaults } from "../../../../packages/shared/src/host-config.js";
 import { offeredBundle, offeredMcp, offeredSource, type LentCredential } from "../../../../packages/shared/src/mesh-offers.js";
 import type { BundleFile, BundleKind } from "../../../../packages/shared/src/mesh-bundles.js";
 import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
@@ -166,6 +167,7 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
   if (command.type === "host" || command.type === "host-config" || command.type === "host-model" || command.type === "host-grant") {
     const host = given?.host;
     const settings = new HostSettings(logs.directory);
+    settings.follow(async () => parseHostDefaults((await logs.preferences.kept(await logs.person())).hostDefaults?.value) ?? {});
     if (command.type === "host-grant") {
       const followed = (await logs.workspaces()).find(item => item.id === command.workspace || item.name === command.workspace);
       if (!followed) throw new MeshError(404, "This host keeps no such workspace");
@@ -180,7 +182,8 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
       return { provider: command.provider, modelId: command.modelId, enabled: command.enabled };
     }
     if (host) return host.describe();
-    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")), grants: await settings.grants() };
+    const profile = await settings.profile();
+    return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")), grants: await settings.grants(), ...(profile ? { profile } : {}) };
   }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
   if (command.type === "export") return exported(logs, given ?? new MeshSessions(logs.directory, logs, undefined), command);

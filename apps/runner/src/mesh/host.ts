@@ -1,5 +1,6 @@
 import type { HostFacet } from "./host-settings.js";
 import type { RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
+import { parseHostDefaults, type HostDefaults } from "../../../../packages/shared/src/host-config.js";
 import { readFile, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -263,6 +264,10 @@ export class HostMesh {
   }
 
   get device(): string { return this.endpoint.device; }
+
+  async hostDefaults(): Promise<HostDefaults> {
+    return parseHostDefaults((await this.logs.preferences.kept(this.person)).hostDefaults?.value) ?? {};
+  }
 
   get nearbyPort(): number | undefined { return this.#nearby?.port; }
 

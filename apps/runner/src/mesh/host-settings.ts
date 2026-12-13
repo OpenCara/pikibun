@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LocalModelSummary } from "../../../../packages/shared/src/connector.js";
-import { newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type GpuKind, type HostConfig } from "../../../../packages/shared/src/host-config.js";
+import {
+  applyHostDefaults, hostSettingGroup, isProfileHostSetting, newHostBuiltinExtensions, parseHostConfigChange, readHostConfig, type GpuKind, type HostConfig, type HostDefaults,
+  type HostProfileSettings,
+} from "../../../../packages/shared/src/host-config.js";
 import type { HostDirectoryListing } from "../../../../packages/shared/src/host-directory.js";
 import type { HostHardware } from "../../../../packages/shared/src/hardware.js";
 import type { HostExtensionsReport } from "../../../../packages/shared/src/host-extensions.js";
@@ -46,6 +49,7 @@ export interface HostDescription {
   version?: string;
   hardware?: HostHardware;
   grants: HostGrant[];
+  profile?: HostProfileSettings;
   extensions?: HostExtensionsReport;
   extensionModels?: true;
   modelCalls?: true;
@@ -84,6 +88,7 @@ export class HostSettings {
   readonly #path: string;
   #turn: Promise<unknown> = Promise.resolve();
   readonly #listeners = new Set<(config: HostConfig) => void>();
+  #defaults: () => Promise<HostDefaults> = () => Promise.resolve({});
 
   constructor(directory: string) {
     this.#path = join(directory, FILE);
@@ -112,19 +117,44 @@ export class HostSettings {
     return done;
   }
 
+  follow(defaults: () => Promise<HostDefaults>): void {
+    this.#defaults = defaults;
+  }
+
+  async #profile(): Promise<HostDefaults> {
+    try { return await this.#defaults(); }
+    catch { return {}; }
+  }
+
   async config(): Promise<HostConfig> {
     const { config } = await this.#read();
-    try { return readHostConfig({ builtinExtensions: [...newHostBuiltinExtensions], ...config }); }
-    catch { return readHostConfig({ builtinExtensions: [...newHostBuiltinExtensions] }); }
+    const applied = applyHostDefaults(config, await this.#profile()).config;
+    for (const given of [applied, config, {}]) {
+      try { return readHostConfig({ builtinExtensions: [...newHostBuiltinExtensions], ...given }); }
+      catch { continue; }
+    }
+    return readHostConfig({});
+  }
+
+  async profile(): Promise<HostProfileSettings | undefined> {
+    return applyHostDefaults((await this.#read()).config, await this.#profile()).profile;
   }
 
   change(input: unknown): Promise<HostConfig> {
     return this.#serial(async () => {
-      let change: Partial<HostConfig>;
-      try { change = parseHostConfigChange(input); }
-      catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : "Invalid host configuration"); }
+      const given = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
+      const followed = given ? Object.keys(given).filter(key => given[key] === null) : [];
+      if (followed.some(key => !isProfileHostSetting(key))) throw new RunnerError(400, "Only the settings a person's profile sets go back to following it");
+      const rest = given ? Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)) : input;
+      let change: Partial<HostConfig> = {};
+      if (!given || !followed.length || Object.keys(rest as object).length) {
+        try { change = parseHostConfigChange(rest); }
+        catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : "Invalid host configuration"); }
+      }
       const before = await this.#read();
-      await this.#write({ ...before, config: { ...before.config, ...change } });
+      const dropped = new Set<string>(followed.flatMap(key => isProfileHostSetting(key) ? hostSettingGroup(key) : []));
+      const kept = Object.fromEntries(Object.entries(before.config).filter(([key]) => !dropped.has(key)));
+      await this.#write({ ...before, config: { ...kept, ...change } });
       const config = await this.config();
       for (const listener of this.#listeners) listener(config);
       return config;

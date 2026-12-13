@@ -329,6 +329,42 @@ export function parseHostConfigChange(value: unknown): Partial<HostConfig> {
   return Object.fromEntries(keys.map(key => [key, whole[key as keyof HostConfig]])) as Partial<HostConfig>;
 }
 
+export const profileHostSettings = ["commandTimeoutSeconds", "commandTimeoutUnlimited", "serviceLifetimeSeconds", "previewMiB", "cacheWarming", "builtinExtensions"] as const satisfies readonly (keyof HostConfig)[];
+export type ProfileHostSetting = (typeof profileHostSettings)[number];
+export type HostDefaults = Partial<Pick<HostConfig, ProfileHostSetting>>;
+
+export interface HostProfileSettings {
+  follows: ProfileHostSetting[];
+  overrides: ProfileHostSetting[];
+}
+
+const linkedHostSettings: readonly (readonly ProfileHostSetting[])[] = [["commandTimeoutSeconds", "commandTimeoutUnlimited"]];
+
+export const isProfileHostSetting = (key: string): key is ProfileHostSetting => (profileHostSettings as readonly string[]).includes(key);
+
+export function hostSettingGroup(key: ProfileHostSetting): readonly ProfileHostSetting[] {
+  return linkedHostSettings.find(group => group.includes(key)) ?? [key];
+}
+
+export function parseHostDefaults(value: unknown): HostDefaults | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const keys = Object.keys(value);
+  if (!keys.length || !keys.every(isProfileHostSetting)) return undefined;
+  try { return parseHostConfigChange(value) as HostDefaults; }
+  catch { return undefined; }
+}
+
+export function applyHostDefaults(own: Record<string, unknown>, defaults: HostDefaults): { config: Record<string, unknown>; profile?: HostProfileSettings } {
+  const set = (Object.keys(defaults) as ProfileHostSetting[]).filter(isProfileHostSetting);
+  if (!set.length) return { config: own };
+  const overridden = (key: ProfileHostSetting) => hostSettingGroup(key).some(item => Object.hasOwn(own, item));
+  const follows = set.filter(key => !overridden(key));
+  return {
+    config: { ...Object.fromEntries(follows.map(key => [key, defaults[key]])), ...own },
+    profile: { follows, overrides: set.filter(overridden) },
+  };
+}
+
 export function readHostConfig(value: unknown): HostConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid host configuration");
   const input = value as Record<string, unknown>;
