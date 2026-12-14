@@ -292,6 +292,32 @@ describe("every session", () => {
     expect(app.shows("id:sessions-check-s1")).toBe(false);
   });
 
+  test("folds a workspace's sessions, and while selecting, its checkbox selects or clears every session in it that's shown", async () => {
+    const mine = { ...sessionRecord, id: "s3", title: "Tidy the docs" };
+    const app = await allSessions({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, mine] } } });
+    expect(app.shows("id:sessions-workspace-check-w1")).toBe(false);
+    await app.press("id:sessions-workspace-w1");
+    await app.waitUntil(() => !app.shows("id:sessions-row-s1"));
+    expect(app.shows("id:sessions-workspace-count-w1")).toBe(true);
+    await app.press("id:sessions-workspace-w1");
+    await app.waitFor("id:sessions-row-s1");
+
+    await app.press("id:sessions-select");
+    await app.press("id:sessions-workspace-check-w1");
+    await app.waitFor("text:2 selected");
+    await app.press("id:sessions-check-s3");
+    await app.waitFor("text:1 selected");
+    await app.press("id:sessions-workspace-check-w1");
+    await app.waitFor("text:2 selected");
+    await app.press("id:sessions-workspace-check-w1");
+    await app.waitFor("text:Select sessions to archive");
+    await app.press("id:sessions-select-all");
+    await app.waitFor("text:2 selected");
+    await app.press("id:sessions-workspace-w1");
+    await app.waitFor("text:Select sessions to archive");
+    expect(app.shows("id:sessions-workspace-check-w1")).toBe(false);
+  });
+
   test("asks about the open sessions the selected ones started, and archives a selected child through its selected parent", async () => {
     const child = { ...sessionRecord, id: "s3", title: "Side task", parentSessionId: "s1" };
     const other = { ...sessionRecord, id: "s4", title: "Other side task", parentSessionId: "s1" };

@@ -5,9 +5,11 @@ import { createSessionMenu, RenameSheet } from "../components/SessionMenu";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { relativeTime } from "../lib/format";
-import { archiveMany, archiveManyError, archiveManyNotice, confirmArchiveMany, openDescendantsOfMany } from "../lib/session-actions";
-import { layout, palette, text, weight } from "../theme";
+import { archiveSelected } from "../lib/session-actions";
+import { Icon } from "../icons";
+import { layout, palette, radius, text, weight } from "../theme";
 import { CheckControl, TextField } from "../form";
+import { Button as BaseButton } from "nsh/base";
 import { Button, EmptyState, Feedback, IdentityBadge, InfoTip, Loading, Note, Row, RowMenu, rowPress, StatusDot } from "../ui";
 import { Card } from "../settings/accounts";
 import { matchesSession, sessionOwnerLabel } from "./SessionList";
@@ -38,13 +40,31 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
     return [...byWorkspace.entries()].sort(([a], [b]) => rank(a) - rank(b))
       .map(([id, list]) => ({ id, name: data.workspaces().find(workspace => workspace.id === id)?.name ?? "Other workspace", sessions: list }));
   });
+  const collapsed = signal<ReadonlySet<string>>(new Set());
+  const folded = (id: string) => collapsed().has(id) && !query().trim();
+  const fold = (id: string) => collapsed.update(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   const selecting = signal(false);
   const selected = signal<ReadonlySet<string>>(new Set());
   const selectable = (record: SessionRecord) => record.status !== "archived"
     && managesSession(user.id, record.ownerId, data.workspaces().find(workspace => workspace.id === record.workspaceId)?.role);
-  const shown = computed(() => groups().flatMap(group => nestSessions(group.sessions).slice(0, limits()[group.id] ?? PAGE_SIZE).map(item => item.session)).filter(selectable));
+  const shown = computed(() => groups().filter(group => !folded(group.id)).flatMap(group => nestSessions(group.sessions).slice(0, limits()[group.id] ?? PAGE_SIZE).map(item => item.session)).filter(selectable));
   const chosen = computed(() => shown().filter(record => selected().has(record.id)).map(record => record.id));
   const allChosen = () => shown().length > 0 && chosen().length === shown().length;
+  const groupShown = (id: string) => shown().filter(record => record.workspaceId === id);
+  const groupChosen = (id: string) => { const list = groupShown(id); return list.length > 0 && list.every(record => selected().has(record.id)); };
+  const chooseGroup = (id: string) => {
+    const ids = untracked(() => groupShown(id)).map(record => record.id);
+    const all = untracked(() => groupChosen(id));
+    selected.update(current => {
+      const next = new Set(current);
+      for (const item of ids) if (all) next.delete(item); else next.add(item);
+      return next;
+    });
+  };
   const toggle = (id: string) => selected.update(current => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -53,21 +73,10 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
   const startSelecting = () => { menu.action.clear(); selected.set(new Set()); selecting.set(true); };
   const stopSelecting = () => { selecting.set(false); selected.set(new Set()); };
   async function archiveChosen() {
-    const ids = untracked(chosen);
-    if (!ids.length || untracked(menu.action.busy)) return;
-    const sessions = untracked(data.sessions);
-    const choice = await confirmArchiveMany(ids.length, openDescendantsOfMany(sessions, ids).length);
-    if (!choice) return;
-    let notice = "";
-    await menu.action.run(async () => {
-      const result = await archiveMany(sessions, ids, choice);
-      data.refreshSessions();
-      selected.set(new Set(result.failed.map(item => item.id)));
-      if (!result.failed.length) selecting.set(false);
-      const failure = archiveManyError(result);
-      if (failure) throw new Error(failure);
-      notice = archiveManyNotice(result);
-    }, () => notice);
+    const failed = await archiveSelected(menu.action, untracked(data.sessions), untracked(chosen), data.refreshSessions);
+    if (!failed) return;
+    selected.set(new Set(failed));
+    if (!failed.length) selecting.set(false);
   }
   return (
     <View testID="sessions-screen" style={{ flex: 1 }}>
@@ -113,41 +122,58 @@ export function Sessions(props: { onOpen: (id: string) => void; onOpenById: () =
                   const limit = () => limits()[group().id] ?? PAGE_SIZE;
                   return (
                     <View style={{ gap: 8 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 }}>
-                        <IdentityBadge name={group().name} id={group().id} />
-                        <Text style={{ fontSize: text.body, fontWeight: weight.medium, color: palette().muted }}>{group().name}</Text>
-                      </View>
-                      <Card>
-                        <Each of={nestSessions(group().sessions).slice(0, limit())} key={item => item.session.id}>
-                          {item => {
-                            const record = () => item().session;
-                            const status = () => sessionStatus(record());
-                            const owner = () => sessionOwnerLabel(record(), user.id) || "Yours";
-                            const canSelect = () => selecting() && selectable(record());
-                            const open = () => {
-                              if (!selecting()) props.onOpen(record().id);
-                              else if (selectable(record()) && !menu.action.busy()) toggle(record().id);
-                            };
-                            return (
-                              <RowMenu items={() => menu.items(record())} testID={`sessions-menu-${record().id}`}>
-                                <Row testID={`sessions-row-${record().id}`} chevron={!selecting()} onPress={rowPress(open)}
-                                  leading={<If when={canSelect()} else={<StatusDot tone={status().tone} label={status().label ?? record().status} />}>
-                                    <CheckControl testID={`sessions-check-${record().id}`} label={`Select ${record().title}`} checked={selected().has(record().id)}
-                                      disabled={menu.action.busy()} onChange={() => toggle(record().id)} />
-                                  </If>}
-                                  title={`${item().depth > 0 ? `${"  ".repeat(item().depth - 1)}↳ ` : ""}${record().title}`}
-                                  hint={`${status().label ? `${status().label} · ` : ""}${record().tunnel ? "Online · " : ""}${record().pullRequest
-                                    ? `${pullRequestLabel(record().pullRequest!)}${record().pullRequest!.state ? ` ${pullRequestStateLabels[record().pullRequest!.state!]}` : ""} · ` : ""}${owner()} · ${relativeTime(record().createdAt)}`} />
-                              </RowMenu>
-                            );
-                          }}
-                        </Each>
-                        <If when={group().sessions.length > limit()}>
-                          <View style={{ borderTopWidth: 1, borderColor: palette().border, padding: 4 }}>
-                            <Button small block variant="ghost" label="Load more" onPress={() => limits.update(current => ({ ...current, [group().id]: limit() + PAGE_SIZE }))} />
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <If when={selecting() && groupShown(group().id).length > 0}>
+                          <View style={{ paddingLeft: 8 }}>
+                            <CheckControl testID={`sessions-workspace-check-${group().id}`} label={`Select every session in ${group().name}`} checked={groupChosen(group().id)}
+                              disabled={menu.action.busy()} onChange={() => chooseGroup(group().id)} />
                           </View>
                         </If>
-                      </Card>
+                        <BaseButton testID={`sessions-workspace-${group().id}`} accessibilityLabel={`${folded(group().id) ? "Expand" : "Collapse"} ${group().name}`}
+                          selected={!folded(group().id)} onPress={() => fold(group().id)}
+                          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2, paddingVertical: 4, borderRadius: radius.medium }}
+                          hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
+                          <IdentityBadge name={group().name} id={group().id} />
+                          <Text style={{ flex: 1, fontSize: text.body, fontWeight: weight.medium, color: palette().muted }}>{group().name}</Text>
+                          <If when={folded(group().id)}>
+                            <Text testID={`sessions-workspace-count-${group().id}`} style={{ fontSize: text.caption, color: palette().muted }}>{String(group().sessions.length)}</Text>
+                          </If>
+                          <Icon name={folded(group().id) ? "chevron-down" : "chevron-up"} size={14} color={palette().muted} />
+                        </BaseButton>
+                      </View>
+                      <If when={!folded(group().id)}>
+                        <Card>
+                          <Each of={nestSessions(group().sessions).slice(0, limit())} key={item => item.session.id}>
+                            {item => {
+                              const record = () => item().session;
+                              const status = () => sessionStatus(record());
+                              const owner = () => sessionOwnerLabel(record(), user.id) || "Yours";
+                              const canSelect = () => selecting() && selectable(record());
+                              const open = () => {
+                                if (!selecting()) props.onOpen(record().id);
+                                else if (selectable(record()) && !menu.action.busy()) toggle(record().id);
+                              };
+                              return (
+                                <RowMenu items={() => menu.items(record())} testID={`sessions-menu-${record().id}`}>
+                                  <Row testID={`sessions-row-${record().id}`} chevron={!selecting()} onPress={rowPress(open)}
+                                    leading={<If when={canSelect()} else={<StatusDot tone={status().tone} label={status().label ?? record().status} />}>
+                                      <CheckControl testID={`sessions-check-${record().id}`} label={`Select ${record().title}`} checked={selected().has(record().id)}
+                                        disabled={menu.action.busy()} onChange={() => toggle(record().id)} />
+                                    </If>}
+                                    title={`${item().depth > 0 ? `${"  ".repeat(item().depth - 1)}↳ ` : ""}${record().title}`}
+                                    hint={`${status().label ? `${status().label} · ` : ""}${record().tunnel ? "Online · " : ""}${record().pullRequest
+                                      ? `${pullRequestLabel(record().pullRequest!)}${record().pullRequest!.state ? ` ${pullRequestStateLabels[record().pullRequest!.state!]}` : ""} · ` : ""}${owner()} · ${relativeTime(record().createdAt)}`} />
+                                </RowMenu>
+                              );
+                            }}
+                          </Each>
+                          <If when={group().sessions.length > limit()}>
+                            <View style={{ borderTopWidth: 1, borderColor: palette().border, padding: 4 }}>
+                              <Button small block variant="ghost" label="Load more" onPress={() => limits.update(current => ({ ...current, [group().id]: limit() + PAGE_SIZE }))} />
+                            </View>
+                          </If>
+                        </Card>
+                      </If>
                     </View>
                   );
                 }}
