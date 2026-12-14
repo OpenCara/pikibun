@@ -430,7 +430,7 @@ test("the Seatbelt profile opens the Mac's GPU only to a step that is lent it: i
   for (const absent of ["iokit-open", "MTLCompilerService", "DARWIN_DIR", "file-issue-extension"]) assert.ok(!plain.profile.includes(absent), `no ${absent} without the GPU`);
   assert.equal(plain.parameters.DARWIN_DIR, undefined);
   const lent = seatbeltProfile({ layout, readOnly: false, gitWritable: false, toolRoots: [], gpu: true });
-  assert.equal(lent.parameters.DARWIN_DIR, "/s/darwin");
+  assert.equal(lent.parameters.DARWIN_DIR, join("/s", "darwin"));
   assert.match(lent.profile, /^\(allow iokit-open \(iokit-connection "IOAccelerator"\) \(iokit-user-client-class "IOSurfaceRootUserClient"\)\)$/m);
   assert.match(lent.profile, /^\(allow mach-lookup \(xpc-service-name "com\.apple\.MTLCompilerService"\)\)$/m);
   assert.match(lent.profile, /^\(allow file-read\* file-write\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m);
