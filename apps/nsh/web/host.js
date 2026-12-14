@@ -167,16 +167,17 @@ function base64(bytes) {
 
 function saveFile(args) {
   if (!page || typeof document === "undefined") throw new Error("Files are saved from a page.");
-  const { name, text, type } = args ?? {};
-  if (typeof name !== "string" || !name || typeof text !== "string") throw new Error("Invalid file.");
+  const { name, text, type, url } = args ?? {};
+  const linked = typeof url === "string" && /^(blob|data):/i.test(url);
+  if (typeof name !== "string" || !name || (typeof text !== "string" && !linked)) throw new Error("Invalid file.");
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type: typeof type === "string" ? type : "application/octet-stream" }));
+  link.href = linked ? url : URL.createObjectURL(new Blob([text], { type: typeof type === "string" ? type : "application/octet-stream" }));
   link.download = name.replace(/[\\/]/g, "_");
   link.style.display = "none";
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  if (!linked) setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
   return true;
 }
 

@@ -2,6 +2,9 @@ import { effect, Image, signal, Text, View, WebView } from "nsh";
 import { TextView } from "nsh/base";
 import { artifactFrame, type ArtifactKind, type ArtifactRef } from "../../../../packages/shared/src/artifacts";
 import { errorMessage, formatBytes, REDACTED, type ArtifactContent, type ArtifactSource } from "../shared";
+import { writeClipboard } from "../lib/clipboard";
+import { artifactFileName, artifactTypes } from "../lib/download-paths";
+import { saveDownload } from "../lib/downloads";
 import { relativeTime } from "../lib/format";
 import { openMessageLink } from "../lib/links";
 import { inTerminal } from "../lib/terminal";
@@ -9,6 +12,7 @@ import { Icon, type IconName } from "../icons";
 import { palette, radius, text } from "../theme";
 import { Badge, Banner, Button, Small } from "../ui";
 import { CodeView } from "../session-panel/Files";
+import { AssetActions } from "./AssetActions";
 
 export const artifactKindLabels: Record<ArtifactKind, string> = { html: "HTML", svg: "SVG", markdown: "Markdown", text: "Text" };
 const kindIcons: Record<ArtifactKind, IconName> = { html: "globe", svg: "image", markdown: "file", text: "file" };
@@ -54,7 +58,19 @@ export function ArtifactBody(props: { artifact: ArtifactContent; height?: number
   );
 }
 
-export function ArtifactViewer(props: { source: ArtifactSource; name: string; version: number; height?: number }) {
+function ArtifactActions(props: { name: string; kind: ArtifactKind; content: () => Promise<ArtifactContent> }) {
+  const file = () => artifactFileName(props.name, props.kind);
+  return (
+    <AssetActions testID="artifact-actions" name={file()} copyLabel={`Copy ${props.name}`} copiedNotice="Artifact copied"
+      copy={async () => writeClipboard((await props.content()).content)}
+      download={async () => {
+        const artifact = await props.content();
+        return saveDownload(artifactFileName(artifact.name, artifact.kind), { text: artifact.content, type: artifactTypes[artifact.kind] });
+      }} />
+  );
+}
+
+export function ArtifactViewer(props: { source: ArtifactSource; name: string; version: number; height?: number; actions?: boolean }) {
   const artifact = signal<ArtifactContent | null>(null);
   const error = signal("");
   const attempt = signal(0);
@@ -74,7 +90,12 @@ export function ArtifactViewer(props: { source: ArtifactSource; name: string; ve
       <If when={artifact()} else={<Small>Loading artifact…</Small>}>
         {current => (
           <View style={{ gap: 8 }}>
-            <Small>{`${artifactKindLabels[current().kind]} · ${formatBytes(current().size)} · ${relativeTime(current().createdAt)}`}</Small>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <Small>{`${artifactKindLabels[current().kind]} · ${formatBytes(current().size)} · ${relativeTime(current().createdAt)}`}</Small>
+              <If when={props.actions !== false}>
+                <ArtifactActions name={current().name} kind={current().kind} content={async () => current()} />
+              </If>
+            </View>
             <ArtifactBody artifact={current()} height={props.height} />
           </View>
         )}
@@ -97,11 +118,17 @@ export function ArtifactCard(props: { reference: ArtifactRef; source?: ArtifactS
         </View>
         <Badge>{artifactKindLabels[reference().kind]}</Badge>
         <If when={props.source}>
-          <Button small variant="outline" label={open() ? "Hide" : "Show"} onPress={() => open.update(value => !value)} />
+          {source => (
+            <>
+              <ArtifactActions name={reference().name} kind={reference().kind}
+                content={async () => (await source().read(reference().name, reference().version)).artifact} />
+              <Button small variant="outline" label={open() ? "Hide" : "Show"} onPress={() => open.update(value => !value)} />
+            </>
+          )}
         </If>
       </View>
       <If when={open() ? props.source : undefined}>
-        {source => <ArtifactViewer source={source()} name={reference().name} version={reference().version} />}
+        {source => <ArtifactViewer source={source()} name={reference().name} version={reference().version} actions={false} />}
       </If>
     </View>
   );

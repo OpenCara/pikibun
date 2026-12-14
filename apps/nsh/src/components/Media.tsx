@@ -2,9 +2,13 @@ import { AudioPlayer, cleanup, effect, Image, signal, Text, Video, View } from "
 import { Button as BaseButton } from "nsh/base";
 import { mediaType, type MediaKind } from "../../../../packages/shared/src/media";
 import { errorMessage } from "../shared";
+import { writeClipboard } from "../lib/clipboard";
+import { downloadName } from "../lib/download-paths";
+import { copyImage, imageCopies, saveDownload } from "../lib/downloads";
 import { holdPlayable, playableLink } from "../lib/media-files";
 import { mediaLink, type MediaLink } from "../lib/media-links";
 import { inTerminal } from "../lib/terminal";
+import { AssetActions } from "./AssetActions";
 import { ModelMedia } from "./ModelMedia";
 import { Icon, type IconName } from "../icons";
 import { ImageView } from "../session-panel/Files";
@@ -76,14 +80,17 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
             <If when={!error()} else={<MediaChip kind={known().kind} path={props.path} note={error()} onRetry={retry} />}>
               <If when={link()} else={<MediaChip kind={known().kind} path={props.path} note="Loading…" />}>
                 {current => (
-                  <>
+                  <View style={{ gap: 4, maxWidth: "100%" }}>
                     <If when={current().kind === "image"}><ImageMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "video"}><VideoMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "audio"}><AudioMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "model" ? props.sessionId : undefined}>
                       {sessionId => <ModelMedia link={current()} sessionId={sessionId()} alt={props.alt} onError={failed} />}
                     </If>
-                  </>
+                    <If when={props.sessionId}>
+                      {sessionId => <MediaActions sessionId={sessionId()} path={props.path} kind={current().kind} mimeType={current().mimeType} />}
+                    </If>
+                  </View>
                 )}
               </If>
             </If>
@@ -91,6 +98,19 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
         </If>
       )}
     </If>
+  );
+}
+
+function MediaActions(props: { sessionId: string; path: string; kind: MediaKind; mimeType: string }) {
+  const name = () => fileName(props.path);
+  const copiesImage = () => props.kind === "image" && imageCopies();
+  const source = async () => (await mediaLink(props.sessionId, props.path)).url;
+  return (
+    <AssetActions testID="media-actions" name={name()}
+      copyLabel={copiesImage() ? `Copy ${name()}` : `Copy the path of ${name()}`}
+      copiedNotice={copiesImage() ? "Image copied" : "Path copied"}
+      copy={async () => { if (copiesImage()) await copyImage(await source(), props.mimeType); else await writeClipboard(props.path); }}
+      download={async () => saveDownload(downloadName(props.path), { url: await source() })} />
   );
 }
 
