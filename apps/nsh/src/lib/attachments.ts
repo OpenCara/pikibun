@@ -172,9 +172,12 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     const fitting = found.filter(file => file.size <= maxBytes);
     const chosen: Blob[] = [];
     let compressed = false;
+    let room = chatImageLimits.count - untracked(images).length;
     for (const file of fitting) {
-      if (!MODEL_IMAGE_TYPES.includes(file.type) || base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
-      else if (untracked(options.imagesUnavailable)) chosen.push(anyFile ? new File([file], file.name) : file);
+      if (!MODEL_IMAGE_TYPES.includes(file.type)) chosen.push(file);
+      else if (untracked(options.imagesUnavailable)) chosen.push(anyFile && base64Length(file.size) > chatImageLimits.imageBase64 ? new File([file], file.name) : file);
+      else if (room-- > 0 && base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
+      else if (room < 0) chosen.push(anyFile && base64Length(file.size) > chatImageLimits.imageBase64 ? new File([file], file.name) : file);
       else {
         if (!compressed) notice.set("Compressing a large image…");
         compressed = true;
