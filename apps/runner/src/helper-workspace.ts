@@ -24,6 +24,7 @@ import { sandboxCertificates } from "./trust-store.js";
 import { checkedFileOperation, type FileOperationRequest, type FileOperationResult } from "./file-operations.js";
 import type { FileRange, IsolatedWorkspace } from "./workspace.js";
 import { buildCacheMount, type BuildCacheMount } from "./build-caches.js";
+import type { GpuKind } from "../../../packages/shared/src/host-config.js";
 
 export interface HelperLayout {
   root: string;
@@ -45,6 +46,7 @@ export interface HelperContext {
   mirrors?: readonly string[];
   caches?: readonly { path: string; env: string; readOnly?: boolean }[];
   gitShim?: boolean;
+  gpu?: boolean;
 }
 
 export interface HelperLaunch {
@@ -62,6 +64,7 @@ export interface HelperBackend {
   supports(kind: SandboxRequest["kind"]): boolean;
   readonly path: string;
   readonly nodeBin?: string | undefined;
+  readonly gpu?: GpuKind | undefined;
   prepare(layout: HelperLayout): Promise<void>;
   installGitShim?(layout: HelperLayout): Promise<void>;
   launch(request: SandboxRequest, context: HelperContext, layout: HelperLayout): Promise<HelperLaunch>;
@@ -126,6 +129,7 @@ export class HelperWorkspace implements IsolatedWorkspace {
   get worktree(): string { return this.#identity.worktree; }
   get hostWorktree(): string { return this.worktree; }
   get nodeBin(): string | undefined { return this.#backend.nodeBin; }
+  get gpu(): GpuKind | undefined { return this.#backend.gpu; }
   get layout(): Readonly<HelperLayout> { return this.#layout; }
   get runsProcesses(): boolean { return this.#backend.process !== undefined; }
 
@@ -191,7 +195,7 @@ export class HelperWorkspace implements IsolatedWorkspace {
     return this.#initialization;
   }
 
-  async #operation(request: SandboxRequest, context: { readOnly: boolean; gitWritable?: boolean; egress?: boolean; limits?: CommandLimits; sender?: string },
+  async #operation(request: SandboxRequest, context: { readOnly: boolean; gitWritable?: boolean; egress?: boolean; limits?: CommandLimits; sender?: string; gpu?: boolean },
     authorize: SandboxAuthorize, signal?: AbortSignal): Promise<string> {
     if (typeof authorize !== "function") throw new Error("Sandbox authorization callback is required");
     if (!this.#backend.supports(request.kind)) throw new Error(`The ${this.#backend.name} sandbox can't do this yet (${request.kind})`);
@@ -266,7 +270,8 @@ export class HelperWorkspace implements IsolatedWorkspace {
           throw new Error(`Commands can't run in this session: the ${this.#backend.name} sandbox has no hard per-session resource limits, so they run only in sessions of the host's owner and of members they granted host commands`);
         }
         return this.#operation({ kind: "bash", command: text(operation.command, "command", 64 * 1024, true) },
-          { readOnly, egress: true, limits: options.limits, ...(options.sender !== undefined ? { sender: options.sender } : {}) }, authorize, options.signal);
+          { readOnly, egress: true, limits: options.limits, ...(options.sender !== undefined ? { sender: options.sender } : {}), ...(options.gpu === true ? { gpu: true } : {}) },
+          authorize, options.signal);
       }
       case "github.comment":
       case "github.merge":
@@ -392,7 +397,8 @@ export class HelperWorkspace implements IsolatedWorkspace {
     catch { return []; }
   }
 
-  async #run(request: SandboxRequest, { sender, ...context }: { readOnly: boolean; gitWritable: boolean; egress: boolean; limits?: CommandLimits; sender?: string }, signal?: AbortSignal,
+  async #run(request: SandboxRequest, { sender, gpu, ...context }: { readOnly: boolean; gitWritable: boolean; egress: boolean; limits?: CommandLimits; sender?: string; gpu?: boolean },
+    signal?: AbortSignal,
     output?: (stdout: Readable, kill: () => void) => void): Promise<string> {
     if (context.readOnly && context.gitWritable) throw new Error("Invalid read-only mount request");
     const long = ["clone-push-prepare", "clone-push-pack", "clone-backup", "clone-restore", "clone-start"].includes(request.kind);
@@ -403,7 +409,8 @@ export class HelperWorkspace implements IsolatedWorkspace {
     const mirrors = this.#cached && MIRROR_KINDS.has(request.kind) ? await this.#mirrors() : [];
     const caches = request.kind === "bash" && sender !== undefined ? await this.#caches(sender) : [];
     const launch = await this.#backend.launch(request, { ...context, egress: egress !== undefined, deadlineMs, environment,
-      ...(mirrors.length ? { mirrors } : {}), ...(caches.length ? { caches } : {}), ...(this.#shim && egress !== undefined ? { gitShim: true } : {}) }, this.#layout);
+      ...(mirrors.length ? { mirrors } : {}), ...(caches.length ? { caches } : {}), ...(this.#shim && egress !== undefined ? { gitShim: true } : {}),
+      ...(gpu === true && request.kind === "bash" ? { gpu: true } : {}) }, this.#layout);
     const limit = request.kind === "snapshot" || request.kind === "clone-backup" ? MAX_SNAPSHOT_OUTPUT_BYTES
       : request.kind === "read-content" ? MAX_CONTENT_OUTPUT_BYTES : MAX_OUTPUT_BYTES;
     return new Promise<string>((resolveResult, reject) => {

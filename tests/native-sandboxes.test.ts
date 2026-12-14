@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,7 @@ import { bundledToolDefinitions } from "../packages/shared/src/tool-definitions.
 import { GIT_SHIM_MAX_DEPTH, gitShimProgram, hostGitBashScript, hostGitEnvironment, HostGitShim } from "../apps/runner/src/host-git-shim.js";
 import { realpathSync } from "node:fs";
 import { validWindowsLimits } from "../apps/runner/src/sandbox-backend.js";
-import { SeatbeltBackend, seatbeltGitShim, seatbeltProfile } from "../apps/runner/src/seatbelt.js";
+import { darwinUserBase, darwinUserSuffix, linkDarwinUserDirectories, metalGpu, SeatbeltBackend, seatbeltGitShim, seatbeltProfile } from "../apps/runner/src/seatbelt.js";
 import { WINDOWS_RUNNER, WINDOWS_SUPPORT_CHECK, WindowsBackend, windowsSandboxSupport } from "../apps/runner/src/windows-sandbox.js";
 import { confinedLaunch, ProcessChannel } from "../apps/runner/src/extensions/process.js";
 import { helperDescribe } from "../apps/runner/src/extensions/describe.js";
@@ -424,6 +424,126 @@ test("the Seatbelt profile denies by default, passes paths as parameters, and op
   assert.ok(!gitStep.profile.includes('(deny file-write* (subpath (param "GIT_DIR")))'));
   assert.throws(() => seatbeltProfile({ layout, readOnly: false, gitWritable: false, egressPort: 70000, toolRoots: [] }), /Invalid egress port/);
 });
+
+test("the Seatbelt profile opens the Mac's GPU only to a step that is lent it: its accelerator, IOSurface and the Metal compiler, and the session's own Darwin directories", () => {
+  const plain = seatbeltProfile({ layout, readOnly: false, gitWritable: false, toolRoots: [] });
+  for (const absent of ["iokit-open", "MTLCompilerService", "DARWIN_DIR", "file-issue-extension"]) assert.ok(!plain.profile.includes(absent), `no ${absent} without the GPU`);
+  assert.equal(plain.parameters.DARWIN_DIR, undefined);
+  const lent = seatbeltProfile({ layout, readOnly: false, gitWritable: false, toolRoots: [], gpu: true });
+  assert.equal(lent.parameters.DARWIN_DIR, "/s/darwin");
+  assert.match(lent.profile, /^\(allow iokit-open \(iokit-connection "IOAccelerator"\) \(iokit-user-client-class "IOSurfaceRootUserClient"\)\)$/m);
+  assert.match(lent.profile, /^\(allow mach-lookup \(xpc-service-name "com\.apple\.MTLCompilerService"\)\)$/m);
+  assert.match(lent.profile, /^\(allow file-read\* file-write\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m);
+  assert.match(lent.profile, /^\(allow file-issue-extension \(require-all \(extension-class "com\.apple\.app-sandbox\.read-write"\) \(subpath \(param "DARWIN_DIR"\)\)\)\)$/m);
+  assert.ok(!lent.profile.includes("iokit-get-properties"), "the IORegistry's properties, such as the Mac's serial number, stay closed");
+  assert.ok(!/\(allow iokit-open\)|\(allow mach-lookup\)|\(allow file-issue-extension\)/.test(lent.profile), "nothing is opened without a filter");
+  assert.ok(!lent.profile.includes("/s/"), "no session path is spliced into the profile");
+  assert.deepEqual(lent.profile.trimEnd().split("\n").slice(-2), ['(deny file-write* (literal (param "GIT_POINTER")))', '(deny file-write* (subpath (param "GIT_DIR")))']);
+});
+
+test("a session's Darwin user directories are links from the user's /var/folders into its own storage, made again where wrong, and pruned once that storage is gone",
+  { skip: process.platform === "win32" && "symbolic links and /var/folders are macOS's" }, async t => {
+    assert.equal(darwinUserBase("/var/folders/0r/fd1xh2xx/0/\n"), "/var/folders/0r/fd1xh2xx");
+    assert.equal(darwinUserBase("/var/folders/0r/fd1xh2xx/0"), "/var/folders/0r/fd1xh2xx");
+    for (const bad of ["", "relative/0/", "/var/folders/x/T/", "/var/../etc/0/"]) assert.equal(darwinUserBase(bad), undefined, bad);
+    assert.match(darwinUserSuffix("/state/sessions/a/sandbox"), /^pikibun-[0-9a-f]{32}$/);
+    assert.equal(darwinUserSuffix("/state/sessions/a/sandbox"), darwinUserSuffix("/state/sessions/a/sandbox"));
+    assert.notEqual(darwinUserSuffix("/state/sessions/a/sandbox"), darwinUserSuffix("/state/sessions/b/sandbox"));
+
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "seatbelt-darwin-")));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const base = join(directory, "folders");
+    for (const kind of ["0", "T", "C"]) await mkdir(join(base, kind), { recursive: true });
+    const root = join(directory, "one", "sandbox");
+    await mkdir(root, { recursive: true });
+    const suffix = await linkDarwinUserDirectories({ root }, base);
+    assert.equal(suffix, darwinUserSuffix(root));
+    for (const kind of ["0", "T", "C"]) {
+      assert.equal(await readlink(join(base, kind, suffix!)), join(root, "darwin", kind));
+      assert.ok((await lstat(join(root, "darwin", kind))).isDirectory());
+    }
+    assert.equal(await linkDarwinUserDirectories({ root }, base), suffix, "again, as it is");
+    await rm(join(base, "C", suffix!));
+    await symlink(join(directory, "elsewhere"), join(base, "C", suffix!));
+    assert.equal(await linkDarwinUserDirectories({ root }, base), suffix);
+    assert.equal(await readlink(join(base, "C", suffix!)), join(root, "darwin", "C"), "a wrong link is made again");
+
+    const blocked = join(directory, "blocked", "sandbox");
+    await mkdir(join(base, "T", darwinUserSuffix(blocked)), { recursive: true });
+    assert.equal(await linkDarwinUserDirectories({ root: blocked }, base), undefined, "what isn't a link is never replaced");
+    assert.ok((await lstat(join(base, "T", darwinUserSuffix(blocked)))).isDirectory());
+
+    const gone = join(directory, "gone", "sandbox");
+    await mkdir(gone, { recursive: true });
+    const goneSuffix = await linkDarwinUserDirectories({ root: gone }, base);
+    await symlink(join(directory, "missing"), join(base, "C", "com.example.app"));
+    await rm(join(directory, "gone"), { recursive: true });
+    assert.equal(await linkDarwinUserDirectories({ root }, base), suffix);
+    for (const kind of ["0", "T", "C"]) await assert.rejects(lstat(join(base, kind, goneSuffix!)), /ENOENT/, "a deleted session's links are pruned");
+    assert.ok((await lstat(join(base, "C", "com.example.app"))).isSymbolicLink(), "what isn't Pikibun's is left alone");
+    assert.ok((await lstat(join(base, "T", darwinUserSuffix(blocked)))).isDirectory());
+    assert.equal(await readlink(join(base, "0", suffix!)), join(root, "darwin", "0"), "a live session's links stay");
+    assert.equal(await linkDarwinUserDirectories({ root: join(directory, "none") }, null), undefined, "no Darwin user directory, no links");
+  });
+
+test("the helper workspace tells its backend a command is lent the GPU, and only a command", { skip: !posix || !python }, async t => {
+  const backend = new Unconfined("gpu", true, "python");
+  const sandbox = await workspace(t, backend);
+  await sandbox.execute({ kind: "bash", command: "true" }, false, allow, { gpu: true });
+  await sandbox.execute({ kind: "bash", command: "true" }, false, allow, { gpu: false });
+  await sandbox.execute({ kind: "bash", command: "true" }, false, allow);
+  await sandbox.readFile(".git", allow).catch(() => undefined);
+  const bash = backend.launched.filter(entry => entry.request.kind === "bash").map(entry => entry.context.gpu);
+  assert.deepEqual(bash, [true, undefined, undefined]);
+  assert.ok(backend.launched.filter(entry => entry.request.kind !== "bash").every(entry => entry.context.gpu === undefined));
+  assert.equal(sandbox.gpu, undefined, "a backend without a GPU names none");
+});
+
+const swiftc = process.platform === "darwin" && existsSync("/usr/bin/swiftc");
+const METAL_PROBE = `import Foundation
+import Metal
+guard let device = MTLCreateSystemDefaultDevice() else { print("no device"); exit(1) }
+let source = "// \\(UInt64.random(in: 1...UInt64.max))\\nkernel void twice(device float *data [[buffer(0)]], uint id [[thread_position_in_grid]]) { data[id] = data[id] * 2.0; }"
+let library = try! device.makeLibrary(source: source, options: nil)
+let pipeline = try! device.makeComputePipelineState(function: library.makeFunction(name: "twice")!)
+var input: [Float] = (0..<64).map { Float($0) }
+let buffer = device.makeBuffer(bytes: &input, length: input.count * 4, options: .storageModeShared)!
+let commands = device.makeCommandQueue()!.makeCommandBuffer()!
+let encoder = commands.makeComputeCommandEncoder()!
+encoder.setComputePipelineState(pipeline)
+encoder.setBuffer(buffer, offset: 0, index: 0)
+encoder.dispatchThreads(MTLSize(width: 64, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+encoder.endEncoding()
+commands.commit()
+commands.waitUntilCompleted()
+print("computed", buffer.contents().bindMemory(to: Float.self, capacity: 64)[21])
+`;
+
+test("in the macOS sandbox, a command lent the GPU finds the Mac's Metal device and compiles and runs a kernel on it, and one that isn't lent it finds none",
+  { skip: seatbeltMissing() ?? (!swiftc ? "needs the developer tools' swiftc" : !metalGpu() ? "this Mac has no GPU Metal can use" : undefined) }, async t => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "seatbelt-metal-")));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await writeFile(join(directory, "probe.swift"), METAL_PROBE);
+    const built = spawnSync("/usr/bin/swiftc", ["-O", join(directory, "probe.swift"), "-o", join(directory, "probe")], { encoding: "utf8", timeout: 300_000 });
+    assert.equal(built.status, 0, built.stderr);
+    const outside = spawnSync(join(directory, "probe"), { encoding: "utf8", timeout: 60_000 });
+    if (outside.status !== 0) { t.skip(`Metal can't compute on this Mac even outside the sandbox: ${(outside.stdout + outside.stderr).trim().slice(0, 200)}`); return; }
+    const backend = new SeatbeltBackend();
+    assert.equal(backend.gpu, "metal");
+    const sandbox = new HelperWorkspace(binding("seatbelt-metal"), join(directory, "sandbox"), backend);
+    t.after(() => sandbox.close());
+    await sandbox.initialize();
+    await writeFile(join(sandbox.layout.worktree, "probe"), await readFile(join(directory, "probe")), { mode: 0o700 });
+    const run = (gpu: boolean) => sandbox.execute({ kind: "bash", command: "./probe 2>&1; echo \"exit $?\"" }, false, allow, { unbounded: true, gpu });
+    assert.match(await run(false), /no device\nexit 1/);
+    assert.match(await run(true), /computed 42\.0\nexit 0/);
+    const suffix = darwinUserSuffix(sandbox.layout.root);
+    assert.match(await sandbox.execute({ kind: "bash", command: "echo \"$DIRHELPER_USER_DIR_SUFFIX\"; getconf DARWIN_USER_CACHE_DIR" }, false, allow, { unbounded: true, gpu: true }),
+      new RegExp(`^${suffix}\n/.*/C/${suffix}/\n$`));
+    assert.ok((await lstat(join(sandbox.layout.root, "darwin", "C"))).isDirectory(), "Metal's caches stay in the session's storage");
+    assert.match(await sandbox.execute({ kind: "bash", command: "touch \"$(env -u DIRHELPER_USER_DIR_SUFFIX getconf DARWIN_USER_DIR)../C/pikibun-escape\" 2>&1; echo \"exit $?\"" }, false, allow, { unbounded: true, gpu: true }),
+      /Operation not permitted\nexit 1/, "the rest of the user's Darwin directories stay closed");
+  });
 
 test("the Seatbelt profile lets a step read only the repository mirrors it was given, by parameter, and the git shim runs on the sandbox's Python", () => {
   const plain = seatbeltProfile({ layout, readOnly: false, gitWritable: false, toolRoots: [] });

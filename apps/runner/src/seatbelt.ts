@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readlink, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { GpuKind } from "../../../packages/shared/src/host-config.js";
 import { GIT_SHIM } from "./sandbox-python.generated.js";
 import { HELPER, type SandboxRequest } from "./sandbox.js";
 import { egressPort, type HelperBackend, type HelperContext, type HelperLaunch, type HelperLayout } from "./helper-workspace.js";
 import { connectorNode, toolchainPaths, type NodeToolchain } from "./node-toolchain.js";
-import { firstExecutable } from "./platform.js";
+import { firstExecutable, privateEntry } from "./platform.js";
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -66,6 +68,7 @@ export interface SeatbeltPolicy {
   mirrors?: readonly string[];
   caches?: readonly string[];
   readOnlyCaches?: readonly string[];
+  gpu?: boolean;
 }
 
 export function seatbeltCache(path: string): boolean {
@@ -128,6 +131,10 @@ export function seatbeltProfile(policy: SeatbeltPolicy): { profile: string; para
     lines.push("(allow network-bind (local unix-socket (subpath (param \"HOME_DIR\"))) (local unix-socket (subpath (param \"WORKTREE\"))))");
     lines.push("(allow network-outbound (remote unix-socket (subpath (param \"HOME_DIR\"))) (remote unix-socket (subpath (param \"WORKTREE\"))))");
   }
+  if (policy.gpu) {
+    parameters.DARWIN_DIR = seatbeltDarwinDirectory(layout);
+    lines.push(...GPU_RULES);
+  }
   if (policy.gitWritable) lines.push("(allow file-write* (subpath (param \"GIT_DIR\")))");
   if (policy.egressPort !== undefined) {
     if (!Number.isInteger(policy.egressPort) || policy.egressPort < 1 || policy.egressPort > 65535) throw new Error("Invalid egress port");
@@ -149,10 +156,85 @@ const SYSCTLS = ["hw.activecpu", "hw.byteorder", "hw.cacheconfig", "hw.cacheline
   "kern.osvariant_status", "kern.osversion", "kern.secure_kernel", "kern.sysv.semmns", "kern.usrstack64", "kern.version",
   "sysctl.proc_cputype", "vm.loadavg", "kern.proc.pid.", "kern.proc.pgrp."];
 
+const GPU_RULES = [
+  "(allow iokit-open (iokit-connection \"IOAccelerator\") (iokit-user-client-class \"IOSurfaceRootUserClient\"))",
+  "(allow mach-lookup (xpc-service-name \"com.apple.MTLCompilerService\"))",
+  "(allow file-read* file-write* (subpath (param \"DARWIN_DIR\")))",
+  "(allow file-issue-extension (require-all (extension-class \"com.apple.app-sandbox.read-write\") (subpath (param \"DARWIN_DIR\"))))",
+];
+
+const DARWIN_KINDS = ["0", "T", "C"] as const;
+const DARWIN_LINK = /^pikibun-[0-9a-f]{32}$/;
+let darwinUser: string | null | undefined;
+let metal: boolean | undefined;
+
+export function seatbeltDarwinDirectory(layout: Pick<HelperLayout, "root">): string {
+  return join(layout.root, "darwin");
+}
+
+export function darwinUserSuffix(root: string): string {
+  return `pikibun-${createHash("sha256").update(root).digest("hex").slice(0, 32)}`;
+}
+
+export function darwinUserBase(output: string): string | undefined {
+  const match = /^(\/[^\x00-\x1f\x7f]+?)\/0\/?$/.exec(output.trim());
+  return match && !match[1]!.split("/").includes("..") ? match[1] : undefined;
+}
+
+function darwinUserDirectories(): string | undefined {
+  if (darwinUser === undefined) {
+    const result = spawnSync("/usr/bin/getconf", ["DARWIN_USER_DIR"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" }, timeout: 5000 });
+    darwinUser = (result.status === 0 ? darwinUserBase(result.stdout) : undefined) ?? null;
+  }
+  return darwinUser ?? undefined;
+}
+
+export function metalGpu(): GpuKind | undefined {
+  if (process.platform !== "darwin") return undefined;
+  if (metal === undefined) {
+    const result = spawnSync("/usr/sbin/ioreg", ["-r", "-c", "IOAccelerator", "-d", "1"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin:/usr/sbin" }, timeout: 5000 });
+    metal = result.status === 0 && /^\+-o /m.test(result.stdout);
+  }
+  return metal ? "metal" : undefined;
+}
+
+export async function linkDarwinUserDirectories(layout: Pick<HelperLayout, "root">, base: string | null | undefined = darwinUserDirectories()): Promise<string | undefined> {
+  if (!base) return undefined;
+  const suffix = darwinUserSuffix(layout.root);
+  try {
+    for (const kind of DARWIN_KINDS) {
+      const target = join(seatbeltDarwinDirectory(layout), kind);
+      await mkdir(target, { recursive: true, mode: 0o700 });
+      const info = await lstat(target);
+      if (!info.isDirectory() || !privateEntry(info)) return undefined;
+      const link = join(base, kind, suffix);
+      const current = await readlink(link).catch(() => undefined);
+      if (current === target) continue;
+      if (current !== undefined) await unlink(link);
+      await symlink(target, link);
+    }
+  } catch { return undefined; }
+  await pruneDarwinLinks(base, suffix);
+  return suffix;
+}
+
+async function pruneDarwinLinks(base: string, keep: string): Promise<void> {
+  for (const kind of DARWIN_KINDS) {
+    const names = await readdir(join(base, kind)).catch(() => [] as string[]);
+    for (const name of names) {
+      if (name === keep || !DARWIN_LINK.test(name)) continue;
+      const link = join(base, kind, name);
+      const info = await lstat(link).catch(() => undefined);
+      if (info?.isSymbolicLink() && !existsSync(link)) await unlink(link).catch(() => undefined);
+    }
+  }
+}
+
 export class SeatbeltBackend implements HelperBackend {
   readonly name = "macOS";
   readonly limitedShell = false;
   readonly #tools: SeatbeltTools;
+  readonly #darwin = new Map<string, Promise<string | undefined>>();
 
   constructor(tools: SeatbeltTools = seatbeltTools()) {
     if (process.platform !== "darwin") throw new Error("The Seatbelt sandbox runs only on macOS");
@@ -162,6 +244,7 @@ export class SeatbeltBackend implements HelperBackend {
 
   get path(): string { return this.#tools.path; }
   get nodeBin(): string | undefined { return this.#tools.nodeBin; }
+  get gpu(): GpuKind | undefined { return metalGpu(); }
 
   supports(_kind: SandboxRequest["kind"]): boolean { return true; }
 
@@ -199,12 +282,13 @@ export class SeatbeltBackend implements HelperBackend {
     const resolved = [...new Set(mirrors.flatMap(path => { try { return [realpathSync(path)]; } catch { return []; } }).filter(seatbeltMirror))];
     const caches = (context.caches ?? []).flatMap(cache => { try { const path = realpathSync(cache.path); return seatbeltCache(path) ? [{ path, env: cache.env, readOnly: cache.readOnly === true }] : []; } catch { return []; } });
     const cacheEnvironment = Object.fromEntries(caches.filter(cache => !Object.hasOwn(context.environment, cache.env)).map(cache => [cache.env, cache.path]));
+    const gpu = request.kind === "bash" && context.gpu === true;
+    const darwin = gpu ? await this.#darwinSuffix(layout) : undefined;
     const { profile, parameters } = seatbeltProfile({
-      layout, readOnly: context.readOnly, gitWritable: context.gitWritable, toolRoots: this.#tools.roots, mirrors: resolved,
+      layout, readOnly: context.readOnly, gitWritable: context.gitWritable, toolRoots: this.#tools.roots, mirrors: resolved, ...(gpu ? { gpu: true } : {}),
       ...(caches.length ? { caches: [...new Set(caches.map(cache => cache.path))], readOnlyCaches: [...new Set(caches.filter(cache => cache.readOnly).map(cache => cache.path))] } : {}),
       ...(port !== undefined ? { egressPort: port } : {}),
     });
-    void request;
     return {
       command: SANDBOX_EXEC,
       args: ["-p", profile, ...Object.entries(parameters).flatMap(([name, value]) => ["-D", `${name}=${value}`]), this.#tools.python, "-I", "-c", HELPER],
@@ -217,8 +301,19 @@ export class SeatbeltBackend implements HelperBackend {
         SANDBOX_GITDIR: layout.git, SANDBOX_GIT: this.#tools.git, SANDBOX_BASH: this.#tools.bash, SANDBOX_OWNER_CONFIG: layout.ownerConfig,
         TMPDIR: join(layout.home, ".tmp"),
         CLANG_MODULE_CACHE_PATH: join(layout.home, ".cache", "clang", "ModuleCache"),
+        ...(darwin ? { DIRHELPER_USER_DIR_SUFFIX: darwin } : {}),
         ...(this.#tools.sdk ? { SDKROOT: this.#tools.sdk } : {}),
       },
     };
+  }
+
+  #darwinSuffix(layout: HelperLayout): Promise<string | undefined> {
+    let linked = this.#darwin.get(layout.root);
+    if (!linked) {
+      linked = linkDarwinUserDirectories(layout);
+      this.#darwin.set(layout.root, linked);
+      void linked.then(suffix => { if (!suffix) this.#darwin.delete(layout.root); });
+    }
+    return linked;
   }
 }

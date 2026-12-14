@@ -89,6 +89,7 @@ test("the browser tool's command runs the driver with the host's Chromium and th
   assert.equal(browserGpu(true, "render"), true);
   assert.equal(browserGpu(false, "render"), false, "a GPU the host doesn't lend");
   assert.equal(browserGpu(true, "dxg"), false, "WSL's /dev/dxg: its Vulkan driver can't run ANGLE");
+  assert.equal(browserGpu(true, "metal"), false, "a Mac's GPU: the macOS sandbox has no browser tool");
   assert.equal(browserGpu(true, undefined), false);
   assert.doesNotThrow(() => validateOperation({ kind: "bash", command: browserShellCommand(request, browser, { seconds: 30 }) }));
   assert.throws(() => browserShellCommand(browserRequest({ actions: Array.from({ length: 3 }, () => ({ action: "evaluate", expression: "x".repeat(3000) })) }), browser, { seconds: 30 }),
