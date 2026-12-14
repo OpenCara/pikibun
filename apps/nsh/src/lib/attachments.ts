@@ -174,16 +174,20 @@ export function createAttachments(options: { imagesUnavailable: Accessor<string 
     let compressed = false;
     let room = chatImageLimits.count - untracked(images).length;
     for (const file of fitting) {
+      const oversized = base64Length(file.size) > chatImageLimits.imageBase64;
       if (!MODEL_IMAGE_TYPES.includes(file.type)) chosen.push(file);
-      else if (untracked(options.imagesUnavailable)) chosen.push(anyFile && base64Length(file.size) > chatImageLimits.imageBase64 ? new File([file], file.name) : file);
-      else if (room-- > 0 && base64Length(file.size) <= chatImageLimits.imageBase64) chosen.push(file);
-      else if (room < 0) chosen.push(anyFile && base64Length(file.size) > chatImageLimits.imageBase64 ? new File([file], file.name) : file);
-      else {
+      else if (untracked(options.imagesUnavailable) || room <= 0) chosen.push(anyFile && oversized ? new File([file], file.name) : file);
+      else if (!oversized) {
+        chosen.push(file);
+        room--;
+      } else {
         if (!compressed) notice.set("Compressing a large image…");
         compressed = true;
         const scaled = file.size <= MAX_PASTE_BYTES ? await compressImage(file) : undefined;
-        if (scaled) chosen.push(scaled);
-        else if (anyFile) chosen.push(new File([file], file.name));
+        if (scaled) {
+          chosen.push(scaled);
+          room--;
+        } else if (anyFile) chosen.push(new File([file], file.name));
       }
     }
     if (chosen.length) attach(chosen);
