@@ -18,7 +18,7 @@
     "notifications": true,
     "application": true,
     "homeDir": true,
-    "fs": { "read": ["${dataDir}/updates", "${dataDir}/cli", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions", "${dataDir}/media"], "write": ["${dataDir}/updates", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions", "${dataDir}/media"] },
+    "fs": { "read": ["${dataDir}/updates", "${dataDir}/cli", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions", "${dataDir}/media", "${dataDir}/downloads", "${homeDir}/Downloads"], "write": ["${dataDir}/updates", "${dataDir}/mesh", "${dataDir}/backups", "${dataDir}/exports", "${dataDir}/kept-sessions", "${dataDir}/media", "${dataDir}/downloads", "${homeDir}/Downloads"] },
     "process": {
       "execute": ["zsh", "bash", "sh", "cmd", "schtasks", "wsl"],
       "exit": true,

@@ -4,7 +4,7 @@ import nshProcess from "process";
 import { Clipboard, host, platform } from "nsh";
 import { downloadsFolder, freeName } from "./download-paths";
 import type { SavedFile } from "./files";
-import { writeBlob } from "./media-files";
+import { emptyFolder, writeBlob } from "./media-files";
 import { pageAvailable } from "./page";
 import { shareSheet } from "./share";
 import { inTerminal } from "./terminal";
@@ -30,6 +30,7 @@ export async function saveDownload(name: string, source: DownloadSource): Promis
   const folder = downloadsFolder(platform.os, home(), nshProcess.dataDir);
   if (!folder) throw new Error("This app has no folder to save the file in.");
   const blob = await blobOf(source);
+  if (!platform.desktop) await emptyFolder(folder);
   await mkdir(folder, { recursive: true });
   const present = new Set((await readdir(folder).catch(() => [] as string[])).map(entry => entry.toLowerCase()));
   const saved = freeName(name, candidate => present.has(candidate.toLowerCase()));

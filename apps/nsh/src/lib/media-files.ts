@@ -1,9 +1,9 @@
-import { mkdir, readdir, stat, unlink, writeFile } from "fs/promises";
+import { mkdir, readdir, rename, stat, unlink, writeFile } from "fs/promises";
 import { platform } from "nsh";
 import nshProcess from "process";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads";
 import { mediaLimits } from "../../../../packages/shared/src/media";
-import { fileUrl, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
+import { fileUrl, joiningName, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
 import type { MediaLink } from "./media-links";
 import { lastLines } from "./windows-cmd";
 
@@ -22,7 +22,7 @@ let made = 0;
 const separator = () => (platform.os === "windows" ? "\\" : "/");
 const inFolder = (dir: string, name: string) => `${dir}${separator()}${name}`;
 
-async function emptyFolder(dir: string): Promise<void> {
+export async function emptyFolder(dir: string): Promise<void> {
   let names: string[];
   try { names = await readdir(dir); } catch { return; }
   for (const name of names) {
@@ -66,12 +66,15 @@ async function keep(link: MediaLink): Promise<KeptFile> {
 
 export async function writeBlob(dir: string, name: string, blob: Blob, purpose: Purpose = "save"): Promise<string> {
   const path = inFolder(dir, name);
+  const staged = blob.size > WRITE_BYTES && purpose === "save" ? joiningName(++made) : name;
+  const written = inFolder(dir, staged);
   try {
     if (blob.size <= WRITE_BYTES) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
-    else await joined(dir, name, blob, purpose);
-    if ((await stat(path)).size !== blob.size) throw new Error(`The file couldn't be saved whole${purpose === "play" ? " to play" : ""}.`);
+    else await joined(dir, staged, blob, purpose);
+    if ((await stat(written)).size !== blob.size) throw new Error(`The file couldn't be saved whole${purpose === "play" ? " to play" : ""}.`);
+    if (written !== path) await rename(written, path);
   } catch (error) {
-    try { await unlink(path); } catch { }
+    try { await unlink(written); } catch { }
     throw error;
   }
   return path;
