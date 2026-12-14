@@ -6,7 +6,7 @@ import { buildCacheLimits, buildCacheModes, type BuildCacheMode } from "./build-
 export const repositoryCacheModes = ["off", "host", "owner"] as const;
 export type RepositoryCacheMode = (typeof repositoryCacheModes)[number];
 
-export const gpuKinds = ["dxg", "render"] as const;
+export const gpuKinds = ["dxg", "render", "metal"] as const;
 export type GpuKind = (typeof gpuKinds)[number];
 
 export const builtinExtensions = Object.freeze([

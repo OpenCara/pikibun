@@ -13,7 +13,7 @@ import type { RunnerConfig } from "./session.js";
 import { HostExtensions } from "./extensions/host.js";
 import { defaultExtensionCacheDir, ExtensionCache, helperExtensionInstaller, refusingDescribe, sandboxExtensionInstaller } from "./extensions/cache.js";
 import { helperDescribe, sandboxDescribe } from "./extensions/describe.js";
-import { SeatbeltBackend } from "./seatbelt.js";
+import { metalGpu, SeatbeltBackend } from "./seatbelt.js";
 import { ExtensionStore } from "./extensions/store.js";
 import { managedExtensions } from "../../../packages/shared/src/managed-extensions.js";
 import { buildVersion } from "../../../packages/shared/src/version.js";
@@ -138,7 +138,7 @@ export class LocalConnector {
       ...this.options.browser, root: browserDownloads(this.directory), signal: this.lifetime.signal });
     const linuxSandboxed = process.platform === "linux" && !this.options.unsandboxed && !this.options.sandboxBackend && runs;
     const seatbeltSandboxed = process.platform === "darwin" && !this.options.unsandboxed && this.options.sandboxBackend?.kind === "seatbelt" && runs;
-    this.lendsGpu = linuxSandboxed;
+    this.lendsGpu = linuxSandboxed || seatbeltSandboxed;
     await this.prepareServices(linuxSandboxed, seatbeltSandboxed);
     this.settings = new HostSettings(meshDirectory(this.directory));
     await this.applySettings(await this.settings.config());
@@ -244,7 +244,8 @@ export class LocalConnector {
 
   private gpu(): GpuKind | undefined {
     if (!this.lendsGpu) return undefined;
-    return this.options.gpu !== undefined ? this.options.gpu ?? undefined : gpuMounts()?.kind;
+    if (this.options.gpu !== undefined) return this.options.gpu ?? undefined;
+    return process.platform === "darwin" ? metalGpu() : gpuMounts()?.kind;
   }
 
   private hostFacet(settings: HostSettings, sandboxed: boolean): HostFacet {

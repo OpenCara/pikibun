@@ -135,8 +135,8 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
   const previewKnown = () => typeof saved().previewMiB === "number";
   const previewChoices = () => [...new Set([...previewSizes, ...(previewKnown() ? [saved().previewMiB] : [])])].sort((a, b) => a - b);
   const gpuHint = () => (capabilities().unsandboxed ? "Commands on an unsandboxed host already run on the machine itself"
-    : !capabilities().gpu ? "No GPU render device found on this host (WSL's /dev/dxg or Linux render nodes)"
-    : `${capabilities().gpu === "dxg" ? "WSL GPU (/dev/dxg)" : "Linux render nodes (/dev/dri)"}: rendering and compute, never the screen, windows or input`);
+    : !capabilities().gpu ? "No GPU render device found on this host (WSL's /dev/dxg, Linux render nodes or a Mac's Metal GPU)"
+    : `${capabilities().gpu === "dxg" ? "WSL GPU (/dev/dxg)" : capabilities().gpu === "metal" ? "The Mac's GPU, through Metal" : "Linux render nodes (/dev/dri)"}: rendering and compute, never the screen, windows or input`);
   return (
     <Section title="Configuration" info={configInfo} testID="host-configuration">
       <Row title="Command time limit" hint={capabilities().unsandboxed ? "How long a command (git, node, python, …) may run before it is stopped" : "How long a command (git, node, python, …) may run in the sandbox before it is stopped"}
