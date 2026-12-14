@@ -530,7 +530,8 @@ print("computed", buffer.contents().bindMemory(to: Float.self, capacity: 64)[21]
 `;
 
 test("in the macOS sandbox, a command lent the GPU finds the Mac's Metal device and compiles and runs a kernel on it, and one that isn't lent it finds none",
-  { timeout: 240_000, skip: seatbeltMissing() ?? (!swiftc ? "needs the developer tools' swiftc" : !metalGpu() ? "this Mac has no GPU Metal can use" : undefined) }, async t => {
+  { timeout: 240_000, skip: seatbeltMissing() ?? (!swiftc ? "needs the developer tools' swiftc" : !metalGpu() ? "this Mac has no GPU Metal can use"
+    : process.env.GITHUB_ACTIONS === "true" ? "GitHub's macOS runners are VMs whose paravirtual GPU has stalled this test past the job's time limit; it runs on real Macs" : undefined) }, async t => {
     const directory = await realpath(await mkdtemp(join(tmpdir(), "seatbelt-metal-")));
     t.after(() => rm(directory, { recursive: true, force: true }));
     await writeFile(join(directory, "probe.swift"), METAL_PROBE);
