@@ -380,6 +380,83 @@ describe("a session's panel", () => {
     expect(app.texts().some(text => text.includes("couldn't be played"))).toBe(false);
   });
 
+  test("a reply's worktree media copies its path and downloads as its file, which the page saves from the link it plays", async () => {
+    const reply = { id: "0:m5", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
+    const url = "data:audio/wav;base64,UklGRg==";
+    const saved: Record<string, unknown>[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url, path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+      }),
+      storage: signedIn, platform: "web", width: 1280, height: 820,
+      host: { handlers: { "page.saveFile": (file: unknown) => { saved.push(file as Record<string, unknown>); return true; } } },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:media-actions");
+    await app.press("label:Copy the path of beep.wav");
+    await app.waitFor("text:Path copied");
+    expect(app.clipboard()).toBe("out/beep.wav");
+    await app.press("label:Download beep.wav");
+    await app.waitFor("text:Downloaded beep.wav");
+    expect(saved).toEqual([{ name: "beep.wav", url }]);
+  });
+
+  test("on a computer, a reply's worktree media downloads into the Downloads folder, beside a file of the same name rather than over it", async () => {
+    const reply = { id: "0:m6", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
+    const written = new Map<string, number[]>();
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+      }),
+      storage: signedIn, platform: "macos", width: 1280, height: 820,
+      modules: {
+        "fs/promises": {
+          mkdir: () => undefined,
+          readdir: (path: string) => (path === "/Users/ada/Downloads" ? ["Beep.wav"] : []),
+          unlink: () => undefined,
+          writeFile: (path: string, data: string | Record<string, number>) => { written.set(path, typeof data === "string" ? [...new TextEncoder().encode(data)] : Object.values(data)); },
+          stat: (path: string) => ({ size: written.get(path)?.length ?? 0 }),
+        },
+        os: { homedir: "/Users/ada" },
+        process: { "default.dataDir": "/data/pikibun" },
+      },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:media-actions");
+    await app.press("label:Download beep.wav");
+    await app.waitFor("text:Saved to /Users/ada/Downloads/beep (1).wav");
+    expect(written.get("/Users/ada/Downloads/beep (1).wav")).toEqual([82, 73, 70, 70]);
+  });
+
+  test("a published artifact's card copies its content and downloads it as a file of its kind", async () => {
+    const entries = [
+      { id: "0:1", kind: "message", role: "assistant", text: 'publish_artifact({"name":"chart","kind":"svg","content":"<svg/>","title":"Sales chart"})',
+        toolCalls: [{ id: "c1", name: "publish_artifact" }], conversationId: "0" },
+      { id: "0:2", kind: "message", role: "toolResult", text: "Published artifact chart version 1 (svg).\nTitle: Sales chart\nPeople see it in the transcript and in the session panel's Artifacts tab.",
+        toolResult: { tool: "publish_artifact", callId: "c1" }, conversationId: "0" },
+    ];
+    const saved: Record<string, unknown>[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries, approvals: [], busy: false, queue: [] }, revision: "r1" } },
+        [`GET ${ORIGIN}/api/sessions/s1/artifacts?name=chart&version=1`]: { body: { artifact: { name: "chart", version: 1, kind: "svg", title: "Sales chart", size: 6,
+          createdAt: "2026-11-06T09:00:00.000Z", content: "<svg/>" } } },
+      }),
+      storage: signedIn, platform: "web", width: 1280, height: 820,
+      host: { handlers: { "page.saveFile": (file: unknown) => { saved.push(file as Record<string, unknown>); return true; } } },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:artifact-card-chart-1");
+    await app.press("label:Copy chart");
+    await app.waitFor("text:Artifact copied");
+    expect(app.clipboard()).toBe("<svg/>");
+    await app.press("label:Download chart.svg");
+    await app.waitFor("text:Downloaded chart.svg");
+    expect(saved).toEqual([{ name: "chart.svg", text: "<svg/>", type: "image/svg+xml" }]);
+  });
+
   test("a viewer sees a reply's worktree media as its path, without asking for a link", async () => {
     const reply = { id: "0:m2", kind: "message", role: "assistant", conversationId: "0", text: "![Demo run](out/demo.mp4)" };
     const app = await open("../TestApp.tsx", { network: server({

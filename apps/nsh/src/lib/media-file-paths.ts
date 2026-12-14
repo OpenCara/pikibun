@@ -16,6 +16,10 @@ export function keptName(index: number, path: string, at: number = Date.now()): 
   return `${at.toString(36)}-${index}.${/^[a-z0-9]{1,8}$/.test(extension) ? extension : "bin"}`;
 }
 
+export function joiningName(index: number, at: number = Date.now()): string {
+  return `.pikibun-${at.toString(36)}-${index}.download`;
+}
+
 export function partName(name: string, index: number): string {
   return `${name}.part-${String(index).padStart(4, "0")}`;
 }

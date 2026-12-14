@@ -1,9 +1,9 @@
-import { mkdir, readdir, stat, unlink, writeFile } from "fs/promises";
+import { mkdir, readdir, rename, stat, unlink, writeFile } from "fs/promises";
 import { platform } from "nsh";
 import nshProcess from "process";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads";
 import { mediaLimits } from "../../../../packages/shared/src/media";
-import { fileUrl, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
+import { fileUrl, joiningName, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
 import type { MediaLink } from "./media-links";
 import { lastLines } from "./windows-cmd";
 
@@ -22,7 +22,7 @@ let made = 0;
 const separator = () => (platform.os === "windows" ? "\\" : "/");
 const inFolder = (dir: string, name: string) => `${dir}${separator()}${name}`;
 
-async function emptyFolder(dir: string): Promise<void> {
+export async function emptyFolder(dir: string): Promise<void> {
   let names: string[];
   try { names = await readdir(dir); } catch { return; }
   for (const name of names) {
@@ -30,9 +30,11 @@ async function emptyFolder(dir: string): Promise<void> {
   }
 }
 
-async function joined(dir: string, name: string, blob: Blob): Promise<void> {
+type Purpose = "play" | "save";
+
+async function joined(dir: string, name: string, blob: Blob, purpose: Purpose): Promise<void> {
   if (!platform.desktop) {
-    throw new Error(`This file is ${formatBytes(blob.size)}: on a phone or a tablet the app plays files up to ${formatBytes(WRITE_BYTES)} from a session's worktree. Open it on a computer or in the browser.`);
+    throw new Error(`This file is ${formatBytes(blob.size)}: on a phone or a tablet the app ${purpose === "play" ? "plays" : "saves"} files up to ${formatBytes(WRITE_BYTES)} from a session's worktree. Open it on a computer or in the browser.`);
   }
   const parts: string[] = [];
   try {
@@ -43,7 +45,7 @@ async function joined(dir: string, name: string, blob: Blob): Promise<void> {
     }
     const [command, args] = joinCommand(platform.os, name, parts);
     const output = await nshProcess.run(command, args, { cwd: dir, timeoutMs: JOIN_MS });
-    if (output.code !== 0) throw new Error(`The file couldn't be saved to play: ${lastLines(`${output.stderr}\n${output.stdout}`.split(/\r?\n/)) || `exit code ${output.code ?? "unknown"}`}`);
+    if (output.code !== 0) throw new Error(`The file couldn't be saved${purpose === "play" ? " to play" : ""}: ${lastLines(`${output.stderr}\n${output.stdout}`.split(/\r?\n/)) || `exit code ${output.code ?? "unknown"}`}`);
   } finally {
     for (const part of parts) {
       try { await unlink(inFolder(dir, part)); } catch { }
@@ -58,17 +60,24 @@ async function keep(link: MediaLink): Promise<KeptFile> {
   await emptied;
   await mkdir(dir, { recursive: true });
   const blob = await (await fetch(link.url)).blob();
-  const name = keptName(++made, link.path);
+  const path = await writeBlob(dir, keptName(++made, link.path), blob, "play");
+  return { path, bytes: blob.size };
+}
+
+export async function writeBlob(dir: string, name: string, blob: Blob, purpose: Purpose = "save"): Promise<string> {
   const path = inFolder(dir, name);
+  const staged = blob.size > WRITE_BYTES && purpose === "save" ? joiningName(++made) : name;
+  const written = inFolder(dir, staged);
   try {
     if (blob.size <= WRITE_BYTES) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
-    else await joined(dir, name, blob);
-    if ((await stat(path)).size !== blob.size) throw new Error("The file couldn't be saved whole to play.");
+    else await joined(dir, staged, blob, purpose);
+    if ((await stat(written)).size !== blob.size) throw new Error(`The file couldn't be saved whole${purpose === "play" ? " to play" : ""}.`);
+    if (written !== path) await rename(written, path);
   } catch (error) {
-    try { await unlink(path); } catch { }
+    try { await unlink(written); } catch { }
     throw error;
   }
-  return { path, bytes: blob.size };
+  return path;
 }
 
 function trim(newest: string): void {

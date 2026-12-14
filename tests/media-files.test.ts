@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { fileUrl, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "../apps/nsh/src/lib/media-file-paths.js";
+import { fileUrl, joiningName, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "../apps/nsh/src/lib/media-file-paths.js";
 
 test("the native app plays a video or a sound it holds in memory from a file, and the web app from the blob", () => {
   for (const os of ["macos", "windows", "linux", "ios", "android"]) {
@@ -29,6 +29,10 @@ test("the files to play are kept in the app's data folder, named for their kind"
   for (const odd of ["noextension", ".hidden", "clip.m p4", "clip.mp4;rm -rf", "x.verylongextension"]) assert.match(keptName(1, odd, at), /^[0-9a-z]+-1\.bin$/, odd);
   assert.notEqual(keptName(1, "a.mp4", at), keptName(2, "a.mp4", at));
   assert.equal(partName("abc-1.mp4", 7), "abc-1.mp4.part-0007");
+  const joining = joiningName(3, at);
+  assert.match(joining, /^\.pikibun-[0-9a-z]+-3\.download$/, "a download is joined under a hidden name the join command takes as it is, then renamed");
+  assert.match(partName(joining, 0), /^\.pikibun-[0-9a-z]+-3\.download\.part-0000$/, "so its parts stay hidden in the Downloads folder too");
+  assert.notEqual(joiningName(3, at), joiningName(4, at));
   assert.deepEqual(joinCommand("windows", "m-1.mp4", ["m-1.mp4.part-0000", "m-1.mp4.part-0001"]), ["cmd", ["/d", "/c", "copy", "/b", "/y", "m-1.mp4.part-0000+m-1.mp4.part-0001", "m-1.mp4"]]);
   assert.equal(WRITE_BYTES, 8 * 1024 * 1024, "Native Shell's writeFile takes at most 8 MiB");
 });
