@@ -433,8 +433,13 @@ test("the Seatbelt profile opens the Mac's GPU only to a step that is lent it: i
   assert.equal(lent.parameters.DARWIN_DIR, join("/s", "darwin"));
   assert.match(lent.profile, /^\(allow iokit-open \(iokit-connection "IOAccelerator"\) \(iokit-user-client-class "IOSurfaceRootUserClient"\)\)$/m);
   assert.match(lent.profile, /^\(allow mach-lookup \(xpc-service-name "com\.apple\.MTLCompilerService"\)\)$/m);
-  assert.match(lent.profile, /^\(allow file-read\* file-write\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m);
+  assert.match(lent.profile, /^\(allow file-read\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m);
+  assert.match(lent.profile, /^\(allow file-write\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m);
   assert.match(lent.profile, /^\(allow file-issue-extension \(require-all \(extension-class "com\.apple\.app-sandbox\.read-write"\) \(subpath \(param "DARWIN_DIR"\)\)\)\)$/m);
+  const reading = seatbeltProfile({ layout, readOnly: true, gitWritable: false, toolRoots: [], gpu: true });
+  assert.match(reading.profile, /^\(allow iokit-open \(iokit-connection "IOAccelerator"\)/m, "a read-only command still has the GPU");
+  assert.match(reading.profile, /^\(allow file-read\* \(subpath \(param "DARWIN_DIR"\)\)\)$/m, "and reads the caches earlier commands left");
+  assert.ok(!/file-write\*[^\n]*DARWIN_DIR|file-issue-extension/.test(reading.profile), "but writes nothing, there either");
   assert.ok(!lent.profile.includes("iokit-get-properties"), "the IORegistry's properties, such as the Mac's serial number, stay closed");
   assert.ok(!/\(allow iokit-open\)|\(allow mach-lookup\)|\(allow file-issue-extension\)/.test(lent.profile), "nothing is opened without a filter");
   assert.ok(!lent.profile.includes("/s/"), "no session path is spliced into the profile");
@@ -463,6 +468,9 @@ test("a session's Darwin user directories are links from the user's /var/folders
       assert.ok((await lstat(join(root, "darwin", kind))).isDirectory());
     }
     assert.equal(await linkDarwinUserDirectories({ root }, base), suffix, "again, as it is");
+    await rm(join(root, "darwin"), { recursive: true });
+    assert.equal(await linkDarwinUserDirectories({ root }, base, false), suffix);
+    assert.ok((await lstat(join(root, "darwin", "T"))).isDirectory(), "storage made again at the same path gets its directories again");
     await rm(join(base, "C", suffix!));
     await symlink(join(directory, "elsewhere"), join(base, "C", suffix!));
     assert.equal(await linkDarwinUserDirectories({ root }, base), suffix);
@@ -478,6 +486,8 @@ test("a session's Darwin user directories are links from the user's /var/folders
     const goneSuffix = await linkDarwinUserDirectories({ root: gone }, base);
     await symlink(join(directory, "missing"), join(base, "C", "com.example.app"));
     await rm(join(directory, "gone"), { recursive: true });
+    assert.equal(await linkDarwinUserDirectories({ root }, base, false), suffix);
+    assert.ok((await lstat(join(base, "C", goneSuffix!))).isSymbolicLink(), "without pruning, other links are left as they are");
     assert.equal(await linkDarwinUserDirectories({ root }, base), suffix);
     for (const kind of ["0", "T", "C"]) await assert.rejects(lstat(join(base, kind, goneSuffix!)), /ENOENT/, "a deleted session's links are pruned");
     assert.ok((await lstat(join(base, "C", "com.example.app"))).isSymbolicLink(), "what isn't Pikibun's is left alone");
@@ -520,13 +530,13 @@ print("computed", buffer.contents().bindMemory(to: Float.self, capacity: 64)[21]
 `;
 
 test("in the macOS sandbox, a command lent the GPU finds the Mac's Metal device and compiles and runs a kernel on it, and one that isn't lent it finds none",
-  { skip: seatbeltMissing() ?? (!swiftc ? "needs the developer tools' swiftc" : !metalGpu() ? "this Mac has no GPU Metal can use" : undefined) }, async t => {
+  { timeout: 240_000, skip: seatbeltMissing() ?? (!swiftc ? "needs the developer tools' swiftc" : !metalGpu() ? "this Mac has no GPU Metal can use" : undefined) }, async t => {
     const directory = await realpath(await mkdtemp(join(tmpdir(), "seatbelt-metal-")));
     t.after(() => rm(directory, { recursive: true, force: true }));
     await writeFile(join(directory, "probe.swift"), METAL_PROBE);
-    const built = spawnSync("/usr/bin/swiftc", ["-O", join(directory, "probe.swift"), "-o", join(directory, "probe")], { encoding: "utf8", timeout: 300_000 });
+    const built = spawnSync("/usr/bin/swiftc", ["-O", join(directory, "probe.swift"), "-o", join(directory, "probe")], { encoding: "utf8", timeout: 150_000 });
     assert.equal(built.status, 0, built.stderr);
-    const outside = spawnSync(join(directory, "probe"), { encoding: "utf8", timeout: 60_000 });
+    const outside = spawnSync(join(directory, "probe"), { encoding: "utf8", timeout: 30_000 });
     if (outside.status !== 0) { t.skip(`Metal can't compute on this Mac even outside the sandbox: ${(outside.stdout + outside.stderr).trim().slice(0, 200)}`); return; }
     const backend = new SeatbeltBackend();
     assert.equal(backend.gpu, "metal");

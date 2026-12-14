@@ -133,7 +133,7 @@ export function seatbeltProfile(policy: SeatbeltPolicy): { profile: string; para
   }
   if (policy.gpu) {
     parameters.DARWIN_DIR = seatbeltDarwinDirectory(layout);
-    lines.push(...GPU_RULES);
+    lines.push(...GPU_RULES, ...(policy.readOnly ? [] : GPU_WRITE_RULES));
   }
   if (policy.gitWritable) lines.push("(allow file-write* (subpath (param \"GIT_DIR\")))");
   if (policy.egressPort !== undefined) {
@@ -159,7 +159,10 @@ const SYSCTLS = ["hw.activecpu", "hw.byteorder", "hw.cacheconfig", "hw.cacheline
 const GPU_RULES = [
   "(allow iokit-open (iokit-connection \"IOAccelerator\") (iokit-user-client-class \"IOSurfaceRootUserClient\"))",
   "(allow mach-lookup (xpc-service-name \"com.apple.MTLCompilerService\"))",
-  "(allow file-read* file-write* (subpath (param \"DARWIN_DIR\")))",
+  "(allow file-read* (subpath (param \"DARWIN_DIR\")))",
+];
+const GPU_WRITE_RULES = [
+  "(allow file-write* (subpath (param \"DARWIN_DIR\")))",
   "(allow file-issue-extension (require-all (extension-class \"com.apple.app-sandbox.read-write\") (subpath (param \"DARWIN_DIR\"))))",
 ];
 
@@ -198,7 +201,7 @@ export function metalGpu(): GpuKind | undefined {
   return metal ? "metal" : undefined;
 }
 
-export async function linkDarwinUserDirectories(layout: Pick<HelperLayout, "root">, base: string | null | undefined = darwinUserDirectories()): Promise<string | undefined> {
+export async function linkDarwinUserDirectories(layout: Pick<HelperLayout, "root">, base: string | null | undefined = darwinUserDirectories(), prune = true): Promise<string | undefined> {
   if (!base) return undefined;
   const suffix = darwinUserSuffix(layout.root);
   try {
@@ -214,7 +217,7 @@ export async function linkDarwinUserDirectories(layout: Pick<HelperLayout, "root
       await symlink(target, link);
     }
   } catch { return undefined; }
-  await pruneDarwinLinks(base, suffix);
+  if (prune) await pruneDarwinLinks(base, suffix);
   return suffix;
 }
 
@@ -234,7 +237,7 @@ export class SeatbeltBackend implements HelperBackend {
   readonly name = "macOS";
   readonly limitedShell = false;
   readonly #tools: SeatbeltTools;
-  readonly #darwin = new Map<string, Promise<string | undefined>>();
+  #pruned = false;
 
   constructor(tools: SeatbeltTools = seatbeltTools()) {
     if (process.platform !== "darwin") throw new Error("The Seatbelt sandbox runs only on macOS");
@@ -308,12 +311,8 @@ export class SeatbeltBackend implements HelperBackend {
   }
 
   #darwinSuffix(layout: HelperLayout): Promise<string | undefined> {
-    let linked = this.#darwin.get(layout.root);
-    if (!linked) {
-      linked = linkDarwinUserDirectories(layout);
-      this.#darwin.set(layout.root, linked);
-      void linked.then(suffix => { if (!suffix) this.#darwin.delete(layout.root); });
-    }
-    return linked;
+    const prune = !this.#pruned;
+    this.#pruned = true;
+    return linkDarwinUserDirectories(layout, darwinUserDirectories(), prune);
   }
 }
