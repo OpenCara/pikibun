@@ -101,7 +101,7 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
   );
 }
 
-function MediaActions(props: { sessionId: string; path: string; kind: MediaKind; mimeType: string }) {
+function MediaActions(props: { sessionId: string; path: string; kind: MediaLink["kind"]; mimeType: string }) {
   const name = () => fileName(props.path);
   const copiesImage = () => props.kind === "image" && imageCopies();
   const source = async () => (await mediaLink(props.sessionId, props.path)).url;
