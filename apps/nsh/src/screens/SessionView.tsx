@@ -25,6 +25,7 @@ import { useAppData } from "../lib/app-data";
 import { sessionArtifacts } from "../lib/artifacts";
 import { session } from "../lib/auth";
 import { createDraft, forgetSentDraft, restoreDraft, saveDraft } from "../lib/drafts";
+import { readScrollPosition, restoredScroll, saveScrollPosition } from "../lib/scroll-positions";
 import { randomId, relativeTime, usageStatus } from "../lib/format";
 import { createLiveSession, type LiveSessionState } from "../lib/live-session";
 import { createUsername, createWorkspacePeople, PeopleContext } from "../lib/people";
@@ -464,13 +465,26 @@ function Conversation(props: {
     void Promise.all(olderConversations().map(conversation => props.live.loadOlder(conversation.id))).finally(() => loadingOlder.set(false));
   }
   let scrolledFor: { list: ListRef; thread: string } | undefined;
+  const thread = () => `${props.id}:${actualMode()}:${conversationId()}`;
   effect(() => {
     const ref = list();
-    const thread = `${actualMode()}:${conversationId()}`;
-    if (!ref || (scrolledFor?.list === ref && scrolledFor.thread === thread)) return;
-    scrolledFor = { list: ref, thread };
-    ref.scrollToEnd({ animated: false });
+    const place = thread();
+    if (!ref || (scrolledFor?.list === ref && scrolledFor.thread === place)) return;
+    scrolledFor = { list: ref, thread: place };
+    const target = restoredScroll(readScrollPosition(place), untracked(entries).map(entry => entry.id));
+    if (target === "end") ref.scrollToEnd({ animated: false });
+    else ref.scrollToIndex({ ...target, animated: false });
   });
+  function rememberScroll(atEnd: boolean) {
+    const ref = list();
+    const place = untracked(thread);
+    if (!ref || scrolledFor?.list !== ref || scrolledFor.thread !== place) return;
+    if (atEnd) { saveScrollPosition(place, { atEnd: true }); return; }
+    void ref.measureScrollPosition().then(position => {
+      const key = position && untracked(entries)[position.index]?.id;
+      if (key && scrolledFor?.thread === place) saveScrollPosition(place, { atEnd: false, key, offset: position.offset });
+    });
+  }
 
   async function submit() {
     const text = content();
@@ -842,8 +856,10 @@ function Conversation(props: {
         accessibilityLabel={actualMode() === "ask" ? "Side ask history" : "Shared session history"}
         scrollEventThrottle={100}
         onScroll={event => {
-          const up = event.contentSize.height - event.offset.y - event.size.height > 240;
+          const below = event.contentSize.height - event.offset.y - event.size.height;
+          const up = below > 240;
           if (up !== untracked(scrolledUp)) scrolledUp.set(up);
+          rememberScroll(below <= 80);
         }}
         onLoadMoreAtStart={() => { if (olderCount() > 0) loadEarlier(); }}
         header={() => (
