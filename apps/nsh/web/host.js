@@ -217,8 +217,6 @@ async function encodeImage(args) {
   let bitmap;
   try { bitmap = await createImageBitmap(new Blob([bytes])); }
   catch { throw new Error("An attached image can't be read. Attach a PNG, JPEG, GIF or WebP."); }
-  // WebP keeps transparency and is smaller than JPEG at the same quality; a browser whose canvas can't encode it
-  // (older Safari) hands back a PNG instead, so it is tried only while the browser really makes WebP.
   let webp = true;
   try {
     let scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
