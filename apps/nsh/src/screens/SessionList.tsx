@@ -189,8 +189,8 @@ export function SessionList(props: {
   const selectableIn = (id: string) => data.sessions().some(record => record.workspaceId === id && manages(record));
   const pickable = computed(() => {
     const id = selectingIn();
-    if (!id || collapsed().includes(id)) return [];
     const needle = query().trim().toLowerCase();
+    if (!id || (collapsed().includes(id) && !needle)) return [];
     return data.sessions().filter(record => record.workspaceId === id && manages(record) && matchesSession(record, needle));
   });
   const pickableIds = computed(() => new Set(pickable().map(record => record.id)));
