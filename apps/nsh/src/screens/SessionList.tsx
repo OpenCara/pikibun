@@ -1,11 +1,13 @@
 import { cleanup, computed, createAnimatedValue, effect, List, signal, Text, untracked, View, type AnimatedValue, type PanEvent, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
-import { canCreateSessions, errorMessage, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord, type SideAskSummary } from "../shared";
+import { canCreateSessions, errorMessage, managesSession, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord, type SideAskSummary } from "../shared";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "../components/PullRequest";
 import { createSessionMenu, RenameSheet, type SessionMenu } from "../components/SessionMenu";
 import { useAppData } from "../lib/app-data";
+import { archiveSelected } from "../lib/session-actions";
 import { stableRows } from "../lib/stable-rows";
+import { CheckControl } from "../form";
 import { dropAt, dropIndex, movableIds, moveBy, withHidden, type HeaderPlace } from "../lib/workspace-order";
 import { session } from "../lib/auth";
 import { type Action } from "../lib/resource";
@@ -179,6 +181,41 @@ export function SessionList(props: {
   const move = (id: string, step: number) => reorder(moveBy(untracked(() => orderOf(id)), id, step));
   const flip = (id: string) => (current: readonly string[]) => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const toggle = (id: string) => collapsed.update(flip(id));
+  const { user } = untracked(session);
+  const selectingIn = signal<string | null>(null);
+  const picked = signal<ReadonlySet<string>>(new Set());
+  const manages = (record: SessionRecord) => record.status !== "archived"
+    && managesSession(user.id, record.ownerId, data.workspaces().find(workspace => workspace.id === record.workspaceId)?.role);
+  const selectableIn = (id: string) => data.sessions().some(record => record.workspaceId === id && manages(record));
+  const pickable = computed(() => {
+    const id = selectingIn();
+    const needle = query().trim().toLowerCase();
+    if (!id || (collapsed().includes(id) && !needle)) return [];
+    return data.sessions().filter(record => record.workspaceId === id && manages(record) && matchesSession(record, needle));
+  });
+  const pickableIds = computed(() => new Set(pickable().map(record => record.id)));
+  const chosen = computed(() => pickable().filter(record => picked().has(record.id)).map(record => record.id));
+  const allChosen = () => pickable().length > 0 && chosen().length === pickable().length;
+  const pick = (id: string) => picked.update(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const stopSelecting = () => { selectingIn.set(null); picked.set(new Set()); };
+  const toggleSelecting = (id: string) => {
+    if (untracked(selectingIn) === id) return stopSelecting();
+    menu.action.clear();
+    picked.set(new Set());
+    selectingIn.set(id);
+    collapsed.update(current => current.filter(item => item !== id));
+  };
+  async function archiveChosen() {
+    const failed = await archiveSelected(menu.action, untracked(data.sessions), untracked(chosen), data.refreshSessions);
+    if (!failed) return;
+    picked.set(new Set(failed));
+    if (!failed.length) selectingIn.set(null);
+  }
+  const selectingTitle = () => data.workspaces().find(workspace => workspace.id === selectingIn())?.name ?? "this workspace";
   const toggleArchived = (id: string) => {
     const showing = !data.archivedShown(id);
     data.showArchived(id, showing);
@@ -195,6 +232,19 @@ export function SessionList(props: {
 
   return (
     <If when={!data.sessionsLoading()} else={<Loading />}>
+      <If when={selectingIn()}>
+        <View testID="session-list-selection" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, marginHorizontal: inset(), marginBottom: 4,
+          paddingVertical: 6, paddingHorizontal: 8, borderRadius: radius.medium, backgroundColor: palette().hover }}>
+          <Text testID="session-list-selected-count" style={{ flex: 1, minWidth: 96, numberOfLines: 1, fontSize: text.caption, color: palette().text }}>
+            {chosen().length === 0 ? `Select in ${selectingTitle()}` : `${chosen().length} selected`}
+          </Text>
+          <Button small variant="ghost" testID="session-list-select-all" label={allChosen() ? "None" : "All"} disabled={!pickable().length || menu.action.busy()}
+            onPress={() => picked.set(allChosen() ? new Set() : new Set(pickable().map(record => record.id)))} />
+          <Button small variant="danger" icon="archive" testID="session-list-archive-selected" label={chosen().length ? `Archive (${chosen().length})` : "Archive"}
+            busy={menu.action.busy()} disabled={!chosen().length} onPress={() => void archiveChosen()} />
+          <IconButton testID="session-list-select-cancel" icon="x" label="Stop selecting" size={28} disabled={menu.action.busy()} onPress={stopSelecting} />
+        </View>
+      </If>
       <List each={rows()} keyExtractor={row => row.key} testID="session-list" style={{ flex: 1 }} estimatedItemSize={props.compact ? 40 : 52} refreshing={refreshing()} onRefresh={pullToRefresh}
         contentStyle={{ paddingBottom: 16 }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
         header={() => (
@@ -253,6 +303,8 @@ export function SessionList(props: {
                     <If when={row().kind === "hidden" ? row() as Extract<Row, { kind: "hidden" }> : null}
                       else={
                         <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
+                          selecting={selectingIn() === (row() as Extract<Row, { kind: "workspace" }>).id} canSelect={selectableIn((row() as Extract<Row, { kind: "workspace" }>).id)}
+                          onSelecting={toggleSelecting}
                           onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
                           order={orderOf((row() as Extract<Row, { kind: "workspace" }>).id)} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
                           dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
@@ -281,7 +333,9 @@ export function SessionList(props: {
               {item => (
                 <SessionRow item={item().session} depth={item().depth} selected={item().session.id === props.selectedId} severalComputers={severalComputers()}
                   onOpen={id => { data.requestSideAsk({ sessionId: id, conversationId: null }); props.onOpen(id); }} compact={props.compact} menu={menu}
-                  swiped={swiped() === item().session.id} onSwipe={open => swipe(item().session.id, open)} />
+                  swiped={swiped() === item().session.id} onSwipe={open => swipe(item().session.id, open)}
+                  checking={pickableIds().has(item().session.id)} checked={picked().has(item().session.id)} checkDisabled={menu.action.busy()}
+                  onCheck={() => pick(item().session.id)} />
               )}
             </If>
           </View>
@@ -321,6 +375,7 @@ interface WorkspaceDrag {
 
 function WorkspaceRow(props: {
   row: Extract<Row, { kind: "workspace" }>; collapsed: boolean; onToggle: (id: string) => void; onToggleArchived: (id: string) => void;
+  selecting: boolean; canSelect: boolean; onSelecting: (id: string) => void;
   onHide: (id: string, hidden: boolean) => void; compact?: boolean;
   onNewIn?: (workspaceId: string) => void; onSettings?: (workspaceId: string) => void; action: Action;
   order: readonly string[]; dragging: boolean; dropLine: boolean; drag: WorkspaceDrag; onHeader: (ref: ViewRef, id: string | null) => void;
@@ -343,6 +398,8 @@ function WorkspaceRow(props: {
   const options = (): (MenuAction | "separator")[] => [
     ...(props.row.canCreate && props.onNewIn ? [{ label: "New session", icon: "plus" as const, testID: `workspace-menu-new-${props.row.id}`, onSelect: () => props.onNewIn!(props.row.id) }] : []),
     { label: props.collapsed ? "Expand" : "Collapse", icon: props.collapsed ? "chevron-down" : "chevron-up", testID: `workspace-fold-${props.row.id}`, onSelect: () => props.onToggle(props.row.id) },
+    ...(props.canSelect || props.selecting ? [{ label: props.selecting ? "Stop selecting" : "Select sessions", icon: props.selecting ? "x" as const : "check" as const,
+      testID: `workspace-select-${props.row.id}`, onSelect: () => props.onSelecting(props.row.id) }] : []),
     ...(movable() && index() > 0 ? [{ label: "Move up", icon: "arrow-up" as const, testID: `workspace-move-up-${props.row.id}`, onSelect: () => props.onMove(props.row.id, -1) }] : []),
     ...(movable() && index() < props.order.length - 1
       ? [{ label: "Move down", icon: "arrow-down" as const, testID: `workspace-move-down-${props.row.id}`, onSelect: () => props.onMove(props.row.id, 1) }] : []),
@@ -411,12 +468,17 @@ const statusColors: Partial<Record<Tone, Tone>> = { running: "info", info: "info
 function SessionRow(props: {
   item: SessionRecord; depth: number; selected: boolean; onOpen: (id: string) => void; compact?: boolean; menu: SessionMenu;
   swiped: boolean; onSwipe: (open: boolean) => void; severalComputers?: boolean;
+  checking?: boolean; checked?: boolean; checkDisabled?: boolean; onCheck?: () => void;
 }) {
   const data = useAppData();
   const { user } = untracked(session);
   const menuOpen = signal(false);
   const swipe = computed(() => props.menu.swipe(props.item, () => menuOpen.set(true)));
-  const press = rowPress(() => (props.swiped ? props.onSwipe(false) : props.onOpen(props.item.id)));
+  const press = rowPress(() => {
+    if (props.swiped) return props.onSwipe(false);
+    if (!props.checking) return props.onOpen(props.item.id);
+    if (!props.checkDisabled) props.onCheck?.();
+  });
   const status = () => {
     const live = data.liveActivity();
     return sessionStatus(props.item, live?.sessionId === props.item.id ? live.activity : undefined);
@@ -434,11 +496,17 @@ function SessionRow(props: {
   const hoveredStyle = () => ({ backgroundColor: props.selected ? palette().selection : palette().hover });
   const body = () => (
     <>
-      <If when={status().icon === "clock"}
-        else={<StatusDot tone={status().tone} label={status().label ? undefined : props.item.status} />}>
-        <View testID={`session-scheduled-${props.item.id}`} accessibilityLabel={status().label}>
-          <Icon name="clock" size={11} color={status().tone === "info" || status().tone === "running" ? palette().tones.info.text : palette().faint} />
-        </View>
+      <If when={props.checking}
+        else={
+          <If when={status().icon === "clock"}
+            else={<StatusDot tone={status().tone} label={status().label ? undefined : props.item.status} />}>
+            <View testID={`session-scheduled-${props.item.id}`} accessibilityLabel={status().label}>
+              <Icon name="clock" size={11} color={status().tone === "info" || status().tone === "running" ? palette().tones.info.text : palette().faint} />
+            </View>
+          </If>
+        }>
+        <CheckControl testID={`session-check-${props.item.id}`} label={`Select ${props.item.title}`} checked={props.checked === true}
+          disabled={props.checkDisabled} onChange={() => props.onCheck?.()} />
       </If>
       <View style={{ flex: 1, gap: 1 }}>
         <Text style={{ numberOfLines: 1, fontSize: text.body, color: props.selected ? palette().text : palette().muted }}>

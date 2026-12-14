@@ -200,4 +200,44 @@ describe("a workspace's right-click menu", () => {
     await app.waitFor("id:workspace-copy-id-w1");
     expect(app.shows("id:workspace-fold-w1")).toBe(true);
   });
+
+  test("selects several of its sessions the person manages in the sidebar and archives them at once, keeping the failed ones selected", async () => {
+    const mine = { ...sessionRecord, id: "s3", title: "Tidy the docs" };
+    const theirs = { ...sessionRecord, id: "s5", ownerId: "u2", ownerName: "Grace Hopper", title: "Babbage's notes", permissions: ["read"] };
+    const app = await desktop({
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, ownerId: "u2", role: "member" }] } },
+      [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, mine, theirs] } },
+      [`POST ${ORIGIN}/api/sessions/s1/archive`]: { body: { ok: true } },
+      [`POST ${ORIGIN}/api/sessions/s3/archive`]: { status: 409, body: { error: { code: "busy", message: "The session is busy" } } },
+    });
+    await app.waitFor("id:workspace-options-w1");
+    expect(app.shows("id:session-list-selection")).toBe(false);
+    await app.press("id:workspace-options-w1");
+    await app.waitFor("text:Select sessions");
+    await app.press("id:workspace-select-w1");
+    await app.waitFor("id:session-list-selection");
+    expect(app.shows("id:session-check-s1")).toBe(true);
+    expect(app.shows("id:session-check-s5")).toBe(false);
+    await app.press("id:session-row-s1");
+    expect(app.shows("id:composer-input")).toBe(false);
+    await app.press("id:session-check-s3");
+    await app.waitFor("text:2 selected");
+    await app.press("id:session-list-select-all");
+    await app.waitFor("text:Select in Analytical Engine");
+    await app.press("id:session-list-select-all");
+    await app.waitFor("text:2 selected");
+
+    app.onDialog(dialog => (dialog.title === "Archive 2 sessions?" ? "Archive" : null));
+    await app.press("id:session-list-archive-selected");
+    await app.waitFor("text:1 session archived. 1 session wasn't archived: The session is busy");
+    expect(app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/archive`).length).toBe(1);
+    expect(asked(app, "POST", `${ORIGIN}/api/sessions/s5/archive`)).toBe(false);
+    expect(app.texts()).toContain("1 selected");
+
+    await app.press("id:workspace-options-w1");
+    await app.waitFor("text:Stop selecting");
+    await app.press("id:workspace-select-w1");
+    await app.waitUntil(() => !app.shows("id:session-list-selection"));
+    expect(app.shows("id:session-check-s3")).toBe(false);
+  });
 });

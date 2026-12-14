@@ -1,4 +1,4 @@
-import { signal, type Accessor } from "nsh";
+import { signal, untracked, type Accessor } from "nsh";
 import type { BackupLocation, SessionRecord } from "../../../../packages/shared/src/types";
 import { segment } from "../shared";
 import { session } from "./auth";
@@ -170,6 +170,23 @@ export function archiveManyError(result: ArchiveManyResult): string | null {
   const archived = result.archived.length;
   const head = archived === 0 ? "" : `${archiveManyNotice(result)}. `;
   return `${head}${count === 1 ? "1 session wasn't archived" : `${count} sessions weren't archived`}: ${result.failed[0]!.message}`;
+}
+
+export async function archiveSelected(action: Action, sessions: readonly SessionRecord[], ids: readonly string[], refresh: () => unknown): Promise<string[] | null> {
+  if (!ids.length || untracked(action.busy)) return null;
+  const choice = await confirmArchiveMany(ids.length, openDescendantsOfMany(sessions, ids).length);
+  if (!choice) return null;
+  let failed: string[] | null = null;
+  let notice = "";
+  await action.run(async () => {
+    const result = await archiveMany(sessions, ids, choice);
+    refresh();
+    failed = result.failed.map(item => item.id);
+    const failure = archiveManyError(result);
+    if (failure) throw new Error(failure);
+    notice = archiveManyNotice(result);
+  }, () => notice);
+  return failed;
 }
 
 export const unarchiveNotice = (current: SessionRecord): string => (current.packed ? "Session unarchived, its files unpacked" : "Session unarchived");
