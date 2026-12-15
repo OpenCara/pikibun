@@ -22,7 +22,7 @@ interface Stand {
   host: BetweenHost;
   directory: string;
   submitted: { session: string; requestId: string }[];
-  started: { sandboxed?: true }[];
+  started: { sandboxed?: true; onHost?: "asked" | "inherited" }[];
   sessions: Map<string, HostedSession>;
   again(): Promise<Stand>;
 }
@@ -61,7 +61,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     stop: async () => 0,
     archive: async session => { archived.add(session.id); },
     start: async (origin, _person, input) => {
-      started.push(input.sandboxed ? { sandboxed: input.sandboxed } : {});
+      started.push({ ...(input.sandboxed ? { sandboxed: input.sandboxed } : {}), ...(input.onHost ? { onHost: input.onHost } : {}) });
       const child = hosted(`schild${++made}`, origin.workspace);
       sessions.set(child.id, child);
       if (origin.id) parents.set(child.id, origin.id);
@@ -220,7 +220,47 @@ test("a sandboxed session's agent starts no session outside a sandbox with a mes
   await sandboxed.between.ask(sandboxed.sessions.get("sorigin")!, request("schedule:x:6", { action: "create", title: "Child", message: "Go" }));
   const onHost = await stand(t, { sandboxed: { sorigin: false } });
   await onHost.between.ask(onHost.sessions.get("sorigin")!, request("app-5", { action: "create", title: "Child", message: "Go" }));
-  assert.deepEqual([sandboxed.started, onHost.started], [[{ sandboxed: true }], [{}]], "a sandboxed session's child is asked for in the sandbox, whatever the workspace's default");
+  assert.deepEqual([sandboxed.started, onHost.started], [[{ sandboxed: true }], [{ onHost: "inherited" }]],
+    "a sandboxed session's child is asked for in the sandbox, whatever the workspace's default, and one on its host's beside it, in a person's message");
+  await scheduled(onHost, "schedule:x:7");
+  await onHost.between.ask(onHost.sessions.get("sorigin")!, request("schedule:x:7", { action: "create", title: "Scheduled", message: "Go" }));
+  await onHost.between.ask(onHost.sessions.get("sorigin")!, request("app-5b", { action: "create", title: "Kept in", message: "Go", hostEnvironment: false }));
+  assert.deepEqual(onHost.started.slice(1), [{}, { sandboxed: true }], "a scheduled run's child isn't asked for on the host, and host_environment false keeps it in the sandbox");
+});
+
+test("a session's agent starts a session directly on its host with host_environment, only in a person's message naming that one host", async t => {
+  const asked: { device: string; action: string; body: Record<string, unknown> }[] = [];
+  const across: BetweenHost["across"] = {
+    reach: async () => ({ hosts: [{ device: PEER, name: "Bo's host" }] }),
+    ask: async (device, _person, _workspace, action, body) => {
+      asked.push({ device, action, body });
+      return { session: { id: "sfar", title: "Far", ownerId: PERSON, status: "ready", permissions: [...permissions], createdAt: new Date(0).toISOString() }, hostEnvironment: true };
+    },
+  };
+  const at = await stand(t, { sandboxed: { sorigin: true }, across });
+  const origin = at.sessions.get("sorigin")!;
+  const made = await at.between.ask(origin, request("app-8", { action: "create", title: "On the host", message: "Go", hostEnvironment: true, placement: { hosts: [DEVICE] } }));
+  assert.deepEqual(at.started, [{ onHost: "asked" }], "a sandboxed session's agent starts it on the host in a message a person sent");
+  assert.equal((made as { session: { parentSessionId?: string } }).session.parentSessionId, "sorigin");
+
+  await assert.rejects(at.between.ask(origin, request("app-9", { action: "create", title: "Somewhere", hostEnvironment: true })), refusal(400, /names that one host in placement hosts/));
+  await assert.rejects(at.between.ask(origin, request("app-9", { action: "create", title: "Two", hostEnvironment: true, placement: { hosts: [DEVICE, PEER] } })), refusal(400, /names that one host/));
+  await assert.rejects(at.between.ask(origin, request("app-9", { action: "create", title: "Odd", hostEnvironment: "yes" as never })), refusal(400, /host_environment is true or false/));
+  await scheduled(at, "schedule:x:8");
+  await assert.rejects(at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended", hostEnvironment: true, placement: { hosts: [DEVICE] } })),
+    refusal(403, /only in a message a person sent/));
+  assert.equal(at.started.length, 1, "nothing else was started");
+
+  await at.between.ask(origin, request("app-10", { action: "create", title: "Over there", message: "Go", hostEnvironment: true, placement: { hosts: [PEER] } }));
+  assert.deepEqual([asked[0]!.device, asked[0]!.action, (asked[0]!.body.request as Record<string, unknown>).hostEnvironment, asked[0]!.body.person, asked[0]!.body.sandboxed],
+    [PEER, "create", true, true, true], "the other host is asked for it, with the person's message said");
+  await assert.rejects(at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended there", hostEnvironment: true, placement: { hosts: [PEER] } })), refusal(403, /only in a message a person sent/));
+  assert.equal(asked.length, 1, "and isn't asked for a scheduled run's");
+
+  const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], sandboxed: true, request: { title: "Asked", hostEnvironment: true }, ...more });
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "create", body({})), refusal(403, /only in a message a person sent/), "a host asked by another keeps the rule too");
+  await at.between.across(PEER, PERSON, WORKSPACE, "create", body({ person: true }));
+  assert.deepEqual(at.started.at(-1), { onHost: "asked" });
 });
 
 test("the session's owner has its agent reach sessions of their other workspaces, with exactly their permissions there", async t => {
