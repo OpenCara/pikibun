@@ -88,7 +88,7 @@ export interface BetweenAcross {
   ask(device: string, person: string, workspace: string, action: MeshBetweenAction, body: Record<string, unknown>): Promise<unknown>;
 }
 
-const carried = ["targetSessionId", "message", "access", "notify", "title", "modelId", "thinkingLevel", "placement", "messageId", "limit", "query"] as const;
+const carried = ["targetSessionId", "message", "access", "notify", "title", "modelId", "thinkingLevel", "placement", "hostEnvironment", "messageId", "limit", "query"] as const;
 
 export interface BetweenSession {
   title: string;
@@ -112,7 +112,7 @@ export interface BetweenHost {
   submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
-  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession>;
+  start(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited" }): Promise<HostedSession>;
   sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
   unattended(admission: string): Promise<boolean>;
   models(): Promise<MeshModel[]>;
@@ -301,6 +301,9 @@ export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs:
 const SANDBOX_REQUIRED = (action: "ask" | "send" | "create") => `This session runs in a sandbox, and that session ${action === "create" ? "would run" : "runs"} without one (directly on its host, or on a host that runs sessions without one), `
   + `so its agent doesn't ${action === "ask" ? "ask" : action === "send" ? "message" : "start and message"} that session from a message that came from another session or a scheduled run. `
   + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, or work with a session that runs in a sandbox.";
+
+const HOST_SESSION_PERSON = "A session an agent starts runs directly on its host (host_environment) only in a message a person sent, not one from another session or a scheduled run: "
+  + "tell the person what you would start, so they ask for it in a message of their own, or leave host_environment out to start it in the sandbox.";
 
 export class SessionsBetween {
   readonly #path: string;
@@ -494,6 +497,10 @@ export class SessionsBetween {
     const local = away ? { ...request, targetSessionId: away.session } : request;
     const home = request.action === "create" ? await this.#home(from, workspace, request, chain) : workspace;
     const hosts = request.placement?.hosts;
+    if (request.action === "create" && request.hostEnvironment === true) {
+      if (!chain.person) throw new RunnerError(403, HOST_SESSION_PERSON);
+      if (hosts?.length !== 1) throw new RunnerError(400, "A session directly on a host names that one host in placement hosts, as list returns it.");
+    }
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
       if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
       if (hosts.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
@@ -520,6 +527,7 @@ export class SessionsBetween {
     if (message !== undefined && (typeof message !== "string" || !message.trim() || message.length > 50_000)) throw new RunnerError(400, "The message is empty, or longer than 50,000 characters.");
     if (request.access !== undefined && !accessModes.includes(request.access)) throw new RunnerError(400, "Access is read or auto.");
     if (request.notify === true && message === undefined) throw new RunnerError(400, "Only a message is notified about.");
+    if (request.hostEnvironment !== undefined && typeof request.hostEnvironment !== "boolean") throw new RunnerError(400, "host_environment is true or false.");
     if (request.thinkingLevel !== undefined && (!thinkingLevels.includes(request.thinkingLevel) || message === undefined)) throw new RunnerError(400, "A reasoning level goes with the opening message: send one, or leave thinking out.");
     if (action === "search" && (typeof request.query !== "string" || !searchTerms(request.query).length || request.query.length > crossSessionLimits.queryChars)) {
       throw new RunnerError(400, "A search takes a query: the words to look for.");
@@ -852,7 +860,7 @@ export class SessionsBetween {
   }
 
   async #create(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, home: string): Promise<SessionsToolResult> {
-    if (request.hostEnvironment) throw new RunnerError(403, "A session an agent starts runs in its host's sandbox. A person starts one that runs directly on a host themselves.");
+    if (request.hostEnvironment === true && !chain.person) throw new RunnerError(403, HOST_SESSION_PERSON);
     const placement = request.placement;
     if (placement?.hosts?.length && !placement.hosts.includes(this.host.device)) {
       throw new RunnerError(403, "Name one host in placement hosts, as list returns it.");
@@ -891,15 +899,19 @@ export class SessionsBetween {
     const title = (request.title ?? cut(`${origin.title} · sub-task`, 190).split("\n")[0]!).trim();
     if (!title || title.length > 200 || /[\x00-\x1f\x7f]/.test(title)) throw new RunnerError(400, "The title is one non-empty line.");
     const thinkingLevel = request.thinkingLevel ?? (request.message !== undefined && named === undefined ? current?.thinkingLevel : undefined);
+    const where = request.hostEnvironment === true ? { onHost: "asked" as const }
+      : request.hostEnvironment === false || origin.sandboxed ? { sandboxed: true as const }
+      : origin.local && chain.person ? { onHost: "inherited" as const } : {};
     const started = await this.host.start({ id: origin.id, workspace: place }, request.actorId,
-      { title, model: { provider: model.provider, modelId: model.modelId }, ...(origin.sandboxed ? { sandboxed: true as const } : {}) });
+      { title, model: { provider: model.provider, modelId: model.modelId }, ...where });
+    const onHost = await this.host.sandboxed(started) === false;
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
       : await this.#deliver(origin, home, request, chain, started, "create", request.message, request.access, request.notify === true, thinkingLevel);
     return {
       session: { ...await this.#summary(started, permissions), ...(elsewhere ? { workspace: home } : {}) }, model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
         ...(auto ? { auto: { complexity: auto.complexity, reasons: auto.reasons } } : {}) },
-      ...(sent ? { message: sent } : {}),
+      ...(onHost ? { hostEnvironment: true as const } : {}), ...(sent ? { message: sent } : {}),
     };
   }
 
