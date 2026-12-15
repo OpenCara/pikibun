@@ -8,13 +8,10 @@ export interface LocalModelSummary {
   name: string;
   thinkingLevels?: ThinkingLevel[];
   thinkingLevel?: ThinkingLevel;
-  /** The model's context window in tokens, as the host's model catalog gives it. */
   contextWindow?: number;
-  /** About how many tokens a conversation holds when Pi starts compacting it on this host, by the host's compaction settings; absent where compaction is off. */
   compactsAt?: number;
 }
 
-/** Below this many tokens of context window, a model leaves little room for a session's instructions, tools and work. */
 export const SMALL_CONTEXT_WINDOW = 64_000;
 
 export interface ConnectorCapabilities {

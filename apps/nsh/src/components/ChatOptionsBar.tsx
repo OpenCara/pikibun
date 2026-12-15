@@ -4,6 +4,7 @@ import {
   type ChatSelection, type ConnectorInfo, type ThinkingLevel,
 } from "../shared";
 import { AUTO } from "../lib/auto-mode";
+import { formatTokens } from "../lib/format";
 import { palette, text } from "../theme";
 import { Chip, phoneWidth, Picker } from "../ui";
 
@@ -32,7 +33,8 @@ export function ChatOptionsBar(props: {
   };
   const modelOptions = (host: ConnectorInfo) => [
     ...(props.auto ? [{ value: AUTO, label: "Auto", hint: props.auto.hint, icon: "sparkles" as const }] : []),
-    ...host.models.map(item => ({ value: modelKey(item), label: item.name, hint: item.provider })),
+    ...host.models.map(item => ({ value: modelKey(item), label: item.name,
+      hint: item.contextWindow !== undefined ? `${item.provider} · ${formatTokens(item.contextWindow)}-token window` : item.provider })),
   ];
   const levels = () => offeredLevels(model());
   const level = () => effectiveLevel(model(), props.value.thinkingLevel);

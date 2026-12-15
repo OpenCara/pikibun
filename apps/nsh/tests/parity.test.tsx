@@ -499,6 +499,24 @@ describe("a new session", () => {
     await app.waitUntil(() => app.enabled("id:new-start"));
   });
 
+  test("warns before a session starts on a model with a small context window, and still starts it", async () => {
+    const small = { ...host, models: [{ ...host.models[0]!, contextWindow: 32_000, compactsAt: 0 }] };
+    const app = await open("../TestApp.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [small] } } }) });
+    await app.press("id:new-session");
+    await app.waitFor("id:new-small-window");
+    expect(app.shows("text:Claude Sonnet has a small context window")).toBe(true);
+    expect(app.texts().some(item => item.startsWith("32K-token window · compacts at about 0. A session's instructions and tools take a good part of that"))).toBe(true);
+    await app.waitUntil(() => app.enabled("id:new-start"));
+    await app.press("id:chat-model");
+    await app.waitFor("text:anthropic · 32K-token window");
+    app.dispose();
+    const roomy = { ...host, models: [{ ...host.models[0]!, contextWindow: 200_000, compactsAt: 150_848 }] };
+    const fine = await open("../TestApp.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [roomy] } } }) });
+    await fine.press("id:new-session");
+    await fine.waitUntil(() => fine.enabled("id:new-start"));
+    expect(fine.shows("id:new-small-window")).toBe(false);
+  });
+
   test("opens its host's details from the link under the chat box, and closes them again", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, network: server() });
     await app.press("id:new-session");

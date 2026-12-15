@@ -1,10 +1,11 @@
 import { computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Switch } from "nsh/base";
 import {
-  autoChatOptionsBody, canCreateSessions, chatOptionsBody, fallbackTitle, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type ModelDefinition,
+  autoChatOptionsBody, canCreateSessions, chatOptionsBody, fallbackTitle, findModel, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type ModelDefinition,
   type SessionRecord, type Workspace, type WorkspaceRepositoryList,
 } from "../shared";
 import { hostDirectoryRule, validHostDirectory } from "../../../../packages/shared/src/host-directory";
+import { SMALL_CONTEXT_WINDOW } from "../../../../packages/shared/src/connector";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
@@ -16,7 +17,7 @@ import { createAutoMode } from "../lib/auto-mode";
 import { createAttachments, createFileOptions, encodeImages, handOverAttachments, imagesUnavailable, withFilesNote } from "../lib/attachments";
 import { session } from "../lib/auth";
 import { createDraft, forgetSentDraft, newSessionDraftId, saveDraft } from "../lib/drafts";
-import { randomId } from "../lib/format";
+import { formatTokens, modelWindow, randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
 import { thisComputerDevices } from "../lib/this-computer";
@@ -264,6 +265,12 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return found!.extensions.filter(item => item.enabled && ["missing", "other-version"].includes(availability[item.source]?.status ?? "")).map(item => item.source);
   };
 
+  const smallWindow = () => {
+    if (autoModel() || !available()) return undefined;
+    const offered = findModel(host(), selection().model);
+    return offered?.contextWindow !== undefined && offered.contextWindow < SMALL_CONTEXT_WINDOW ? offered : undefined;
+  };
+
   const hostLabel = () => {
     const current = host();
     return current ? current.name : loading() ? "Loading…" : "No host";
@@ -388,6 +395,13 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <Banner tone={alert().tone} title={alert().title}
               actions={alert().trust ? trustSwitch(alert().trust!) : alert().retry ? <Button small variant="outline" label="Retry" onPress={alert().retry!} /> : alert().refresh ? refreshHost() : alert().action}>
               {alert().trust ? undefined : <Text>{alert().text}</Text>}
+            </Banner>
+          )}
+        </If>
+        <If when={!blocking() ? smallWindow() : undefined}>
+          {small => (
+            <Banner testID="new-small-window" tone="warning" title={`${small().name} has a small context window`}>
+              <Text>{`${modelWindow(small())}. A session's instructions and tools take a good part of that before any work, so its conversation compacts often and a long task may lose track or fail. For anything beyond a short task, pick a model with at least ${formatTokens(SMALL_CONTEXT_WINDOW)} tokens.`}</Text>
             </Banner>
           )}
         </If>

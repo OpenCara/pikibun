@@ -44,8 +44,15 @@ export function modelSummary(value: LocalModelSummary): LocalModelSummary {
     || (value.thinkingLevel !== undefined && (!thinkingLevels.includes(value.thinkingLevel) || (value.thinkingLevels && !value.thinkingLevels.includes(value.thinkingLevel))))) {
     throw new Error("Invalid local model metadata");
   }
+  const window = tokenCount(value.contextWindow, 1);
+  const compactsAt = window !== undefined ? tokenCount(value.compactsAt, 0) : undefined;
   return { provider: value.provider, modelId: value.modelId, name: value.name, ...(value.thinkingLevels ? { thinkingLevels: [...value.thinkingLevels] } : {}),
-    ...(value.thinkingLevel ? { thinkingLevel: value.thinkingLevel } : {}) };
+    ...(value.thinkingLevel ? { thinkingLevel: value.thinkingLevel } : {}), ...(window !== undefined ? { contextWindow: window } : {}),
+    ...(compactsAt !== undefined && compactsAt <= window! ? { compactsAt } : {}) };
+}
+
+function tokenCount(value: unknown, least: number): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= least ? value : undefined;
 }
 
 export type LocalPiRuntime = Models;
@@ -173,7 +180,7 @@ export async function loadLocalPiModels(options: LocalPiOptions = {}): Promise<L
       seen.add(key);
       const level = patternLevels.get(key) ?? options.modelThinkingLevels?.get(`${model.provider}/${model.id}`) ?? options.defaultThinkingLevel ?? PI_DEFAULT_THINKING_LEVEL;
       result.push(modelSummary({ provider: model.provider, modelId: model.id, name: labelledName(model.name, model.label),
-        thinkingLevels: getSupportedThinkingLevels(model), thinkingLevel: clampThinkingLevel(model, level) }));
+        thinkingLevels: getSupportedThinkingLevels(model), thinkingLevel: clampThinkingLevel(model, level), contextWindow: model.contextWindow }));
     }
     if (selected && [...selected].some(key => !seen.has(key))) throw new Error("A selected local Pi model is unavailable or lacks configured authentication");
     if (result.length > connectorLimits.models) throw new Error("Local Pi catalog exceeds 200 models; narrow enabledModels in Pi's settings or pass --model");

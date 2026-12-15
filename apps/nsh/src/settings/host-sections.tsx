@@ -9,7 +9,7 @@ import { memberPerson, segment, usernameWithId, type WorkspaceMember } from "../
 import { useAppData } from "../lib/app-data";
 import { FAKE_IP_RANGE, fakeIpReach, fakeIpWithout } from "../lib/fake-ip";
 import { session } from "../lib/auth";
-import { parseTokens, timestamp } from "../lib/format";
+import { modelWindow, parseTokens, timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { palette, text } from "../theme";
 import { Checkbox, Select, TextField } from "../form";
@@ -273,6 +273,8 @@ function compactionOf(value: Drafts): HostCompaction | undefined {
 
 const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+const modelHint = (model: LocalModelSummary) => [`${model.provider} / ${model.modelId}`, modelWindow(model)].filter(Boolean).join(" · ");
+
 function TokenInputs(props: { value: Draft; onChange: (value: Draft) => void; disabled: boolean; label: string }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
@@ -321,14 +323,14 @@ export function HostCompactionSection(props: { connector: ConnectorInfo; refresh
   const modelRow = (model: LocalModelSummary | string) => {
     const key = typeof model === "string" ? model : `${model.provider}/${model.modelId}`;
     return (
-      <Row title={typeof model === "string" ? model : model.name} hint={typeof model === "string" ? "Not offered by this host now" : `${model.provider} / ${model.modelId}`}
+      <Row title={typeof model === "string" ? model : model.name} hint={typeof model === "string" ? "Not offered by this host now" : modelHint(model)}
         trailing={<TokenInputs label={key} value={value().models[key] ?? emptyDraft} disabled={!editable()}
           onChange={own => value.update(form => ({ ...form, models: { ...form.models, [key]: own } }))} />} />
     );
   };
   return (
     <Section title="Compaction" testID="host-compaction" info={<View style={{ gap: 8 }}>
-      <Note>Pi starts summarizing a long conversation in the background, a margin before it comes within reserve tokens of the model's context window, and makes the next message wait for a summary once it is within the reserve. The margin is Pi's backgroundTokens default, 32K tokens as of pi-durable 1.8; a session's Context panel shows where its model starts. The summary keeps the most recent keep-recent tokens word for word, and may use up to 80% of the reserve, thinking included.</Note>
+      <Note>Pi starts summarizing a long conversation in the background, a margin before it comes within reserve tokens of the model's context window, and makes the next message wait for a summary once it is within the reserve. The margin is Pi's backgroundTokens default, 32K tokens as of pi-durable 1.8; each model under Per model, and a session's Context panel, show its context window and where it starts, by the saved settings. The summary keeps the most recent keep-recent tokens word for word, and may use up to 80% of the reserve, thinking included.</Note>
       <Note>Type a count as a number, or with K for thousands and M for millions: 20000, 64K, 0.1M.</Note>
       <Note>Counts set here replace those of Pi's settings.json on the host (compaction.reserveTokens, compaction.keepRecentTokens and compaction.modelOverrides); an empty one keeps the host's setting, or the default. A model's own count wins over the one for all models, here or in the host's settings.</Note>
       <Note>By default a reasoning model reserves a tenth of its context window, from 16K to 64K tokens. If messages fail because Pi's summary hit its token limit, raise the reserve for that model.</Note>
@@ -569,7 +571,7 @@ export function ModelsSection(props: { connector: ConnectorInfo; refresh: () => 
       <If when={models().length > 0} else={<Row title="No models advertised" hint="Configure models in Pi on the host" />}>
         <Each of={models()} key={model => props.modelKey(model)}>
           {model => (
-            <Row title={model().name} hint={`${model().provider} / ${model().modelId}`}
+            <Row title={model().name} hint={modelHint(model())}
               trailing={<Checkbox label="Enabled" checked={!disabled().has(props.modelKey(model()))} disabled={!manage() || action.busy()}
                 onChange={value => setEnabled(model(), value)} />} />
           )}
