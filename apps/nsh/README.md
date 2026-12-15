@@ -117,13 +117,17 @@ needs a decision stand out:
   the person's drop or paste lets the app read that one path, so `nsh.json` grants no read of the home folder (only
   folders of the app's own data: `updates`, `cli`, `mesh`, `backups`, `exports` and `kept-sessions`). In a browser NSH reads a dropped file itself and hands over its bytes
   (`onFileDrop`'s `files`, `attachDropped` in `src/lib/attachments.ts`). An image too large to go with a message stays
-  an image: the page draws it again smaller as it is sent (`web/host.js`), and the apps draw it again into NSH's
-  `OffscreenCanvas` (`src/lib/image-scaling.ts`), which renders PNG only, as they attach it (from the photo library,
-  whose picker encodes JPEGs at quality 0.7 so photos mostly fit without it, the file picker, a paste or a drop) and as
-  they send it; where
+  an image, drawn again smaller as it is attached (from the photo library, whose picker encodes JPEGs at quality 0.7
+  so photos mostly fit without it, the file picker, a paste or a drop), so its thumbnail shows what is sent, and again
+  as it is sent if the message's images together still don't fit: the page draws it (`page.encodeImage` in
+  `web/host.js`) as a PNG when it was one, else as WebP, which keeps transparency and is smaller than JPEG at the
+  same quality, or JPEG, at falling qualities and sizes; a canvas that can't encode WebP (older Safari) hands back a
+  PNG instead, so WebP is tried only while the browser really makes it. The apps draw it into NSH's
+  `OffscreenCanvas` (`src/lib/image-scaling.ts`), which renders PNG only. A WebP that fits goes as it is: the host
+  decodes WebP, animated ones too. Where
   that fails (a terminal, the headless tests), or where the host takes no images and the image goes as a file, it is
   attached as the file it is, or refused, as before. A pasted file larger than the box takes
-  (`pasteMaxSize`, the workspace's file limit or 32 MiB for images) is left unread and only named, with the same notice
+  (`pasteMaxSize`, the workspace's file limit or 64 MiB for images) is left unread and only named, with the same notice
   as a picked one. A refusal (`ERR_ACCESS_DENIED`) now comes only from a host that narrows what the app reads.
 - **Copying**: `Clipboard.writeText` says since 0.7 what became of the write; `writeClipboard` (`src/lib/clipboard.ts`)
   fails only on `"failed"`, so `"requested"` (iOS, Android, Linux and terminals, which don't say) counts as copied.

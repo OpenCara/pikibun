@@ -113,8 +113,10 @@ export async function pickFilesInPage(options: { accept?: string; maxBytes: numb
   return (await host.call<PageFile[]>("page.pickFiles", { multiple: true, ...options }, { timeout: 0 })) ?? [];
 }
 
-export async function encodeImageInPage(options: { data: string; maxEdge: number; budget: number }): Promise<{ mimeType: "image/png" | "image/jpeg"; data: string }> {
-  const result = await host.call<{ mimeType: "image/png" | "image/jpeg"; data: string }>("page.encodeImage", options, { timeout: 60_000 });
+export type PageImageType = "image/png" | "image/jpeg" | "image/webp";
+
+export async function encodeImageInPage(options: { data: string; maxEdge: number; budget: number }): Promise<{ mimeType: PageImageType; data: string }> {
+  const result = await host.call<{ mimeType: PageImageType; data: string }>("page.encodeImage", options, { timeout: 60_000 });
   if (!result || typeof result.data !== "string") throw new Error("An attached image is too large to send, even scaled down.");
   return result;
 }

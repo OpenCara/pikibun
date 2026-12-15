@@ -217,15 +217,19 @@ async function encodeImage(args) {
   const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
   let bitmap;
   try { bitmap = await createImageBitmap(new Blob([bytes])); }
-  catch { throw new Error("An attached image can't be read. Attach a PNG or JPEG."); }
+  catch { throw new Error("An attached image can't be read. Attach a PNG, JPEG, GIF or WebP."); }
+  let webp = true;
   try {
     let scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-    for (let attempt = 0; attempt < 6; attempt++, scale *= 0.75) {
+    for (let attempt = 0; attempt < 8; attempt++, scale *= 0.75) {
       const width = Math.max(1, Math.round(bitmap.width * scale));
       const height = Math.max(1, Math.round(bitmap.height * scale));
       const attempts = [...(png ? [{ mimeType: "image/png" }] : []),
-        { mimeType: "image/jpeg", quality: 0.85 }, { mimeType: "image/jpeg", quality: 0.7 }, { mimeType: "image/jpeg", quality: 0.55 }];
+        { mimeType: "image/webp", quality: 0.85 }, { mimeType: "image/jpeg", quality: 0.85 },
+        { mimeType: "image/webp", quality: 0.7 }, { mimeType: "image/jpeg", quality: 0.7 },
+        { mimeType: "image/webp", quality: 0.55 }, { mimeType: "image/jpeg", quality: 0.55 }];
       for (const { mimeType, quality } of attempts) {
+        if (mimeType === "image/webp" && !webp) continue;
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
@@ -238,6 +242,10 @@ async function encodeImage(args) {
         context.imageSmoothingQuality = "high";
         context.drawImage(bitmap, 0, 0, width, height);
         const blob = await new Promise(done => canvas.toBlob(done, mimeType, quality));
+        if (blob && blob.type !== mimeType) {
+          if (mimeType === "image/webp") webp = false;
+          continue;
+        }
         if (blob && Math.ceil(blob.size / 3) * 4 <= budget) return { mimeType, data: base64(new Uint8Array(await blob.arrayBuffer())) };
       }
     }
