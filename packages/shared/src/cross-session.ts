@@ -46,7 +46,7 @@ export interface CrossSessionSummary {
 
 export interface UnreachedHost { host: string; name: string; reason: string }
 
-export interface SessionsWorkspace { id: string; name: string; current?: true }
+export interface SessionsWorkspace { id: string; name: string; current?: true; create?: false }
 
 export interface PlacementHostSummary {
   id: string;
