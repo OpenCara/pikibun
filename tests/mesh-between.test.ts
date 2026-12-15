@@ -14,6 +14,7 @@ const PEER = "q".repeat(43);
 const WORKSPACE = "w".repeat(43);
 const OTHER = "o".repeat(43);
 const COLLABORATOR = "c".repeat(43);
+const NOWHERE = "n".repeat(43);
 const faux = { provider: "faux", modelId: "faux-1" };
 
 interface Stand {
@@ -28,7 +29,8 @@ interface Stand {
 
 const hosted = (id: string, workspace = WORKSPACE): HostedSession => ({ id, workspace, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
 
-async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string; childModels?: Record<string, boolean> }): Promise<Stand> {
+async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string; childModels?: Record<string, boolean>;
+  across?: BetweenHost["across"] }): Promise<Stand> {
   const directory = options.directory ?? await mkdtemp(join(tmpdir(), "mesh-between-"));
   if (!options.directory) t.after(() => rm(directory, { recursive: true, force: true }));
   const sessions = new Map(["sorigin", "starget"].map(id => [id, hosted(id)]));
@@ -44,9 +46,11 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     listed: async workspace => [...sessions.values()].filter(session => session.workspace === workspace),
     all: async () => [...sessions.values()],
     workspaces: async person => [{ id: WORKSPACE, name: "Team" }, ...(person === PERSON ? [{ id: OTHER, name: "Other" }] : [])],
+    reads: async person => [{ id: WORKSPACE, name: "Team" }, ...(person === PERSON ? [{ id: OTHER, name: "Other" }, { id: "r".repeat(43), name: "Read only" }] : [])],
     session: async id => sessions.get(id),
     workspace: async session => session.workspace,
-    permissions: async (person, session) => (person === PERSON || session.workspace === WORKSPACE ? [...permissions] : []),
+    permissions: async (person, session) => (session.workspace === NOWHERE ? [] : session.id === "sviewed" ? ["read" as const]
+      : person === PERSON || session.workspace === WORKSPACE ? [...permissions] : []),
     kept: async session => ({ title: session.title, archived: archived.has(session.id), ...(parents.has(session.id) ? { parent: parents.get(session.id)! } : {}) }),
     view: async () => view,
     submit: async (session, _person, _mode, input) => {
@@ -71,6 +75,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     admission: (session, person, requestId) => admission(session, person, requestId),
     host: async () => ({ name: "Host", owner: PERSON, sandboxed: options.sandboxes ?? true }),
     report: () => {},
+    ...(options.across ? { across: options.across } : {}),
   }, new UnattendedRuns(directory));
   const between = new SessionsBetween(directory, host);
   t.after(() => between.close());
@@ -218,13 +223,71 @@ test("a sandboxed session's agent starts no session outside a sandbox with a mes
   assert.deepEqual([sandboxed.started, onHost.started], [[{ sandboxed: true }], [{}]], "a sandboxed session's child is asked for in the sandbox, whatever the workspace's default");
 });
 
+test("the session's owner has its agent reach sessions of their other workspaces, with exactly their permissions there", async t => {
+  const asked: { device: string; workspace: string; action: string; target?: unknown }[] = [];
+  const across: BetweenHost["across"] = {
+    reach: async () => ({ hosts: [{ device: PEER, name: "Bo's host" }] }),
+    ask: async (device, _person, workspace, action, body) => {
+      asked.push({ device, workspace, action, target: (body.request as { targetSessionId?: unknown }).targetSessionId });
+      if (action === "list") return { sessions: [{ id: "sfar", title: "Far", ownerId: PERSON, status: "ready", permissions: ["read"], createdAt: new Date(0).toISOString() }], models: [], childModels: true };
+      if (action === "search") return { query: "far", searched: 0, results: [] };
+      return { session: { id: "sfar", title: "Far", ownerId: PERSON, status: "ready", permissions: ["read"], createdAt: new Date(0).toISOString() }, busy: false, entries: [] };
+    },
+  };
+  const at = await stand(t, { sandboxed: { sorigin: false, sthere: false, sviewed: false }, across });
+  const origin = at.sessions.get("sorigin")!;
+  for (const [id, workspace] of [["sthere", OTHER], ["sviewed", OTHER], ["shidden", NOWHERE]] as const) at.sessions.set(id, hosted(id, workspace));
+  const theirs = (requestId: string, change: Partial<SessionsToolRequest>) => request(requestId, { actorId: COLLABORATOR, admissionId: admission("sorigin", COLLABORATOR, requestId), ...change });
+
+  const listed = await at.between.ask(origin, request("app-20", { action: "list", workspace: OTHER })) as { sessions: { id: string; workspace?: string }[]; workspaces?: unknown };
+  assert.deepEqual(listed.sessions.map(item => `${item.id} ${item.workspace}`).sort(), [`sfar.${PEER} ${OTHER}`, `sthere ${OTHER}`, `sviewed ${OTHER}`],
+    "list covers that workspace, on this host and the others it reaches, each named with its workspace");
+  assert.equal(listed.workspaces, undefined);
+  assert.deepEqual(asked.at(-1), { device: PEER, workspace: OTHER, action: "list", target: undefined }, "another host is asked in that workspace");
+  const here = await at.between.ask(origin, request("app-20", { action: "list" })) as { sessions: { id: string }[] };
+  assert.ok(!here.sessions.some(item => item.id === "sthere"), "left out, list covers this workspace alone");
+  const found = await at.between.ask(origin, request("app-20", { action: "search", workspace: OTHER, query: "sthere" })) as { results: { session: { id: string; workspace?: string } }[] };
+  assert.deepEqual(found.results.map(item => `${item.session.id} ${item.session.workspace}`), [`sthere ${OTHER}`]);
+
+  const read = await at.between.ask(origin, request("app-21", { action: "read", targetSessionId: "sthere" })) as { session: { workspace?: string } };
+  assert.equal(read.session.workspace, OTHER, "a session of this host is found by its id alone");
+  await at.between.ask(origin, request("app-21", { action: "read", targetSessionId: "sthere", workspace: OTHER }));
+  const sent = await at.between.ask(origin, request("app-21", { action: "send", targetSessionId: "sthere", message: "Over there", notify: true })) as { message: { targetSessionId: string } };
+  assert.deepEqual([sent.message.targetSessionId, at.submitted.at(-1)!.session], ["sthere", "sthere"]);
+  await assert.rejects(at.between.ask(origin, request("app-21", { action: "ask", targetSessionId: "sviewed", message: "Only reading" })), refusal(403, /ask permission is required/),
+    "a viewer there doesn't ask");
+  await at.between.ask(origin, request("app-21", { action: "read", targetSessionId: "sviewed" }));
+  await assert.rejects(at.between.ask(origin, request("app-21", { action: "send", targetSessionId: "sviewed", message: "No" })), refusal(403, /write permission is required/),
+    "the owner's permissions there decide");
+  await assert.rejects(at.between.ask(origin, request("app-21", { action: "read", targetSessionId: "shidden" })), refusal(404, /no such session of this workspace/),
+    "a session they can't read isn't found");
+  await assert.rejects(at.between.ask(origin, request("app-21", { action: "read", targetSessionId: "sthere", workspace: "r".repeat(43) })), refusal(404, /no such session/),
+    "a workspace named that isn't the session's isn't taken");
+
+  const far = await at.between.ask(origin, request("app-22", { action: "read", targetSessionId: `sfar.${PEER}`, workspace: OTHER })) as { session: { id: string; workspace?: string } };
+  assert.deepEqual([far.session.id, far.session.workspace], [`sfar.${PEER}`, OTHER]);
+  assert.deepEqual(asked.at(-1), { device: PEER, workspace: OTHER, action: "read", target: "sfar" }, "one on another host is asked for in its workspace");
+
+  await assert.rejects(at.between.ask(origin, theirs("app-23", { action: "read", targetSessionId: "sthere" })), refusal(404, /no such session of this workspace/),
+    "a collaborator's message reaches no other workspace");
+  await assert.rejects(at.between.ask(origin, theirs("app-23", { action: "list", workspace: OTHER })), refusal(403, /Only the session's owner/));
+  await assert.rejects(at.between.ask(origin, request("app-23", { action: "list", workspace: NOWHERE })), refusal(404, /follows no workspace of yours/));
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "read", { origin: { session: "sremote", title: "Remote" }, hops: 0, chain: [], request: { targetSessionId: "sthere" } }),
+    refusal(404, /no such session of this workspace/), "another host's agent reaches only the workspace it asked in");
+
+  await scheduled(at, "schedule:x:20");
+  await at.between.ask(origin, request("schedule:x:20", { action: "read", targetSessionId: "sthere" }));
+  assert.deepEqual(await at.between.ask(origin, request("app-24", { action: "archive", targetSessionId: "sthere" })), { archived: "sthere" });
+});
+
 test("the session's owner has its agent start a session in another workspace of theirs, in a message they sent, and follow up on it there", async t => {
   const at = await stand(t, { sandboxed: { sorigin: true }, childModels: { [OTHER]: false } });
   const origin = at.sessions.get("sorigin")!;
   at.sessions.set("sstranger", hosted("sstranger", OTHER));
   const theirs = (requestId: string, change: Partial<SessionsToolRequest>) => request(requestId, { actorId: COLLABORATOR, admissionId: admission("sorigin", COLLABORATOR, requestId), ...change });
   const listed = await at.between.ask(origin, request("app-10", { action: "list" })) as { workspaces?: unknown };
-  assert.deepEqual(listed.workspaces, [{ id: WORKSPACE, name: "Team", current: true }, { id: OTHER, name: "Other" }]);
+  assert.deepEqual(listed.workspaces, [{ id: WORKSPACE, name: "Team", current: true }, { id: OTHER, name: "Other" }, { id: "r".repeat(43), name: "Read only", create: false }],
+    "the owner's workspaces it reads, and where create starts none");
   assert.equal((await at.between.ask(origin, theirs("app-11", { action: "list" })) as { workspaces?: unknown }).workspaces, undefined, "a collaborator's message isn't told the owner's workspaces");
 
   const created = await at.between.ask(origin, request("app-12", { action: "create", workspace: OTHER, title: "Over there", message: "Start", notify: true })) as {
@@ -245,11 +308,9 @@ test("the session's owner has its agent start a session in another workspace of 
   await assert.rejects(at.between.ask(origin, theirs("app-14", { action: "create", workspace: OTHER, title: "Theirs" })), refusal(403, /Only the session's owner/));
   await assert.rejects(at.between.ask(origin, theirs("app-14", { action: "read", targetSessionId: child })), refusal(404, /no such session of this workspace/),
     "a collaborator's message doesn't reach what the owner's started there");
-  await assert.rejects(at.between.ask(origin, request("app-15", { action: "read", targetSessionId: "sstranger" })), refusal(404, /no such session of this workspace/),
-    "nor does the owner's reach a session there that this one didn't start");
+
   await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: "x".repeat(43) })), refusal(404, /starts no session of yours in that workspace/));
   await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: "not a workspace" })), refusal(404, /no such workspace/));
-  await assert.rejects(at.between.ask(origin, request("app-15", { action: "list", workspace: OTHER })), refusal(400, /Only create takes a workspace/));
   await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: OTHER, placement: { hosts: [PEER] } })), refusal(400, /starts on this session's host/));
   await assert.rejects(at.between.ask(origin, request("app-15", { action: "create", workspace: OTHER, modelId: "faux/faux-1" })), refusal(403, /That workspace runs the sessions agents start on their parent's model/),
     "that workspace's settings decide");
