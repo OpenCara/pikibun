@@ -505,7 +505,7 @@ describe("a new session", () => {
     await app.press("id:new-session");
     await app.waitFor("id:new-small-window");
     expect(app.shows("text:Claude Sonnet has a small context window")).toBe(true);
-    expect(app.texts().some(item => item.startsWith("32K-token window · compacts at about 0. A session's instructions and tools take a good part of that"))).toBe(true);
+    expect(app.texts().some(item => item.startsWith("32K-token window · compacts from the start. A session's instructions and tools take a good part of that"))).toBe(true);
     await app.waitUntil(() => app.enabled("id:new-start"));
     await app.press("id:chat-model");
     await app.waitFor("text:anthropic · 32K-token window");

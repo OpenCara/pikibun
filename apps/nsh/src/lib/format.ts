@@ -29,7 +29,7 @@ export function formatTokens(tokens: number): string {
 
 export function modelWindow(model: { contextWindow?: number; compactsAt?: number }): string {
   if (model.contextWindow === undefined) return "";
-  const compaction = model.compactsAt !== undefined ? `compacts at about ${formatTokens(model.compactsAt)}` : "compaction off";
+  const compaction = model.compactsAt === undefined ? "compaction off" : model.compactsAt === 0 ? "compacts from the start" : `compacts at about ${formatTokens(model.compactsAt)}`;
   return `${formatTokens(model.contextWindow)}-token window · ${compaction}`;
 }
 
