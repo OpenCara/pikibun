@@ -1,4 +1,26 @@
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
+
+export const LINUX_GLIBC = "2.35";
+
+const versionOrder = (a, b) => {
+  const [x, y] = [a.split(".").map(Number), b.split(".").map(Number)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+
+export function glibcNeeded(bytes) {
+  let newest = null;
+  for (const [, version] of bytes.toString("latin1").matchAll(/GLIBC_(\d+\.\d+(?:\.\d+)?)/g))
+    if (!newest || versionOrder(version, newest) > 0) newest = version;
+  return newest;
+}
+
+export function glibcTooNew(file, limit = LINUX_GLIBC) {
+  const needed = glibcNeeded(readFileSync(file));
+  return needed && versionOrder(needed, limit) > 0
+    ? `${file} needs glibc ${needed}, newer than ${limit}: build it on Ubuntu 22.04 (ubuntu-22.04, ubuntu-22.04-arm), so it runs on glibc ${limit} and newer`
+    : null;
+}
 
 export function binaryKind(bytes) {
   if (bytes.length >= 20 && bytes.readUInt32BE(0) === 0x7f454c46) {
