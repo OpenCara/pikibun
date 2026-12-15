@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NSH_TUI_HOSTS } from "../scripts/nsh.mjs";
-import { binaryKind, hostFile, hostOf } from "../packages/tui/scripts/binary.mjs";
+import { binaryKind, glibcNeeded, glibcTooNew, hostFile, hostOf, LINUX_GLIBC } from "../packages/tui/scripts/binary.mjs";
 import { executableOf } from "../packages/tui/scripts/host.mjs";
 import { exitCode, findHost, forwardedSignals, hostArguments, hostBinary, hostInOwnSession, hostKey, hostPackage, logFile, TUI_HOSTS } from "../packages/tui/src/launcher.js";
 import { findOnPath, TUI_COMMAND, tuiLaunch } from "../packages/cli/src/tui.js";
@@ -200,6 +200,20 @@ test("the host built is the executable Cargo's messages name, wherever its Cargo
   assert.equal(executableOf(JSON.stringify({ reason: "build-finished", success: true }), "nsh-tui-host"), undefined);
 });
 
+test("a Linux host names the newest glibc it needs, and one needing more than Ubuntu 22.04's is refused", t => {
+  assert.equal(LINUX_GLIBC, "2.35");
+  assert.equal(glibcNeeded(Buffer.from("\0GLIBC_2.2.5\0GLIBC_2.17\0GLIBC_2.9\0GLIBC_PRIVATE\0")), "2.17", "by version, not as text");
+  assert.equal(glibcNeeded(Buffer.from("\0GLIBC_2.34\0GLIBC_2.43\0GLIBC_2.39\0")), "2.43");
+  assert.equal(glibcNeeded(Buffer.from("no symbol versions")), null);
+  const work = mkdtempSync(path.join(tmpdir(), "pikibun-tui-glibc-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const file = path.join(work, "nsh-tui-host");
+  writeFileSync(file, Buffer.from("\0GLIBC_2.2.5\0GLIBC_2.35\0"));
+  assert.equal(glibcTooNew(file), null, "Ubuntu 22.04's own glibc is fine");
+  writeFileSync(file, Buffer.from("\0GLIBC_2.35\0GLIBC_2.43\0"));
+  assert.match(glibcTooNew(file) ?? "", /needs glibc 2\.43, newer than 2\.35/);
+});
+
 test("a host is known by what its file says it is built for, so none is packed under another computer's name", t => {
   for (const host of TUI_HOSTS) {
     const [platform, arch] = host.split("-");
@@ -236,6 +250,12 @@ test("a host is known by what its file says it is built for, so none is packed u
     assert.match(manifest.description, /built with Pikibun's mesh module \(iroh\)/);
     assert.deepEqual(readFileSync(path.join(work, "dist", "hosts", host, "bin", hostFile(host))), programFor(host));
   }
+  const newGlibc = Buffer.concat([programFor("linux-x64"), Buffer.from("\0GLIBC_2.2.5\0GLIBC_2.34\0GLIBC_2.43\0")]);
+  writeFileSync(path.join(built, "linux-x64", "nsh-tui-host"), newGlibc);
+  const tooNew = build("--hosts", "all", "--built", built);
+  assert.equal(tooNew.status, 1, "a Linux host built on too new a system is never packed");
+  assert.match(tooNew.stderr, /linux-x64[/\\]nsh-tui-host needs glibc 2\.43, newer than 2\.35: build it on Ubuntu 22\.04/);
+  writeFileSync(path.join(built, "linux-x64", "nsh-tui-host"), programFor("linux-x64"));
   const missing = build("--hosts", "all", "--built", path.join(work, "nowhere"));
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /isn't there: packages\/tui\/scripts\/host\.mjs builds it on a computer of its kind/);

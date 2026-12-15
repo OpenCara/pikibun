@@ -874,7 +874,10 @@ jobs:
 
   # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
   # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
-  # computer than its job's fails here, and again where it is packed.
+  # computer than its job's fails here, and again where it is packed. The Linux hosts are built on Ubuntu 22.04, never
+  # ubuntu-latest: a host needs the glibc of the image it was built on, and 0.56.0's, built on Ubuntu 26.04, needed
+  # glibc 2.43 and started nowhere older. 22.04's 2.35 runs on Debian 12, Ubuntu 22.04, RHEL 10 and newer;
+  # packages/tui/scripts/binary.mjs (LINUX_GLIBC) refuses to pack a host that needs more.
   tui-host:
     needs: [check, ci]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
@@ -883,9 +886,9 @@ jobs:
       matrix:
         include:
           - host: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - host: linux-arm64
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - host: darwin-arm64
             os: macos-latest
           - host: darwin-x64
@@ -1040,7 +1043,8 @@ jobs:
 
   # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
   # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
-  # bundle loads it. Nothing is published before each of the six did.
+  # bundle loads it. Nothing is published before each of the six did. Linux starts on the oldest Ubuntu the hosts
+  # support, 22.04, where a host needing a newer glibc would fail to start.
   tui-start:
     needs: [check, ci, tui]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
@@ -1049,9 +1053,9 @@ jobs:
       matrix:
         include:
           - host: linux-x64
-            os: ubuntu-latest
+            os: ubuntu-22.04
           - host: linux-arm64
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - host: darwin-arm64
             os: macos-latest
           - host: darwin-x64

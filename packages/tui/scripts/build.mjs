@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { NSH_TUI_HOSTS, NSH_VERSION, unpackPinned } from "../../../scripts/nsh.mjs";
-import { hostFile, hostOf } from "./binary.mjs";
+import { glibcTooNew, hostFile, hostOf } from "./binary.mjs";
 import { buildHost } from "./host.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -117,6 +117,8 @@ function builtHost(host, file, from) {
   if (!existsSync(made)) throw new Error(`${made} isn't there: packages/tui/scripts/host.mjs builds it on a computer of its kind (${host}).`);
   const kind = hostOf(made);
   if (kind !== host) throw new Error(`${made} is built for ${kind ?? "a computer this doesn't know"}, not for ${host}`);
+  const tooNew = host.startsWith("linux-") ? glibcTooNew(made) : null;
+  if (tooNew) throw new Error(tooNew);
   cpSync(made, file);
 }
 

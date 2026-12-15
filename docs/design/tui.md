@@ -93,6 +93,20 @@ terminal app's hosts are built here:
 Measured on Linux x64: the host built here is 67.9 MB, against 57.9 MB for the one Native Shell publishes; 4 minutes
 52 seconds to build on 12 cores with nothing built yet.
 
+### The Linux hosts run on glibc 2.35 and newer
+
+A Linux host links the system's glibc (`libc.so.6`, `libm.so.6`) and needs the newest symbol version of the glibc it
+was built with. 0.56.0's `linux-x64` host was built on `ubuntu-latest` after that became Ubuntu 26.04, so it needed
+glibc 2.43 and stopped before starting everywhere older (``version `GLIBC_2.43' not found``), Debian 13 and Ubuntu
+24.04 included. So:
+
+- The release builds both Linux hosts on **Ubuntu 22.04** (`ubuntu-22.04`, `ubuntu-22.04-arm`, never `ubuntu-latest`),
+  whose glibc 2.35 runs on Ubuntu 22.04, Debian 12, RHEL 10 and every newer one. huacnlee/cargo, which builds them,
+  needs glibc 2.34. Its `tui-start` jobs start the packed app on 22.04 too, the oldest system it supports.
+- **`packages/tui/scripts/build.mjs`** refuses to pack a Linux host that names a `GLIBC_` version newer than
+  `LINUX_GLIBC` (2.35, in `binary.mjs`), so an image moving under a job fails the release rather than reaching npm.
+  Raising it drops the systems older than the new version.
+
 ### Its own data
 
 `app.json`'s `com.pikibun.tui` gives the terminal app a data directory of its own, beside the desktop app's
