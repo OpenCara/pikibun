@@ -102,7 +102,11 @@ glibc 2.43 and stopped before starting everywhere older (``version `GLIBC_2.43' 
 
 - The release builds both Linux hosts on **Ubuntu 22.04** (`ubuntu-22.04`, `ubuntu-22.04-arm`, never `ubuntu-latest`),
   whose glibc 2.35 runs on Ubuntu 22.04, Debian 12, RHEL 10 and every newer one. huacnlee/cargo, which builds them,
-  needs glibc 2.34. Its `tui-start` jobs start the packed app on 22.04 too, the oldest system it supports.
+  needs glibc 2.34. Its `tui-start` jobs start the packed app on 22.04 too, the oldest system it supports. The
+  `tui-host` job's Rust cache is named after its runner image as well (`release-app-tui-host-<host>-<os>`): a build
+  of the dependencies restored from another image carries that image's C objects and build scripts (and the first
+  22.04 arm64 build over the 24.04 cache failed with ``can't find crate for `iroh` ``). It checks its host's glibc
+  right after building it, so a pull request's run, which packs nothing, shows it too.
 - **`packages/tui/scripts/build.mjs`** refuses to pack a Linux host that names a `GLIBC_` version newer than
   `LINUX_GLIBC` (2.35, in `binary.mjs`), so an image moving under a job fails the release rather than reaching npm.
   Raising it drops the systems older than the new version.

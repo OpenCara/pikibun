@@ -922,7 +922,7 @@ jobs:
       - uses: ./.github/actions/cargo
         if: matrix.host != 'win32-arm64'
         with:
-          cache: release-app-tui-host-${{ matrix.host }}
+          cache: release-app-tui-host-${{ matrix.host }}-${{ matrix.os }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
@@ -945,6 +945,10 @@ jobs:
           cd "$RUNNER_TEMP"
           ls -l tui-hosts/*
           [ -d "tui-hosts/$HOST" ] || { echo "::error::This runner built a host for $(ls tui-hosts), not for $HOST."; exit 1; }
+          if [[ "$HOST" == linux-* ]]; then
+            node --input-type=module -e 'const { glibcTooNew } = await import(process.argv[1]); const why = glibcTooNew(process.argv[2]); if (why) { console.log(`::error::${why}`); process.exit(1); }' \
+              "$GITHUB_WORKSPACE/packages/tui/scripts/binary.mjs" "tui-hosts/$HOST/nsh-tui-host"
+          fi
           tar -czf "tui-host-$HOST.tar.gz" -C tui-hosts "$HOST"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
