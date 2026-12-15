@@ -73,7 +73,7 @@ test('native Pi chat resolution preserves the exact injected Models runtime with
   const local = await loadLocalPiModels({ runtimeFactory: fixture.runtimeFactory });
   assert.deepEqual(fixture.configurations, [{ refreshOnCreate: false, allowModelNetwork: false }]);
   const manifest = await local.manifest();
-  assert.deepEqual(manifest, [{ provider: nativeModel.provider, modelId: nativeModel.id, name: nativeModel.name, thinkingLevels: ['off'], thinkingLevel: 'off' }]);
+  assert.deepEqual(manifest, [{ provider: nativeModel.provider, modelId: nativeModel.id, name: nativeModel.name, thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 }]);
   assert.equal(JSON.stringify(manifest).includes(secret), false);
   assert.deepEqual(await connectorManifest(local), manifest);
 
@@ -138,9 +138,9 @@ test('catalog filters unauthenticated providers, deduplicates and sorts without 
   fixture.state.configured.delete('no-auth');
   const local = await loadLocalPiModels({ runtimeFactory: fixture.runtimeFactory });
   assert.deepEqual(await local.manifest(), [
-    { provider: 'a-native', modelId: 'first', name: 'A first', thinkingLevels: ['off'], thinkingLevel: 'off' },
-    { provider: 'a-native', modelId: 'second', name: 'A second', thinkingLevels: ['off'], thinkingLevel: 'off' },
-    { provider: 'z-native', modelId: 'second', name: 'Z', thinkingLevels: ['off'], thinkingLevel: 'off' },
+    { provider: 'a-native', modelId: 'first', name: 'A first', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 },
+    { provider: 'a-native', modelId: 'second', name: 'A second', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 },
+    { provider: 'z-native', modelId: 'second', name: 'Z', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 },
   ]);
   assert.deepEqual(entries, before);
   await assert.rejects(local.resolve(definition('no-auth', 'hidden')), /unavailable/);
@@ -214,7 +214,7 @@ test('oversized native catalogs require a subset rather than silently truncating
   const local = await loadLocalPiModels({
     runtimeFactory: fixture.runtimeFactory, models: [{ provider: 'native.fixture', modelId: 'model-200' }],
   });
-  assert.deepEqual(await local.manifest(), [{ provider: 'native.fixture', modelId: 'model-200', name: 'Model 200', thinkingLevels: ['off'], thinkingLevel: 'off' }]);
+  assert.deepEqual(await local.manifest(), [{ provider: 'native.fixture', modelId: 'model-200', name: 'Model 200', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 }]);
   await assert.rejects(local.resolve(definition('native.fixture', 'model-0')), /unavailable/);
   assert.strictEqual((await local.resolve(definition('native.fixture', 'model-200'))).models, fixture.runtime);
 });
@@ -384,8 +384,8 @@ test('pinned ModelRuntime discovers selected configured models without catalog n
     agentDir, models: [{ provider, modelId }, { provider: keyless, modelId }],
   });
   assert.deepEqual(await local.manifest(), [
-    { provider, modelId, name: 'Fixture configured chat', thinkingLevels: ['off'], thinkingLevel: 'off' },
-    { provider: keyless, modelId, name: 'Fixture configured chat', thinkingLevels: ['off'], thinkingLevel: 'off' },
+    { provider, modelId, name: 'Fixture configured chat', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 },
+    { provider: keyless, modelId, name: 'Fixture configured chat', thinkingLevels: ['off'], thinkingLevel: 'off', contextWindow: 128_000 },
   ]);
   const resolved = await local.resolve(definition(provider, modelId));
   assert.ok(resolved.models instanceof ModelRuntime);

@@ -1084,6 +1084,25 @@ describe("settings", () => {
     await app.waitFor("text:Stopped sharing with Analytical Engine. Your private connection remains available.");
   });
 
+  test("a host's models show their context window and where Pi compacts them, in its Models and in Compaction's Per model", async () => {
+    const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
+      browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, modelExtensions: [] };
+    const sonnet = { ...host.models[0]!, contextWindow: 200_000, compactsAt: 150_848 };
+    const local = { provider: "ollama", modelId: "qwen", name: "Qwen", contextWindow: 32_768 };
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, models: [sonnet, local], role: "owner", connectedWorkspaceIds: ["w1"], config,
+        capabilities: { ...host.capabilities, hostConfig: true, compactionConfig: true } }] } },
+    });
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "models");
+    await app.waitFor("text:anthropic / claude-sonnet · 200K-token window · compacts at about 151K");
+    expect(app.shows("text:ollama / qwen · 32.8K-token window · compaction off")).toBe(true);
+    await openTab(app, "host", "setup");
+    await app.waitFor("text:Per model");
+    await app.press("text:Per model");
+    await app.waitFor("text:anthropic / claude-sonnet · 200K-token window · compacts at about 151K");
+  });
+
   test("a host without Chromium offers its owner a chat on it, in their private workspace, that installs one", async () => {
     const config = { commandTimeoutSeconds: 30, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: {}, builtinExtensions: [], requiredExtensions: [],
       browser: { source: "auto" }, serviceLifetimeSeconds: 3600, tunnel: { source: "auto" }, fakeIpTunnels: false, buildCaches: "off", buildCacheGiB: 20, commandTimeoutUnlimited: false, modelExtensions: [], cacheWarming: true, extensionFiles: [], ownerForgeAccess: false, previewMiB: 10 };

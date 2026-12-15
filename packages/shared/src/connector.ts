@@ -8,7 +8,11 @@ export interface LocalModelSummary {
   name: string;
   thinkingLevels?: ThinkingLevel[];
   thinkingLevel?: ThinkingLevel;
+  contextWindow?: number;
+  compactsAt?: number;
 }
+
+export const SMALL_CONTEXT_WINDOW = 64_000;
 
 export interface ConnectorCapabilities {
   platform: string;

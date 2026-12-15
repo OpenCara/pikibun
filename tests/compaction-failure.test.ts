@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compactionFailure, compactionThreshold, configuredCompaction, hostCompaction, reasoningReserveTokens } from "../apps/runner/src/compaction.js";
+import { compactionFailure, compactionThreshold, configuredCompaction, hostCompaction, modelCompactsAt, reasoningReserveTokens } from "../apps/runner/src/compaction.js";
+import { withCompaction } from "../apps/runner/src/connector.js";
+import { modelSummary } from "../apps/runner/src/local-pi.js";
 import { contextTokens } from "../apps/runner/src/model-failure.js";
 import { compactionFailureText } from "../packages/client/src/compaction.js";
 
@@ -51,6 +53,32 @@ test("the host's own compaction settings win over the reasoning default", () => 
     enabled: true,
     modelOverrides: { "anthropic/opus": { reserveTokens: 16_384 }, "anthropic/sonnet": { reserveTokens: 20_000, keepRecentTokens: 1000 } },
   });
+});
+
+test("a host tells each model's context window, and where Pi compacts it by the host's settings, as a session there would", () => {
+  const background = 32_768;
+  const sonnet = { provider: "anthropic", modelId: "sonnet", name: "Sonnet", contextWindow: 200_000 };
+  const small = { provider: "local", modelId: "small", name: "Small", contextWindow: 32_000 };
+  const unknown = { provider: "local", modelId: "unknown", name: "Unknown" };
+  const catalog = { getModel: (provider: string, modelId: string) => (provider === "anthropic" && modelId === "sonnet" ? { reasoning: true } : { reasoning: false }) } as never;
+  assert.equal(modelCompactsAt(undefined, sonnet, true), 200_000 - 20_000 - background, "a reasoning model keeps a tenth of its window");
+  assert.equal(modelCompactsAt(undefined, sonnet, false), 200_000 - 16_384 - background);
+  assert.equal(modelCompactsAt(undefined, unknown, true), undefined);
+  assert.deepEqual(withCompaction({ catalog }, { compaction: {} }, [sonnet, small, unknown]), [
+    { ...sonnet, compactsAt: 200_000 - 20_000 - background }, { ...small, compactsAt: 0 }, unknown,
+  ]);
+  assert.deepEqual(withCompaction({ catalog, compaction: { enabled: false } }, { compaction: { reserveTokens: 1000 } }, [sonnet]), [sonnet], "no point where compaction is off");
+  assert.deepEqual(withCompaction({ catalog }, { compaction: { reserveTokens: 1000, modelOverrides: { "local/small": { reserveTokens: 2000 } } } }, [sonnet, small]), [
+    { ...sonnet, compactsAt: 200_000 - 1000 - background }, { ...small, compactsAt: 0 },
+  ]);
+  assert.deepEqual(withCompaction({}, { compaction: {} }, [{ ...small, contextWindow: 64_000 }]), [{ ...small, contextWindow: 64_000, compactsAt: 64_000 - 16_384 - background }], "without a catalog");
+});
+
+test("a host model's summary keeps a sound context window and compaction point, and drops any other", () => {
+  const base = { provider: "p", modelId: "m", name: "M" };
+  assert.deepEqual(modelSummary({ ...base, contextWindow: 200_000, compactsAt: 150_000 }), { ...base, contextWindow: 200_000, compactsAt: 150_000 });
+  for (const contextWindow of [0, -1, 1.5, Number.NaN, "200000"]) assert.deepEqual(modelSummary({ ...base, contextWindow, compactsAt: 0 } as never), base, String(contextWindow));
+  for (const compactsAt of [-1, 0.5, 300_000, "1"]) assert.deepEqual(modelSummary({ ...base, contextWindow: 200_000, compactsAt } as never), { ...base, contextWindow: 200_000 }, String(compactsAt));
 });
 
 test("the panel's context compacts where Pi does: the window less the reserve the model keeps and the background margin", () => {

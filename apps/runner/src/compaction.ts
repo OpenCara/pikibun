@@ -46,6 +46,12 @@ export function compactionThreshold(settings: CompactionSettings | undefined, mo
   return Math.max(0, contextWindow! - reserve - Math.max(0, background));
 }
 
+export function modelCompactsAt(settings: CompactionSettings | undefined, model: { provider: string; modelId: string; contextWindow?: number }, reasoning: boolean | undefined): number | undefined {
+  if (model.contextWindow === undefined) return undefined;
+  const effective = hostCompaction(settings, [{ provider: model.provider, id: model.modelId, reasoning, contextWindow: model.contextWindow }]);
+  return compactionThreshold(effective, model, model.contextWindow);
+}
+
 export function configuredCompaction(pi: CompactionSettings | undefined, configured: HostCompaction | undefined): CompactionSettings | undefined {
   if (!configured || (configured.reserveTokens === undefined && configured.keepRecentTokens === undefined && !configured.modelOverrides)) return pi;
   const { modelOverrides: overrides, ...overall } = configured;

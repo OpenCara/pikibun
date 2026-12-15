@@ -7,6 +7,7 @@ import type { SandboxBackendConfig } from "./sandbox-backend.js";
 import { exactMode, hostServicesSupported } from "./platform.js";
 import type { LocalModels } from "./local-pi.js";
 import { modelSummary } from "./local-pi.js";
+import { configuredCompaction, modelCompactsAt } from "./compaction.js";
 import { ConnectorSetupError, RunnerError } from "./protocol.js";
 import { recoverResourceOrphans } from "./resources.js";
 import type { RunnerConfig } from "./session.js";
@@ -39,6 +40,18 @@ async function privateDirectory(directory: string): Promise<string> {
     throw new ConnectorSetupError("A host's state directory must be an owned, non-symlink mode0700 directory");
   }
   return path;
+}
+
+export function withCompaction(localModels: Pick<LocalModels, "compaction" | "catalog">, config: Pick<HostConfig, "compaction">, models: LocalModelSummary[]): LocalModelSummary[] {
+  const settings = configuredCompaction(localModels.compaction, config.compaction);
+  return models.map(model => {
+    if (model.contextWindow === undefined) return model;
+    let reasoning: boolean | undefined;
+    try { reasoning = localModels.catalog?.getModel(model.provider, model.modelId)?.reasoning; }
+    catch { reasoning = undefined; }
+    const compactsAt = modelCompactsAt(settings, model, reasoning);
+    return compactsAt === undefined ? model : { ...model, compactsAt };
+  });
 }
 
 export async function connectorManifest(localModels: LocalModels, allowFaux = false): Promise<LocalModelSummary[]> {
@@ -261,8 +274,10 @@ export class LocalConnector {
         const extensions = this.hostExtensions;
         await extensions?.refreshIfChanged().catch(() => {});
         const profile = await settings.profile();
+        const config = await settings.config();
+        const placed = withCompaction(this.options.localModels, config, all);
         return {
-          config: await settings.config(), models: all.filter(model => !disabled(model)), disabledModels: all.filter(disabled),
+          config, models: placed.filter(model => !disabled(model)), disabledModels: placed.filter(disabled),
           platform: process.platform, sandbox: sandboxed, unsandboxed: this.options.unsandboxed === true, ...(gpu ? { gpu } : {}), ...(version ? { version } : {}), ...(hardware ? { hardware } : {}),
           grants: await settings.grants(), ...(profile ? { profile } : {}), ...(extensions ? { extensions: extensions.describedReport() } : {}),
           ...(this.takesExtensionModels() ? { extensionModels: true as const } : {}), ...(this.takesModelCalls() ? { modelCalls: true as const } : {}),
