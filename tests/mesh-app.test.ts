@@ -484,7 +484,7 @@ test("a host keeps its own settings, and changes them and its models for its per
   const connector = createConnector({
     dataDir: directory, allowFaux: true, unsandboxed: true, browser: { supported: false }, tunnel: { supported: false }, hardware: null, version: "9.9.9",
     extensions: new HostExtensions(store, { remoteInstalls: true }),
-    localModels: { manifest: () => Promise.resolve([fauxModel, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }),
+    localModels: { manifest: () => Promise.resolve([{ ...fauxModel, contextWindow: 32_000 }, { ...fauxModel, modelId: "faux-2", name: "A second one" }]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }),
       provide: wanted => { provided.push(wanted.map(item => item.source)); return Promise.resolve(wanted.map(item => ({ source: item.source, providers: ["team-proxy"] }))); } },
     acquireLease: () => Promise.resolve(() => Promise.resolve()), mesh: { ...loopback, syncMs: 3_600_000, name: "My host" },
   });
@@ -579,6 +579,10 @@ test("a host keeps its own settings, and changes them and its models for its per
 
   const row = (await ana.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === mine.device)!;
   assert.deepEqual([row.hostSessions, row.capabilities.unsandboxed, row.capabilities.hostDirectoryBrowser], [undefined, true, true], "a host with no sandbox has no other place to offer a session");
+  const windowed = row.models.find(model => model.modelId === "faux-1");
+  assert.equal(windowed?.contextWindow, 32_000, "the workspace's host list carries its person's own host's context window, which New Session's warning and the model menu read");
+  assert.equal(windowed?.compactsAt, (await listed()).models.find(model => model.modelId === "faux-1")?.compactsAt, "and where it compacts, as Settings shows it");
+  assert.equal(windowed?.compactsAt !== undefined, true);
   await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostEnvironment: true }), refused(409, "refused", /has no sandbox, so every session on it already runs directly/));
   await assert.rejects(post(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, hostDirectory: directory }), refused(400, "invalid_input", /runs directly on its host/));
 

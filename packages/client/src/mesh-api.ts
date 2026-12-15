@@ -998,6 +998,17 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return Promise.all((await withDescriptions(rows, models)).map(withLink));
   }
 
+  function withWindows(models: LocalModelSummary[], described: LocalModelSummary[]): LocalModelSummary[] {
+    const windows = new Map(described.flatMap(model => (model && typeof model === "object" && Number.isSafeInteger(model.contextWindow) && model.contextWindow! > 0
+      ? [[JSON.stringify([model.provider, model.modelId]), model] as const] : [])));
+    return models.map(model => {
+      const found = windows.get(JSON.stringify([model.provider, model.modelId]));
+      if (!found) return model;
+      const compactsAt = Number.isSafeInteger(found.compactsAt) && found.compactsAt! >= 0 && found.compactsAt! <= found.contextWindow! ? found.compactsAt : undefined;
+      return { ...model, contextWindow: found.contextWindow!, ...(compactsAt !== undefined ? { compactsAt } : {}) };
+    });
+  }
+
   async function withDescriptions(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
     const own = new Map((await client.ownHosts()).map(host => [host.device, host]));
     return Promise.all(rows.map(async row => {
@@ -1010,7 +1021,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         ...row, online: true, ...(said.config && typeof said.config === "object" ? { config: said.config as HostConfig } : {}),
         ...(profile ? { profileSettings: profile } : {}),
         ...(Array.isArray(said.disabledModels) ? { disabledModels: said.disabledModels as LocalModelSummary[] } : {}),
-        ...(models && Array.isArray(said.models) ? { models: said.models as LocalModelSummary[] } : {}),
+        ...(Array.isArray(said.models) ? { models: models ? said.models as LocalModelSummary[] : withWindows(row.models, said.models as LocalModelSummary[]) } : {}),
         ...(typeof said.version === "string" ? { version: said.version } : {}),
         ...(said.hardware && typeof said.hardware === "object" ? { hardware: { ...(said.hardware as HostHardware), reportedAt: new Date(now()).toISOString() } } : {}),
         ...(sandboxed ? { hostSessions: true as const, hostCommandAccess: "owner" as const } : {}),
