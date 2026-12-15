@@ -508,6 +508,7 @@ export class MeshSessions {
       },
       all: () => this.#serving().sessions(),
       workspaces: person => this.#startsFor(person),
+      reads: person => this.#readsFor(person),
       session: id => this.#serving().session(id),
       workspace: async session => (await this.#workspace(session.workspace))?.id,
       permissions: async (person, session) => {
@@ -1127,6 +1128,18 @@ export class MeshSessions {
     for (const log of logs) {
       const followed = await this.#workspace(log);
       if (!followed || !await this.#takes(person, followed) || await this.logs.deviceOff(followed.state, mine, this.logs.device)) continue;
+      found.push({ id: followed.id, name: plain(followed.state.name, 100, "A workspace") });
+    }
+    return found;
+  }
+
+  async #readsFor(person: string): Promise<{ id: string; name: string }[]> {
+    const { person: mine } = await this.logs.me();
+    const logs = [...(person === mine ? [person] : []), ...(await this.logs.workspaces()).filter(item => !item.continued).map(item => item.id)];
+    const found: { id: string; name: string }[] = [];
+    for (const log of logs) {
+      const followed = await this.#workspace(log);
+      if (!followed || !followed.state.roles[person] || found.some(item => item.id === followed.id)) continue;
       found.push({ id: followed.id, name: plain(followed.state.name, 100, "A workspace") });
     }
     return found;

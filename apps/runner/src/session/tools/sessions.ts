@@ -10,7 +10,7 @@ import { text, type ToolContext } from "./context.js";
 const WAIT_POLL_MS = 3000;
 const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sessions, as the person whose message you are working on, with exactly their permissions in each session. "
   + "action list: the sessions they can see (id, title, status, activity, their permissions, parent), the models create can use, with the thinking levels each offers and the host each runs on, the hosts (online, whether you may start sessions there, GPU, CPUs, memory, disk, active sessions, load), and whether this workspace lets create choose models (childModels); "
-  + "in a message of the session's owner, also the workspaces of theirs create can start a session in on this host (workspaces, this one marked current), where there are others. "
+  + "in a message of the session's owner, also their workspaces on this host (workspaces, this one marked current, create false where create starts none there), where there are others. "
   + "read {session, limit?, message_id?}: a session's latest shared-conversation entries (a failed model turn with why, as far as the host tells); with message_id, also the outcome of a message this session sent it (status, done, reply). "
   + "search {query, limit?}: look through the workspace's earlier sessions they can read for what one did or decided: the words of query (all of them; \"quoted phrases\" kept whole) in titles and shared messages, "
   + "newest sessions first, with the matching messages' entry ids and an excerpt; read a session for the whole conversation. Sessions whose host is offline, or whose readers aren't this session's, are listed as skipped. "
@@ -26,7 +26,9 @@ const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sess
   + "Left out, a session started from one that itself runs on its host stays on that host, without the sandbox, where it lands on the same host in a message its owner sent; host_environment false keeps it in the sandbox. "
   + "workspace (an id list returns under workspaces) starts the new session in another workspace of the session's owner instead of this one, on this session's host, with that workspace's settings: "
   + "only in a message the owner sent themselves (not a collaborator's, nor one from another session or a scheduled run), and only when they asked for a session there. "
-  + "This session then reads, messages, waits for, stops and archives the sessions it started there by their ids, and reaches no other session of that workspace. "
+  + "Sessions of the owner's other workspaces: in a message of the session's owner, list, search, read, ask, send, wait, stop and archive reach them too, with exactly the owner's permissions in each: "
+  + "list and search take workspace (an id list returns under workspaces) to cover that workspace instead of this one; read, ask, send, wait, stop and archive find a session of this host by its id alone, "
+  + "and one on another host with workspace naming its workspace. Reach into another workspace only when the person asked for it. "
   + "stop {session}: stop that session's current work. archive {session}: archive a session they own or, as the workspace's owner or an admin, any of its sessions. "
   + "With notify, Pikibun sends this session the outcome as a new message once the other session finishes. Delivered messages start with a line naming this session and the sender; "
   + "chains of messages stop after 3 hops and never loop back to a session they came from. "
@@ -79,7 +81,8 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
     const state = await context.metadata();
     const run = state.runs[state.toolActors[String(api.taskId)]!.runKey]!;
     if (!run.admissionId) throw new RunnerError(403, "The sessions tool needs a write message");
-    const request = { action: wait ? "read" as const : args.action as Exclude<typeof args.action, "wait">, ...(wait ? { targetSessionId: fields.targetSessionId, messageId: fields.messageId, limit: 1 } : fields) };
+    const request = { action: wait ? "read" as const : args.action as Exclude<typeof args.action, "wait">,
+      ...(wait ? { targetSessionId: fields.targetSessionId, messageId: fields.messageId, limit: 1, ...(fields.workspace !== undefined ? { workspace: fields.workspace } : {}) } : fields) };
     await calls.check(api, "sessions", { write: sessionsWriteActions.includes(args.action) });
     await context.authorize(run.initiatedBy, "write");
     const base = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId) };
