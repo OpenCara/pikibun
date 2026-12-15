@@ -120,6 +120,7 @@ const FOLLOWED_MS = 2_000;
 const ENTRIES_MOST = 200;
 const NO_SESSION = "This host has no such session for you";
 const NO_WORKSPACE = "This host keeps no such workspace for you";
+const HOST_SESSIONS_GRANTED = "A session runs directly on a host's computer for the host's own person, and for a member that person granted sessions on the host: another member's runs in its sandbox";
 const WATCHED = "watch";
 const LISTED = "sessions";
 const STARTED = "create";
@@ -585,13 +586,21 @@ export class MeshSessions {
       ...(env && Object.keys(env).length ? { env } : {}) };
   }
 
-  async #startChild(origin: { id: string; workspace: string }, person: string, input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true }): Promise<HostedSession> {
+  async #startChild(origin: { id: string; workspace: string }, person: string,
+    input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited" }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
     const user = await this.logs.store.user(person);
     const host = await this.logs.me();
-    const onHost = isPersonal(workspace.id, person) && this.host?.unsandboxed === false && input.sandboxed !== true;
+    const sandboxes = this.host?.unsandboxed === false;
+    const mayOnHost = input.onHost !== undefined && sandboxes
+      && (person === host.person || (input.onHost === "asked" && (await this.#granted(workspace, person)).sessions));
+    if (input.onHost === "asked" && !mayOnHost) {
+      if (sandboxes) throw new RunnerError(403, HOST_SESSIONS_GRANTED);
+      if (!this.host) throw new RunnerError(409, "This host runs no session directly on its computer");
+    }
+    const onHost = mayOnHost || (isPersonal(workspace.id, person) && sandboxes && input.sandboxed !== true);
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: await this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
@@ -2255,7 +2264,7 @@ export class MeshSessions {
     const user = await this.logs.store.user(asker.person);
     const host = await this.logs.me();
     if (request.onHost && asker.person !== host.person && !(await this.#granted(workspace, asker.person)).sessions) {
-      throw new MeshError(403, "A session runs directly on a host's computer for the host's own person, and for a member that person granted sessions on the host: another member's runs in its sandbox");
+      throw new MeshError(403, HOST_SESSIONS_GRANTED);
     }
     if (request.onHost && this.host?.unsandboxed !== false) {
       throw new MeshError(409, this.host ? "This host has no sandbox, so every session on it already runs directly on its computer, each in a folder of its own" : "This host runs no session directly on its computer");

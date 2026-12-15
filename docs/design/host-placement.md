@@ -182,6 +182,13 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   (on a host that runs sessions without one). Without a message nothing runs there yet, and a later `send` meets the
   rule above. On a host that starts a person's sessions in their personal workspace directly on the host by default, a
   session that a sandboxed session starts is started in the sandbox instead.
+- **`create` with `host_environment: true`** works as below: the asking host refuses it unless a person sent the
+  message and `placement.hosts` names one host, and carries `hostEnvironment` to that host if it is another; the host
+  that starts it checks the person's message again and applies the rule of a person's own `session-create` (its own
+  person, or a member granted sessions on it; on a host without a sandbox, an ordinary session there). Left out,
+  the sub-session of a session directly on its host stays on the host where the host's own person sent the message,
+  and `host_environment: false` keeps it in the sandbox. The result says `hostEnvironment: true` when the new session
+  runs without a sandbox.
 
 ### Sessions directly on a host
 

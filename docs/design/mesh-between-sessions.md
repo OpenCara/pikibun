@@ -73,8 +73,16 @@ started and the messages between it and others (`connections`).
 Every member of a workspace reads all its sessions, so the Pikibun server's question of whether two sessions'
 readers differ doesn't arise, and its consent for that is gone.
 
-**Proposed**: that a session an agent starts always runs in the sandbox, where a Pikibun server let a person's own
-message start one directly on a host; and that placement (choosing among hosts by load and hardware) waits for
+A session an agent starts runs in the sandbox, but for the two cases a Pikibun server had
+([Sessions directly on a host](host-placement.md#sessions-directly-on-a-host)): `create` with `host_environment: true`
+and `placement.hosts` naming that one host, in a message a person sent, starts it directly on that host, where that
+person may start one there themselves (the host's own person, or a member granted sessions on it; `#startChild` in
+`sessions.ts` applies the same rule as a person's `session-create`); and a `create` that leaves `host_environment`
+out, from a session that itself runs directly on its host, in a message the host's own person sent, starts beside it on
+the host. The asking host checks the person's message and the one host before it asks another host, and carries
+`hostEnvironment` in its `between` request; the host asked checks the person's message again (`person`). With the mesh
+cut-over the first was refused outright while the tool still offered it, so an agent asked for a session on the host
+failed. **Proposed**: that placement (choosing among hosts by load and hardware) waits for
 [auto mode](mesh-brought-back.md#phase-5-auto-mode).
 
 ### Across hosts
@@ -143,7 +151,7 @@ that session on Bo's host, her agent reaches her own host's sessions only once s
 - A session listed its host's sessions, models and host; started one with a message and a notification; the new
   session got the message under its header; the first was told of the answer; the app listed the new session
   under the first, and its connections. It read the outcome, searched, and sent a Read-only message.
-- Refusals: a session of no such ID, itself, a session directly on the host, another host, a message back to
+- Refusals: a session of no such ID, itself, a session directly on the host that names no host, another host, a message back to
   where it came from, a change from a Read-only message, a fourth hop, a model where the workspace allows none,
   and a message to an archived session.
 - A schedule made from the app ran when its time came and not before, once; was skipped while its session

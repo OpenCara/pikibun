@@ -624,6 +624,15 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   await post(ana.api, `/api/sessions/${inSandbox.id}/submit`, { content: "TEST_WRITE inside.txt\nin the sandbox", requestId: "sandboxed" });
   await until(() => ana.api<{ view: SessionView }>(`/api/sessions/${inSandbox.id}/view`), found => !found.view.busy && /Deterministic test provider result/.test(found.view.entries.map(entry => entry.text).join("\n")), "the sandboxed session's answer");
   await assert.rejects(readFile(join(chosen, "inside.txt"), "utf8"), /ENOENT/, "a session that didn't ask for the host runs in the sandbox as before");
+  const between = mine.sessions.authority();
+  const inSandboxId = parseMeshSessionName(inSandbox.id)!.session;
+  const fromSandbox = (requestId: string, request: Record<string, unknown>) => between.crossSessions({ id: inSandboxId, workspace: ws, owner: mine.person, title: "In the sandbox", createdAt: new Date().toISOString(), model: faux },
+    { sessionId: inSandboxId, actorId: mine.person, admissionId: admission(inSandboxId, mine.person, requestId), callId: requestId, action: "create", ...request } as never);
+  const childBinding = async (id: string) => (JSON.parse(await readFile(join(directory, "mesh", "runner", "sessions", id, "binding.json"), "utf8")) as { session: { hostEnvironment?: boolean } }).session.hostEnvironment;
+  const asked = await fromSandbox("a person's message", { title: "Its sub-task, on the host", hostEnvironment: true, placement: { hosts: [mine.device] } }) as { session: { id: string }; hostEnvironment?: true };
+  assert.deepEqual([asked.hostEnvironment, await childBinding(asked.session.id)], [true, true], "a sandboxed session's agent starts one directly on its host where the host's person asked for it");
+  const sandboxedChild = await fromSandbox("another message of theirs", { title: "Its sub-task, in the sandbox" }) as { session: { id: string }; hostEnvironment?: true };
+  assert.deepEqual([sandboxedChild.hostEnvironment, await childBinding(sandboxedChild.session.id)], [undefined, undefined], "and in the sandbox where nobody asked for the host");
   const personal = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: mine.person, modelId: `${mine.device}/faux/faux-1`, title: "Personal" })).session;
   const binding = JSON.parse(await readFile(join(directory, "mesh", "runner", "sessions", parseMeshSessionName(personal.id)!.session, "binding.json"), "utf8")) as { session: { hostEnvironment?: boolean } };
   assert.equal(binding.session.hostEnvironment, true, "a personal session runs on the host itself without asking, sandbox or not");
@@ -640,6 +649,10 @@ test("a person's session runs directly on their own sandboxed host, in the folde
   const authority = mine.sessions.authority();
   const asks = (host: boolean, hostSessions = false) => authority.authorize({ sessionId: parseMeshSessionName(sandboxed.id)!.session, actorId: boPerson, ownerId: boPerson, permission: "write", host, ...(hostSessions ? { hostSessions } : {}) });
   assert.deepEqual(await asks(true, true), { allowed: true, policyVersion: 1, ownerId: boPerson }, "a member's session runs no host commands unless the host's person granted them");
+  const theirsId = parseMeshSessionName(sandboxed.id)!.session;
+  await assert.rejects(authority.crossSessions({ id: theirsId, workspace: ws, owner: boPerson, title: "Theirs", createdAt: new Date().toISOString(), model: faux },
+    { sessionId: theirsId, actorId: boPerson, admissionId: admission(theirsId, boPerson, "their message"), callId: "theirs", action: "create", title: "Theirs, on the host", hostEnvironment: true, placement: { hosts: [mine.device] } } as never),
+  (error: unknown) => /for the host's own person, and for a member that person granted sessions on the host/.test((error as Error).message), "nor does their agent start one there");
   const grants = `/api/connectors/${mine.device}/host-grants/${ws}`;
   await assert.rejects(put(bo.api, grants, { level: "auto" }), refused(403, "refused"), "only a host's own person grants anything on it");
   await assert.rejects(put(ana.api, grants, { level: "auto", expiresAt: "2020-01-01T00:00:00.000Z" }), refused(400, "refused", /still to come/));
@@ -1027,7 +1040,7 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   await shown(ana, childName, seen => !seen.busy && seen.entries.filter(entry => entry.role === "user").length === 2);
   assert.match(String((await call({ action: "read", session: `s${"0".repeat(32)}` })).said), /has no such session of this workspace/);
   assert.match(String((await call({ action: "send", session: origin, message: "to myself" })).said), /That is this session itself/);
-  assert.match(String((await call({ action: "create", host_environment: true })).said), /runs in its host's sandbox/);
+  assert.match(String((await call({ action: "create", host_environment: true })).said), /names that one host in placement hosts/);
   assert.match(String((await call({ action: "create", placement: { hosts: ["elsewhere"] } })).said), /isn't a host of this workspace that this host reaches/);
 
   const authority = shared.sessions.authority();

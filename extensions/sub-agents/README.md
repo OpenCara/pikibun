@@ -22,8 +22,9 @@ It registers no tool. It adds the policy to each message's system prompt (`befor
 `sessions create` call (`tool_call`), and notes on its result how to collect it (`tool_result`). The `sessions` tool's
 own rules still apply: the agent starts sessions as its sender, at most twenty for a session, on this session's host,
 or on another of the workspace's hosts where this session's host is one of that sender's own or one they let act for
-them (`pikibun mesh serve HOST`; see [Hosts](../../docs/hosts.md#tokens-for-git-hosts)). `host_environment` is
-refused: an agent starts no session directly on a host. A sandboxed session's agent starts none with a message on a
+them (`pikibun mesh serve HOST`; see [Hosts](../../docs/hosts.md#tokens-for-git-hosts)). `host_environment: true`
+starts one directly on the host `placement.hosts` names, only in a message a person sent and where that person may
+start such a session there, and this extension adds no placement to such a call. A sandboxed session's agent starts none with a message on a
 host that runs sessions without a sandbox, unless a person sent the message it works on, and the note on such a
 refusal says so.
 
