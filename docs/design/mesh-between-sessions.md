@@ -47,13 +47,16 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   model, its transcripts and auto mode). `placement` naming another host is refused, and a host asked by another host's
   agent still starts a session only in the workspace its `between` request names (the `workspace` field isn't carried).
 - **A session of another workspace** is found by **read**, **ask**, **send**, **stop** and **archive** (and so
-  **wait**) where the person is the asking session's owner; then the person's permissions in it are decided in its
+  **wait**) where the person is the asking session's owner and sent the message themselves (not recorded as
+  unattended, as for a create there; a relay or a schedule's run reaches only the sessions the asking session started
+  there, its record's parent, so nothing unattended pulls another workspace's content into this one, whose readers
+  differ); then the person's permissions in it are decided in its
   own workspace, as for anyone (a viewer there reads it and sends nothing; a workspace they aren't a member of finds
   nothing). One on this host is found by its ID alone; one on another host needs `workspace` naming its workspace,
   which the asking host then reaches as it reaches its own workspace's hosts, and asks in that workspace. **list** and
   **search** take `workspace` the same way, for the owner, to cover that workspace instead (each session tagged with
   it), and `list` names the owner's workspaces this host follows (`reads`), marking `create: false` where create
-  starts none. A collaborator's message reaches no other workspace, and a host asked by another host's agent
+  starts none, and the asking session's own as current, whichever workspace it lists. A collaborator's message reaches no other workspace, and a host asked by another host's agent
   decides in the workspace its `between` names alone (the `workspace` field isn't carried). **Connections**
   name a parent, a child or a message's other session in another workspace to whoever may read it there, with its
   workspace.
@@ -161,9 +164,10 @@ host, and a model where that workspace allows none; naming its own workspace sta
 host's request that names a workspace starts it in the one it came from; connections name it to a reader there only.
 
 `tests/mesh-between.test.ts`, *the session's owner has its agent reach sessions of their other workspaces*: list and
-search with `workspace` cover that workspace on this host and another host it reaches, asked in that workspace; a
-session there is read by its ID, messaged, archived and read in a scheduled run; one on another host is asked for in
-its workspace; refused: an ask or send where the owner only views, a session in a workspace they aren't a member of,
+search with `workspace` cover that workspace on this host and another host it reaches, asked in that workspace, and
+still name this session's workspace current; a session there is read by its ID, messaged and archived; one on another host is asked for in
+its workspace; refused: an ask or send where the owner only views, a scheduled run's read of a session there this
+one didn't start, its list there and its read on another host there, a session in a workspace they aren't a member of,
 a workspace named that isn't the session's, a collaborator's read and list there, a workspace the host doesn't follow
 for them, and another host's agent asking for a session outside the workspace it asked in.
 

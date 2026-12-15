@@ -178,11 +178,13 @@ function qualified(result: unknown, away: string, self: string): SessionsToolRes
   return out as SessionsToolResult;
 }
 
-function inWorkspace(result: SessionsToolResult, workspace: string): SessionsToolResult {
+function inWorkspace(result: SessionsToolResult, workspace: string, home: string): SessionsToolResult {
   const input = result as Record<string, unknown>;
   const tag = (value: unknown) => (value && typeof value === "object" ? { ...value as CrossSessionSummary, workspace } : value);
   const out: Record<string, unknown> = { ...input };
-  delete out.workspaces;
+  if (Array.isArray(input.workspaces)) {
+    out.workspaces = (input.workspaces as SessionsWorkspace[]).map(({ current: _current, ...item }) => ({ ...item, ...(item.id === home ? { current: true as const } : {}) }));
+  }
   if (Array.isArray(input.sessions)) out.sessions = input.sessions.map(tag);
   if (input.session) out.session = tag(input.session);
   if (Array.isArray(input.results)) out.results = input.results.map(item => ({ ...(item as object), session: tag((item as { session?: unknown }).session) }));
@@ -387,11 +389,12 @@ export class SessionsBetween {
     return found;
   }
 
-  async #other(origin: Origin, workspace: string, person: string, id: string, permission: Permission, named?: string): Promise<{ session: HostedSession; permissions: Permission[]; elsewhere?: string }> {
+  async #other(origin: Origin, workspace: string, person: string, id: string, permission: Permission, attended: boolean, named?: string): Promise<{ session: HostedSession; permissions: Permission[]; elsewhere?: string }> {
     if (id === origin.id) throw new RunnerError(409, "That is this session itself.");
     const session = BARE_SESSION.test(id) ? await this.host.session(id) : undefined;
     const there = session ? await this.host.workspace(session) : undefined;
-    if (!session || !there || (there !== workspace && !this.#owners(origin, person)) || (named !== undefined && named !== there)) {
+    const reached = session !== undefined && (there === workspace || (this.#owners(origin, person) && (attended || (await this.host.kept(session)).parent === origin.id)));
+    if (!session || !there || !reached || (named !== undefined && named !== there)) {
       throw new RunnerError(404, "That host has no such session of this workspace. list shows the sessions of every host it reaches, a session on another host with its host after a dot: name it as list does"
         + " (and, for one of another workspace of the session's owner on another host, its workspace too).");
     }
@@ -409,11 +412,15 @@ export class SessionsBetween {
     return this.host.reads ? this.host.reads(person) : this.host.workspaces(person);
   }
 
-  async #scope(origin: Origin, workspace: string, request: SessionsToolRequest): Promise<string> {
+  async #scope(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<string> {
     const named = request.workspace;
     if (named === undefined || named === workspace || request.action === "create") return workspace;
     if (!this.#owners(origin, request.actorId)) {
       throw new RunnerError(403, "Only the session's owner has its agent reach sessions of another workspace, and this message is someone else's: work with this workspace's sessions, or ask the owner.");
+    }
+    if (!chain.person) {
+      throw new RunnerError(403, "Sessions of another workspace are reached only from a message the session's owner sent themselves, not one from another session or a scheduled run "
+        + "(but for the sessions this one started there, by their ids). Tell the person what you would look for there, so they ask for it in a message of their own.");
     }
     const found = (await this.#readsIn(request.actorId)).find(item => item.id === named);
     if (!found) throw new RunnerError(404, "This host follows no workspace of yours with that ID: list names the ones it does under workspaces.");
@@ -478,11 +485,11 @@ export class SessionsBetween {
     const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin, sandboxed: await this.host.sandboxed(origin) !== false,
       ...(ADMISSION.test(request.admissionId) ? { admission: request.admissionId } : {}) };
     const self = this.host.device;
-    const scope = await this.#scope(from, workspace, request);
+    const scope = await this.#scope(from, workspace, request, chain);
     const away = request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
     if (away?.host && away.host !== self) {
       const sent = await this.#away(away.host, from, scope, { ...request, targetSessionId: away.session }, chain);
-      return scope === workspace ? sent : inWorkspace(sent, scope);
+      return scope === workspace ? sent : inWorkspace(sent, scope, workspace);
     }
     const local = away ? { ...request, targetSessionId: away.session } : request;
     const home = request.action === "create" ? await this.#home(from, workspace, request, chain) : workspace;
@@ -495,7 +502,7 @@ export class SessionsBetween {
     }
     if (request.action === "list" || request.action === "search") {
       const found = await this.#everywhere(request.action, from, scope, local, chain, await this.#perform(from, scope, local, chain));
-      return scope === workspace ? found : inWorkspace(found, scope);
+      return scope === workspace ? found : inWorkspace(found, scope, workspace);
     }
     return this.#perform(from, workspace, local, chain, home);
   }
@@ -724,15 +731,15 @@ export class SessionsBetween {
     const target = request.targetSessionId;
     const message = request.message;
     if (action === "list") return this.#list(origin, workspace, request.actorId);
-    if (action === "read") return this.#readOther(origin, workspace, request.actorId, target!, request.messageId, request.limit ?? crossSessionLimits.defaultEntries, request.workspace);
+    if (action === "read") return this.#readOther(origin, workspace, request.actorId, target!, request.messageId, request.limit ?? crossSessionLimits.defaultEntries, chain.person, request.workspace);
     if (action === "search") return this.#search(origin, workspace, request.actorId, request.query!, request.limit ?? crossSessionLimits.defaultMatches);
     if (action === "ask" || action === "send") {
-      const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write", request.workspace);
+      const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write", chain.person, request.workspace);
       await this.#keptInSandbox(origin, chain, action, other.session);
       return { message: await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true)) };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain, home);
-    const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage", request.workspace);
+    const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage", chain.person, request.workspace);
     if (action === "stop") return { stopped: await this.host.stop(other.session, request.actorId) };
     await this.host.archive(other.session, request.actorId);
     return { archived: other.session.id };
@@ -764,8 +771,8 @@ export class SessionsBetween {
     return view.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId));
   }
 
-  async #readOther(origin: Origin, workspace: string, person: string, target: string, messageId: string | undefined, limit: number, named?: string): Promise<SessionsToolResult> {
-    const other = await this.#other(origin, workspace, person, target, "read", named);
+  async #readOther(origin: Origin, workspace: string, person: string, target: string, messageId: string | undefined, limit: number, attended: boolean, named?: string): Promise<SessionsToolResult> {
+    const other = await this.#other(origin, workspace, person, target, "read", attended, named);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > crossSessionLimits.readEntries) throw new RunnerError(400, `The limit is 1 to ${crossSessionLimits.readEntries}.`);
     const message = messageId === undefined ? undefined : (await this.#read()).find(item => item.id === messageId && item.originSessionId === origin.id && item.targetSessionId === other.session.id && item.submissionId);
     if (messageId !== undefined && !message) throw new RunnerError(404, "This session sent that session no such message.");

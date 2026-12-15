@@ -242,7 +242,8 @@ test("the session's owner has its agent reach sessions of their other workspaces
   const listed = await at.between.ask(origin, request("app-20", { action: "list", workspace: OTHER })) as { sessions: { id: string; workspace?: string }[]; workspaces?: unknown };
   assert.deepEqual(listed.sessions.map(item => `${item.id} ${item.workspace}`).sort(), [`sfar.${PEER} ${OTHER}`, `sthere ${OTHER}`, `sviewed ${OTHER}`],
     "list covers that workspace, on this host and the others it reaches, each named with its workspace");
-  assert.equal(listed.workspaces, undefined);
+  assert.deepEqual(listed.workspaces, [{ id: WORKSPACE, name: "Team", current: true }, { id: OTHER, name: "Other" }, { id: "r".repeat(43), name: "Read only", create: false }],
+    "still naming this session's own workspace as current");
   assert.deepEqual(asked.at(-1), { device: PEER, workspace: OTHER, action: "list", target: undefined }, "another host is asked in that workspace");
   const here = await at.between.ask(origin, request("app-20", { action: "list" })) as { sessions: { id: string }[] };
   assert.ok(!here.sessions.some(item => item.id === "sthere"), "left out, list covers this workspace alone");
@@ -276,7 +277,10 @@ test("the session's owner has its agent reach sessions of their other workspaces
     refusal(404, /no such session of this workspace/), "another host's agent reaches only the workspace it asked in");
 
   await scheduled(at, "schedule:x:20");
-  await at.between.ask(origin, request("schedule:x:20", { action: "read", targetSessionId: "sthere" }));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:20", { action: "read", targetSessionId: "sthere" })), refusal(404, /no such session of this workspace/),
+    "a scheduled run, or a message from another session, doesn't reach a session there that this one didn't start");
+  await assert.rejects(at.between.ask(origin, request("schedule:x:20", { action: "list", workspace: OTHER })), refusal(403, /only from a message the session's owner sent themselves/));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:20", { action: "read", targetSessionId: `sfar.${PEER}`, workspace: OTHER })), refusal(403, /only from a message the session's owner sent/));
   assert.deepEqual(await at.between.ask(origin, request("app-24", { action: "archive", targetSessionId: "sthere" })), { archived: "sthere" });
 });
 
