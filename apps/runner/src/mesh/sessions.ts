@@ -546,7 +546,7 @@ export class MeshSessions {
       start: (origin, person, input) => this.#startChild(origin, person, input),
       reached: async (person, workspace, action, fromWorkspace, session) => {
         const standing = session ? { owner: session.owner, grants: await this.#sessionGrants(session.id) } : undefined;
-        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, action !== "list" && action !== "search" && action !== "read", { fromWorkspace });
+        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace });
       },
       sandboxed: async session => {
         const runtime = this.#serving();

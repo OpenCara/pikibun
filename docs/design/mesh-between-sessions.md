@@ -110,8 +110,9 @@ both, so its person can see afterwards that an agent left the sandbox or crossed
   Its `create` entry carries the same `hostEnvironment` and `fromWorkspace`. Each `list`, `search`, `read`, `ask`,
   `send`, `stop` and `archive` the sessions tool did in another workspace is an entry `reached:` and the action, in
   that workspace, with `fromWorkspace`, and with the session where it is on this host. One on another host is
-  entered without it, and the host asked enters the request as it enters any `between`. A refused call enters
-  nothing. The review decides these entries again as it decides the others: one with a session by the permission the
+  entered without it, and the host asked enters the request as it enters any `between`. Each one done counts, reads
+  and lists too (another host's `between` doesn't count those), so a listed entry never says it happened 0 times. A
+  refused call enters nothing. The review decides these entries again as it decides the others: one with a session by the permission the
   action needs there, one without by the person's membership. `pikibun mesh allowed` names the marks of what it
   lists.
 - **Not recorded**: which session asked, beyond its workspace (and the parent of a session it started), and the

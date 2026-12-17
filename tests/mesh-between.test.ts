@@ -487,9 +487,9 @@ test("a sandboxed workspace session's agent lists, reads and messages its owner'
     "a message from another session reaches none of it");
 
   const ledger = await at.allowed(entries => entries.some(entry => entry.action === "reached:send"));
-  assert.deepEqual(ledger.filter(entry => entry.action.startsWith("reached:")).map(entry => [entry.action, entry.workspace === personal, entry.session ?? "", entry.fromWorkspace === at.workspace]).sort(),
-    [["reached:list", true, "", true], ["reached:read", true, "spersonal", true], ["reached:send", true, "spersonal", true]],
-    "the host's ledger has each reach into Personal, with the workspace it came from");
+  assert.deepEqual(ledger.filter(entry => entry.action.startsWith("reached:")).map(entry => [entry.action, entry.workspace === personal, entry.session ?? "", entry.fromWorkspace === at.workspace, entry.count]).sort(),
+    [["reached:list", true, "", true, 1], ["reached:read", true, "spersonal", true, 1], ["reached:send", true, "spersonal", true, 1]],
+    "the host's ledger has each reach into Personal, counted, with the workspace it came from");
 });
 
 test("a session an agent started directly on its host, asked for or beside its parent, or in another workspace, says so in its activity and in its host's ledger", bounded, async t => {
