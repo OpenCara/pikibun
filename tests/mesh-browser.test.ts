@@ -24,6 +24,7 @@ import { keyProver, keySigner, newBrowserKey, publicKeyOfSecret, signingKey, typ
 import { LogStore } from "../packages/shared/src/mesh-log-store.js";
 import { connectionProofLimits, connectionStatement, verifyConnectionProof, type ConnectionChallenge, type ConnectionProof } from "../packages/shared/src/mesh-proof.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
+import { servedHostKey, servesOn, trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
 import type { SessionView } from "../packages/shared/src/types.js";
 import { bash, git } from "./helpers/workspaces.js";
 
@@ -370,6 +371,49 @@ test("a browser's key asks its person's hosts only for the own actions a browser
   const fromPhone = await asked(phone, "credentials");
   assert.equal(fromPhone.status, 200, "a full device of the person is answered what a browser is refused");
   assert.deepEqual((fromPhone.body as { credentials: unknown[] }).credentials, []);
+});
+
+test("a browser's key trusts no host with its person's tokens and model keys: a host only a browser trusted is sent none, and an app's trust stands over a browser's", bounded, async t => {
+  const [laptop, spare] = await Promise.all([host(t, "Laptop"), host(t, "Spare")]);
+  assert.equal(await spare.logs.enrolWith(enrolment(await laptop.logs.enrolCode())), laptop.person);
+  const tab = await app(t, "Browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
+  await tab.enrol(await laptop.logs.enrolCode("browser"));
+  const phone = await app(t, "Phone");
+  await phone.enrol(await laptop.logs.enrolCode());
+  await until(async () => (await laptop.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "both hosts saying where they are reached");
+  const ask = (action: MeshOwnAction, body: unknown) => askOwn(spare.endpoint, laptop.person, laptop.address(), action, body);
+  assert.equal((await ask("credential-add", { host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" })).status, 200);
+  assert.equal((await ask("model-key-add", { provider: "openai", key: "sk-proj-abcdefgh1234" })).status, 200);
+  await laptop.logs.set(trustedHostKey(laptop.device), true);
+  const key = trustedHostKey(spare.device);
+  const setting = async () => (await laptop.logs.me()).state.settings[key];
+  const passed = async () => {
+    await spare.logs.pull(laptop.address(), [laptop.person]);
+    await laptop.sessions.own.sync();
+    return [(await spare.sessions.credentials.list()).length, (await spare.sessions.modelKeys.list()).length];
+  };
+
+  await assert.rejects(tab.trustHost(spare.device, true), refused(403, /^A browser doesn't choose which of your hosts keep your tokens and model keys/));
+  await assert.rejects(tab.serveOn(spare.device, true), refused(403, /^A browser doesn't choose which hosts your account's tokens serve/));
+  await tab.logs.set(key, true);
+  await tab.logs.set(servedHostKey(spare.device), true);
+  await tab.sync();
+  await until(setting, value => value === true, "the laptop taking the browser's own write");
+  const { state } = await laptop.logs.me();
+  assert.deepEqual([trustedHosts(state), servesOn(state, spare.device)], [[laptop.device], false], "what a browser's key signed counts in the log, and trusts nothing");
+  assert.deepEqual(await passed(), [0, 0], "no token or model key is sent to a host only a browser trusted");
+  assert.equal((await ask("credentials-sync", { credentials: [], removed: {} })).status, 403);
+  assert.equal((await ask("model-keys-sync", { keys: [], removed: {} })).status, 403);
+
+  await phone.trustHost(spare.device, true);
+  await phone.sync();
+  await until(async () => trustedHosts((await laptop.logs.me()).state).length, count => count === 2, "the laptop taking the app's trust");
+  assert.deepEqual(await passed(), [1, 1], "an app's trust passes them");
+  await tab.sync();
+  await tab.logs.set(key, null);
+  await tab.sync();
+  await until(setting, value => value === undefined, "the laptop taking the browser's later write");
+  assert.deepEqual(trustedHosts((await laptop.logs.me()).state).sort(), [laptop.device, spare.device].sort(), "and a browser's write after it changes nothing");
 });
 
 test("a host passes on to the devices connected to it what it fetched from another, and an app tells a host what it signed with no host in reach", bounded, async t => {

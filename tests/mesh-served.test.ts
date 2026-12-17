@@ -68,11 +68,14 @@ async function joins(owner: Host, workspace: string, member: Host, role: "admin"
 const identity = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
 const refused = (status: number, said?: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && (!said || said.test(error.message));
 
-test("the hosts a person's tokens serve their sessions on are settings of their log, one for each host", () => {
-  const [first, second] = [identity("a"), identity("b")];
-  const user = { settings: { [servedHostKey(first)]: true, [servedHostKey(second)]: false, "served.nothex": true, name: "Bo" } } as unknown as UserLogState;
+test("the hosts a person's tokens serve their sessions on are settings of their log, one for each host, that a full device wrote", () => {
+  const [first, second, third, device] = [identity("a"), identity("b"), identity("c"), identity("d")];
+  const wrote = (...values: [unknown, boolean?][]) => values.map(([value, browser]) => ({ value, by: { device, ...(browser ? { browser: true } : {}) } }));
+  const user = { settings: { name: "Bo" }, trustWrites: {
+    [servedHostKey(first)]: wrote([true], [null, true]), [servedHostKey(second)]: wrote([true], [false]), [servedHostKey(third)]: wrote([true, true]), "served.nothex": wrote([true]),
+  } } as unknown as UserLogState;
   assert.deepEqual(servedHosts(user), [first]);
-  assert.deepEqual([servesOn(user, first), servesOn(user, second), servesOn(undefined, first)], [true, false, false]);
+  assert.deepEqual([servesOn(user, first), servesOn(user, second), servesOn(user, third), servesOn(undefined, first)], [true, false, false, false]);
   assert.deepEqual(servedHosts(undefined), []);
 });
 

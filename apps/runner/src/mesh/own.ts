@@ -3,7 +3,7 @@ import { ACCOUNT_FILE, AccountBackups, parseAccountSession } from "../../../../p
 import { MeshError, type MeshAsked, type MeshEndpoint } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import { credentialOfferName, modelKeyOfferName } from "../../../../packages/shared/src/mesh-offers.js";
-import { parseKeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
+import { parseKeptPreferences, preferencesSetBy } from "../../../../packages/shared/src/mesh-preferences.js";
 import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
 import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
 import { browserMayAsk, type MeshAddress, type MeshOwnRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
@@ -150,8 +150,9 @@ export class OwnRequests {
     if (action === "preferences") {
       const theirs = parseKeptPreferences(fields(body, ["preferences"])?.preferences);
       if (!theirs) throw new RunnerError(400, "That isn't a person's private preferences");
-      const { person } = await this.logs.me();
-      const merged = await this.logs.preferences.merge(person, theirs);
+      const { person, state } = await this.logs.me();
+      const browser = state.devices.find(device => device.key === peer)?.kind === "browser";
+      const merged = await this.logs.preferences.merge(person, browser ? preferencesSetBy(theirs, peer) : theirs);
       if (merged.changed) void this.sharePreferences(peer);
       return { preferences: merged.kept };
     }

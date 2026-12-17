@@ -678,6 +678,26 @@ describe("settings", () => {
     expect(app.shows("id:host-token-trust")).toBe(false);
   });
 
+  test("in a browser, trusting a host with your tokens or with your account is shown and not offered, with where to do it", async () => {
+    const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box" };
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"] }] } },
+      [`GET ${ORIGIN}/api/trusted-hosts`]: { body: { hosts: [] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host, theirs] } },
+      [`GET ${ORIGIN}/api/served-hosts`]: { body: { hosts: [] } },
+    }, { host: { params: { browser: true } } });
+    await app.waitFor("id:hosts-shared");
+    await app.press("label:grace-box");
+    await app.waitFor("text:Off: your account's tokens never reach this host · set from the app or one of your hosts, not a browser");
+    expect(app.enabled("id:host-trust-toggle-c2")).toBe(false);
+
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "access");
+    await app.waitFor("text:Not trusted: keeps only the tokens and keys given to it, and passes them to no other host · set from the app or one of your hosts, not a browser");
+    expect(app.enabled("id:host-token-trust-toggle")).toBe(false);
+    expect(app.requests().some(item => item.method === "PUT" || item.method === "DELETE")).toBe(false);
+  });
+
   test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let asked = false;

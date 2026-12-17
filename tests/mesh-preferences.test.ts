@@ -14,7 +14,7 @@ import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
 import { backupLimits, openBackup, parsePersonBackup, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
+import { newBrowserKey, newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
 import {
   changePreferences, MeshPreferences, mergePreferences, parseKeptPreferences, PREFERENCES_FILE, preferenceLimits, preferenceValues, type KeptPreferences, type Preferences,
 } from "../packages/shared/src/mesh-preferences.js";
@@ -29,6 +29,8 @@ const B = "B".repeat(43);
 const W1 = "W".repeat(43);
 const W2 = "X".repeat(43);
 const NOON = Date.parse("2026-12-03T12:00:00.000Z");
+const DAY_AFTER = Date.parse("2026-12-04T12:00:00.000Z");
+const LATEST = "9999-12-31T23:59:59.999Z";
 
 setTimeout(() => { process.stderr.write("tests/mesh-preferences.test.ts: still running after 300s\n"); process.exit(1); }, 300_000).unref();
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-preferences.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
@@ -89,16 +91,16 @@ test("a preference is the latest one set, by when it was set and then by which d
 
   const behind = changePreferences(first.kept, { theme: "light" }, B, NOON - 60_000);
   assert.equal(behind.kept.theme!.at, "2026-12-03T12:00:00.001Z", "a change is later than what it replaced, though the device's clock is behind");
-  assert.deepEqual(mergePreferences(first.kept, behind.kept), { kept: behind.kept, changed: true });
-  assert.deepEqual(mergePreferences(behind.kept, first.kept), { kept: behind.kept, changed: false }, "an older one changes nothing, and a merge twice is a merge once");
+  assert.deepEqual(mergePreferences(first.kept, behind.kept, DAY_AFTER), { kept: behind.kept, changed: true });
+  assert.deepEqual(mergePreferences(behind.kept, first.kept, DAY_AFTER), { kept: behind.kept, changed: false }, "an older one changes nothing, and a merge twice is a merge once");
 
   const tie = (by: string, theme: "dark" | "pikibun"): KeptPreferences => ({ theme: { value: theme, at: "2026-12-03T13:00:00.000Z", by } });
-  assert.equal(mergePreferences(tie(A, "dark"), tie(B, "pikibun")).kept.theme!.value, "pikibun");
-  assert.equal(mergePreferences(tie(B, "pikibun"), tie(A, "dark")).kept.theme!.value, "pikibun", "of two set at once, the same device's wins everywhere");
+  assert.equal(mergePreferences(tie(A, "dark"), tie(B, "pikibun"), DAY_AFTER).kept.theme!.value, "pikibun");
+  assert.equal(mergePreferences(tie(B, "pikibun"), tie(A, "dark"), DAY_AFTER).kept.theme!.value, "pikibun", "of two set at once, the same device's wins everywhere");
 
   const cleared = changePreferences(behind.kept, { theme: null, language: "zh-Hant" }, A, NOON + 5000);
   assert.deepEqual(preferenceValues(cleared.kept), { theme: null, language: "zh-Hant", workspaceOrder: [W1, W2] }, "a cleared one is kept as cleared, so that it travels");
-  assert.equal(mergePreferences(first.kept, cleared.kept).kept.theme!.value, null);
+  assert.equal(mergePreferences(first.kept, cleared.kept, DAY_AFTER).kept.theme!.value, null);
 
   for (const [change, what] of [
     [{ font: "big" }, /isn't one/], [{ theme: "blue" }, /theme/], [{ language: "not a language" }, /language/], [{ workspaceOrder: [W1, W1] }, /workspaceOrder/],
@@ -113,6 +115,62 @@ test("a preference is the latest one set, by when it was set and then by which d
   ]) assert.equal(parseKeptPreferences(wrong), undefined, JSON.stringify(wrong));
   assert.deepEqual(parseKeptPreferences({ font: { value: "big", at: "2026-12-03T12:00:00.000Z", by: A }, theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: A } }),
     { theme: { value: "dark", at: "2026-12-03T12:00:00.000Z", by: A } }, "a preference of a later version is left out, and the rest are kept");
+});
+
+test("a merge leaves out a preference dated more than five minutes ahead of the device's clock, and a change made after one kept from before reads back from the file", async () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const dark = (when: string, by = B): KeptPreferences => ({ theme: { value: "dark", at: when, by } });
+  assert.equal(preferenceLimits.aheadMs, 5 * 60_000);
+  assert.deepEqual(mergePreferences({}, dark(LATEST), NOON), { kept: {}, changed: false }, "one dated at the end of time wins nothing");
+  assert.deepEqual(mergePreferences({}, dark(at(NOON + 6 * 60_000)), NOON), { kept: {}, changed: false });
+  assert.deepEqual(mergePreferences({}, dark(at(NOON + 4 * 60_000)), NOON), { kept: dark(at(NOON + 4 * 60_000)), changed: true }, "a clock a little ahead is taken");
+  assert.equal(mergePreferences({}, dark(at(NOON + 6 * 60_000)), NOON + 2 * 60_000).changed, true, "and one left out is taken once the device's clock comes near it");
+
+  const pinned: KeptPreferences = { theme: { value: "pikibun", at: LATEST, by: B } };
+  assert.deepEqual(mergePreferences(pinned, dark(at(NOON), A), NOON), { kept: dark(at(NOON), A), changed: true }, "one kept from before is beaten by any other");
+  assert.deepEqual(mergePreferences(dark(at(NOON), A), pinned, NOON), { kept: dark(at(NOON), A), changed: false });
+  const changed = changePreferences(pinned, { theme: "light" }, A, NOON);
+  assert.equal(changed.kept.theme!.at, at(NOON), "a change made after it is dated by the device's clock, not after it");
+  for (const now of [NOON, Date.parse(LATEST) - 1000, Date.parse(LATEST) + 1000]) {
+    const made = changePreferences(pinned, { theme: "light" }, A, now).kept;
+    assert.deepEqual(parseKeptPreferences(JSON.parse(JSON.stringify(made))), made, `a change at ${now} is dated with a time the file takes`);
+  }
+
+  const keep = new MemoryKeep();
+  await keep.write(PREFERENCES_FILE, JSON.stringify({ version: 1, person: A, preferences: { ...pinned, language: { value: "ja", at: at(NOON), by: B } } }));
+  const kept = new MeshPreferences(keep, () => NOON);
+  assert.deepEqual(preferenceValues(await kept.kept(A)), { theme: "pikibun", language: "ja" });
+  assert.equal((await kept.merge(A, { theme: { value: "dark", at: LATEST, by: A } })).changed, false, "the device's own clock bounds what it merges");
+  await kept.change(A, { theme: "light" }, B, NOON + 1);
+  assert.deepEqual(preferenceValues(await kept.kept(A)), { theme: "light", language: "ja" }, "the file still reads, with the change in it");
+  assert.equal(JSON.parse((await keep.read(PREFERENCES_FILE))!).preferences.theme.at, at(NOON + 1));
+});
+
+test("a browser sets all of its person's preferences on their hosts, those the hosts act on included, and a host takes from it only what it set itself", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const tab = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Browser", ...loopback, background: false, kind: "browser", device: await newBrowserKey() });
+  t.after(() => tab.close());
+  await tab.enrol(await laptop.logs.enrolCode("browser"));
+  const phone = await app(t, "Phone");
+  await phone.client.enrol(await laptop.logs.enrolCode());
+  const { person } = await laptop.logs.me();
+  const send = (from: MeshClient, preferences: unknown) => askOwn(from.endpoint, person, laptop.address(), "preferences", { preferences });
+
+  const set = { theme: "dark", instructions: "Answer as the browser asked.", environment: { APP_FROM: "browser" }, hostDefaults: { previewMiB: 25 } };
+  await tab.setPreferences(set);
+  assert.equal((await send(tab, await tab.logs.preferences.kept(person))).status, 200);
+  assert.deepEqual(await values(laptop), set, "a browser sets the preferences hosts act on, as the owner decided");
+  assert.deepEqual(await laptop.hostDefaults(), { previewMiB: 25 });
+  assert.deepEqual(Object.values(await laptop.logs.preferences.kept(person)).map(entry => entry.by), [tab.device, tab.device, tab.device, tab.device]);
+
+  const now = new Date().toISOString();
+  const named = await send(tab, { language: { value: "fr", at: now, by: phone.client.device }, theme: { value: "light", at: now, by: tab.device } });
+  assert.equal(named.status, 200);
+  assert.deepEqual([(await values(laptop)).language, (await values(laptop)).theme], [undefined, "light"], "what a browser sends in another device's name is left out, and what it sets itself is taken");
+  assert.equal((await send(tab, { theme: { value: "pikibun", at: LATEST, by: tab.device } })).status, 200);
+  assert.equal((await values(laptop)).theme, "light", "and one dated far ahead of the host's clock is left out");
+  assert.equal((await send(phone.client, { language: { value: "fr", at: now, by: tab.device } })).status, 200);
+  assert.equal((await values(laptop)).language, "fr", "an app passes on what another device set, as a host does");
 });
 
 test("a person's chat default, the host, model and reasoning level their sessions start with, is a private preference", () => {
