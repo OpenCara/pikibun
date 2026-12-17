@@ -59,8 +59,9 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
    launcher), and the tunnel's gate, link and lifetime are unchanged.
 7. **The desktop's parts, in the sandbox.** `sandbox-python/desktop.py`, standard-library Python embedded like the
    other drivers and written afresh at each sandbox open, runs between the driver and the program: it starts TigerVNC's
-   `Xvnc` on a free display (`-nolisten tcp`, no VNC password, and its RFB server on a Unix socket only: decision 10),
-   runs the program with `DISPLAY` set, a fontconfig file of its own (the sandbox has no `/etc/fonts`, as the browser found) and its output passed on, and
+   `Xvnc` on a free display (`-nolisten tcp`, no VNC password, its RFB server on a Unix socket only: decision 10, and
+   its X display behind a cookie: decision 11),
+   runs the program with `DISPLAY` and `XAUTHORITY` set, a fontconfig file of its own (the sandbox has no `/etc/fonts`, as the browser found) and its output passed on, and
    serves the viewer's files and the WebSocket bridge on the declared port, on loopback. The bridge relays binary
    WebSocket frames to the display's RFB socket and back (RFC 6455: masked client frames, ping, close; at most 16 viewers,
    frames up to 16 MiB). It pings each viewer every 30 seconds and lets go of one it hasn't heard from in 90 (a laptop
@@ -128,10 +129,39 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
       Chromium, during that call, would be sent it; the browser's pages are the session's own, and the desktop ends with
       the call. A person's own browser on the host gets no cookie and so can't drive the desktop at its loopback port
       any more: the App tab and the tunnel's link are the way in.
-    - **Still open.** `Xvnc`'s X display itself (`/tmp/.X11-unix/X<n>`, `-nolisten tcp`) is started without `-auth`,
-      and X then admits local clients by its host list, so on a session that runs on its host, without the sandbox's
-      own `/tmp` and network namespace, another local user's X client may reach the display. That is X's access control, not the RFB server's, and needs an Xauthority cookie the
-      program is given; it is not part of issue 747.
+    - **The X display**, which the same `Xvnc` serves, has an access control of its own: decision 11.
+11. **A cookie for the X display** (issue 771). `Xvnc` is an X server as well as an RFB server, and it was started
+    without `-auth`. An X server with no authorization file admits every local client, so on a session that runs on
+    its host, without the sandbox's own `/tmp` and network namespace, another local user's X client could connect to
+    the display (`/tmp/.X11-unix/X<n>`, or Linux's abstract socket of the same name) and read the screen, send keys and
+    pointer events, and read the clipboard. Now:
+    - **An Xauthority file made at each start.** Before each `Xvnc` it starts, the helper writes `Xauthority` in the
+      desktop's 0700 directory, mode 0600: one MIT-MAGIC-COOKIE-1 record of 128 random bits (`secrets.token_bytes`)
+      for that attempt's display number and any host name (`FamilyWild`, which libXau's `XauGetBestAuthByAddr`
+      matches whatever the client's host name, so a sandbox's own host name, or a host renamed while the desktop runs,
+      doesn't lose it). It writes libXau's format
+      itself (a 16-bit family, then the address, the display number, the protocol's name and the cookie, each after
+      its 16-bit big-endian length), so the host needs no `xauth`. A client looks for its display's number, so when
+      `Xvnc` exits before its display is ready and the next number is tried, the file is written again for that one.
+    - **`Xvnc -auth <file>`, and the program gets it.** An X server given a file reads every record in it when a client
+      connects for the first time (and again when the file changes), and once it holds one, it admits only the
+      clients that present it; while the file is missing or holds none it admits every local client (`os/auth.c`,
+      `CheckAuthorization`). So the file is written before `Xvnc` starts and goes, with the directory, only after
+      `Xvnc` has stopped. The program gets the file in `XAUTHORITY`, in place of any the host's environment named,
+      and the programs it starts inherit it; an X client started by any other command doesn't have it.
+    - **No abstract socket on Linux, where the path socket can be made.** On Linux, X's `local` transport is the
+      abstract socket `@/tmp/.X11-unix/X<n>`, which has no file permissions and reaches across mount namespaces, and
+      `unix` is the path socket (libxtrans' `Xtranssock.c`; `-nolisten <transport>` is in `Xserver(1)`, which
+      TigerVNC's `Xvnc(1)` refers to for the X server's options). There the helper passes `-nolisten local`, so the
+      display has the path socket only; current libxtrans clients no longer connect to abstract sockets anyway. An
+      `Xvnc` with no listener at all can't start, so the helper does it only where `/tmp/.X11-unix` is a directory,
+      not a link, that the session can write to, or is missing from a writable `/tmp`. WSLg mounts it read-only (or
+      links it to `/mnt/wslg`), so a session on a WSL host keeps the abstract socket, which the cookie guards like the
+      path one. Off Linux, `local` is the path socket itself, and nothing is dropped. `-nolisten tcp` was passed
+      already.
+    - **What the cookie is for.** The path socket is in the shared `/tmp/.X11-unix`, not in the desktop's directory,
+      so in a session on its host other users still reach the socket: the cookie is what keeps them off the display.
+      A program of the session's own user can read the file, as it can read the session's other files.
 
 ## Where things are
 
@@ -143,7 +173,7 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 | `serve.desktop` | `packages/shared/src/browser.ts` (`BrowserServe`, `desktopLimits`); `apps/runner/src/browser-command.ts` (`serveRequest`); `session/tools/browser.ts` |
 | The desktop helper | `apps/runner/src/sandbox-python/desktop.py` (`DESKTOP_DRIVER`), started by `service.py` and `browser.py`; `sandbox.ts` mounts it at `/opt/pikibun/desktop/pikibun-desktop` |
 | NVIDIA's devices | `apps/runner/src/host-config.ts` (`gpuMounts`); `tests/host-config.test.ts` |
-| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc` on a Unix socket, the `Host`, `Origin` and secrets it refuses, an `Xvnc` without `-rfbunixpath`, and the service's secret), `tests/tunnel.test.ts` (the secret from the `ready` notice to the gate's cookie), `tests/browser-command.test.ts` (Chromium's cookie), `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
+| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc` on a Unix socket, the `Host`, `Origin` and secrets it refuses, an `Xvnc` without `-rfbunixpath`, the display's Xauthority file: `-auth`, `XAUTHORITY`, its record, mode and removal, and its number through a retry, and the service's secret), `tests/tunnel.test.ts` (the secret from the `ready` notice to the gate's cookie), `tests/browser-command.test.ts` (Chromium's cookie), `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
 
 ## Later
 
