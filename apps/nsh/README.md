@@ -224,7 +224,9 @@ Installing it:
   once the app has quit. An app run from its disk image or its download (App Translocation) is asked to move to
   Applications first.
 - **Linux**: the same with the app's folder, unpacked from the `.tar.gz` next to it; the relauncher starts it with the
-  display's environment (`DISPLAY`, `WAYLAND_DISPLAY` and the like, granted in `nsh.json`).
+  display's environment (`DISPLAY`, `WAYLAND_DISPLAY` and the like, granted in `nsh.json`). Before the swap, `ldd`
+  (where the system has it) checks that the new program finds every library and glibc version it needs here: one
+  that doesn't (0.55.0 to 0.57.0 needed glibc 2.43, #808) is refused, and the app that runs stays where it is.
 
 The scripts are in `src/lib/update-scripts.ts`; `tests/app-update-scripts.test.ts`, at the repository's root, runs the
 Linux one against a stand-in app and checks both parse. A failed update says why and offers the release page; one that

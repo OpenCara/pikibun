@@ -446,10 +446,14 @@ jobs:
           path: ${{ runner.temp }}/release/*
           if-no-files-found: error
 
+  # Built on Ubuntu 24.04, never ubuntu-latest: the app needs the glibc of the image it was built on, and 0.55.0 to
+  # 0.57.0, built on Ubuntu 26.04, needed glibc 2.43 and started nowhere older (#808). 24.04's 2.39 runs on Ubuntu 24.04,
+  # Debian 13, Fedora 40 and newer, which have the GTK 4 and WebKitGTK 6.0 it links too; scripts/glibc.mjs
+  # (LINUX_APP_GLIBC) fails the job where the package needs more.
   linux:
     needs: [check, ci]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
     steps:
@@ -477,7 +481,7 @@ jobs:
           PIKIBUN_RELAY_TOKEN: ${{ secrets.PIKIBUN_RELAY_TOKEN }}
         run: node scripts/relay-token.mjs ${{ startsWith(github.ref, 'refs/tags/') && '--required' || '' }}
       # What Native Shell's Linux runner is built against. The runner is this job's own, so it needs the C library of
-      # this runner's Ubuntu or a newer one.
+      # this runner's Ubuntu (24.04) or a newer one.
       - name: GTK and WebKitGTK
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
       # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
@@ -488,7 +492,8 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --no-self-update
       - uses: ./.github/actions/cargo
         with:
-          cache: release-app-linux
+          # Named after the image: dependencies built on another one carry its C objects and build scripts.
+          cache: release-app-linux-ubuntu-24.04
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
@@ -514,6 +519,11 @@ jobs:
             || { echo "::error::The tarball has no executable Pikibun/Pikibun, which the app's update starts."; exit 1; }
           echo "$listing" | awk '$NF == "Pikibun/nsh/" { found = 1 } END { exit !found }' \
             || { echo "::error::The tarball has no Pikibun/nsh/ folder, by which the app's update knows its folder."; exit 1; }
+      - name: The package runs on glibc 2.39 and newer (scripts/glibc.mjs)
+        run: |
+          mkdir -p "$RUNNER_TEMP/glibc"
+          tar -xzf "$RUNNER_TEMP/release/Pikibun-$VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/glibc"
+          node scripts/glibc.mjs "$RUNNER_TEMP/glibc/Pikibun"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: app-linux
@@ -1080,6 +1090,7 @@ jobs:
           sparse-checkout: |
             .node-version
             packages/tui/scripts
+            scripts/glibc.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
