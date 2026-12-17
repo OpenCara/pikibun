@@ -51,6 +51,26 @@ test("the command fails the job with an error for a package that needs a newer g
   assert.match(tooNew.stdout, /^::error::.*needs glibc 2\.43, newer than 2\.39/m);
 });
 
+function loads(file: string, seen = new Set<string>()): Set<string> {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  for (const [, target] of readFileSync(path.join(root, file), "utf8").matchAll(/^(?:import|export)\s[^;]*?from\s+"(\.{1,2}\/[^"]+)"/gm)) {
+    loads(path.posix.normalize(path.posix.join(path.posix.dirname(file), target!)), seen);
+  }
+  return seen;
+}
+
+test("the terminal app's start check checks out every file its script loads", () => {
+  const start = job(readFileSync(path.join(root, ".github", "workflows", "release-app.yml"), "utf8"), "tui-start");
+  const listed = /sparse-checkout: \|\n((?: {12}\S.*\n)+)/.exec(start)?.[1]?.trim().split(/\s+/) ?? [];
+  assert.ok(listed.includes("packages/tui/scripts"), `the job's sparse checkout: ${listed.join(", ")}`);
+  const loaded = loads("packages/tui/scripts/start.mjs");
+  assert.ok(loaded.has("scripts/glibc.mjs"), "start.mjs loads the glibc check through binary.mjs");
+  for (const file of loaded) {
+    assert.ok(listed.some(item => file === item || file.startsWith(`${item}/`)), `${file}, which start.mjs loads, isn't in tui-start's sparse checkout`);
+  }
+});
+
 test("the release builds the Linux app on a pinned image and checks the package it made", () => {
   const linux = job(readFileSync(path.join(root, ".github", "workflows", "release-app.yml"), "utf8"), "linux");
   assert.match(linux, /^ {4}runs-on: ubuntu-24\.04$/m, "never ubuntu-latest, whose label GitHub moves to newer glibcs");
