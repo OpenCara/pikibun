@@ -143,7 +143,6 @@ export interface SessionRecord {
   hostDirectory?: string;
   portable?: true;
   detached?: true;
-  audienceSharing?: true;
   activity?: SessionActivity;
   nextScheduledAt?: string;
   pullRequest?: SessionPullRequest;

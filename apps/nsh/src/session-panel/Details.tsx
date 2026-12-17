@@ -381,13 +381,6 @@ function PeopleSection(props: Part & { workspaceRole: WorkspaceRole | undefined 
     }, targetManages() ? "Session role removed. As a workspace owner or admin, they still manage this session."
       : "Session role removed. As a workspace member, they can still view this session.");
   }
-  async function setAudienceSharing(enabled: boolean) {
-    if (form.busy() || !isOwner()) return;
-    await form.run(async () => {
-      await session().api(`${base()}/audience-sharing`, { method: "PUT", body: { enabled } });
-      props.refresh();
-    }, enabled ? "Its agent may now exchange content with sessions other people read." : "Its agent exchanges content only with sessions the same people read.");
-  }
   const linkResource = createResource<{ link: SessionLink | null; excerpts?: SessionExcerptLink[] }>(() => (isOwner() ? `${base()}/link` : null));
   const link = () => (linkResource.data() ? linkResource.data()!.link : undefined);
   const excerpts = () => (isOwner() ? linkResource.data()?.excerpts ?? [] : []);
@@ -463,12 +456,6 @@ function PeopleSection(props: Part & { workspaceRole: WorkspaceRole | undefined 
         </Each>
       </If>
       <If when={isOwner() && linkResource.error()}><CardBody><Feedback error={linkResource.error()} /></CardBody></If>
-      <Row leading={icon("users")} title="Content from sessions other people read"
-        hint={props.current.audienceSharing ? "Its agent may read from, and send to, sessions that not all the same people can read, with the sessions tool"
-          : `Its agent's sessions tool is refused sessions that not all the same people can read${isOwner() ? "" : ". Only the owner can change this"}`}
-        trailing={isOwner() && !archived() ? <CheckControl testID="audience-sharing" label="Let the agent exchange content with sessions other people read" checked={Boolean(props.current.audienceSharing)}
-          disabled={form.busy()} onChange={value => void setAudienceSharing(value)} />
-          : <Badge tone={props.current.audienceSharing ? "warning" : "neutral"}>{props.current.audienceSharing ? "On" : "Off"}</Badge>} />
       <If when={canManage() && !archived()}
         else={<Row leading={icon("users")} title="Session roles" hint={canManage() ? "Unarchive the session to manage session roles" : "Managing session roles takes the session admin role"} />}>
         <CollapsibleRow leading={icon("users")} title="Session roles" testID="session-roles"
