@@ -500,7 +500,7 @@ describe("a new session", () => {
   });
 
   test("warns before a session starts on a model with a small context window, and still starts it", async () => {
-    const small = { ...host, models: [{ ...host.models[0]!, contextWindow: 32_000, compactsAt: 0 }] };
+    const small = { ...host, role: "owner", models: [{ ...host.models[0]!, contextWindow: 32_000, compactsAt: 0 }] };
     const app = await open("../TestApp.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [small] } } }) });
     await app.press("id:new-session");
     await app.waitFor("id:new-small-window");
@@ -510,7 +510,7 @@ describe("a new session", () => {
     await app.press("id:chat-model");
     await app.waitFor("text:anthropic · 32K-token window");
     app.dispose();
-    const roomy = { ...host, models: [{ ...host.models[0]!, contextWindow: 200_000, compactsAt: 150_848 }] };
+    const roomy = { ...host, role: "owner", models: [{ ...host.models[0]!, contextWindow: 200_000, compactsAt: 150_848 }] };
     const fine = await open("../TestApp.tsx", { storage: signedIn, network: server({ [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [roomy] } } }) });
     await fine.press("id:new-session");
     await fine.waitUntil(() => fine.enabled("id:new-start"));
