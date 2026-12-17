@@ -545,8 +545,11 @@ pins, Linux's also GTK's and WebKitGTK's headers, Android's also Rust's two Andr
 own. The terminal app's six hosts are built on runners of their six kinds, packed, and started on each kind before
 anything is published ([the terminal app](tui.md#the-host-is-built-with-iroh)). What those jobs did is in the pull
 request that added them, not here: none of it ran on this computer but the Linux x64 host and its start. No release
-was made from it, so nothing signed, notarized or uploaded was built this way, and the Linux package now needs the C
-library of GitHub's Ubuntu runner or a newer one.
+was made from it, so nothing signed, notarized or uploaded was built this way. The Linux package needs the C library
+of the image it is built on or a newer one, so its job runs on `ubuntu-24.04`, never `ubuntu-latest`: 0.55.0 to
+0.57.0 were built after `ubuntu-latest` became Ubuntu 26.04, and needed glibc 2.43 (#808). `scripts/glibc.mjs` fails
+the job where a program in the package needs more than 2.39 (`LINUX_APP_GLIBC`), as the terminal app's hosts are
+checked against 2.35 ([the terminal app](tui.md#the-linux-hosts-run-on-glibc-235-and-newer)).
 
 ## What Native Shell does that shaped this
 

@@ -29,10 +29,15 @@ export function artifactFileName(name: string, kind: ArtifactKind): string {
     ? base : downloadName(`${base}${extension}`, `artifact${extension}`);
 }
 
-export function downloadsFolder(os: string, home: string | null | undefined, dataDir: string | null | undefined): string | null {
+export interface DownloadsFolder {
+  path: string;
+  own: boolean;
+}
+
+export function downloadsFolder(os: string, home: string | null | undefined, dataDir: string | null | undefined): DownloadsFolder | null {
   const separator = os === "windows" ? "\\" : "/";
-  if (DESKTOPS.includes(os) && home) return `${trimmed(home)}${separator}Downloads`;
-  return dataDir ? `${trimmed(dataDir)}${separator}${DOWNLOADS_FOLDER}` : null;
+  if (DESKTOPS.includes(os) && home) return { path: `${trimmed(home)}${separator}Downloads`, own: false };
+  return dataDir ? { path: `${trimmed(dataDir)}${separator}${DOWNLOADS_FOLDER}`, own: true } : null;
 }
 
 export function freeName(name: string, taken: (candidate: string) => boolean): string {

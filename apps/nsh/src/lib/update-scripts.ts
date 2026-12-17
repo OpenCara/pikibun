@@ -112,6 +112,10 @@ parent=\${dir%/*}
 [ -w "$parent" ] || fail "$parent can't be written by $(id -un): unpack the update from its release page yourself."
 staging=$(mktemp -d "$parent/.Pikibun-update.XXXXXX") || fail "No room next to $dir to unpack the update."
 { tar -xzf "$1" -C "$staging" && [ -x "$staging/Pikibun/Pikibun" ]; } || { rm -rf "$staging"; fail "The new Pikibun couldn't be unpacked next to $dir."; }
+if command -v ldd >/dev/null 2>&1; then
+  missing=$(ldd "$staging/Pikibun/Pikibun" 2>&1 | grep 'not found' | head -n 1 | sed 's/^[[:space:]]*//')
+  [ -z "$missing" ] || { rm -rf "$staging"; fail "The new Pikibun can't start on this system ($missing), so this one stays: see the release page for what it needs."; }
+fi
 old="$parent/.Pikibun-old-$$"
 mv "$dir" "$old" || { rm -rf "$staging"; fail "$dir couldn't be replaced."; }
 mv "$staging/Pikibun" "$dir" || { mv "$old" "$dir"; rm -rf "$staging"; fail "$dir couldn't be replaced."; }
