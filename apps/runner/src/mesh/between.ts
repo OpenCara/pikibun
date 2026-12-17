@@ -298,12 +298,9 @@ export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs:
   };
 }
 
-const SANDBOX_REQUIRED = (action: "ask" | "send" | "create") => `This session runs in a sandbox, and that session ${action === "create" ? "would run" : "runs"} without one (directly on its host, or on a host that runs sessions without one), `
-  + `so its agent doesn't ${action === "ask" ? "ask" : action === "send" ? "message" : "start and message"} that session from a message that came from another session or a scheduled run. `
+const SANDBOX_REQUIRED = (action: "ask" | "send") => "This session runs in a sandbox, and that session runs without one (directly on its host, or on a host that runs sessions without one), "
+  + `so its agent doesn't ${action === "ask" ? "ask" : "message"} that session from a message that came from another session or a scheduled run. `
   + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, or work with a session that runs in a sandbox.";
-
-const HOST_SESSION_PERSON = "A session an agent starts runs directly on its host (host_environment) only in a message a person sent, not one from another session or a scheduled run: "
-  + "tell the person what you would start, so they ask for it in a message of their own, or leave host_environment out to start it in the sandbox.";
 
 export class SessionsBetween {
   readonly #path: string;
@@ -453,7 +450,7 @@ export class SessionsBetween {
     return { hops: 0, sessions: [], person: !await this.host.unattended(request.admissionId), readOnly: false };
   }
 
-  async #keptInSandbox(origin: Origin, chain: Chain, action: "ask" | "send" | "create", target: HostedSession | null): Promise<void> {
+  async #keptInSandbox(origin: Origin, chain: Chain, action: "ask" | "send", target: HostedSession): Promise<void> {
     if (chain.person || !origin.sandboxed) return;
     if (await this.host.sandboxed(target) === true) return;
     throw new RunnerError(403, SANDBOX_REQUIRED(action));
@@ -498,7 +495,6 @@ export class SessionsBetween {
     const home = request.action === "create" ? await this.#home(from, workspace, request, chain) : workspace;
     const hosts = request.placement?.hosts;
     if (request.action === "create" && request.hostEnvironment === true) {
-      if (!chain.person) throw new RunnerError(403, HOST_SESSION_PERSON);
       if (hosts?.length !== 1) throw new RunnerError(400, "A session directly on a host names that one host in placement hosts, as list returns it.");
     }
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
@@ -860,7 +856,6 @@ export class SessionsBetween {
   }
 
   async #create(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, home: string): Promise<SessionsToolResult> {
-    if (request.hostEnvironment === true && !chain.person) throw new RunnerError(403, HOST_SESSION_PERSON);
     const placement = request.placement;
     if (placement?.hosts?.length && !placement.hosts.includes(this.host.device)) {
       throw new RunnerError(403, "Name one host in placement hosts, as list returns it.");
@@ -870,7 +865,6 @@ export class SessionsBetween {
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
     if (request.message === undefined) return this.#started(origin, workspace, request, chain, home);
     this.#sendable(origin, chain, null);
-    await this.#keptInSandbox(origin, chain, "create", null);
     return this.#counted(origin, () => this.#started(origin, workspace, request, chain, home));
   }
 

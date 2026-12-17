@@ -23,10 +23,10 @@ It registers no tool. It adds the policy to each message's system prompt (`befor
 own rules still apply: the agent starts sessions as its sender, at most twenty for a session, on this session's host,
 or on another of the workspace's hosts where this session's host is one of that sender's own or one they let act for
 them (`pikibun mesh serve HOST`; see [Hosts](../../docs/hosts.md#tokens-for-git-hosts)). `host_environment: true`
-starts one directly on the host `placement.hosts` names, only in a message a person sent and where that person may
-start such a session there, and this extension adds no placement to such a call. A sandboxed session's agent starts none with a message on a
-host that runs sessions without a sandbox, unless a person sent the message it works on, and the note on such a
-refusal says so.
+starts one directly on the host `placement.hosts` names, in a message a person sent or one from another session or a
+scheduled run, where that person may start such a session there, and this extension adds no placement to such a call.
+A sandboxed session's agent also starts one with a message on a host that runs sessions without a sandbox, in any
+message.
 
 The policy is also a skill, `sub-agents`, filled in from the settings and offered through `resources_discover`. Where the
 skill is listed (`before_agent_start`'s `systemPromptOptions.skills` names it), the system prompt keeps only when to
