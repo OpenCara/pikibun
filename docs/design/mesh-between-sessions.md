@@ -71,8 +71,13 @@ chain it came along, and whether its answer was passed on. The newest 2,000 are 
 which session started it, so the app lists it under that one, and a session's **Details** shows the sessions it
 started and the messages between it and others (`connections`).
 
-Every member of a workspace reads all its sessions, so the Pikibun server's question of whether two sessions'
-readers differ doesn't arise, and its consent for that is gone.
+Nothing asks before content passes between sessions whose readers differ. Within a workspace they don't differ, as
+every member reads all its sessions. Across workspaces they do: since #804 the owner's own message reaches the
+sessions of their other workspaces, their personal workspace included, and what the agent reads there lands in the
+asking session, which its own workspace's members read. The Pikibun server asked the owner's consent for that
+(**Content from sessions other people read**); the mesh doesn't, and the app no longer shows the row, whose switch
+the mesh refused. What holds instead are the gates above (the owner's own message, and their permissions there) and
+a record ([What the host records](#what-the-host-records)).
 
 A session an agent starts runs in the sandbox, but for the two cases a Pikibun server had
 ([Sessions directly on a host](host-placement.md#sessions-directly-on-a-host)): `create` with `host_environment: true`
@@ -87,6 +92,31 @@ start one on the host was refused; now only the second, left out, needs the host
 cut-over the first was refused outright while the tool still offered it, so an agent asked for a session on the host
 failed. **Proposed**: that placement (choosing among hosts by load and hardware) waits for
 [auto mode](mesh-brought-back.md#phase-5-auto-mode).
+
+### What the host records
+
+Nothing asks a person before an agent starts a session directly on its host or reaches another workspace. Whether
+something should, and whether a switch should turn either off, is left to a later decision (#810). The host records
+both, so its person can see afterwards that an agent left the sandbox or crossed workspaces:
+
+- **The new session's activity.** `session.created` names the parent (or a workspace's schedule) and, where they
+  hold, `hostEnvironment` and `fromWorkspace`. `hostEnvironment` is `asked` (`host_environment: true`) or
+  `inherited` (left out, beside a parent that runs directly on the host), for a session that runs directly on a host
+  that has a sandbox. `fromWorkspace` is the asking session's workspace, for a session started in another one. The
+  app shows an event's fields as they are (**Activity**). A session an agent started on a host without a sandbox,
+  where every session runs without one, has no `hostEnvironment`.
+- **The ledger of what the host allowed** (`mesh/allowed.json`,
+  [What a host allowed that the merged log refuses](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
+  Its `create` entry carries the same `hostEnvironment` and `fromWorkspace`. Each `list`, `search`, `read`, `ask`,
+  `send`, `stop` and `archive` the sessions tool did in another workspace is an entry `reached:` and the action, in
+  that workspace, with `fromWorkspace`, and with the session where it is on this host. One on another host is
+  entered without it, and the host asked enters the request as it enters any `between`. A refused call enters
+  nothing. The review decides these entries again as it decides the others: one with a session by the permission the
+  action needs there, one without by the person's membership. `pikibun mesh allowed` names the marks of what it
+  lists.
+- **Not recorded**: which session asked, beyond its workspace (and the parent of a session it started), and the
+  content that crossed. The ledger keeps seven days, and `pikibun mesh allowed` lists only what the logs refuse
+  later: the rest is read in the file.
 
 ### Across hosts
 
@@ -180,7 +210,16 @@ still name this session's workspace current; a session there is read by its ID, 
 its workspace; refused: an ask or send where the owner only views, a scheduled run's read of a session there this
 one didn't start, its list there and its read on another host there, a session in a workspace they aren't a member of,
 a workspace named that isn't the session's, a collaborator's read and list there, a workspace the host doesn't follow
-for them, and another host's agent asking for a session outside the workspace it asked in.
+for them, and another host's agent asking for a session outside the workspace it asked in. Each reach that was done
+is told to the host, with the workspace it came from, and no refused one is.
+
+`tests/mesh-between.test.ts`, on a real host whose sessions are stood in for: a sandboxed session of a workspace lists,
+reads and messages its owner's Personal session, which runs directly on the host, in a message the owner sent, and in a
+message relayed from another session reaches none of it (today's rule, pinned for #810); the host's ledger has each
+reach into Personal with the workspace it came from. Sessions an agent started with `host_environment`, beside a parent
+on the host, in the sandbox, in another workspace, and beside a parent on the host in another workspace each say so
+in `session.created` and in the ledger. The ledger keeps those marks in its file and on its list, and
+`pikibun mesh allowed` names them.
 
 `tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
 outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
