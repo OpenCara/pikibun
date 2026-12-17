@@ -178,13 +178,12 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   host asked has only the asking host's word for both, as for everything else that host says of its sessions; it is
   the person's own device or one they trust with their account, and a sandboxed agent can't change what its host
   sends.
-- **`create` with a message** is refused, unless a person sent it, where the new session would run outside a sandbox
-  (on a host that runs sessions without one). Without a message nothing runs there yet, and a later `send` meets the
-  rule above. On a host that starts a person's sessions in their personal workspace directly on the host by default, a
+- **`create` with a message** where the new session would run outside a sandbox (on a host that runs sessions without
+  one) is taken in any message, a relay's or a scheduled run's too (#812): starting a session there is what the agent
+  was asked for, and a later `send` to it meets the rule above. On a host that starts a person's sessions in their personal workspace directly on the host by default, a
   session that a sandboxed session starts is started in the sandbox instead.
-- **`create` with `host_environment: true`** works as below: the asking host refuses it unless a person sent the
-  message and `placement.hosts` names one host, and carries `hostEnvironment` to that host if it is another; the host
-  that starts it checks the person's message again and applies the rule of a person's own `session-create` (its own
+- **`create` with `host_environment: true`** works as below: the asking host refuses it unless `placement.hosts`
+  names one host, and carries `hostEnvironment` to that host if it is another; the host that starts it applies the rule of a person's own `session-create` (its own
   person, or a member granted sessions on it; on a host without a sandbox, an ordinary session there). Left out,
   the sub-session of a session directly on its host stays on the host where the host's own person sent the message,
   and `host_environment: false` keeps it in the sandbox. The result says `hostEnvironment: true` when the new session
@@ -198,8 +197,11 @@ checks apply: only the host's owner, or a member they granted sessions on it, th
 (`host_sessions_off`), and a connector that supports them (`connector_update_required`, `host_unsandboxed`). On top of
 those, the agent's call:
 
-- needs a message a person sent: a run admitted for a cross-session message (`xs:`) or a schedule (`schedule:`) is
-  refused (`host_session_person_required`), so no chain of agents or unattended run leaves the sandbox on its own;
+- needed a message a person sent with the Pikibun server: a run admitted for a cross-session message (`xs:`) or a
+  schedule (`schedule:`) was refused (`host_session_person_required`). On the mesh it no longer does (#812): an agent
+  that another session or a schedule asked to start a session on the host does so, for the person the message is
+  from, where that person may start one there themselves. The checks of the host that starts it are what keep it to
+  the people its owner chose;
 - names exactly one host in `placement.hosts`, so the session never lands on a machine nobody chose (`invalid_input`);
 - shows "directly on the host, without the sandbox" in its approval target, and is audited with `hostEnvironment`.
 

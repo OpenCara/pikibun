@@ -300,8 +300,7 @@ export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs:
 
 const SANDBOX_REQUIRED = (action: "ask" | "send") => "This session runs in a sandbox, and that session runs without one (directly on its host, or on a host that runs sessions without one), "
   + `so its agent doesn't ${action === "ask" ? "ask" : "message"} that session from a message that came from another session or a scheduled run. `
-  + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, "
-  + "or start a session of your own for it, or work with a session that runs in a sandbox.";
+  + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, or work with a session that runs in a sandbox.";
 
 export class SessionsBetween {
   readonly #path: string;

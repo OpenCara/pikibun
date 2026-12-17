@@ -157,7 +157,7 @@ export class SubAgentsState {
       }
       const unsandboxed = /without a sandbox|runs sessions without one/.test(text);
       const sandboxNote = "Pikibun keeps the sub-agents of a sandboxed session in a sandbox, so hosts that run sessions without one are left out (sessions list shows each host's sandbox). "
-        + "Don't work around it: only where the person's own message asks for such a host, call create with host_environment: true and placement {hosts: [its id]}.";
+        + "Don't work around it: only where the message you work on asks for such a host, call create with host_environment: true and placement {hosts: [its id]}.";
       if (/No host qualifies|No model you may use matches|No host offers/.test(text)) {
         const defaults = placementText(settings.placement);
         return `[sub-agents] No host met this sub-agent's conditions${defaults ? ` (the workspace adds ${defaults} to every sub-agent)` : ""}. `

@@ -207,13 +207,13 @@ test("a host asked by another host's session keeps it off a session outside a sa
   await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", body({ person: false })), refusal(400, /isn't one this host takes/));
 });
 
-test("a sandboxed session's agent starts no session outside a sandbox with a message, and the sessions it starts stay in the sandbox", async t => {
+test("a sandboxed session's agent starts a session with a message on a host without a sandbox in any message, and the sessions it starts elsewhere stay in the sandbox", async t => {
   const unsandboxed = await stand(t, { sandboxed: {}, sandboxes: false });
   const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], request: { title: "Sub-task", message: "Start" }, ...more });
-  await assert.rejects(unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true })), refusal(403, /would run without one/));
-  assert.equal(unsandboxed.started.length, 0, "nothing was started");
+  await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true }));
   await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true, person: true }));
   await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", { ...body({ sandboxed: true }), request: { title: "Without a message" } });
+  assert.equal(unsandboxed.started.length, 3, "a relayed message starts one as a person's does");
 
   const sandboxed = await stand(t, { sandboxed: { sorigin: true } });
   await scheduled(sandboxed, "schedule:x:6");
@@ -228,7 +228,7 @@ test("a sandboxed session's agent starts no session outside a sandbox with a mes
   assert.deepEqual(onHost.started.slice(1), [{}, { sandboxed: true }], "a scheduled run's child isn't asked for on the host, and host_environment false keeps it in the sandbox");
 });
 
-test("a session's agent starts a session directly on its host with host_environment, only in a person's message naming that one host", async t => {
+test("a session's agent starts a session directly on its host with host_environment, in a person's message or another session's or a scheduled run, naming that one host", async t => {
   const asked: { device: string; action: string; body: Record<string, unknown> }[] = [];
   const across: BetweenHost["across"] = {
     reach: async () => ({ hosts: [{ device: PEER, name: "Bo's host" }] }),
@@ -247,20 +247,24 @@ test("a session's agent starts a session directly on its host with host_environm
   await assert.rejects(at.between.ask(origin, request("app-9", { action: "create", title: "Two", hostEnvironment: true, placement: { hosts: [DEVICE, PEER] } })), refusal(400, /names that one host/));
   await assert.rejects(at.between.ask(origin, request("app-9", { action: "create", title: "Odd", hostEnvironment: "yes" as never })), refusal(400, /host_environment is true or false/));
   await scheduled(at, "schedule:x:8");
-  await assert.rejects(at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended", hostEnvironment: true, placement: { hosts: [DEVICE] } })),
-    refusal(403, /only in a message a person sent/));
-  assert.equal(at.started.length, 1, "nothing else was started");
+  await at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended", hostEnvironment: true, placement: { hosts: [DEVICE] } }));
+  assert.deepEqual(at.started, [{ onHost: "asked" }, { onHost: "asked" }], "a scheduled run's agent starts it on the host too");
+  const relayed = await at.between.ask(at.sessions.get("starget")!, request("app-8b", { sessionId: "starget", admissionId: admission("starget", PERSON, "app-8b"), targetSessionId: "sorigin", message: "Start one on the host" }));
+  const id = (relayed as { message: { id: string } }).message.id;
+  await at.between.ask(origin, request(`xs:${id}`, { action: "create", title: "Relayed", message: "Go", hostEnvironment: true, placement: { hosts: [DEVICE] } }));
+  assert.deepEqual(at.started.at(-1), { onHost: "asked" }, "and so does one working on another session's message");
 
   await at.between.ask(origin, request("app-10", { action: "create", title: "Over there", message: "Go", hostEnvironment: true, placement: { hosts: [PEER] } }));
   assert.deepEqual([asked[0]!.device, asked[0]!.action, (asked[0]!.body.request as Record<string, unknown>).hostEnvironment, asked[0]!.body.person, asked[0]!.body.sandboxed],
     [PEER, "create", true, true, true], "the other host is asked for it, with the person's message said");
-  await assert.rejects(at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended there", hostEnvironment: true, placement: { hosts: [PEER] } })), refusal(403, /only in a message a person sent/));
-  assert.equal(asked.length, 1, "and isn't asked for a scheduled run's");
+  await at.between.ask(origin, request("schedule:x:8", { action: "create", title: "Unattended there", hostEnvironment: true, placement: { hosts: [PEER] } }));
+  assert.deepEqual([asked.length, (asked[1]!.body.request as Record<string, unknown>).hostEnvironment, asked[1]!.body.person], [2, true, undefined],
+    "and is asked for a scheduled run's, which doesn't say a person sent it");
 
   const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], sandboxed: true, request: { title: "Asked", hostEnvironment: true }, ...more });
-  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "create", body({})), refusal(403, /only in a message a person sent/), "a host asked by another keeps the rule too");
+  await at.between.across(PEER, PERSON, WORKSPACE, "create", body({}));
   await at.between.across(PEER, PERSON, WORKSPACE, "create", body({ person: true }));
-  assert.deepEqual(at.started.at(-1), { onHost: "asked" });
+  assert.deepEqual(at.started.slice(-2), [{ onHost: "asked" }, { onHost: "asked" }], "a host asked by another starts it either way");
 });
 
 test("the session's owner has its agent reach sessions of their other workspaces, with exactly their permissions there", async t => {

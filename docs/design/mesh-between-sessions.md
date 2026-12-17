@@ -33,8 +33,9 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   week push one out (about ten a minute, all week), until that run would have been dropped anyway.
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most
   twenty for a session. It runs in the host's sandbox, on the asking session's model unless the workspace lets it
-  choose one. A sandboxed session's agent starts none with a message on a host that runs sessions without a
-  sandbox, unless a person sent the message, and one it starts in a personal workspace runs in the sandbox. The twenty
+  choose one. A sandboxed session's agent starts one with a message on a host that runs sessions without a
+  sandbox in any message, a relay's or a schedule's run's too, and one it starts in a personal workspace runs in the
+  sandbox. The twenty
   count the sessions it started in every workspace.
 - **create in another workspace** (`workspace`) starts the session in another workspace of the asking session's
   owner, on this host: only where the person whose message it is owns the asking session and sent that message
@@ -75,12 +76,14 @@ readers differ doesn't arise, and its consent for that is gone.
 
 A session an agent starts runs in the sandbox, but for the two cases a Pikibun server had
 ([Sessions directly on a host](host-placement.md#sessions-directly-on-a-host)): `create` with `host_environment: true`
-and `placement.hosts` naming that one host, in a message a person sent, starts it directly on that host, where that
-person may start one there themselves (the host's own person, or a member granted sessions on it; `#startChild` in
+and `placement.hosts` naming that one host, in any message (a person's, another session's or a scheduled run's),
+starts it directly on that host, where the person the message is from may start one there themselves (the host's own person, or a member granted sessions on it; `#startChild` in
 `sessions.ts` applies the same rule as a person's `session-create`); and a `create` that leaves `host_environment`
 out, from a session that itself runs directly on its host, in a message the host's own person sent, starts beside it on
-the host. The asking host checks the person's message and the one host before it asks another host, and carries
-`hostEnvironment` in its `between` request; the host asked checks the person's message again (`person`). With the mesh
+the host. The asking host checks the one host before it asks another host, and carries `hostEnvironment` in its
+`between` request; the host asked applies its own rule for who may start one there. Until #812 the explicit
+`host_environment: true` needed a message a person sent too, so an agent asked by another session or a schedule to
+start one on the host was refused; now only the second, left out, needs the host's own person's message. With the mesh
 cut-over the first was refused outright while the tool still offered it, so an agent asked for a session on the host
 failed. **Proposed**: that placement (choosing among hosts by load and hardware) waits for
 [auto mode](mesh-brought-back.md#phase-5-auto-mode).
