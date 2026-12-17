@@ -1,6 +1,11 @@
 import { openSudoPassword, sudoSealKeys, type SealedSudoPassword } from "../../../packages/shared/src/sudo-seal";
+import { platform } from "nsh";
 import { describe, expect, open, test } from "nsh/test";
+import { homedir } from "os";
+import nshProcess from "process";
+import { emptyFolder } from "../src/lib/media-files";
 import { host, ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
+import { sharesOf } from "./harness/share";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -428,6 +433,76 @@ describe("a session's panel", () => {
     await app.press("label:Download beep.wav");
     await app.waitFor("text:Saved to /Users/ada/Downloads/beep (1).wav");
     expect(written.get("/Users/ada/Downloads/beep (1).wav")).toEqual([82, 73, 70, 70]);
+  });
+
+  const folders = (present: string[], done: string[]) => {
+    const files = new Set(present);
+    const written = new Map<string, number[]>();
+    return {
+      mkdir: () => undefined,
+      readdir: (path: string) => [...files].filter(file => file.startsWith(`${path}/`)).map(file => file.slice(path.length + 1)),
+      unlink: (path: string) => { done.push(`removed ${path}`); files.delete(path); },
+      writeFile: (path: string, data: string | Record<string, number>) => {
+        done.push(`wrote ${path}`);
+        files.add(path);
+        written.set(path, typeof data === "string" ? [...new TextEncoder().encode(data)] : Object.values(data));
+      },
+      stat: (path: string) => ({ size: written.get(path)?.length ?? 0 }),
+    };
+  };
+  const beep = { id: "0:m7", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
+  const beepRoutes = {
+    [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [beep], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+    [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+  };
+
+  test("on a phone, a reply's worktree media downloads into the app's own folder, emptied of the files shared before, and goes to the share sheet", async () => {
+    const done: string[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server(beepRoutes), storage: signedIn, platform: "ios", host: { params: { share: "shared" } },
+      modules: {
+        "fs/promises": folders(["/data/pikibun/downloads/beep.wav", "/data/pikibun/downloads/demo.mp4"], done),
+        os: { homedir: "/var/mobile" },
+        process: { "default.dataDir": "/data/pikibun" },
+      },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:media-actions");
+    await app.press("label:Download beep.wav");
+    await app.waitFor("text:Shared beep.wav");
+    expect(done.filter(step => step.includes("/data/pikibun/downloads/"))).toEqual([
+      "removed /data/pikibun/downloads/beep.wav", "removed /data/pikibun/downloads/demo.mp4", "wrote /data/pikibun/downloads/beep.wav",
+    ]);
+    expect(sharesOf(app)).toEqual([{ title: "beep.wav", files: ["/data/pikibun/downloads/beep.wav"] }]);
+  });
+
+  test("a computer's Downloads folder is never emptied, even where Native Shell says the app isn't a desktop's", async () => {
+    const done: string[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server(beepRoutes), storage: signedIn, platform: "linux",
+      modules: {
+        nsh: { "platform.desktop": false },
+        "fs/promises": folders(["/home/ada/Downloads/beep.wav", "/home/ada/Downloads/taxes.pdf"], done),
+        os: { homedir: "/home/ada" },
+        process: { "default.dataDir": "/data/pikibun" },
+      },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:media-actions");
+    await app.press("label:Download beep.wav");
+    await app.waitFor("text:Saved to /home/ada/Downloads/beep (1).wav");
+    expect(done.filter(step => step.includes("/home/ada/"))).toEqual(["wrote /home/ada/Downloads/beep (1).wav"]);
+  });
+
+  test("the app refuses to empty a folder outside its data folder, whoever asks it to", async () => {
+    const separator = platform.os === "windows" ? "\\" : "/";
+    const data = (nshProcess.dataDir ?? `${homedir()}${separator}pikibun-test-data`).replace(/[\\/]+$/, "");
+    const missing = "pikibun-test-missing";
+    for (const folder of [
+      `${homedir()}${separator}${missing}${separator}Downloads`,
+      `${data}-${missing}${separator}downloads`,
+      `${data}${separator}${missing}${separator}..${separator}..${separator}${missing}`,
+    ]) await expect(emptyFolder(folder)).rejects.toThrow("isn't inside the app's data folder, so the app doesn't empty it.");
   });
 
   test("a published artifact's card copies its content and downloads it as a file of its kind", async () => {
