@@ -13,7 +13,14 @@ export const allowedLimits = {
   clocksApartMs: 5 * 60_000,
 } as const;
 
-export interface Allowed {
+export type HostEnvironment = "asked" | "inherited";
+
+export interface AllowedMarks {
+  hostEnvironment?: HostEnvironment;
+  fromWorkspace?: string;
+}
+
+export interface Allowed extends AllowedMarks {
   workspace: string;
   person: string;
   device?: string;
@@ -39,7 +46,7 @@ export interface RefusingChange {
 
 export type RefusedReason = "device" | "member" | "role" | "owner-left";
 
-export interface Refused {
+export interface Refused extends AllowedMarks {
   workspace: string;
   person: string;
   device?: string;
@@ -57,23 +64,27 @@ export type Verdict = "allowed" | "gone" | { reason: RefusedReason; change?: Ref
 
 const text = (value: unknown, most = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= most;
 const optional = (value: unknown): boolean => value === undefined || text(value);
+const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefined || item.hostEnvironment === "asked" || item.hostEnvironment === "inherited") && optional(item.fromWorkspace);
+const marks = (item: AllowedMarks): AllowedMarks => ({ ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}), ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace } : {}) });
 
 function allowance(value: unknown): Allowance | undefined {
   const item = value as Partial<Allowance> | null;
   if (!item || typeof item !== "object" || !text(item.workspace) || !text(item.person) || !optional(item.device) || !optional(item.session) || !text(item.action)
-    || !optional(item.grant) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
+    || !optional(item.grant) || !marked(item) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
   return item as Allowance;
 }
 
 function refused(value: unknown): Refused | undefined {
   const item = value as Partial<Refused> | null;
   if (!item || typeof item !== "object" || !text(item.workspace) || !text(item.person) || !optional(item.device) || !optional(item.session) || !text(item.action)
-    || !text(item.first) || !text(item.last) || !text(item.reason) || !text(item.noticed) || !Number.isSafeInteger(item.count)) return undefined;
+    || !marked(item) || !text(item.first) || !text(item.last) || !text(item.reason) || !text(item.noticed) || !Number.isSafeInteger(item.count)) return undefined;
   return item as Refused;
 }
 
-const allowanceKey = (item: Allowed, hour: string): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.grant ?? "", hour]);
-const refusedKey = (item: Refused): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.reason, item.change?.id ?? ""]);
+const allowanceKey = (item: Allowed, hour: string): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.grant ?? "",
+  item.hostEnvironment ?? "", item.fromWorkspace ?? "", hour]);
+const refusedKey = (item: Refused): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.hostEnvironment ?? "", item.fromWorkspace ?? "",
+  item.reason, item.change?.id ?? ""]);
 
 export class AllowedLedger {
   readonly #entries = new Map<string, Allowance>();
@@ -158,7 +169,7 @@ export class AllowedLedger {
       const since = Number.isFinite(made) && made <= now ? made - allowedLimits.clocksApartMs : -Infinity;
       if (Date.parse(item.last) < since) continue;
       const entry: Refused = {
-        workspace: item.workspace, person: item.person, ...(item.device ? { device: item.device } : {}), ...(item.session ? { session: item.session } : {}), action: item.action,
+        workspace: item.workspace, person: item.person, ...(item.device ? { device: item.device } : {}), ...(item.session ? { session: item.session } : {}), action: item.action, ...marks(item),
         count: item.count, first: item.first, last: item.last, reason: verdict.reason, ...(verdict.change ? { change: verdict.change } : {}), noticed,
       };
       const held = this.#listed.get(refusedKey(entry));

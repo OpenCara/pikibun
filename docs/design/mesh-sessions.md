@@ -298,7 +298,10 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
 - **The ledger.** For each hour, person, device, session and action it allowed, the host keeps how often and from
   when to when (`mesh/allowed.json`, at most 8,192 entries), for seven days: each request with its device, and,
   without a device, what was done for a person inside a session (`act:` and the permission it took), which is each
-  request once more and every tool call of a message's run.
+  request once more and every tool call of a message's run. A session an agent started, and what an agent's
+  sessions tool did in another workspace (`reached:` and its action), also say whether that session runs directly on
+  the host and why (`hostEnvironment`), and which workspace the agent asked from (`fromWorkspace`)
+  ([What the host records](mesh-between-sessions.md#what-the-host-records)).
 - **The review.** Once its logs have changed, the host decides every entry of the ledger again, against the logs
   as they are now: after a sync, after a peer said a log changed, and before it next answers anything. An entry they refuse leaves the
   ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
@@ -306,8 +309,8 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
   is done again before it counts as done: one that had decided an entry before a removal arrived and the next
   after it used to count for the logs as they ended, and left the first entry off the list, which a test showed
   once in CI.
-- **The list.** `pikibun mesh allowed` shows it: who, from which device, in which session, what, how often and
-  until when, with why the logs refuse it now (no longer a member, the role no longer allows it, the device was
+- **The list.** `pikibun mesh allowed` shows it: who, from which device, in which session, what (and whether it left
+  the sandbox or came from another workspace), how often and until when, with why the logs refuse it now (no longer a member, the role no longer allows it, the device was
   removed, or the session's owner left), the operation that says so, who signed that, and when it says it was made
   beside when this host learned of it. The host also says in its log that the list grew. `--forget` empties it;
   otherwise an item stays 90 days, and the list holds 1,024.

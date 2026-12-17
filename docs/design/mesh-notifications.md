@@ -133,8 +133,10 @@ on. Polling needs none of it, and is how a host already follows the pull request
 
 A share link let someone who is no member read one session: its view and its artifacts, read as its owner, without
 side asks (`${S}/link`, `/api/shared/*`). `${S}/audience-sharing` was the owner's consent for content to pass
-between sessions that different people read, where a share link counted as everyone; in the mesh, messages pass
-between the sessions of one host and its workspace, so it waits with share links. In the mesh a reader with no
+between sessions that different people read, where a share link counted as everyone. The mesh asks no such consent,
+though an owner's message passes content between their workspaces
+([Messages between sessions](mesh-between-sessions.md#what-the-host-records)), and the app no longer shows the switch;
+the route waits with share links. In the mesh a reader with no
 device key is nobody a log names, so the session's host has to decide from something else: a secret the link carries,
 which its owner makes and the host keeps beside the session's roles, and which its owner revokes there. A link works
 only while the host is up.
