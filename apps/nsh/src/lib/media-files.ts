@@ -3,7 +3,7 @@ import { platform } from "nsh";
 import nshProcess from "process";
 import { formatBytes } from "../../../../packages/shared/src/file-uploads";
 import { mediaLimits } from "../../../../packages/shared/src/media";
-import { fileUrl, joiningName, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
+import { fileUrl, insideFolder, joiningName, joinCommand, keptName, mediaFolder, partName, playsFromFile, WRITE_BYTES } from "./media-file-paths";
 import type { MediaLink } from "./media-links";
 import { lastLines } from "./windows-cmd";
 
@@ -23,6 +23,7 @@ const separator = () => (platform.os === "windows" ? "\\" : "/");
 const inFolder = (dir: string, name: string) => `${dir}${separator()}${name}`;
 
 export async function emptyFolder(dir: string): Promise<void> {
+  if (!insideFolder(dir, nshProcess.dataDir, platform.os)) throw new Error(`${dir} isn't inside the app's data folder, so the app doesn't empty it.`);
   let names: string[];
   try { names = await readdir(dir); } catch { return; }
   for (const name of names) {

@@ -28,12 +28,13 @@ test("an artifact downloads as a file of its kind", () => {
   assert.equal(artifactTypes.svg, "image/svg+xml");
 });
 
-test("downloads go to the Downloads folder on a computer, and to the app's own folder on a phone", () => {
-  assert.equal(downloadsFolder("macos", "/Users/fay", "/Users/fay/Library/Application Support/com.pikibun.app"), "/Users/fay/Downloads");
-  assert.equal(downloadsFolder("linux", "/home/fay/", "/home/fay/.local/share/pikibun"), "/home/fay/Downloads");
-  assert.equal(downloadsFolder("windows", "C:\\Users\\fay", "C:\\Users\\fay\\AppData\\Roaming\\Pikibun"), "C:\\Users\\fay\\Downloads");
-  assert.equal(downloadsFolder("macos", undefined, "/data/app/"), `/data/app/${DOWNLOADS_FOLDER}`);
-  assert.equal(downloadsFolder("ios", "/var/mobile", "/var/mobile/Containers/Data/app/"), `/var/mobile/Containers/Data/app/${DOWNLOADS_FOLDER}`);
+test("downloads go to the Downloads folder on a computer, which isn't the app's own, and to the app's own folder on a phone", () => {
+  assert.deepEqual(downloadsFolder("macos", "/Users/fay", "/Users/fay/Library/Application Support/com.pikibun.app"), { path: "/Users/fay/Downloads", own: false });
+  assert.deepEqual(downloadsFolder("linux", "/home/fay/", "/home/fay/.local/share/pikibun"), { path: "/home/fay/Downloads", own: false });
+  assert.deepEqual(downloadsFolder("windows", "C:\\Users\\fay", "C:\\Users\\fay\\AppData\\Roaming\\Pikibun"), { path: "C:\\Users\\fay\\Downloads", own: false });
+  assert.deepEqual(downloadsFolder("macos", undefined, "/data/app/"), { path: `/data/app/${DOWNLOADS_FOLDER}`, own: true });
+  assert.deepEqual(downloadsFolder("ios", "/var/mobile", "/var/mobile/Containers/Data/app/"), { path: `/var/mobile/Containers/Data/app/${DOWNLOADS_FOLDER}`, own: true });
+  assert.deepEqual(downloadsFolder("android", "/data/user/0/com.pikibun.app", "/data/user/0/com.pikibun.app/files"), { path: `/data/user/0/com.pikibun.app/files/${DOWNLOADS_FOLDER}`, own: true });
   assert.equal(downloadsFolder("android", null, null), null);
 });
 

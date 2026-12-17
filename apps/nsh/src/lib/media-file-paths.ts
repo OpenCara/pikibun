@@ -9,6 +9,26 @@ export function mediaFolder(dataDir: string | null | undefined, os: string): str
   return dataDir ? `${dataDir.replace(/[\\/]+$/, "")}${os === "windows" ? "\\" : "/"}${MEDIA_FOLDER}` : null;
 }
 
+function pathParts(path: string, os: string): string[] | null {
+  const windows = os === "windows";
+  const root = windows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.exec(path)?.[0] : path.startsWith("/") ? "/" : undefined;
+  if (!root) return null;
+  const parts = [windows ? (root[1] === ":" ? root.slice(0, 2).toLowerCase() : "\\\\") : root];
+  for (const part of path.slice(root.length).split(windows ? /[\\/]/ : "/")) {
+    if (part === "" || part === ".") continue;
+    if (part !== "..") parts.push(windows ? part.toLowerCase() : part);
+    else if (parts.length > 1) parts.pop();
+    else return null;
+  }
+  return parts;
+}
+
+export function insideFolder(path: string, folder: string | null | undefined, os: string): boolean {
+  const inner = pathParts(path, os);
+  const outer = folder ? pathParts(folder, os) : null;
+  return !!inner && !!outer && inner.length > outer.length && outer.every((part, index) => part === inner[index]);
+}
+
 export function keptName(index: number, path: string, at: number = Date.now()): string {
   const name = path.split("/").at(-1) ?? "";
   const dot = name.lastIndexOf(".");
