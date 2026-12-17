@@ -143,6 +143,10 @@ then says to trust the host or give it the token.
   replacing the tokens it held.
 - **Only a person's own hosts.** A token never goes to another person's host: a session there that needs it calls
   through one of its owner's hosts ([below](#a-call-through-another-host)).
+- **Only a full device trusts a host** (#773). The setting is read as the latest value an app, a host or the
+  recovery key wrote; a browser's write counts in the log, which can't move to other rules, and is passed over
+  ([why](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). So a browser's key trusts no host, and
+  untrusts none. In a browser, the app shows the toggles disabled and says to use the app or a host.
 
 **Proposed**: that the setting is in the person's log, which the people they share a workspace with can read, so
 they can see which of someone's hosts are trusted and not what with; and that trust starts off.
@@ -177,7 +181,8 @@ shared, or a member's own host that was lent nothing. The token doesn't move. Th
 a host that keeps it to make the call:
 
 - **Which host it asks.** The hosts of the session's owner, where the owner said this host's sessions of theirs
-  may use their own credentials (a setting of their log, `served.<device>`); then the hosts of each member who
+  may use their own credentials (a setting of their log, `served.<device>`, read as the latest value a full device
+  wrote, as `trusted.` is [above](#the-hosts-a-person-trusts)); then the hosts of each member who
   lent the workspace a credential for that Git host. It asks each, at most sixteen, whether it would serve
   (`through`, `check`), and remembers the first that says yes until the logs it keeps change.
 - **What the asked host decides**, from its own logs alone: that the asker is a host of a member of the workspace
