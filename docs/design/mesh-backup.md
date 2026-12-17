@@ -76,16 +76,18 @@ the app all show that refusal.
   `recoveryCode`, `madeAt`, `madeBy`, `logs` and `version`) and the optional ones the device knows (`preferences`
   and `backupKeys`) are checked as strictly as before; any other field is left out of what is restored. The
   passphrase seals and authenticates the contents, so whoever added a field knew it, and ignoring it is safe. There
-  may be at most 16 such fields, of at most 1 MiB together as JSON: more, or larger, and the device says the backup
-  was made by a newer Pikibun, as for a newer version.
+  may be at most 16 such fields, of at most 1 MiB together as JSON: more, or larger, in contents that are otherwise
+  valid, and the device says the backup was made by a newer Pikibun, as for a newer version. Only fields at the top
+  of the sealed contents are ignored: one added inside a log, a backup key or a preference is refused as before. A
+  preference of a name the device doesn't know is skipped, as it always was.
 - **So a new optional field keeps the version**, where a Pikibun that ignores it still restores the rest as it was
   meant, and the field stays within those bounds.
 - **Only a change that older versions must not misread bumps `BACKUP_VERSION`**: one that changes what a field they
   know means, or a new field without which they would restore the rest wrongly. They then refuse the file and say
   to update, rather than restore something other than what was backed up.
 - **A change to what older versions check strictly is refused by them anyway**, and they don't say to update: a key
-  added to the header, a required field changed or dropped, `preferences` or `backupKeys` in another shape or past
-  their bounds, or a log of a kind they don't know. Make it a new optional field where it can be one.
+  added to the header, a required field changed or dropped, a field added inside a log, `preferences` or
+  `backupKeys` in another shape or past their bounds, or a log of a kind they don't know. Make it a new optional field where it can be one.
 - **A Pikibun from before #775** (connectors up to 0.65.0, apps up to 0.57.0) refuses any sealed field it doesn't
   know, and says only that the backup's contents aren't what a backup holds. `backupKeys`, added to version 1 by
   connectors from 0.62.0 and apps from 0.54.0 (#767), made backups that the earlier ones refuse. Those can't be
@@ -157,7 +159,8 @@ workspaces' members, which then fetch what changed from it.
   person seal nothing; two seals of the same backup differ.
 - Versions: a backup sealed with fields this Pikibun doesn't know opens without them, up to 16 of them of up to
   1 MiB together; more of them, larger ones, and a newer version inside the seal say to update; each required field
-  is still required, and it and the known optional ones are checked as before beside a field it doesn't know.
+  is still required, and it and the known optional ones are checked as before beside a field it doesn't know, and
+  beside too many of them; a field added inside a log is refused.
 - A host's backup holds its person's log, then its workspace's member's, then the workspace; a wrong recovery code
   makes none, and neither does a host that forgot its code, unless given it. With the person's only host off, a new
   host restores it: it becomes their second device and an owner of their workspace, tells the member's host, which

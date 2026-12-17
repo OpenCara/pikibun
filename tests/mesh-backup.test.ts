@@ -136,7 +136,9 @@ test("a backup is sealed with a passphrase: nothing of it shows, and any change 
   }
   for (const wrong of [{ person: 42 }, { madeAt: "yesterday" }, { logs: [] }, { version: 0 }, { version: "2" }, { backupKeys: "keys" }, { preferences: "dark" }]) {
     assert.throws(() => parsePersonBackup({ ...made, version: 1, addedLater: true, ...wrong }), refused(400, /aren't what a backup holds/), `and checked as strictly: ${JSON.stringify(wrong)}`);
+    assert.throws(() => parsePersonBackup({ ...made, version: 1, ...later(backupLimits.unknown.fields + 1, 1), ...wrong }), refused(400, /aren't what a backup holds/), `a broken one isn't newer for its added fields: ${JSON.stringify(wrong)}`);
   }
+  assert.throws(() => parsePersonBackup({ ...made, version: 1, logs: [{ ...made.logs[0], addedLater: true }] }), refused(400, /aren't what a backup holds/), "only fields at the top of the contents are ignored");
   const backupKeys = [{ key: Buffer.alloc(32, 1).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" }, { key: Buffer.alloc(32, 2).toString("base64url"), madeAt: "2026-12-02T10:00:00.000Z" }];
   const withKeys = await sealBackup({ ...made, backupKeys }, PASSPHRASE, { iterations: FEWEST });
   assert.ok(!withKeys.includes(backupKeys[0]!.key), "the backup keys of a person's hosts are sealed with the rest");

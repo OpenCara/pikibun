@@ -184,7 +184,6 @@ export function parsePersonBackup(value: unknown): PersonBackup {
   if (!given) invalid();
   if (typeof given!.version === "number" && given!.version > BACKUP_VERSION) newer();
   if (!CONTENT_KEYS.every(key => key in given!) || given!.version !== BACKUP_VERSION) invalid();
-  if (!ignorable(given!, Object.keys(given!).filter(key => !CONTENT_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)))) newer();
   const { person, recoveryCode, madeAt, madeBy, logs } = given!;
   const preferences = given!.preferences === undefined ? undefined : parseKeptPreferences(given!.preferences);
   if (given!.preferences !== undefined && !preferences) invalid();
@@ -202,6 +201,7 @@ export function parsePersonBackup(value: unknown): PersonBackup {
     return { log: log!.log as string, kind: log!.kind as LogKindName, entries: log!.entries as unknown[] };
   });
   if (!parsed.some(item => item.log === person && item.kind === "user")) invalid();
+  if (!ignorable(given!, Object.keys(given!).filter(key => !CONTENT_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)))) newer();
   return {
     person: person as string, recoveryCode: groupedRecoveryCode(recoveryCode as string), madeAt: madeAt as string, madeBy: madeBy as string, logs: parsed,
     ...(preferences && Object.keys(preferences).length ? { preferences } : {}), ...(backupKeys?.length ? { backupKeys } : {}),
