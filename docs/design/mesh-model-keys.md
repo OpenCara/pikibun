@@ -54,7 +54,9 @@ it answers nothing and syncs its Git tokens as before:
   when its person's log changes, and once an hour;
 - a key forgotten on one is forgotten on all, and doesn't come back from one that still had it;
 - a host that isn't trusted is sent nothing and answers no such request; a host that is no longer trusted forgets
-  what another host gave it, and withdraws it from the workspaces it was lent to.
+  what another host gave it, and withdraws it from the workspaces it was lent to, at every sync that finds it
+  untrusted, so also once it hears of the change after being off or restarted
+  ([credentials](mesh-credentials.md#the-hosts-a-person-trusts)).
 
 **Proposed**: the same trust as Git tokens, not a setting of its own. A person who trusts a host with their tokens
 trusts it with their keys.
