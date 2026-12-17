@@ -3,8 +3,6 @@ import { glibcNeeded, glibcTooNew as tooNew } from "../../../scripts/glibc.mjs";
 
 export { glibcNeeded };
 
-// The terminal app's Linux hosts, built on Ubuntu 22.04: its glibc 2.35 runs on Ubuntu 22.04, Debian 12, RHEL 10 and
-// newer (docs/design/tui.md). The desktop app has its own, in scripts/glibc.mjs.
 export const LINUX_GLIBC = "2.35";
 
 export function glibcTooNew(file, limit = LINUX_GLIBC) {

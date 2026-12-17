@@ -109,7 +109,8 @@ glibc 2.43 and stopped before starting everywhere older (``version `GLIBC_2.43' 
   right after building it, so a pull request's run, which packs nothing, shows it too.
 - **`packages/tui/scripts/build.mjs`** refuses to pack a Linux host that names a `GLIBC_` version newer than
   `LINUX_GLIBC` (2.35, in `binary.mjs`), so an image moving under a job fails the release rather than reaching npm.
-  Raising it drops the systems older than the new version.
+  Raising it drops the systems older than the new version. The check itself is `scripts/glibc.mjs`, which the desktop
+  app's Linux package goes through too, against 2.39 ([mesh-native](mesh-native.md#the-app-itself)).
 
 ### Its own data
 

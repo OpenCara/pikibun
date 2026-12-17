@@ -28,10 +28,10 @@ const until = async (condition: () => boolean, ms = 8000) => {
   return true;
 };
 
-async function runAsTheApp(root: string, appFolder: string, tarball: string) {
+async function runAsTheApp(root: string, appFolder: string, tarball: string, env: NodeJS.ProcessEnv = process.env) {
   const app = path.join(appFolder, 'Pikibun');
   const child = spawn(app, ['-c', 'sh -c "$1" pikibun-update "$2"; status=$?; exit $status', 'pikibun', LINUX_INSTALL, tarball],
-    { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    { cwd: root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', chunk => { stdout += chunk; });
@@ -84,6 +84,24 @@ test('on Linux, a package that doesn\'t unpack to the app leaves the app as it w
     assert.match(result.stderr, /The new Pikibun couldn't be unpacked next to /);
     assert.equal(readFileSync(path.join(appFolder, 'nsh', 'bundle.nshc'), 'utf8'), 'old');
     assert.deepEqual(readdirSync(path.join(root, 'apps')), ['Pikibun']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('on Linux, a new app that can\'t start on this system leaves the app as it was, saying why', { skip: !linux && 'Linux only' }, async () => {
+  const { root, appFolder, tarball } = fixture();
+  try {
+    const tools = path.join(root, 'tools');
+    mkdirSync(tools);
+    writeFileSync(path.join(tools, 'ldd'), '#!/bin/sh\nprintf "\\tlinux-vdso.so.1 (0x00007ffc)\\n\\tlibwebkitgtk-6.0.so.4 => not found\\n"\n');
+    chmodSync(path.join(tools, 'ldd'), 0o755);
+    const result = await runAsTheApp(root, appFolder, tarball, { ...process.env, PATH: `${tools}${path.delimiter}${process.env.PATH ?? ''}` });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /The new Pikibun can't start on this system \(libwebkitgtk-6\.0\.so\.4 => not found\), so this one stays/);
+    assert.equal(readFileSync(path.join(appFolder, 'nsh', 'bundle.nshc'), 'utf8'), 'old');
+    assert.deepEqual(readdirSync(path.join(root, 'apps')), ['Pikibun'], 'nothing is left next to it');
+    assert.ok(!existsSync(path.join(root, 'relaunched')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
