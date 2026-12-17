@@ -30,7 +30,6 @@ function fields(value: unknown, known: readonly string[]): Record<string, unknow
 }
 
 export class OwnRequests {
-  #trusted?: boolean;
   #syncing?: Promise<void>;
   #again?: Promise<void>;
   #sharing?: Promise<void>;
@@ -363,16 +362,11 @@ export class OwnRequests {
   async #sync(): Promise<void> {
     const me = await this.logs.me();
     const hosts = trustedHosts(me.state);
-    const trusted = hosts.includes(this.logs.device);
-    if (!trusted) {
-      if (this.#trusted) {
-        for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
-        for (const id of await this.modelKeys?.keepOnly(this.logs.device) ?? []) await this.#withdrawKey(id);
-      }
-      this.#trusted = false;
+    if (!hosts.includes(this.logs.device)) {
+      for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
+      for (const id of await this.modelKeys?.keepOnly(this.logs.device) ?? []) await this.#withdrawKey(id);
       return;
     }
-    this.#trusted = true;
     if (!this.endpoint) return;
     for (const device of me.state.devices) {
       if (device.key === this.logs.device || !hosts.includes(device.key) || !device.address) continue;

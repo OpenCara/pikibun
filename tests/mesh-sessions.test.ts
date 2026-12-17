@@ -1,6 +1,6 @@
 import { parseApiCredentialGrant } from "../apps/runner/src/api-access.js";
-import { CredentialRefused, credentialSummary } from "../apps/runner/src/mesh/credentials.js";
-import { keyCatalog } from "../apps/runner/src/mesh/model-keys.js";
+import { CredentialRefused, credentialSummary, HostCredentials } from "../apps/runner/src/mesh/credentials.js";
+import { HostModelKeys, keyCatalog } from "../apps/runner/src/mesh/model-keys.js";
 import type { HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import {
   meshRepositoryValue, NETWORK_SETTING, repositorySettingKey, sessionSettingChange, sessionSettingKey, sessionSettingNames, workspaceMemoryStore, workspaceSessionSetting,
@@ -60,8 +60,8 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number } = {}): Promise<Host> {
-  const directory = await temporary(t);
+async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number; directory?: string } = {}): Promise<Host> {
+  const directory = options.directory ?? await temporary(t);
   const mesh = await HostMesh.start(directory, {
     ...loopback, name, ...(options.now ? { now: options.now } : {}),
     ...(options.serves ? {
@@ -998,6 +998,7 @@ test("a person's devices keep tokens on their hosts, and the hosts that person t
   assert.deepEqual(await kept(a), [["github.com", token, "first"]]);
   await a.sessions.own.sync();
   assert.deepEqual([await kept(b), await kept(c)], [[], []], "a host its person doesn't trust is passed nothing");
+  assert.deepEqual(await kept(a), [["github.com", token, "first"]], "and a host that was never trusted keeps what it was given directly");
 
   await a.logs.set(trustedHostKey(a.device), true);
   await a.logs.set(trustedHostKey(b.device), true);
@@ -1056,6 +1057,7 @@ test("a person's model keys run their own sessions on their hosts in every works
   assert.equal(subscription.kind, "subscription");
   await a.sessions.own.sync();
   assert.deepEqual(await kept(b), [], "a host its person doesn't trust is passed nothing");
+  assert.deepEqual(await kept(a), [["openai", token], ["anthropic", "sk-ant-oat01-abcdefgh5678"]], "and a host that was never trusted keeps what it was given directly");
   await a.logs.set(trustedHostKey(a.device), true);
   await a.logs.set(trustedHostKey(b.device), true);
   await b.logs.pull(a.address(), [a.person]);
@@ -1099,6 +1101,58 @@ test("a person's model keys run their own sessions on their hosts in every works
   await b.sessions.own.sync();
   assert.deepEqual(await kept(b), [], "a host that is no longer trusted forgets what another gave it");
   assert.deepEqual(await kept(a), [["anthropic", "sk-ant-oat01-abcdefgh5678"]], "and the host it was given to keeps it");
+});
+
+test("a host that was off when its person stopped trusting it forgets what another gave it when it hears, and so does pikibun mesh trust --untrust with no host running (#795)", bounded, async t => {
+  const [a, b] = await Promise.all([host(t, "First host"), host(t, "Second host")]);
+  const code = decodeMeshCode(await a.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await b.logs.enrolWith(code), a.person);
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  const ws = await a.logs.foundWorkspace("Team");
+  await a.logs.set(trustedHostKey(a.device), true);
+  await a.logs.set(trustedHostKey(b.device), true);
+  await b.logs.pull(a.address(), [a.person]);
+  const token = await a.sessions.credentials.add({ host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" }, Date.now, a.device);
+  const key = await a.sessions.modelKeys.add({ provider: "openai", key: "sk-proj-abcdefgh1234", name: "Work", models: ["gpt-5*"] }, Date.now, a.device);
+  await b.sessions.credentials.add({ host: "gitlab.com", token: `glpat-${"b".repeat(20)}` }, Date.now, b.device);
+  await b.sessions.modelKeys.add({ provider: "openai", key: "sk-proj-ijklmnop5678", name: "Mine", models: ["gpt-5*"] }, Date.now, b.device);
+  const held = async (credentials: HostCredentials, keys: HostModelKeys) => [(await credentials.list()).map(item => item.account).sort(), (await keys.list()).map(item => item.name).sort()];
+  const holds = (mesh: Host) => held(mesh.sessions.credentials, mesh.sessions.modelKeys);
+  await a.sessions.own.sync();
+  assert.deepEqual(await holds(b), [["ada", "gitlab.com"], ["Mine", "Work"]], "the hosts a person trusts keep the same tokens and keys");
+
+  const lent = async (mesh: Host) => (await mesh.logs.store.workspace(ws))?.offers.map(offer => offer.name).filter(name => name === `credential.${token.id}` || name === `model-key.${key.id}`).sort() ?? [];
+  const lend = async (to: Host) => {
+    await a.logs.lendCredential(ws, { id: token.id, provider: token.provider, host: token.host, account: token.account, writes: false }, true);
+    await a.sessions.lendModelKey(ws, key.id, true);
+    await until(async () => { await to.logs.pull(a.address(), [ws]); return lent(to); }, names => names.length === 2, "the second host hearing of what was lent");
+  };
+  await lend(b);
+
+  await b.close();
+  await a.logs.set(trustedHostKey(b.device), null);
+  const restarted = await host(t, "Second host", { directory: b.directory });
+  await restarted.logs.pull(a.address(), [a.person]);
+  await restarted.sessions.own.sync();
+  assert.deepEqual(await holds(restarted), [["gitlab.com"], ["Mine"]], "a host that was off when its person stopped trusting it forgets what another gave it once it hears, and keeps its own");
+  assert.deepEqual(await lent(restarted), [], "and withdraws them from the workspaces they were lent to");
+  await until(async () => { await a.logs.pull(restarted.address(), [ws]); return lent(a); }, names => names.length === 0, "the first host hearing they were withdrawn");
+  assert.deepEqual(await holds(a), [["ada", "gitlab.com"], ["Mine", "Work"]], "and the host that gave them keeps them");
+
+  await a.logs.set(trustedHostKey(b.device), true);
+  await restarted.logs.pull(a.address(), [a.person]);
+  await restarted.sessions.own.sync();
+  assert.deepEqual(await holds(restarted), [["ada", "gitlab.com"], ["Mine", "Work"]], "trusted again, it is given them again");
+  await lend(restarted);
+  await restarted.close();
+  let said = "";
+  await meshMain(["trust", "--untrust", "--state-dir", b.directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { said += text; }, 20_000);
+  assert.match(said, /^You no longer trust this host with your credentials\./);
+  const mesh = join(b.directory, "mesh");
+  assert.deepEqual(await held(new HostCredentials(mesh), new HostModelKeys(mesh)), [["gitlab.com"], ["Mine"]], "pikibun mesh trust --untrust with no host running forgets them at once");
+  const later = await host(t, "Second host", { directory: b.directory });
+  assert.deepEqual(await lent(later), [], "and withdraws them");
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {

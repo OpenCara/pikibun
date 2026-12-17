@@ -138,9 +138,15 @@ then says to trust the host or give it the token.
 - **A host that isn't trusted is sent nothing**, and answers no such request. It keeps what was given to it
   directly.
 - **A host that is no longer trusted forgets what another host gave it**, the next time it hears of the change,
-  and withdraws those from the workspaces they were lent to. It keeps the ones given to it directly. A host
-  that doesn't hear, or that someone else now controls, forgets nothing: untrusting a host is no substitute for
-  replacing the tokens it held.
+  and withdraws those from the workspaces they were lent to. It keeps the ones given to it directly. It does so
+  at every sync that finds it untrusted, not only where the same process saw it trusted before
+  ([#795](https://github.com/OpenCara/pikibun/issues/795)): a host that was off or restarted when the change was
+  made forgets once it hears of it, and `pikibun mesh trust --untrust` for this host, run where no host is
+  running, forgets at once. A later sync finds nothing more to forget or withdraw. A host acts on its own copy of
+  its person's log: one that reads itself untrusted while the person already trusts it again forgets them too, is
+  given them again at its next sync once it hears, and leaves withdrawn what it withdrew. A host that doesn't
+  hear, or that someone else now controls, forgets nothing: untrusting a host is no substitute for replacing the
+  tokens it held.
 - **Only a person's own hosts.** A token never goes to another person's host: a session there that needs it calls
   through one of its owner's hosts ([below](#a-call-through-another-host)).
 - **Only a full device trusts a host** (#773). The setting is read as the latest value an app, a host or the
@@ -305,8 +311,10 @@ server.
 - `tests/mesh-sessions.test.ts`, for a person's own devices: who is answered and who isn't, what is refused, that
   an answer never holds a token, that trusted hosts end with the same tokens whichever was given one, that a
   forgotten token is forgotten on the others and doesn't return, that an untrusted host is sent nothing and
-  answers no sync, and that a host no longer trusted forgets what it was given and keeps what is its own. And the
-  endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+  answers no sync, that a host never trusted keeps what it was given directly, and that a host no longer trusted
+  forgets what it was given and keeps what is its own: as it runs, after a restart that missed the change, and
+  when `pikibun mesh trust --untrust` runs with no host running, withdrawing what was lent each time (#795). And
+  the endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
 - `tests/mesh-app.test.ts`: the same from the app's door, with the token on the host and nowhere in what the door
   answers; a list of repositories asked of a stand-in for GitHub by the host; trusting a host; and an account lent
   to a workspace, read by another member, taken back by its lender alone, and withdrawn when it is forgotten.
