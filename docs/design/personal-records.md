@@ -31,7 +31,12 @@ IDs, how a kept record is read and checked, its order, and its limits.
   then replaces the one kept. Tokens and keys don't change once kept, so their kinds name nothing, and a copy never
   replaces the one kept.
 - **Forgetting what another host gave**: when a host is no longer trusted, it drops every record that names another
-  host as its origin, and keeps the ones it was given directly or that have no origin.
+  host as its origin, and keeps the ones it was given directly or that have no origin. The host does this at every
+  sync that finds it untrusted, whatever it read before, so a host that was off or restarted when trust was taken
+  away forgets once it hears ([#795](https://github.com/OpenCara/pikibun/issues/795)). It costs one listing of
+  each kind's records, and on a host that was never trusted, or already forgot, it drops nothing: an untrusted
+  host is sent nothing, a backup holds none of these records, and one given to the host directly names it as its
+  origin.
 
 The requests that carry records between hosts stay those of each kind (`credentials-sync`, `model-keys-sync`), with
 their own checks of what they are sent. A host that knows one kind and not another answers what it knows. The
@@ -81,4 +86,6 @@ These follow, each in its own pull request, in this order:
   same moment are all kept.
 
 `tests/model-keys.test.ts` and the credential tests in `tests/mesh-sessions.test.ts` run unchanged on the shared
-store.
+store. `tests/mesh-sessions.test.ts` also checks that a host that was off when trust was taken away forgets the Git
+tokens and model keys another host gave it once it restarts and hears, as does `pikibun mesh trust --untrust` run
+with no host running, and that both withdraw the ones lent to a workspace (#795).
