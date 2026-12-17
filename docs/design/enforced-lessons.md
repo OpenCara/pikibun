@@ -18,6 +18,7 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | A new mesh, host or sandbox test file goes in the macOS and Windows job's list too (#632) | `tests/platform-tests.test.ts` reads the `platforms` job of `.github/workflows/ci.yml` and fails on a `tests/` file named `mesh*`, `host-*`, `sandbox*`, `native-*`, `windows-*`, `pi-file-tools`, `private-file` or `program-path` that is neither in its list nor in the test's exclusions, each with its reason (`mesh-relay` runs in the `mesh-wasm` job beside its relay), and on a name in either that doesn't exist; in `check:rules` |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
+| Tests ignore the host's own model provider keys and Pi login (#545) | `tests/setup.ts`, which `pnpm test`, `pnpm check:rules` and CI's test steps load with `--import`, clears the variables Pi reads for them and gives Pi a temporary agent directory; `tests/test-setup.test.ts` fails on a variable the installed Pi reads that the setup doesn't clear ([below](#tests-without-the-hosts-model-credentials)) |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
 
 Listing every such file in the `platforms` job (31 more: 19 of the mesh, the rest of the host and the sandboxes) found what
@@ -63,6 +64,41 @@ What CI can't exercise before merge: the workflows' new conditions run only on a
 them, `tests/release-published.test.ts` holds each workflow's later jobs to the check's answer and tests the lookups
 against recorded answers, but the first real releases after the merge are the test that npm, GHCR and GitHub answer
 as recorded.
+
+### Tests without the host's model credentials
+
+`tests/extension-models.test.ts` failed on any host whose user had a model provider key in the environment (an
+Anthropic key, say) and passed in CI, whose runners have none (#545). The test gives Pi a temporary agent directory with
+an empty `auth.json`, but Pi also takes a key from the environment, so the host's models appeared beside the fixture's.
+Each session that met it spent a checkout of `main` and a CI run to rule it out.
+
+`tests/setup.ts` is loaded with `--import` by every command that runs tests: `pnpm test`, `pnpm test:coverage`,
+`pnpm check:rules` and CI's test steps. Before any test file loads, it:
+
+- deletes the variables Pi's providers read for credentials and for where an account is (`providerVariables`: each
+  provider's API key, Anthropic's tokens and workload identity, Amazon Bedrock's AWS variables, Vertex AI's Google Cloud
+  project, location and credentials file, Azure OpenAI's and Cloudflare's endpoint settings, llama.cpp's server), and
+  `PI_CODING_AGENT_SESSION_DIR`;
+- points `PI_CODING_AGENT_DIR` at a new temporary directory, removed when the process ends, so the host's
+  `~/.pi/agent` (the logins in its `auth.json`, its `models.json` and `settings.json`) doesn't reach a test that loads
+  Pi with its defaults.
+
+Node's runner starts each test file in a process of its own with the same `--import`, so each file gets its own agent
+directory, and programs a test starts inherit the cleared environment. A test that needs one of these variables sets
+it itself: the setup runs before the test file, so the test's own value stands.
+
+`tests/test-setup.test.ts` holds it in two ways. It reads the variable names in the installed Pi's `env-api-keys.js`,
+its providers' definitions and its built-in extensions' providers, and fails on one the list lacks, so a Pi upgrade
+that reads a new variable names it. And it starts a process with the setup, with every such variable set and
+`PI_CODING_AGENT_DIR` at a directory holding a login and a `models.json`, and checks that Pi offers no model there:
+CI's runners have none of these variables, so without it CI would never see the setup clear one.
+
+What it doesn't cover: a test file run directly without `--import ./tests/setup.ts` sees the host's environment as
+before, so `docs/LESSONS.md` and `docs/development.md` give the command with it. Files outside the agent directory are
+still the host's: Vertex AI's application default credentials (`~/.config/gcloud`) and the AWS SDK's profiles
+(`~/.aws`) count for Pi only together with a variable the setup clears (the project and location, or `AWS_PROFILE`
+and the rest), so they add no model. Giving the tests another `HOME` would have shut those out too, and was left out:
+Git and the other programs the tests run read their own configuration from it.
 
 Already enforced before this note, so their lessons only point at the check: migrations for both providers
 (`tests/migrations.test.ts`), a bundled extension's version from its latest release tag (`scripts/set-release-version.mjs`), the
