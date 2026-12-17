@@ -188,8 +188,9 @@ same name it kept then, as if set at 1970's start, so anything set since wins.
 - **Which wins** is per preference: the later time, and of two set at the same millisecond, the device whose key
   sorts last. A device sets a preference later than the one it replaces even when its clock is behind. The order is
   a device's clock, so a device whose clock is ahead wins until the others pass it, by five minutes at most:
-  a device leaves out of a merge an entry dated more than five minutes ahead of its own clock, until its clock
-  comes near it (`preferenceLimits.aheadMs`).
+  a device leaves out of a merge an entry dated more than five minutes ahead of its own clock, and keeps nothing of
+  it (`preferenceLimits.aheadMs`). It takes that entry only when a later sync brings it again, once its clock is
+  within five minutes of it; until then the device that sent it and the others disagree on that preference.
 - **No time the file refuses.** A change is dated no later than the last millisecond of 9999, the latest time the
   file takes. An entry dated then once made the next change's time `+010000-01-01T00:00:00.000Z`, which the file
   refuses, so that device read none of its preferences and nobody could change that one again. An entry dated more
@@ -248,7 +249,8 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   logs never have them. What they say (a theme, a language, which workspaces someone hides) is private and not
   secret, and isn't encrypted beyond iroh's connections and the storage of the devices that keep them.
 - **A device whose clock is ahead** wins every preference it sets until the others' clocks pass it, and one more
-  than five minutes ahead has its changes left out by the others until their clocks come near them.
+  than five minutes ahead has its changes left out by the others, until a sync brings them again once their
+  clocks are within five minutes of them.
 - **A device of the person's that lies** sets them for every other device, as it can sign anything into the
   person's log. A browser sets them too, all of them, though only in its own name.
 - **Hosts and apps older than this bound** still take an entry dated far ahead, and a host or an app that took one
@@ -297,9 +299,9 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   one.
 - `tests/mesh-app-map.test.ts`, with the four new names.
 - What a browser and a clock set (#794): `tests/mesh-preferences.test.ts` leaves out of a merge an entry dated at
-  the end of time and one six minutes ahead, takes one four minutes ahead, and takes the one it left out once its
-  clock comes near; an entry kept from before is beaten by any other, a change made on it is dated by the device's
-  clock, and the file holding one still reads, with the change in it; a change near or past the end of 9999 is
+  the end of time and one six minutes ahead, takes one four minutes ahead, and takes the one it left out when it is
+  merged again with the clock two minutes on; an entry kept from before is beaten by any other, a change made on it
+  is dated by the device's clock, and the file holding one still reads, with the change in it; a change near or past the end of 9999 is
   dated with a time the file takes. A browser sets the theme, the environment, the instructions and the host
   defaults on its person's host, which follows them, each with the browser as `by`; the host leaves out a language
   the browser sends in the phone's name and a theme dated at the end of time, and takes an entry the phone passes
