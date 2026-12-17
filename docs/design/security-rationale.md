@@ -786,6 +786,17 @@ on:
   notifications and private preferences. Credentials, GitHub sign-ins, MCP servers, document accounts, claims,
   bundles, the host's settings, accounts and former sessions are refused before the request's body is read, with
   the action's name and where to go instead.
+- **A browser sets all of its person's private preferences** (the owner's decision on #794,
+  [design](mesh-preferences.md#how-they-travel)), the session environment, the person's instructions and the host
+  defaults included, though those outlast its key on every host. A host takes from a browser only the entries
+  named by its own key, so it sets nothing in another device's name, and no device takes an entry dated more than
+  five minutes ahead of its clock, so none is pinned by a time in the future. Entries between hosts and from apps
+  aren't signed, and their `by` isn't checked.
+- **A browser's key trusts no host with its person's tokens** (#773,
+  [design](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A person's log has no successor, so its rules
+  still count a browser's `trusted.` and `served.` settings; the log's state records who wrote each, and hosts and
+  apps read only a full device's. Git tokens and model keys go to no host only a browser trusted, and no other
+  member's host serves a person because a browser said so.
 - **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
   recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
   confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled
@@ -952,7 +963,9 @@ The theme, the language and the list of workspaces a person keeps ([design](mesh
   else is refused whole.
 - **Not covered:** they aren't encrypted beyond iroh's connections and the devices' storage, since they are private
   but no secret; and the latest wins by each device's clock, so a device whose clock is ahead wins until the others
-  pass it, and a device of the person's that lies sets them everywhere, as it can sign anything into their log.
+  pass it, by five minutes at most, as no device takes an entry dated further ahead of its own clock; and a device
+  of the person's that lies sets them everywhere, as it can sign anything into their log, a browser among them,
+  which sets them all in its own name ([design](mesh-preferences.md#how-they-travel)).
 
 ## Notifications from hosts
 

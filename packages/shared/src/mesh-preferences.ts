@@ -41,9 +41,10 @@ export interface KeptPreference {
 
 export type KeptPreferences = Partial<Record<PreferenceName, KeptPreference>>;
 
-export const preferenceLimits = { workspaces: 512, language: 35, chatName: 256 } as const;
+export const preferenceLimits = { workspaces: 512, language: 35, chatName: 256, aheadMs: 5 * 60_000 } as const;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const LATEST = Date.parse("9999-12-31T23:59:59.999Z");
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
 const EPOCH = "1970-01-01T00:00:00.000Z";
 const LEGACY_DEVICE = "A".repeat(43);
@@ -113,26 +114,38 @@ function beats(left: KeptPreference, right: KeptPreference | undefined): boolean
 
 const same = (left: KeptPreference | undefined, right: KeptPreference | undefined) => canonicalJson(left ?? null) === canonicalJson(right ?? null);
 
-export function mergePreferences(mine: KeptPreferences, theirs: KeptPreferences): { kept: KeptPreferences; changed: boolean } {
+const isoTime = (ms: number): string => new Date(Math.min(Math.max(ms, 0), LATEST)).toISOString();
+
+const aheadOf = (now: number): string => isoTime(now + preferenceLimits.aheadMs);
+
+export function mergePreferences(mine: KeptPreferences, theirs: KeptPreferences, now: number): { kept: KeptPreferences; changed: boolean } {
+  const bound = aheadOf(now);
   const kept: KeptPreferences = { ...mine };
   let changed = false;
   for (const name of preferenceNames) {
     const their = theirs[name];
-    if (!their || !beats(their, kept[name]) || same(their, kept[name])) continue;
+    if (!their || their.at > bound) continue;
+    const ours = kept[name];
+    if (!beats(their, ours && ours.at <= bound ? ours : undefined) || same(their, ours)) continue;
     kept[name] = their;
     changed = true;
   }
   return { kept, changed };
 }
 
+export function preferencesSetBy(kept: KeptPreferences, device: string): KeptPreferences {
+  return Object.fromEntries(Object.entries(kept).filter(([, entry]) => entry.by === device)) as KeptPreferences;
+}
+
 function later(at: string, than: string | undefined): string {
   if (!than || at > than) return at;
-  return new Date(Date.parse(than) + 1).toISOString();
+  return isoTime(Date.parse(than) + 1);
 }
 
 export function changePreferences(kept: KeptPreferences, change: Record<string, unknown>, by: string, now: number): { kept: KeptPreferences; changed: boolean } {
   if (!IDENTITY_KEY.test(by)) throw new MeshError(400, "A preference is changed by a device");
   const next: KeptPreferences = { ...kept };
+  const bound = aheadOf(now);
   let changed = false;
   for (const [name, value] of Object.entries(change)) {
     if (value === undefined) continue;
@@ -141,7 +154,7 @@ export function changePreferences(kept: KeptPreferences, change: Record<string, 
     if (parsed === undefined) throw new MeshError(400, `That isn't a value for the preference ${name}`);
     const before = kept[name];
     if (before && canonicalJson(before.value) === canonicalJson(parsed)) continue;
-    next[name] = { value: parsed, at: later(new Date(now).toISOString(), before?.at), by };
+    next[name] = { value: parsed, at: later(isoTime(now), before && before.at <= bound ? before.at : undefined), by };
     changed = true;
   }
   return { kept: next, changed };
@@ -165,7 +178,7 @@ function legacy(value: Record<string, unknown>): KeptPreferences {
 export class MeshPreferences {
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly keep: Pick<MeshKeep, "read" | "write">) {}
+  constructor(private readonly keep: Pick<MeshKeep, "read" | "write">, private readonly now: () => number = Date.now) {}
 
   #take<T>(work: () => Promise<T>): Promise<T> {
     const mine = this.#turn.then(work, work);
@@ -200,7 +213,7 @@ export class MeshPreferences {
 
   merge(person: string, theirs: KeptPreferences): Promise<{ kept: KeptPreferences; changed: boolean }> {
     return this.#take(async () => {
-      const merged = mergePreferences(await this.#read(person), theirs);
+      const merged = mergePreferences(await this.#read(person), theirs, this.now());
       if (merged.changed) await this.#write(person, merged.kept);
       return merged;
     });

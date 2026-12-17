@@ -18,7 +18,7 @@ import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
-import { HostTokenTrustSection } from "./token-trust";
+import { BROWSER_TRUST, HostTokenTrustSection } from "./token-trust";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
@@ -82,15 +82,17 @@ const sharedInfo = <View style={{ gap: 8 }}>
   <Note>A host you trust receives your token. Its owner can read it while it is valid and act as you anywhere your account reaches, not only in the workspace's repositories. Pikibun resets a GitHub sign-in's token after each push, but tokens for gh writes, and other providers' tokens, stay valid. Trust only hosts whose owners you trust.</Note>
 </View>;
 
-type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; change: (connector: ConnectorInfo, on: boolean) => void };
+type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; browser: boolean; change: (connector: ConnectorInfo, on: boolean) => void };
 
 function SharedWithYou() {
   const data = useAppData();
   const trusted = createResource<TrustedHostsResponse>(() => "/api/served-hosts");
   const action = createAction();
+  const browser = untracked(session).mesh.kind === "browser";
   const trust: Trust = {
     trusted: connectorId => (trusted.data()?.hosts ?? []).some(host => host.connectorId === connectorId),
-    busy: () => action.busy() || !trusted.data(),
+    busy: () => action.busy() || !trusted.data() || browser,
+    browser,
     async change(connector, on) {
       if (action.busy() || on === trust.trusted(connector.id)) return;
       if (on && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
@@ -127,7 +129,7 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
             <HostCapabilities connector={connector()} />
             <Small>{connector().models.length ? connector().models.map(model => model.name).join(", ") : "No models offered"}</Small>
             <Row title="Trust with my account" testID={`host-trust-${connector().id}`}
-              hint={props.trust.trusted(connector().id) ? "Your sessions here push and write with your account" : "Off: your account's tokens never reach this host"}
+              hint={`${props.trust.trusted(connector().id) ? "Your sessions here push and write with your account" : "Off: your account's tokens never reach this host"}${props.trust.browser ? ` · ${BROWSER_TRUST}` : ""}`}
               trailing={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={props.trust.trusted(connector().id)}
                 disabled={props.trust.busy()} onChange={value => props.trust.change(connector(), value)} />} />
           </CollapsibleRow>

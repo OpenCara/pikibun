@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { untracked, View } from "nsh";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
 import { segment } from "../shared";
 import { session } from "../lib/auth";
@@ -19,9 +19,14 @@ export const tokenTrustNotes = [
 
 const tokenTrustInfo = <View style={{ gap: 8 }}><Note>{tokenTrustNotes[0]!}</Note><Note>{tokenTrustNotes[1]!}</Note><Note>{tokenTrustNotes[2]!}</Note></View>;
 
+export const BROWSER_TRUST = "set from the app or one of your hosts, not a browser";
+
+const inBrowser = () => untracked(session).mesh.kind === "browser";
+
 export function tokenTrustHint(host: TokenHost): string {
   const hint = host.trusted ? "Trusted: keeps the same tokens and model keys as the other hosts you trust" : "Not trusted: keeps only the tokens and keys given to it, and passes them to no other host";
-  return host.reached === false ? `${hint} · not reached now` : hint;
+  const reached = host.reached === false ? `${hint} · not reached now` : hint;
+  return inBrowser() ? `${reached} · ${BROWSER_TRUST}` : reached;
 }
 
 async function changeTokenTrust(action: Action, host: TokenHost, on: boolean, others: number, changed: () => void): Promise<void> {
@@ -38,7 +43,7 @@ async function changeTokenTrust(action: Action, host: TokenHost, on: boolean, ot
 
 function TokenTrustToggle(props: { host: TokenHost; action: Action; others: number; changed: () => void; testID: string }) {
   return (
-    <CheckControl testID={props.testID} label={`Trust ${props.host.name} with my tokens`} checked={props.host.trusted} disabled={props.action.busy()}
+    <CheckControl testID={props.testID} label={`Trust ${props.host.name} with my tokens`} checked={props.host.trusted} disabled={props.action.busy() || inBrowser()}
       onChange={on => void changeTokenTrust(props.action, props.host, on, props.others, props.changed)} />
   );
 }

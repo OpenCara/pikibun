@@ -8,6 +8,7 @@ import {
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
+import { servedHostKey, servedHosts, servesOn, trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
 import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
 
 const [laptop, desktop, phone, tablet, browser, kiosk, stranger, phrase] = ["laptop", "desktop", "phone", "tablet", "browser", "kiosk", "stranger", "phrase"].map(padded) as [string, string, string, string, string, string, string, string];
@@ -185,6 +186,39 @@ test("any device keeps its person's settings, a reserved key needs a full device
   assert.equal(fay.reason(await fay.act(stranger, { type: "setting", key: "name", value: "Eve" })), "unauthorised");
   await fay.act(laptop, { type: "setting", key: "name", value: null });
   assert.deepEqual(fay.state().settings, { "reserved.trusted": [laptop] });
+});
+
+test("a person's log keeps who wrote each trusted. and served. setting, and of those their hosts read only what a full device wrote", async () => {
+  const [home, studio, pocket, page, shared, other] = [1, 2, 3, 4, 7, 8].map(fill => base64url(new Uint8Array(32).fill(fill))) as [string, string, string, string, string, string];
+  const fay = await Person.found({ settings: { [servedHostKey(shared)]: true } }, home);
+  await fay.enrol(home, studio);
+  await fay.enrol(home, pocket, "app");
+  await fay.enrol(pocket, page, "browser");
+  await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: true });
+  await fay.act(page, { type: "setting", key: servedHostKey(other), value: true });
+  assert.equal(fay.state().settings[trustedHostKey(studio)], true, "a browser's write counts in the log as before, as a person's log has no successor to move to other rules");
+  assert.deepEqual(fay.state().trustWrites, {
+    [servedHostKey(other)]: [{ value: true, by: { device: page, browser: true } }],
+    [servedHostKey(shared)]: [{ value: true, by: { device: home } }],
+    [trustedHostKey(studio)]: [{ value: true, by: { device: page, browser: true } }],
+  });
+  assert.deepEqual(trustedHosts(fay.state()), [], "a browser's trusted. trusts no host");
+  assert.deepEqual([servesOn(fay.state(), other), servesOn(fay.state(), shared), servedHosts(fay.state())], [false, true, [shared]], "nor does its served. let a host serve");
+
+  await fay.act(pocket, { type: "setting", key: trustedHostKey(studio), value: true });
+  assert.deepEqual(trustedHosts(fay.state()), [studio], "an app's write trusts it");
+  await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
+  assert.equal(fay.state().settings[trustedHostKey(studio)], undefined);
+  assert.deepEqual(trustedHosts(fay.state()), [studio], "a browser's write after an app's doesn't change it");
+  await fay.act(home, { type: "setting", key: servedHostKey(shared), value: null });
+  assert.deepEqual(servedHosts(fay.state()), []);
+
+  await fay.enrol(home, page, "host");
+  assert.deepEqual(trustedHosts(fay.state()), [studio], "what a key wrote as a browser stays a browser's once it is enrolled again as a full device");
+  await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
+  assert.deepEqual(trustedHosts(fay.state()), [], "and what it writes as one counts");
+  assert.deepEqual(resolveUser(fay.log, [...fay.entries].reverse()), fay.state());
+  assert.equal((await Person.found()).state().trustWrites, undefined, "a log with no such setting has no record of them");
 });
 
 test("a device is renamed by a setting of its person's log, which any of their devices signs, and is listed by the name it was enrolled with without one", async () => {
