@@ -10,6 +10,7 @@ import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode, type MeshCode } from "../packages/shared/src/mesh.js";
+import { base64url, canonicalJson } from "../packages/shared/src/identity.js";
 import { backupLimits, isBackup, openBackup, parsePersonBackup, sealBackup, type PersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { newRecoveryCode } from "../packages/shared/src/mesh-keys.js";
@@ -72,6 +73,17 @@ function fabricated(): PersonBackup {
   return { person, recoveryCode: newRecoveryCode(), madeAt: "2026-12-03T00:00:00.000Z", madeBy: "D".repeat(43), logs: [{ log: person, kind: "user", entries: [{ any: "thing" }] }] };
 }
 
+async function sealedAs(contents: Record<string, unknown>): Promise<string> {
+  const encoder = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const header = { format: "pikibun-backup", version: 1, kdf: { name: "PBKDF2", hash: "SHA-256", iterations: FEWEST, salt: base64url(salt) }, cipher: { name: "AES-GCM", iv: base64url(iv) } };
+  const material = await crypto.subtle.importKey("raw", encoder.encode(PASSPHRASE), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations: FEWEST }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(canonicalJson(header)) }, key, encoder.encode(JSON.stringify(contents)));
+  return `${canonicalJson({ ...header, sealed: base64url(new Uint8Array(sealed)) })}\n`;
+}
+
 test("a backup is sealed with a passphrase: nothing of it shows, and any change to it or a wrong passphrase opens nothing", bounded, async () => {
   const made = fabricated();
   const sealed = await sealBackup(made, PASSPHRASE, { iterations: FEWEST });
@@ -108,7 +120,23 @@ test("a backup is sealed with a passphrase: nothing of it shows, and any change 
   await assert.rejects(sealBackup({ ...made, recoveryCode: "nope" }, PASSPHRASE, { iterations: FEWEST }), refused(400));
   await assert.rejects(sealBackup({ ...made, logs: [] }, PASSPHRASE, { iterations: FEWEST }), refused(400));
   await assert.rejects(sealBackup({ ...made, logs: [{ log: "W".repeat(43), kind: "workspace", entries: [{}] }] }, PASSPHRASE, { iterations: FEWEST }), refused(400), "a backup holds its person's log");
-  assert.throws(() => parsePersonBackup({ ...made, version: 1, extra: true }), refused(400));
+  const newer = /^That backup was made by a newer Pikibun than this one: update it, then restore$/;
+  assert.deepEqual(await openBackup(await sealedAs({ ...made, version: 1, addedLater: { any: ["thing"] }, andThis: true }), PASSPHRASE), made, "fields a newer Pikibun added are ignored (#775)");
+  const later = (count: number, size: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`later${index}`, "x".repeat(size)]));
+  assert.deepEqual(parsePersonBackup({ ...made, version: 1, ...later(backupLimits.unknown.fields, 1000) }), made, "up to 16 of them");
+  assert.deepEqual(parsePersonBackup({ ...made, version: 1, ...later(2, backupLimits.unknown.bytes / 2 - 64) }), made, "of up to 1 MiB together");
+  assert.throws(() => parsePersonBackup({ ...made, version: 1, ...later(backupLimits.unknown.fields + 1, 1) }), refused(400, newer), "more of them says to update");
+  assert.throws(() => parsePersonBackup({ ...made, version: 1, ...later(2, backupLimits.unknown.bytes / 2) }), refused(400, newer), "and so do larger ones");
+  await assert.rejects(openBackup(await sealedAs({ ...made, version: 2 }), PASSPHRASE), refused(400, newer), "a newer version inside the seal says to update");
+  await assert.rejects(openBackup(await sealedAs({ version: 2, whatever: "it holds" }), PASSPHRASE), refused(400, newer), "whatever else it holds");
+  for (const key of ["person", "recoveryCode", "madeAt", "madeBy", "logs", "version"]) {
+    const without: Record<string, unknown> = { ...made, version: 1, addedLater: true };
+    delete without[key];
+    assert.throws(() => parsePersonBackup(without), refused(400, /aren't what a backup holds/), `the required fields are still required: ${key}`);
+  }
+  for (const wrong of [{ person: 42 }, { madeAt: "yesterday" }, { logs: [] }, { version: 0 }, { version: "2" }, { backupKeys: "keys" }, { preferences: "dark" }]) {
+    assert.throws(() => parsePersonBackup({ ...made, version: 1, addedLater: true, ...wrong }), refused(400, /aren't what a backup holds/), `and checked as strictly: ${JSON.stringify(wrong)}`);
+  }
   const backupKeys = [{ key: Buffer.alloc(32, 1).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" }, { key: Buffer.alloc(32, 2).toString("base64url"), madeAt: "2026-12-02T10:00:00.000Z" }];
   const withKeys = await sealBackup({ ...made, backupKeys }, PASSPHRASE, { iterations: FEWEST });
   assert.ok(!withKeys.includes(backupKeys[0]!.key), "the backup keys of a person's hosts are sealed with the rest");
@@ -229,7 +257,11 @@ test("the command line writes a backup and restores it, onto a host that isn't r
   await assert.rejects(run(fresh, "restore", join(files, "other.json")), /isn't a Pikibun backup/);
   await writeFile(join(files, "newer.json"), JSON.stringify({ format: "pikibun-backup", version: 2 }));
   await assert.rejects(run(fresh, "restore", join(files, "newer.json")), /newer Pikibun than this one: update it, then restore/);
-  const restored = await run(fresh, "restore", file);
+  await writeFile(join(files, "newer-inside.json"), await sealedAs({ version: 2 }));
+  await assert.rejects(run(fresh, "restore", join(files, "newer-inside.json")), /newer Pikibun than this one: update it, then restore/, "a newer version inside the seal says to update too");
+  const added = join(files, "added-later.json");
+  await writeFile(added, await sealedAs({ ...await openBackup(await readFile(file, "utf8"), PASSPHRASE), version: 1, addedLater: { any: "thing" } }));
+  const restored = await run(fresh, "restore", added);
   assert.deepEqual((await readdir(join(fresh, "mesh"))).filter(name => name.startsWith("recovery-")), [], "the identity the host made as it started is dropped");
   assert.match(restored, new RegExp(`^This host is now a device of person ${laptop.person}, from the backup .* made on \\d{4}-`));
   assert.match(restored, /It keeps 1 workspace you have a role in from it/);

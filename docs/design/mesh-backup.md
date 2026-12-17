@@ -61,8 +61,35 @@ One line of JSON, whose keys are in order:
   meant to.
 - **A passphrase is 12 to 1,024 characters.** Nothing else is asked of it. It is all that protects the file from
   whoever has it.
-- **Bounds**: a file is at most 64 MiB and holds at most 4,096 logs. It is read strictly: another format, an unknown
-  key or a value out of its bounds is no backup, and a version newer than the device's says to update it.
+- **Bounds**: a file is at most 64 MiB and holds at most 4,096 logs. Its header is read strictly: another format, an
+  unknown key or a value out of its bounds is no backup, and a version newer than the device's says to update it. So
+  are the sealed fields the device knows; those it doesn't know are ignored, within bounds ([versions](#versions)).
+
+## Versions
+
+`BACKUP_VERSION` (in `mesh-backup.ts`) is 1, written in the header and again in the sealed contents. A Pikibun opens
+a file of its own version. Of a file of a newer one, whether its header or its sealed contents say so, it says that
+it was made by a newer Pikibun: update it, then restore. `pikibun mesh restore`, `pikibun mesh account restore` and
+the app all show that refusal.
+
+- **A field a newer Pikibun added is ignored** (#775). Inside the seal, the required fields (`person`,
+  `recoveryCode`, `madeAt`, `madeBy`, `logs` and `version`) and the optional ones the device knows (`preferences`
+  and `backupKeys`) are checked as strictly as before; any other field is left out of what is restored. The
+  passphrase seals and authenticates the contents, so whoever added a field knew it, and ignoring it is safe. There
+  may be at most 16 such fields, of at most 1 MiB together as JSON: more, or larger, and the device says the backup
+  was made by a newer Pikibun, as for a newer version.
+- **So a new optional field keeps the version**, where a Pikibun that ignores it still restores the rest as it was
+  meant, and the field stays within those bounds.
+- **Only a change that older versions must not misread bumps `BACKUP_VERSION`**: one that changes what a field they
+  know means, or a new field without which they would restore the rest wrongly. They then refuse the file and say
+  to update, rather than restore something other than what was backed up.
+- **A change to what older versions check strictly is refused by them anyway**, and they don't say to update: a key
+  added to the header, a required field changed or dropped, `preferences` or `backupKeys` in another shape or past
+  their bounds, or a log of a kind they don't know. Make it a new optional field where it can be one.
+- **A Pikibun from before #775** (connectors up to 0.65.0, apps up to 0.57.0) refuses any sealed field it doesn't
+  know, and says only that the backup's contents aren't what a backup holds. `backupKeys`, added to version 1 by
+  connectors from 0.62.0 and apps from 0.54.0 (#767), made backups that the earlier ones refuse. Those can't be
+  changed, so a backup is restored with a current Pikibun ([the note for people](../backups.md#backups-restores-and-exports)).
 
 ## Making one
 
@@ -125,9 +152,12 @@ workspaces' members, which then fetch what changed from it.
 `tests/mesh-backup.test.ts`, between hosts and apps on one computer over loopback with no relay:
 
 - Sealing and opening: nothing of whose it is shows in the file; a wrong or empty passphrase, a changed header, a
-  changed byte, too few or too many rounds, a short nonce, an extra key, a newer version, a file cut short and
-  something else entirely open nothing; a short passphrase, a malformed code, no logs and no log of its person seal
-  nothing; two seals of the same backup differ.
+  changed byte, too few or too many rounds, a short nonce, an extra key in the header, a newer version, a file cut
+  short and something else entirely open nothing; a short passphrase, a malformed code, no logs and no log of its
+  person seal nothing; two seals of the same backup differ.
+- Versions: a backup sealed with fields this Pikibun doesn't know opens without them, up to 16 of them of up to
+  1 MiB together; more of them, larger ones, and a newer version inside the seal say to update; each required field
+  is still required, and it and the known optional ones are checked as before beside a field it doesn't know.
 - A host's backup holds its person's log, then its workspace's member's, then the workspace; a wrong recovery code
   makes none, and neither does a host that forgot its code, unless given it. With the person's only host off, a new
   host restores it: it becomes their second device and an owner of their workspace, tells the member's host, which
@@ -136,9 +166,9 @@ workspaces' members, which then fetch what changed from it.
   it.
 - The command line: `backup` writes a `0600` file without the code in it, refuses without the code once it is
   forgotten and takes `--recovery-code`, refuses a short passphrase; `restore` refuses a wrong passphrase, a missing
-  file and another kind of file, says to update for a newer backup, restores onto a host that isn't running,
-  leaving no recovery code of an identity it made as it started, and onto one that is, and takes
-  `--passphrase-file`.
+  file and another kind of file, says to update for a newer backup, whether its header or its contents are newer,
+  restores a backup with a field it doesn't know onto a host that isn't running, leaving no recovery code of an
+  identity it made as it started, and a backup onto one that is, and takes `--passphrase-file`.
 - An app's backup, from the code it kept, restored onto another app.
 
 ## Not checked
