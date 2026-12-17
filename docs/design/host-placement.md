@@ -188,6 +188,11 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   the sub-session of a session directly on its host stays on the host where the host's own person sent the message,
   and `host_environment: false` keeps it in the sandbox. The result says `hostEnvironment: true` when the new session
   runs without a sandbox.
+- **Recorded, not approved.** No approval shows the target, as the Pikibun server's did. The host that starts the
+  session records it instead: `session.created` in the new session's activity says `hostEnvironment: asked` or
+  `inherited` where it runs directly on a host that has a sandbox, and the `create` in the host's ledger of what it
+  allowed says the same ([What the host records](mesh-between-sessions.md#what-the-host-records)). A session started
+  with a message on a host without a sandbox isn't marked, as every session there runs without one.
 
 ### Sessions directly on a host
 
@@ -203,7 +208,8 @@ those, the agent's call:
   from, where that person may start one there themselves. The checks of the host that starts it are what keep it to
   the people its owner chose;
 - names exactly one host in `placement.hosts`, so the session never lands on a machine nobody chose (`invalid_input`);
-- shows "directly on the host, without the sandbox" in its approval target, and is audited with `hostEnvironment`.
+- shows "directly on the host, without the sandbox" in its approval target, and is audited with `hostEnvironment`
+  (on the mesh there is no approval, and `session.created` says `hostEnvironment: asked`).
 
 `piki:sub-agents` adds no workspace conditions or balancing to such a call.
 
@@ -215,7 +221,7 @@ parent's own; a sub-task that silently lost the host's files and tools was the s
 sandbox as before: another host, a member's message (a granted member names `host_environment` themselves), a chain of
 agents or a schedule, and `host_environment: false`. If the host refuses a session on it now (its owner turned them
 off, an older connector), the sub-session starts in the sandbox rather than failing. The audit entry says
-`inheritedHostEnvironment`.
+`inheritedHostEnvironment` (on the mesh, `session.created` says `hostEnvironment: inherited`).
 
 Whether a person sent the message is read from the run admission's `request_id`: the server's own submissions name
 their source in it, `xs:<message>` for a cross-session message or notification (`cross-session.ts`) and

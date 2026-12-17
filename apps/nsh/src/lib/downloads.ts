@@ -30,11 +30,11 @@ export async function saveDownload(name: string, source: DownloadSource): Promis
   const folder = downloadsFolder(platform.os, home(), nshProcess.dataDir);
   if (!folder) throw new Error("This app has no folder to save the file in.");
   const blob = await blobOf(source);
-  if (!platform.desktop) await emptyFolder(folder);
-  await mkdir(folder, { recursive: true });
-  const present = new Set((await readdir(folder).catch(() => [] as string[])).map(entry => entry.toLowerCase()));
+  if (folder.own && !platform.desktop) await emptyFolder(folder.path);
+  await mkdir(folder.path, { recursive: true });
+  const present = new Set((await readdir(folder.path).catch(() => [] as string[])).map(entry => entry.toLowerCase()));
   const saved = freeName(name, candidate => present.has(candidate.toLowerCase()));
-  const path = await writeBlob(folder, saved, blob);
+  const path = await writeBlob(folder.path, saved, blob);
   if (platform.desktop) return { how: "kept", name: saved, path };
   const share = await shareSheet();
   const shown = share ? await share.show({ title: saved, files: [path] }).catch(() => undefined) : undefined;
