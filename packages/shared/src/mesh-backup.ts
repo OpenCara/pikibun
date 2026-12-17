@@ -18,6 +18,7 @@ export const backupLimits = {
   saltBytes: { made: 16, fewest: 16, most: 64 },
   ivBytes: 12,
   keys: 64,
+  unknown: { fields: 16, bytes: 1024 * 1024 },
 } as const;
 
 export interface BackupLog {
@@ -80,6 +81,17 @@ function notBackup(): never {
   throw new MeshError(400, "That isn't a Pikibun backup, or it was cut short");
 }
 
+function newer(): never {
+  throw new MeshError(400, "That backup was made by a newer Pikibun than this one: update it, then restore");
+}
+
+function ignorable(given: Record<string, unknown>, unknown: readonly string[]): boolean {
+  if (!unknown.length) return true;
+  if (unknown.length > backupLimits.unknown.fields) return false;
+  try { return encoder.encode(JSON.stringify(Object.fromEntries(unknown.map(key => [key, given[key]])))).length <= backupLimits.unknown.bytes; }
+  catch { return false; }
+}
+
 export function parseBackupKeys(value: unknown): BackupKey[] | undefined {
   if (!Array.isArray(value) || value.length > backupLimits.keys) return undefined;
   const seen = new Set<string>();
@@ -138,7 +150,7 @@ function parseHeader(text: string): { header: SealedHeader; salt: Uint8Array<Arr
   let value: Record<string, unknown> | undefined;
   try { value = record(JSON.parse(text)); } catch { notBackup(); }
   if (!value || value.format !== BACKUP_FORMAT) notBackup();
-  if (value.version !== BACKUP_VERSION) throw new MeshError(400, "That backup was made by a newer Pikibun than this one: update it, then restore");
+  if (value.version !== BACKUP_VERSION) newer();
   if (!exactly(value, SEALED_KEYS) || typeof value.sealed !== "string") notBackup();
   const kdf = record(value.kdf);
   const cipher = record(value.cipher);
@@ -169,7 +181,10 @@ export function parsePersonBackup(value: unknown): PersonBackup {
   const input = record(value);
   const invalid = (): never => { throw new MeshError(400, "That backup's contents aren't what a backup holds"); };
   const given = input ? Object.fromEntries(Object.entries(input).filter(([, item]) => item !== undefined)) : undefined;
-  if (!given || !CONTENT_KEYS.every(key => key in given) || Object.keys(given).some(key => !CONTENT_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)) || given.version !== BACKUP_VERSION) invalid();
+  if (!given) invalid();
+  if (typeof given!.version === "number" && given!.version > BACKUP_VERSION) newer();
+  if (!CONTENT_KEYS.every(key => key in given!) || given!.version !== BACKUP_VERSION) invalid();
+  if (!ignorable(given!, Object.keys(given!).filter(key => !CONTENT_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)))) newer();
   const { person, recoveryCode, madeAt, madeBy, logs } = given!;
   const preferences = given!.preferences === undefined ? undefined : parseKeptPreferences(given!.preferences);
   if (given!.preferences !== undefined && !preferences) invalid();
