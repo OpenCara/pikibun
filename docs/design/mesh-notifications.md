@@ -83,8 +83,8 @@ Which events a person is told of, and whether a notification names the session a
 keeps them with the time they were chosen. `PUT /api/notifications/preferences` writes them to every host of theirs
 that is reached; `GET /api/notifications/config` reads the newest from those it reaches, and gives it to any of them
 that has an older choice. A host that was off has the older choice until an app next reads the config. The private
-preferences of [7c](mesh.md#step-7-in-parts), which go between a person's devices and into their backup, are where
-these could move once they are built (proposed).
+preferences of [7c](mesh-preferences.md#a-persons-private-preferences), which go between a person's devices and into
+their backup, are built; these could move there (proposed).
 
 ## The phone apps
 
@@ -156,7 +156,7 @@ only while the host is up.
 2. **Webhooks**: whether they come back, and through which of the four options; who may make one, and what its
    requests may do in a session.
 3. **Share links**: whether they come back, and through which option; the first proposed here needs no new server.
-4. **Where the preferences live** once 7c's private preferences are built.
+4. **Where the preferences live**: on each host as now, or among 7c's private preferences, which are built.
 
 ## What it doesn't protect against
 
