@@ -70,7 +70,7 @@ export function BrowserOnlyNote(props: { testID?: string; text: string }) {
   );
 }
 
-const BROWSER_ONLY_TOKENS = "Your hosts count a browser's trust no longer, since the connector 0.66.0: only the app or one of your hosts trusts a host. Until you confirm it, a host only a browser trusted keeps what it has and passes nothing to your other hosts. The connector 0.66.0 itself took such a host as one you had stopped trusting: if it ran that version, it may have forgotten the tokens and model keys your other hosts gave it, and withdrawn the ones you had lent to workspaces. Confirm it, and it gets them back from your other hosts at its next sync; then lend again what was withdrawn.";
+const BROWSER_ONLY_TOKENS = "Since the connector 0.66.0, your hosts no longer count a browser's trust: only the app or one of your hosts trusts a host. Until you confirm it, a host only a browser trusted keeps what it has and passes nothing to your other hosts. The connector 0.66.0 itself took such a host as one you had stopped trusting: if it ran that version, it may have forgotten the tokens and model keys your other hosts gave it, and withdrawn the ones you had lent to workspaces. Confirm it, and it gets them back from your other hosts at its next sync; then lend again what was withdrawn.";
 
 export function TokenHostsGroup(props: { hosts: TokenHost[]; changed: () => void }) {
   const action = createAction();

@@ -87,7 +87,7 @@ type Trust = {
   change: (connector: ConnectorInfo, on: boolean, asked?: boolean) => void;
 };
 
-const BROWSER_ONLY_SERVED = "Your hosts count a browser's choice of the hosts your account serves no longer, since the connector 0.66.0: only the app or one of your hosts makes it. Until you confirm it, your sessions on a host only a browser trusted with your account push and write with no account of yours.";
+const BROWSER_ONLY_SERVED = "Since the connector 0.66.0, your hosts no longer count a browser's choice of the hosts you trust with your account: only the app or one of your hosts makes it. Until you confirm it, your sessions on a host that only a browser trusted with your account push and write with no account of yours.";
 
 function servedHint(trust: Trust, connector: ConnectorInfo): string {
   if (trust.trusted(connector.id)) return `Your sessions here push and write with your account${trust.browser ? ` · ${BROWSER_TRUST}` : ""}`;

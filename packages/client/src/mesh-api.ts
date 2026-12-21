@@ -1082,7 +1082,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "credentials"); }
       catch (error) {
-        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
+        if (!(error instanceof ApiError)) throw error;
         unreachable.push(host.name);
         return;
       }
@@ -1145,7 +1145,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "model-keys"); }
       catch (error) {
-        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
+        if (!(error instanceof ApiError)) throw error;
         unreachable.push(host.name);
         return;
       }
