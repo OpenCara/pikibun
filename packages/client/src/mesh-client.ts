@@ -272,7 +272,7 @@ export class MeshClient {
   relays(): MeshRelays { return this.endpoint.relays(); }
 
   async relayPolicy(): Promise<RelayPolicy | undefined> {
-    return (await this.#relays.wanted()).policy;
+    return (await this.#relays.wanted({ probe: false })).policy;
   }
 
   followRelays(): ReturnType<RelayFollower["check"]> {
@@ -829,6 +829,7 @@ export class MeshClient {
   }
 
   async trustHost(device: string, trusted: boolean): Promise<void> {
+    if (this.options.kind === "browser") throw new MeshError(403, "A browser doesn't choose which of your hosts keep your tokens and model keys: do it from the app or one of your hosts");
     const { state } = await this.logs.me();
     if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(404, "That isn't one of your hosts");
     return this.#done(this.logs.set(trustedHostKey(device), trusted ? true : null));
@@ -839,6 +840,7 @@ export class MeshClient {
   }
 
   async serveOn(device: string, served: boolean): Promise<void> {
+    if (this.options.kind === "browser") throw new MeshError(403, "A browser doesn't choose which hosts your account's tokens serve: do it from the app or one of your hosts");
     if (served) {
       const { person } = await this.logs.me();
       let known = false;

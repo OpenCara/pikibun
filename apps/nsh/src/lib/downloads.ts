@@ -2,6 +2,7 @@ import { mkdir, readdir } from "fs/promises";
 import { homedir } from "os";
 import nshProcess from "process";
 import { Clipboard, host, platform } from "nsh";
+import { revealPath } from "nsh/desktop";
 import { downloadsFolder, freeName } from "./download-paths";
 import type { SavedFile } from "./files";
 import { emptyFolder, writeBlob } from "./media-files";
@@ -30,16 +31,20 @@ export async function saveDownload(name: string, source: DownloadSource): Promis
   const folder = downloadsFolder(platform.os, home(), nshProcess.dataDir);
   if (!folder) throw new Error("This app has no folder to save the file in.");
   const blob = await blobOf(source);
-  if (!platform.desktop) await emptyFolder(folder);
-  await mkdir(folder, { recursive: true });
-  const present = new Set((await readdir(folder).catch(() => [] as string[])).map(entry => entry.toLowerCase()));
+  if (folder.own && !platform.desktop) await emptyFolder(folder.path);
+  await mkdir(folder.path, { recursive: true });
+  const present = new Set((await readdir(folder.path).catch(() => [] as string[])).map(entry => entry.toLowerCase()));
   const saved = freeName(name, candidate => present.has(candidate.toLowerCase()));
-  const path = await writeBlob(folder, saved, blob);
+  const path = await writeBlob(folder.path, saved, blob);
   if (platform.desktop) return { how: "kept", name: saved, path };
   const share = await shareSheet();
   const shown = share ? await share.show({ title: saved, files: [path] }).catch(() => undefined) : undefined;
   return shown?.action === "shared" ? { how: "shared", name: saved, path } : { how: "kept", name: saved, path };
 }
+
+export const revealsSaved = (): boolean => platform.desktop && !inTerminal && !pageAvailable();
+
+export const showInFolder = (path: string): Promise<void> => revealPath(path);
 
 export function downloadedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Downloaded ${saved.name}`;

@@ -153,7 +153,7 @@ starts with them on the person's other devices as well.
 ### Host defaults in the profile
 
 Some of a host's settings, set once for every host of the person: a private preference, `hostDefaults`, set under
-Settings › Profile › Your hosts' defaults (`PUT /api/me/preferences`).
+Settings › Profile › Advanced settings › Your hosts' defaults (`PUT /api/me/preferences`).
 
 - **Which settings**: the command time limit (`commandTimeoutSeconds`, `commandTimeoutUnlimited`), the service
   lifetime, the preview size limit, prompt cache warming and the built-in tools (tool search, code mode), with the
@@ -187,7 +187,16 @@ same name it kept then, as if set at 1970's start, so anything set since wins.
   512 workspaces' IDs, each once. Anything else is refused, whole.
 - **Which wins** is per preference: the later time, and of two set at the same millisecond, the device whose key
   sorts last. A device sets a preference later than the one it replaces even when its clock is behind. The order is
-  a device's clock, so a device whose clock is far ahead wins until the others pass it.
+  a device's clock, so a device whose clock is ahead wins until the others pass it, by five minutes at most:
+  a device leaves out of a merge an entry dated more than five minutes ahead of its own clock, and keeps nothing of
+  it (`preferenceLimits.aheadMs`). It takes that entry only when a later sync brings it again, once its clock is
+  within five minutes of it; until then the device that sent it and the others disagree on that preference.
+- **No time the file refuses.** A change is dated no later than the last millisecond of 9999, the latest time the
+  file takes. An entry dated then once made the next change's time `+010000-01-01T00:00:00.000Z`, which the file
+  refuses, so that device read none of its preferences and nobody could change that one again. An entry dated more
+  than five minutes ahead that a device kept from before this bound counts there as older than any other: a change
+  made on that device is dated by its own clock, not after that entry, and the first entry a merge brings replaces
+  it.
 
 ### How they travel
 
@@ -203,6 +212,21 @@ them:
   a preference is no secret, and the IDs in it are of workspaces the host already keeps.
 - **An app sends a change** to every host of its person that says where it is reached, and asks them again when it
   syncs and, when the screens read the preferences, at most once a minute. A browser does the same.
+- **A browser sets them all**, the environment, the instructions and the host defaults included, as the owner
+  decided on #794: what it sets reaches every host of its person, and those hosts act on it, as on what an app
+  sets. The trade is that what a browser sets outlasts its key: it stays after the browser is removed or its time
+  is up, on every host, until a device sets another, and the app doesn't say that a browser set it, though the
+  entry names the browser's key.
+- **A host takes from a browser only what the browser set itself**: the entries whose `by` is the browser's own
+  key, which the host knows from the connection the browser proved. So a browser sets nothing in another device's
+  name. The host gets the others from the devices that set them, which send them to every host, and from its other
+  hosts. From an app or a host it takes every entry, since they pass on what other devices set. Entries aren't
+  signed, so a host can't tell an entry another host or an app passes on from one it made up, and nothing checks
+  `by` between them: a device of the person's can name any device as an entry's `by`, as it can sign anything in
+  the person's log.
+- **Nothing dated far ahead.** Every device leaves out of a merge an entry dated more than five minutes ahead of
+  its own clock ([what a device keeps](#what-a-device-keeps)), so neither a device whose clock is far ahead nor a
+  browser's script pins a preference by dating it in the future.
 - **The app follows them** (`followPreferences`): once a device is somebody's it reads them, shows the theme and
   language they set, and reads again whenever its mesh says something changed. A preference the person's devices
   don't have yet is taken from the device: the first device to sync gives the others its theme. A theme or a
@@ -224,9 +248,13 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
 - **A person's own hosts read them**, as they read everything else of that person; another member's host and the
   logs never have them. What they say (a theme, a language, which workspaces someone hides) is private and not
   secret, and isn't encrypted beyond iroh's connections and the storage of the devices that keep them.
-- **A device whose clock is ahead** wins every preference it sets until the others' clocks pass it.
+- **A device whose clock is ahead** wins every preference it sets until the others' clocks pass it, and one more
+  than five minutes ahead has its changes left out by the others, until a sync brings them again once their
+  clocks are within five minutes of them.
 - **A device of the person's that lies** sets them for every other device, as it can sign anything into the
-  person's log.
+  person's log. A browser sets them too, all of them, though only in its own name.
+- **Hosts and apps older than this bound** still take an entry dated far ahead, and a host or an app that took one
+  keeps it against the changes of updated devices, which leave it out, until it is updated.
 - **A saved backup's copy in the app's data folder** is as safe as the file anywhere else: sealed, and readable by
   whoever reads the device's storage, who would then guess the passphrase offline.
 
@@ -270,6 +298,14 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   model and level another device chose, writes nothing back for it, and shares the choice once a session starts with
   one.
 - `tests/mesh-app-map.test.ts`, with the four new names.
+- What a browser and a clock set (#794): `tests/mesh-preferences.test.ts` leaves out of a merge an entry dated at
+  the end of time and one six minutes ahead, takes one four minutes ahead, and takes the one it left out when it is
+  merged again with the clock two minutes on; an entry kept from before is beaten by any other, a change made on it
+  is dated by the device's clock, and the file holding one still reads, with the change in it; a change near or past the end of 9999 is
+  dated with a time the file takes. A browser sets the theme, the environment, the instructions and the host
+  defaults on its person's host, which follows them, each with the browser as `by`; the host leaves out a language
+  the browser sends in the phone's name and a theme dated at the end of time, and takes an entry the phone passes
+  on in the browser's name.
 - Host defaults: `tests/mesh-host-defaults.test.ts` takes only the settings above, refuses every other one and a
   value out of bounds, and says which a host follows and which it keeps, the time limit's two parts together; a
   host's own setting wins, `null` makes it follow again and is refused for a setting the profile can't set, and a

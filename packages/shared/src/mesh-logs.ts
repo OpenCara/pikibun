@@ -174,9 +174,9 @@ export class MeshLogs {
 
   constructor(readonly keep: MeshKeep, readonly store: LogStore, private readonly signer: DeviceSigner, private readonly endpoint: MeshEndpoint | undefined,
     private readonly options: MeshLogsOptions) {
-    this.preferences = new MeshPreferences(keep);
     this.#report = options.report ?? (() => {});
     this.#now = options.now ?? Date.now;
+    this.preferences = new MeshPreferences(keep, this.#now);
     this.#self = options.kind === "host" ? "host" : "device";
   }
 

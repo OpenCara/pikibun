@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,6 +26,10 @@ path = args[args.index('-rfbunixpath') + 1]
 mode = int(args[args.index('-rfbunixmode') + 1], 8)
 with open(os.environ['FAKE_XVNC_LOG'], 'w') as log:
     log.write(' '.join(args))
+starts = os.environ.get('FAKE_XVNC_STARTS')
+if starts:
+    with open(args[args.index('-auth') + 1], 'rb') as authority, open(starts, 'a') as log:
+        log.write(args[0] + ' ' + authority.read().hex() + '\\n')
 once = os.environ.get('FAKE_XVNC_FAIL_ONCE')
 if once and not os.path.exists(once):
     open(once, 'w').close()
@@ -46,6 +50,33 @@ while True:
     client, _ = listener.accept()
     threading.Thread(target=serve, args=(client,), daemon=True).start()
 `;
+
+function authorityRecords(data: Buffer) {
+  const records: { family: number; address: string; number: string; name: string; cookie: number }[] = [];
+  let at = 0;
+  const field = () => {
+    const length = data.readUInt16BE(at);
+    const value = data.subarray(at + 2, at + 2 + length);
+    at += 2 + length;
+    return value;
+  };
+  while (at < data.length) {
+    const family = data.readUInt16BE(at);
+    at += 2;
+    const [address, number, name, cookie] = [field(), field(), field(), field()];
+    records.push({ family, address: address.toString("latin1"), number: number.toString("latin1"), name: name.toString("latin1"), cookie: cookie.length });
+  }
+  return records;
+}
+
+function pathSocketPossible(): boolean {
+  const writable = (path: string) => { try { accessSync(path, constants.W_OK | constants.X_OK); return true; } catch { return false; } };
+  try {
+    return lstatSync("/tmp/.X11-unix").isDirectory() && writable("/tmp/.X11-unix");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" && writable("/tmp");
+  }
+}
 
 async function freePort(): Promise<number> {
   return new Promise(resolve => {
@@ -107,17 +138,18 @@ function answers(port: number): Promise<boolean> {
 test("a desktop: Xvnc on a display of its own, the program on it, and noVNC with a WebSocket bridge to the display on the port", { skip }, async t => {
   const { root, bin, web, driver, log } = await setUp(t);
   const port = await freePort();
-  const program = "import os, time; print('app on ' + os.environ['DISPLAY'] + ' ' + os.environ['GDK_BACKEND'] + ' ' + str('PIKIBUN_DESKTOP_SECRET' in os.environ), flush=True); time.sleep(60)";
+  const program = "import os, time; print('app on ' + os.environ['DISPLAY'] + ' ' + os.environ['GDK_BACKEND'] + ' ' + str('PIKIBUN_DESKTOP_SECRET' in os.environ) + ' ' + os.environ['XAUTHORITY'], flush=True); time.sleep(60)";
   const desktop = run(driver, ["--port", String(port), "--size", "800x600", "--web", web, "--", python, "-c", program],
-    { PATH: `${bin}:/usr/bin:/bin`, FAKE_XVNC_LOG: log, TMPDIR: root, HOME: root, PIKIBUN_DESKTOP_SECRET: SECRET });
+    { PATH: `${bin}:/usr/bin:/bin`, FAKE_XVNC_LOG: log, TMPDIR: root, HOME: root, PIKIBUN_DESKTOP_SECRET: SECRET, XAUTHORITY: join(root, "host-xauthority") });
   t.after(() => kill(desktop.child));
   await until(() => desktop.output().includes(`is on port ${port}`) ? true : undefined, "the desktop to be ready");
   const display = /display :(\d+) \(800x600\) is on port/.exec(desktop.output())?.[1];
   assert.ok(display, desktop.output());
-  await until(() => desktop.output().includes(`app on :${display} x11 False`) ? true : undefined, "the program on the display, without the desktop's secret");
+  const given = await until(() => new RegExp(`app on :${display} x11 False (\\S+)\\n`).exec(desktop.output())?.[1], "the program on the display, without the desktop's secret");
   const xvnc = await readFile(log, "utf8");
-  const unix = new RegExp(`^:${display} -geometry 800x600 -depth 24 -rfbport -1 -rfbunixpath (\\S+) -rfbunixmode 0600 -localhost -SecurityTypes None -AlwaysShared -nolisten tcp`).exec(xvnc);
-  assert.ok(unix, `no RFB port on TCP, a Unix socket only (finding 93 of #654): ${xvnc}`);
+  const local = process.platform === "linux" && pathSocketPossible() ? " -nolisten local" : "";
+  const unix = new RegExp(`^:${display} -geometry 800x600 -depth 24 -rfbport -1 -rfbunixpath (\\S+) -rfbunixmode 0600 -localhost -SecurityTypes None -AlwaysShared -nolisten tcp${local} -auth (\\S+) -desktop Pikibun$`).exec(xvnc);
+  assert.ok(unix, `no RFB port on TCP, a Unix socket only (finding 93 of #654), an X display that takes a cookie (#771), and on Linux no abstract socket where the path socket can be made: ${xvnc}`);
   const rfb = unix[1]!;
   assert.equal(rfb, join(dirname(rfb), `rfb-${display}`));
   assert.ok([root, "/tmp"].includes(dirname(dirname(rfb))), `in the session's own temporary directory, or /tmp where its path is too long for a socket: ${rfb}`);
@@ -125,6 +157,12 @@ test("a desktop: Xvnc on a display of its own, the program on it, and noVNC with
   assert.ok(directory.isDirectory());
   assert.equal(directory.mode & 0o777, 0o700, "in a directory only the session's user reaches");
   assert.equal((await stat(rfb)).mode & 0o777, 0o600);
+  const authority = unix[2]!;
+  assert.equal(authority, join(dirname(rfb), "Xauthority"), "the display's cookie is in the same directory");
+  assert.equal(given, authority, "the program gets the display's cookie in XAUTHORITY, not the host's");
+  assert.equal((await stat(authority)).mode & 0o777, 0o600, "only the session's user reads the cookie");
+  assert.deepEqual(authorityRecords(await readFile(authority)), [{ family: 0xffff, address: "", number: display, name: "MIT-MAGIC-COOKIE-1", cookie: 16 }],
+    "one MIT-MAGIC-COOKIE-1 record of 128 bits for this display, for any host name");
 
   const home = await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual" });
   assert.equal(home.status, 302);
@@ -204,19 +242,27 @@ test("a desktop: Xvnc on a display of its own, the program on it, and noVNC with
   process.kill(desktop.child.pid!, "SIGTERM");
   assert.equal(await desktop.closed, 0, desktop.output());
   assert.equal(existsSync(dirname(rfb)), false, "Xvnc ends with the desktop, and its socket's directory goes too");
+  assert.equal(existsSync(authority), false, "and the display's cookie with it");
   assert.equal(await answers(port), false, "and so does the viewer's port");
 });
 
 test("a display another desktop took is left for the next one, and a viewer that stops answering is let go", { skip }, async t => {
   const { root, bin, web, driver, log } = await setUp(t);
   const port = await freePort();
+  const starts = join(root, "starts.log");
   const desktop = run(driver, ["--port", String(port), "--web", web, "--idle", "2", "--", python, "-c", "import time; time.sleep(60)"],
-    { PATH: `${bin}:/usr/bin:/bin`, FAKE_XVNC_LOG: log, FAKE_XVNC_FAIL_ONCE: join(root, "failed-once"), TMPDIR: root, HOME: root, PIKIBUN_DESKTOP_SECRET: SECRET });
+    { PATH: `${bin}:/usr/bin:/bin`, FAKE_XVNC_LOG: log, FAKE_XVNC_FAIL_ONCE: join(root, "failed-once"), FAKE_XVNC_STARTS: starts, TMPDIR: root, HOME: root, PIKIBUN_DESKTOP_SECRET: SECRET });
   t.after(() => kill(desktop.child));
   await until(() => desktop.output().includes(`is on port ${port}`) ? true : undefined, "the desktop to be ready");
   const tried = /Xvnc exited \(1\) before display :(\d+) was ready: another desktop may have taken it; trying the next display/.exec(desktop.output());
   assert.ok(tried, desktop.output());
-  assert.match(desktop.output(), new RegExp(`display :${Number(tried[1]) + 1} \\(1280x800\\) is on port ${port}`));
+  const taken = Number(tried[1]) + 1;
+  assert.match(desktop.output(), new RegExp(`display :${taken} \\(1280x800\\) is on port ${port}`));
+  const records = (await readFile(starts, "utf8")).trim().split("\n").map(line => {
+    const [display, hex] = line.split(" ");
+    return [display, authorityRecords(Buffer.from(hex!, "hex")).map(record => record.number)];
+  });
+  assert.deepEqual(records, [[`:${tried[1]}`, [tried[1]]], [`:${taken}`, [String(taken)]]], "each attempt's cookie is for the display that attempt takes");
 
   const silent = connect(port, "127.0.0.1");
   const bytes: Buffer[] = [];
@@ -241,6 +287,16 @@ test("a desktop ends with its program, with the program's exit code, and says wh
   assert.equal(await exits.closed, 3, exits.output());
   assert.match(exits.output(), /exited \(3\): the desktop closes/);
   assert.match(await readFile(log, "utf8"), /-geometry 1280x800 /, "1280x800 by default");
+
+  const debian = join(root, "debian");
+  await mkdir(debian);
+  await symlink("/etc/alternatives/pikibun-no-such-xvnc", join(debian, "Xvnc"));
+  await writeFile(join(debian, "Xtigervnc"), FAKE_XVNC, { mode: 0o755 });
+  await rm(log, { force: true });
+  const linked = run(driver, ["--port", String(port), "--web", web, "--", python, "-c", "import sys; sys.exit(4)"], { ...env, PATH: debian });
+  t.after(() => kill(linked.child));
+  assert.equal(await linked.closed, 4, linked.output());
+  assert.ok(existsSync(log), "Debian's Xtigervnc, where Xvnc links through an /etc/alternatives the Linux sandbox doesn't have");
 
   const noXvnc = run(driver, ["--port", String(port), "--web", web, "--", python, "-c", "pass"], { PATH: "/nonexistent", TMPDIR: root, PIKIBUN_DESKTOP_SECRET: SECRET });
   assert.equal(await noXvnc.closed, 2);

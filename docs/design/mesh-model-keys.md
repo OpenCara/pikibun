@@ -53,8 +53,13 @@ it answers nothing and syncs its Git tokens as before:
 - each sends the others what it keeps and the IDs of what it forgot (kept a year), when one is added or forgotten,
   when its person's log changes, and once an hour;
 - a key forgotten on one is forgotten on all, and doesn't come back from one that still had it;
-- a host that isn't trusted is sent nothing and answers no such request; a host that is no longer trusted forgets
-  what another host gave it, and withdraws it from the workspaces it was lent to.
+- a host that isn't trusted is sent nothing and answers no such request; a host that a full device no longer
+  trusts, or that its person removed, forgets what another host gave it at every sync that finds it so, so also
+  once it hears of the change after being off or restarted. It withdraws none of those keys from the workspaces
+  they were lent to, since the host that was given a key still keeps it and serves the lend (#830); forgetting
+  the key itself withdraws it. A host that no full device trusted or untrusted (only a browser trusted it, or its
+  copy of its person's log lacks the write) forgets nothing, and says so once in its log (#823)
+  ([credentials](mesh-credentials.md#the-hosts-a-person-trusts)).
 
 **Proposed**: the same trust as Git tokens, not a setting of its own. A person who trusts a host with their tokens
 trusts it with their keys.

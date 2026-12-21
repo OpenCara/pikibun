@@ -83,8 +83,8 @@ Which events a person is told of, and whether a notification names the session a
 keeps them with the time they were chosen. `PUT /api/notifications/preferences` writes them to every host of theirs
 that is reached; `GET /api/notifications/config` reads the newest from those it reaches, and gives it to any of them
 that has an older choice. A host that was off has the older choice until an app next reads the config. The private
-preferences of [7c](mesh.md#step-7-in-parts), which go between a person's devices and into their backup, are where
-these could move once they are built (proposed).
+preferences of [7c](mesh-preferences.md#a-persons-private-preferences), which go between a person's devices and into
+their backup, are built; these could move there (proposed).
 
 ## The phone apps
 
@@ -133,8 +133,10 @@ on. Polling needs none of it, and is how a host already follows the pull request
 
 A share link let someone who is no member read one session: its view and its artifacts, read as its owner, without
 side asks (`${S}/link`, `/api/shared/*`). `${S}/audience-sharing` was the owner's consent for content to pass
-between sessions that different people read, where a share link counted as everyone; in the mesh, messages pass
-between the sessions of one host and its workspace, so it waits with share links. In the mesh a reader with no
+between sessions that different people read, where a share link counted as everyone. The mesh asks no such consent,
+though an owner's message passes content between their workspaces
+([Messages between sessions](mesh-between-sessions.md#what-the-host-records)), and the app no longer shows the switch;
+the route waits with share links. In the mesh a reader with no
 device key is nobody a log names, so the session's host has to decide from something else: a secret the link carries,
 which its owner makes and the host keeps beside the session's roles, and which its owner revokes there. A link works
 only while the host is up.
@@ -154,7 +156,7 @@ only while the host is up.
 2. **Webhooks**: whether they come back, and through which of the four options; who may make one, and what its
    requests may do in a session.
 3. **Share links**: whether they come back, and through which option; the first proposed here needs no new server.
-4. **Where the preferences live** once 7c's private preferences are built.
+4. **Where the preferences live**: on each host as now, or among 7c's private preferences, which are built.
 
 ## What it doesn't protect against
 

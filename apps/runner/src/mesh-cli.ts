@@ -474,10 +474,16 @@ const warnStderr = (line: string): void => { process.stderr.write(`${line}\n`); 
 export function allowedLine(item: Refused): string {
   const why = item.reason === "device" ? "that device was removed from its person's devices" : item.reason === "member" ? "they are no longer a member of the workspace"
     : item.reason === "owner-left" ? "the session's owner is no longer a member of the workspace" : "their role no longer allows it";
-  const what = item.action.startsWith("act:") ? `acting in it (${item.action.slice(4)})` : item.action;
+  const what = item.action.startsWith("act:") ? `acting in it (${item.action.slice(4)})`
+    : item.action.startsWith("reached:") ? `an agent's ${item.action.slice(8)} in workspace ${item.workspace}` : item.action;
+  const marks = [
+    ...(item.hostEnvironment ? [`directly on this host, outside the sandbox (${item.hostEnvironment === "asked" ? "host_environment" : "beside its parent there"})`] : []),
+    ...(item.fromWorkspace ? [`asked from a session of workspace ${item.fromWorkspace}`] : []),
+  ];
   const change = item.change ? `\n    refused by ${item.change.id}, which ${item.change.actor ?? `device ${item.change.device}`} signed, saying ${item.change.at}; this host learned of it ${item.noticed}`
     : `\n    this host learned of it ${item.noticed}`;
-  return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}: ${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}\n    now ${why}${change}\n`;
+  return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}${marks.map(mark => `, ${mark}`).join("")}: `
+    + `${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}\n    now ${why}${change}\n`;
 }
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath, interfaces: readonly MeshInterface[] = []): string {

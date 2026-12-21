@@ -18,9 +18,9 @@ import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
-import { HostTokenTrustSection } from "./token-trust";
+import { BROWSER_TRUST, HostTokenTrustSection } from "./token-trust";
 import { NearbyHosts } from "../components/NearbyHosts";
-import { SectionPage, type SectionProps } from "./parts";
+import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
 
 const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as public (Pikibun's or iroh's) or private. Status refreshes every 10 seconds.";
@@ -82,15 +82,17 @@ const sharedInfo = <View style={{ gap: 8 }}>
   <Note>A host you trust receives your token. Its owner can read it while it is valid and act as you anywhere your account reaches, not only in the workspace's repositories. Pikibun resets a GitHub sign-in's token after each push, but tokens for gh writes, and other providers' tokens, stay valid. Trust only hosts whose owners you trust.</Note>
 </View>;
 
-type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; change: (connector: ConnectorInfo, on: boolean) => void };
+type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; browser: boolean; change: (connector: ConnectorInfo, on: boolean) => void };
 
 function SharedWithYou() {
   const data = useAppData();
   const trusted = createResource<TrustedHostsResponse>(() => "/api/served-hosts");
   const action = createAction();
+  const browser = untracked(session).mesh.kind === "browser";
   const trust: Trust = {
     trusted: connectorId => (trusted.data()?.hosts ?? []).some(host => host.connectorId === connectorId),
-    busy: () => action.busy() || !trusted.data(),
+    busy: () => action.busy() || !trusted.data() || browser,
+    browser,
     async change(connector, on) {
       if (action.busy() || on === trust.trusted(connector.id)) return;
       if (on && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
@@ -127,7 +129,7 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
             <HostCapabilities connector={connector()} />
             <Small>{connector().models.length ? connector().models.map(model => model.name).join(", ") : "No models offered"}</Small>
             <Row title="Trust with my account" testID={`host-trust-${connector().id}`}
-              hint={props.trust.trusted(connector().id) ? "Your sessions here push and write with your account" : "Off: your account's tokens never reach this host"}
+              hint={`${props.trust.trusted(connector().id) ? "Your sessions here push and write with your account" : "Off: your account's tokens never reach this host"}${props.trust.browser ? ` · ${BROWSER_TRUST}` : ""}`}
               trailing={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={props.trust.trusted(connector().id)}
                 disabled={props.trust.busy()} onChange={value => props.trust.change(connector(), value)} />} />
           </CollapsibleRow>
@@ -269,9 +271,6 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         </View>
       </Section>
       <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
-      <Section title="Details">
-        <CardBody><Field label="Connection ID"><CopyField value={connector().id} label="Copy connection ID" /></Field></CardBody>
-      </Section>
       <If when={owner()}>
         <Section title="Danger zone" testID="host-danger">
           <Row title="Revoke host" hint={connector().revokedAt ? `Revoked ${timestamp(connector().revokedAt!)}` : "Disconnects its runtime and blocks work in every connected workspace"}
@@ -281,6 +280,11 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
           <If when={revokeAction.error() || revokeAction.notice()}><CardBody><Feedback error={revokeAction.error()} notice={revokeAction.notice()} /></CardBody></If>
         </Section>
       </If>
+      <AdvancedSettings testID="host-overview-advanced" items={["Connection ID"]}>
+        <Section title="Details" testID="host-details">
+          <CardBody><Field label="Connection ID"><CopyField value={connector().id} label="Copy connection ID" /></Field></CardBody>
+        </Section>
+      </AdvancedSettings>
     </>
   );
   const models = () => <ModelsSection connector={connector()} refresh={props.refresh} modelKey={modelKey} />;
@@ -298,16 +302,22 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         </If>
         <If when={share.error() || share.notice()}><CardBody><Feedback error={share.error()} notice={share.notice()} /></CardBody></If>
       </Section>
-      <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
-      <HostAdminsSection connector={connector()} refresh={props.refresh} />
       <If when={owner() && !connector().revokedAt}><HostTokenTrustSection id={connector().id} name={connector().name} /></If>
+      <AdvancedSettings testID="host-access-advanced" items={connector().capabilities.hostCommands ? ["Host command access", "Admins"] : ["Admins"]}>
+        <If when={connector().capabilities.hostCommands}><HostCommandGrantsSection connector={connector()} refresh={props.refresh} /></If>
+        <HostAdminsSection connector={connector()} refresh={props.refresh} />
+      </AdvancedSettings>
     </>
   );
   const setup = () => (
     <>
       <HostConfigSection connector={connector()} refresh={props.refresh} />
-      <If when={connector().config}><HostCompactionSection connector={connector()} refresh={props.refresh} /></If>
       <If when={connector().role}><HostExtensionsSection connector={connector()} refresh={props.refresh} go={props.go} /></If>
+      <If when={connector().config}>
+        <AdvancedSettings testID="host-setup-advanced" items={["Compaction"]}>
+          <HostCompactionSection connector={connector()} refresh={props.refresh} />
+        </AdvancedSettings>
+      </If>
     </>
   );
   const pages: Record<HostTab, () => JSX.Element> = { overview, models, access, setup };

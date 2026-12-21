@@ -87,7 +87,8 @@ jobs:
 
   # The tests, in the Linux sandbox and against Postgres, split over parallel jobs: the tests were one job of 8-11
   # minutes, the run's critical path (docs/design/ci-tests.md). Four shards share tests/*.test.ts by the time each file
-  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases. The tests
+  # took (tests/timings.json, through scripts/test-shards.mjs), and `sandbox` runs the sandboxes' shared cases and the
+  # desktop helper against a real Xvnc (tests/desktop-xvnc.test.ts, which only that part installs TigerVNC for). The tests
   # of the `checks` job that read only the repository's files (no comments, pinned dependencies, conflict markers, the
   # platforms list) aren't run again here; its other rule tests run here too, for their coverage.
   tests:
@@ -132,22 +133,31 @@ jobs:
           bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session \
             --cap-drop ALL --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
             --symlink usr/bin /bin --proc /proc --dev /dev -- /usr/bin/true
+      # TigerVNC's Xvnc and xdpyinfo for tests/desktop-xvnc.test.ts, in the one part that runs it; the versions go to the log.
+      - name: Install TigerVNC's Xvnc and xdpyinfo
+        if: matrix.part == 'sandbox'
+        run: |
+          sudo apt-get install -y --no-install-recommends tigervnc-standalone-server x11-utils
+          dpkg-query -W tigervnc-standalone-server x11-utils
       - run: pnpm install --frozen-lockfile
       # The part's tests with Node's own coverage of apps, packages and extensions, as `pnpm test:coverage` runs them all:
-      # each part's lcov, and the time each of its files took, go to the `coverage` job, which merges them.
+      # each part's lcov, and the time each of its files took, go to the `coverage` job, which merges them. Every test run
+      # loads tests/setup.ts, which clears the model provider variables Pi reads and gives Pi a temporary agent directory, so
+      # a run here and one on a host with its own keys see the same models (docs/design/enforced-lessons.md).
       - name: Tests with coverage
         env:
           PART: ${{ matrix.part }}
           SHARD: ${{ matrix.shard }}
         run: |
           if [ "$PART" = sandbox ]; then
-            files=tests/sandbox-conformance.test.ts
+            files="tests/sandbox-conformance.test.ts tests/desktop-xvnc.test.ts"
+            export PIKIBUN_TEST_XVNC=required
           else
             files=$(node scripts/test-shards.mjs pick "$SHARD" \
-              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|no-comments|pinned-dependencies|no-conflict-markers|platform-tests)\.test\.ts'))
+              $(ls tests/*.test.ts | grep -vxE 'tests/(sandbox-conformance|desktop-xvnc|no-comments|pinned-dependencies|no-conflict-markers|platform-tests)\.test\.ts'))
           fi
           echo "$files"
-          node --import tsx --test --experimental-test-coverage --test-coverage-include='apps/**' \
+          node --import tsx --import ./tests/setup.ts --test --experimental-test-coverage --test-coverage-include='apps/**' \
             --test-coverage-include='packages/**' --test-coverage-include='extensions/**' \
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=lcov --test-reporter-destination="lcov-$PART.info" \
@@ -270,7 +280,7 @@ jobs:
       # The files whose code differs by platform: tests/platform-tests.test.ts fails on a mesh, host or sandbox test missing
       # here that it doesn't exclude with a reason.
       - run: >-
-          node --import tsx --test
+          node --import tsx --import ./tests/setup.ts --test
           tests/sandbox-conformance.test.ts
           tests/native-sandboxes.test.ts
           tests/windows-cmd.test.ts
@@ -380,7 +390,7 @@ jobs:
       # A host serving iroh's relay beside its endpoint (docs/design/mesh-relays.md), against the relay installed above:
       # the tests jobs have no iroh-relay, and skip the tests of that file that need one.
       - name: A host's own relay
-        run: node --import tsx --test tests/mesh-relay.test.ts
+        run: node --import tsx --import ./tests/setup.ts --test tests/mesh-relay.test.ts
       - name: iroh for a browser
         run: node packages/mesh-wasm/build.mjs
       - name: A page in Chrome is a peer of a host that runs iroh's Node.js binding

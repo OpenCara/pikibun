@@ -60,7 +60,7 @@ import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
-import { AllowedLedger, type Allowance, type Allowed, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
+import { AllowedLedger, type Allowance, type Allowed, type AllowedMarks, type HostEnvironment, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
 import {
   admission, adoptedBinding, meshRunnerDirectory, movedBinding, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
@@ -125,6 +125,8 @@ const WATCHED = "watch";
 const LISTED = "sessions";
 const STARTED = "create";
 const ACTED = "act:";
+const REACHED = "reached:";
+const reachedPermissions: Readonly<Record<string, Permission>> = { read: "read", ask: "ask", send: "write", stop: "write", archive: "manage" };
 const GIVEN_AT_ONCE = 50;
 const EVENTS_KEPT = 200;
 const EVENT_ACTION = /^[a-z][a-z_.]{0,63}$/;
@@ -542,6 +544,10 @@ export class MeshSessions {
         await this.#saveRecord(session.id, this.#noted({ ...kept, archivedAt: new Date(this.#now()).toISOString() }, person, "session.archived", { by: "a session" }));
       }),
       start: (origin, person, input) => this.#startChild(origin, person, input),
+      reached: async (person, workspace, action, fromWorkspace, session) => {
+        const standing = session ? { owner: session.owner, grants: await this.#sessionGrants(session.id) } : undefined;
+        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace });
+      },
       sandboxed: async session => {
         const runtime = this.#serving();
         return session ? runtime.sandboxed?.(session.id) : runtime.sandboxes;
@@ -587,7 +593,7 @@ export class MeshSessions {
   }
 
   async #startChild(origin: { id: string; workspace: string }, person: string,
-    input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited" }): Promise<HostedSession> {
+    input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: HostEnvironment; fromWorkspace?: string }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
@@ -606,10 +612,11 @@ export class MeshSessions {
       owner: await this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
       ...(onHost ? { onHost: true as const } : {}),
     });
-    this.#allow({ person }, workspace.id, STARTED, hosted);
+    const marks: AllowedMarks = { ...(mayOnHost && input.onHost ? { hostEnvironment: input.onHost } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}) };
+    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, marks);
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
-      person, "session.created", origin.id ? { parent: origin.id } : { by: "a workspace schedule" })));
+      person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...marks })));
     this.#listings.changed(workspace.id);
     return hosted;
   }
@@ -1116,10 +1123,10 @@ export class MeshSessions {
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
-  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true): void {
+  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true, marks: AllowedMarks = {}): void {
     const grant = standing?.grants[asker.person];
     const item: Allowed = {
-      workspace, person: asker.person, ...(asker.device ? { device: asker.device } : {}), ...(session ? { session: session.id } : {}), action, ...(grant ? { grant } : {}),
+      workspace, person: asker.person, ...(asker.device ? { device: asker.device } : {}), ...(session ? { session: session.id } : {}), action, ...(grant ? { grant } : {}), ...marks,
     };
     this.#ledger.record(item, counted);
   }
@@ -2902,11 +2909,12 @@ export class MeshSessions {
     const handed = workspace.id === item.workspace ? undefined : await this.#changeOf(workspace.id, workspace.id);
     const decided = async (person: string) => this.#with(handed ?? await this.#changeOf(workspace.id, workspace.state.grants[person]));
     if (!workspace.state.roles[item.person]) return { reason: "member", ...await decided(item.person) };
-    if (item.action === LISTED) return "allowed";
+    if (item.action === LISTED || (item.action.startsWith(REACHED) && item.session === undefined)) return "allowed";
     if (item.action === STARTED) return startsSessions(workspace.state, item.person) ? "allowed" : { reason: "role", ...await decided(item.person) };
     if (!hosted) return "gone";
     if (!workspace.state.roles[hosted.owner]) return { reason: "owner-left", ...await decided(hosted.owner) };
-    const permission = item.action === WATCHED ? "read" : item.action.startsWith(ACTED) ? item.action.slice(ACTED.length) : sessionActionPermissions[item.action as MeshSessionAction];
+    const permission = item.action === WATCHED ? "read" : item.action.startsWith(ACTED) ? item.action.slice(ACTED.length)
+      : item.action.startsWith(REACHED) ? reachedPermissions[item.action.slice(REACHED.length)] : sessionActionPermissions[item.action as MeshSessionAction];
     if (!(permissions as readonly unknown[]).includes(permission)) return "gone";
     const held = memberSessionPermissions(workspace.state, item.person, { owner: hosted.owner, grants: item.grant ? { [item.person]: item.grant } : {} });
     return hasPermission(held, permission as Permission) ? "allowed" : { reason: "role", ...await decided(item.person) };

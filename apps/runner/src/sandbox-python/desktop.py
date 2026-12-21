@@ -5,6 +5,7 @@ import hmac
 import http.server
 import os
 import posixpath
+import secrets
 import shutil
 import signal
 import socket
@@ -44,6 +45,7 @@ FONTS_CONF = '''<?xml version="1.0"?>
 '''
 FONT_RULES = ('30-metric-aliases.conf', '40-nonlatin.conf', '45-generic.conf', '45-latin.conf', '49-sansserif.conf',
               '60-generic.conf', '60-latin.conf', '65-nonlatin.conf')
+XVNC_NAMES = ('Xvnc', 'Xtigervnc')
 XVNC_PACKAGES = ('TigerVNC\'s Xvnc: tigervnc-standalone-server on Debian and Ubuntu, tigervnc-server-minimal on Fedora, '
                  'tigervnc on Arch')
 VIEWER_PACKAGES = 'noVNC\'s files: the novnc package (Debian, Ubuntu, Fedora, Arch)'
@@ -54,6 +56,11 @@ SECRET_LENGTH = 22
 SECRET_CHARACTERS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_')
 SOCKET_BASE_LIMIT = 72
 XVNC_HELP_SECONDS = 10
+X11_SOCKETS = '/tmp/.X11-unix'
+AUTHORITY_FILE = 'Xauthority'
+AUTHORITY_FAMILY_WILD = 65535
+AUTHORITY_NAME = b'MIT-MAGIC-COOKIE-1'
+COOKIE_BYTES = 16
 DEFAULT_PORTS = {'http': '80', 'https': '443', 'ws': '80', 'wss': '443'}
 
 
@@ -109,10 +116,11 @@ def viewer_directory(given: Optional[str]) -> str:
 
 
 def find_xvnc(env: Dict[str, str]) -> str:
-    found = shutil.which('Xvnc', path=env.get('PATH') or '/usr/bin:/bin')
-    if not found:
-        raise DesktopError('a desktop needs ' + XVNC_PACKAGES + ', which the host lacks: its owner installs it')
-    return found
+    for name in XVNC_NAMES:
+        found = shutil.which(name, path=env.get('PATH') or '/usr/bin:/bin')
+        if found:
+            return found
+    raise DesktopError('a desktop needs ' + XVNC_PACKAGES + ', which the host lacks: its owner installs it')
 
 
 def check_xvnc(xvnc: str, env: Dict[str, str]) -> None:
@@ -162,6 +170,30 @@ def socket_directory() -> str:
     raise DesktopError('no directory for the display\'s socket: TMPDIR is too long for a Unix socket\'s path, and /tmp can\'t be written')
 
 
+def write_authority(path: str, display: int) -> None:
+    fields = (b'', str(display).encode('ascii'), AUTHORITY_NAME, secrets.token_bytes(COOKIE_BYTES))
+    record = struct.pack('!H', AUTHORITY_FAMILY_WILD) + b''.join(struct.pack('!H', len(field)) + field for field in fields)
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(handle, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(record)
+    except OSError as error:
+        raise DesktopError('could not write the display\'s Xauthority file: %s' % (error.strerror or error)) from error
+
+
+def path_socket_possible() -> bool:
+    if not os.path.lexists(X11_SOCKETS):
+        return os.access('/tmp', os.W_OK | os.X_OK)
+    return os.path.isdir(X11_SOCKETS) and not os.path.islink(X11_SOCKETS) and os.access(X11_SOCKETS, os.W_OK | os.X_OK)
+
+
+def local_listeners() -> List[str]:
+    if sys.platform.startswith('linux') and path_socket_possible():
+        return ['-nolisten', 'local']
+    return []
+
+
 def rfb_connection(path: str, timeout: float) -> socket.socket:
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -196,9 +228,10 @@ def fonts_config() -> Optional[str]:
     return path
 
 
-def program_environment(display: int) -> Dict[str, str]:
+def program_environment(display: int, authority: str) -> Dict[str, str]:
     env = dict(os.environ)
     env['DISPLAY'] = ':%d' % display
+    env['XAUTHORITY'] = authority
     for name in ('WAYLAND_DISPLAY', 'WAYLAND_SOCKET'):
         env.pop(name, None)
     env.setdefault('GDK_BACKEND', 'x11')
@@ -512,13 +545,16 @@ def stop(process: Optional['subprocess.Popen[bytes]']) -> None:
             continue
 
 
-def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool], sockets: str) -> Tuple['subprocess.Popen[bytes]', int, str]:
+def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool], sockets: str, authority: str) -> Tuple['subprocess.Popen[bytes]', int, str]:
     first = 1
+    listeners = local_listeners()
     for _attempt in range(DISPLAY_ATTEMPTS):
         display = free_display(first)
         rfb = os.path.join(sockets, 'rfb-%d' % display)
-        server_args = [xvnc, ':%d' % display, '-geometry', '%dx%d' % size, '-depth', '24', '-rfbport', '-1', '-rfbunixpath', rfb,
-                       '-rfbunixmode', '0600', '-localhost', '-SecurityTypes', 'None', '-AlwaysShared', '-nolisten', 'tcp', '-desktop', 'Pikibun']
+        write_authority(authority, display)
+        server_args = ([xvnc, ':%d' % display, '-geometry', '%dx%d' % size, '-depth', '24', '-rfbport', '-1', '-rfbunixpath', rfb,
+                        '-rfbunixmode', '0600', '-localhost', '-SecurityTypes', 'None', '-AlwaysShared', '-nolisten', 'tcp']
+                       + listeners + ['-auth', authority, '-desktop', 'Pikibun'])
         try:
             server_process = subprocess.Popen(server_args, stdin=subprocess.DEVNULL)
         except OSError as error:
@@ -562,8 +598,9 @@ def main() -> int:
     except DesktopError as error:
         say(str(error))
         return 1
+    authority = os.path.join(sockets, AUTHORITY_FILE)
     try:
-        server_process, display, rfb = start_display(xvnc, size, stopping, sockets)
+        server_process, display, rfb = start_display(xvnc, size, stopping, sockets, authority)
     except DesktopError as error:
         shutil.rmtree(sockets, ignore_errors=True)
         say(str(error))
@@ -572,7 +609,7 @@ def main() -> int:
     servers: List[http.server.HTTPServer] = []
     try:
         try:
-            program = subprocess.Popen(argv, env=program_environment(display), stdin=subprocess.DEVNULL)
+            program = subprocess.Popen(argv, env=program_environment(display, authority), stdin=subprocess.DEVNULL)
         except OSError as error:
             say('could not start %s: %s' % (argv[0], error.strerror or error))
             return 1

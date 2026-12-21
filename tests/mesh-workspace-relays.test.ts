@@ -15,7 +15,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { DEFAULT_WORKSPACE_RELAYS, followsPolicy, IROH_RELAYS, parseWorkspaceRelays, PIKIBUN_RELAY, PUBLIC_RELAYS, relayPolicy, relayProblem, WORKSPACE_RELAYS_SETTING, workspaceRelaysOf, workspaceRelaysProblem, workspaceRelaysValue } from "../packages/shared/src/mesh-relays.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import type { MeshRelays, MeshTransport } from "../packages/shared/src/mesh-transport.js";
-import { plainRelays, RelayFollower, type RelayFollowerOptions } from "../packages/shared/src/mesh-relay-policy.js";
+import { plainRelays, relayAnswers, RelayFollower, type RelayFollowerOptions } from "../packages/shared/src/mesh-relay-policy.js";
 import { pageAllowed } from "../packages/mesh-wasm/src/browser-peer.js";
 
 const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, localRelays: true, relayChangeMs: 0 } as const;
@@ -146,32 +146,79 @@ test("a device opened with the public relays takes relay.pikibun.com from a work
   assert.deepEqual((await iroh.wanted()).relays, [PIKIBUN_RELAY], "a device opened with iroh's, by an older build or --relay iroh, takes the default too");
 });
 
-test("where relay.pikibun.com doesn't answer, a device that uses it by default falls back to iroh's, and comes back when it answers", async () => {
+test("where relay.pikibun.com doesn't answer three checks in a row, a device that uses it by default falls back to iroh's, and comes back when it answers", async () => {
   let up = false;
   let now = 0;
   const asked: string[] = [];
   let setting: unknown;
   let held = true;
+  let opened = [...PUBLIC_RELAYS];
   const logs = { workspaces: async () => (held ? [{ id: "w1", name: "Team", role: "member" }] : []), store: { workspace: async () => ({ settings: setting === undefined ? {} : { [WORKSPACE_RELAYS_SETTING]: setting } }) } };
-  const endpoint = { relays: () => [...PUBLIC_RELAYS], reopen: async () => true };
+  const endpoint = { relays: () => opened, reopen: async () => true };
   const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], place: { local: true }, now: () => now, probe: async url => { asked.push(url); return up; } });
-  assert.deepEqual(await follower.wanted(), { policy: relayPolicy([{ workspace: "w1", name: "Team", relays: [PIKIBUN_RELAY], chosen: false }]), relays: [...IROH_RELAYS], fallback: "unanswered" });
-  assert.deepEqual(asked, [PIKIBUN_RELAY]);
-  up = true;
-  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "asked again only every half minute");
-  now = 30_000;
+  const policy = relayPolicy([{ workspace: "w1", name: "Team", relays: [PIKIBUN_RELAY], chosen: false }]);
+  assert.deepEqual(await follower.wanted(), { policy, relays: [PIKIBUN_RELAY] }, "one check without an answer moves it nowhere");
   assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
-  assert.equal(asked.length, 2);
+  assert.deepEqual(asked, [PIKIBUN_RELAY], "and it asks again only five seconds later");
+  now = 5_000;
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY], "nor do two");
+  now = 10_000;
+  assert.deepEqual(await follower.wanted(), { policy, relays: [...IROH_RELAYS], fallback: "unanswered" }, "three in a row do");
+  assert.equal(asked.length, 3);
+  opened = [...IROH_RELAYS];
+  up = true;
+  now = 15_000;
+  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "on iroh's, it asks every half minute");
+  now = 40_000;
+  assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY]);
+  assert.equal(asked.length, 4);
   held = false;
   up = false;
-  now = 60_000;
-  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "a device with no workspace yet falls back the same way");
+  now = 70_000;
+  assert.deepEqual((await follower.wanted()).relays, [...IROH_RELAYS], "a device that isn't on relay.pikibun.com doesn't go to it after a check without an answer, with no workspace yet as with one");
   held = true;
   setting = { relays: [PIKIBUN_RELAY] };
   assert.deepEqual((await follower.wanted()).relays, [PIKIBUN_RELAY], "a workspace that chose relay.pikibun.com keeps it, answering or not");
   setting = { relays: [RELAY] };
   assert.deepEqual((await follower.wanted()).relays, [RELAY]);
-  assert.equal(asked.length, 3, "and nothing is asked of a relay nobody uses by default");
+  assert.equal(asked.length, 5, "and nothing is asked of a relay nobody uses by default");
+});
+
+test("checks of relay.pikibun.com asked for at once share one request, and count as one", async () => {
+  let now = 0;
+  const waiting: ((up: boolean) => void)[] = [];
+  const logs = { workspaces: async () => [{ id: "w1", name: "Team", role: "member" }], store: { workspace: async () => ({ settings: {} }) } };
+  const endpoint = { relays: () => [PIKIBUN_RELAY], reopen: async () => true };
+  const follower = new RelayFollower(endpoint as never, logs as never, { own: () => [...PUBLIC_RELAYS], place: { local: true }, now: () => now, probe: () => new Promise<boolean>(resolve => { waiting.push(resolve); }) });
+  const settle = async () => { for (let index = 0; index < 30; index++) await new Promise<void>(resolve => setImmediate(resolve)); };
+  const unanswered = async <T>(asking: Promise<T>): Promise<T> => {
+    await settle();
+    for (const answer of waiting.splice(0)) answer(false);
+    return asking;
+  };
+  const both = Promise.all([follower.wanted(), follower.wanted()]);
+  await settle();
+  assert.equal(waiting.length, 1, "one request answers both");
+  assert.deepEqual((await unanswered(both)).map(item => item.relays), [[PIKIBUN_RELAY], [PIKIBUN_RELAY]]);
+  now = 5_000;
+  assert.deepEqual((await unanswered(follower.wanted())).relays, [PIKIBUN_RELAY], "they counted as one check, so this is the second in a row");
+  now = 10_000;
+  assert.deepEqual((await unanswered(follower.wanted())).relays, [...IROH_RELAYS]);
+});
+
+test("a check of relay.pikibun.com waits ten seconds for its answer", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stopped = false;
+  t.mock.method(globalThis, "fetch", (_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => { stopped = true; reject(new Error("aborted")); });
+  }));
+  const answered = relayAnswers(PIKIBUN_RELAY);
+  t.mock.timers.tick(9_999);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(stopped, false, "an answer three or nine seconds late is still waited for");
+  t.mock.timers.tick(1);
+  assert.equal(await answered, false);
+  assert.equal(stopped, true);
 });
 
 test("a device starts with the relays its workspaces name, from the logs it keeps, asking no relay first", async () => {
@@ -213,6 +260,29 @@ test("an app opens with the relays its workspaces name, rather than with the def
   assert.deepEqual((await again.followRelays()).relays, [RELAY]);
   assert.deepEqual(opened, [[RELAY]], "which the follower finds in use, and doesn't open again");
   assert.equal(again.device, first.device);
+});
+
+test("the app's Relays page reads the relays without checking relay.pikibun.com, so it neither waits for a check nor adds to their count", { timeout: 60_000 }, async t => {
+  const pinged: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/ping")) pinged.push(String(input));
+    return new Response("", { status: 503 });
+  });
+  const owner = await host(t, "Owner's host");
+  const real = irohTransport();
+  const transport: MeshTransport = { open: options => real.open({ ...options, relays: "none" }) };
+  const client = await MeshClient.open({ transport, storage: memoryStorage(), name: "Phone", relays: [...PUBLIC_RELAYS], bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  assert.equal(await client.enrol(await owner.logs.enrolCode()), owner.person);
+  assert.deepEqual((await client.followRelays()).relays, [PIKIBUN_RELAY], "a check without an answer keeps it there");
+  const asked = pinged.length;
+  assert.ok(asked >= 1, "the follower's own check asks");
+  await delay(5_100);
+  const door = createMeshDoor({ client, askMs: 5_000 });
+  const seen = await door.api<{ policy: unknown; inUse: string[] }>("/api/relays/workspaces");
+  assert.deepEqual([seen.policy, seen.inUse, pinged.length], [null, [PIKIBUN_RELAY], asked], "the page's read, once the last answer is five seconds old, asks nothing");
+  await client.followRelays();
+  assert.equal(pinged.length, asked + 1, "where the follower's next check asks again");
 });
 
 test("a device takes the relay a code names until it holds a workspace that names relays", async () => {
@@ -398,9 +468,14 @@ test("a change away from relays the endpoint isn't connected to isn't held back,
   await unchosen.follower.check();
   assert.deepEqual(unchosen.reopened, [[PIKIBUN_RELAY]]);
   up = false;
+  for (const at of [MINUTE - 10_000, MINUTE - 5_000]) {
+    unchosen.state.now = at;
+    await unchosen.follower.check();
+  }
+  assert.equal(unchosen.reopened.length, 1, "one or two checks without an answer drop nothing");
   unchosen.state.now = MINUTE;
   await unchosen.follower.check();
-  assert.deepEqual(unchosen.reopened.at(-1), [...IROH_RELAYS], "iroh's at once, where relay.pikibun.com doesn't answer");
+  assert.deepEqual(unchosen.reopened.at(-1), [...IROH_RELAYS], "iroh's at once, where relay.pikibun.com didn't answer three checks in a row");
   up = true;
   unchosen.state.now = 2 * MINUTE;
   await unchosen.follower.check();
@@ -408,6 +483,53 @@ test("a change away from relays the endpoint isn't connected to isn't held back,
   unchosen.state.now = 6 * MINUTE;
   await unchosen.follower.check();
   assert.deepEqual(unchosen.reopened.at(-1), [PIKIBUN_RELAY]);
+});
+
+test("one check of relay.pikibun.com without an answer drops no connection: a device leaves it once three in a row went unanswered, and an answer between starts the count again", async () => {
+  const answers = [false, false, true, false, false, false];
+  const { state, reopened, told, follower } = followed({ own: () => [...PUBLIC_RELAYS], probe: async () => answers.shift() ?? true });
+  state.relays = undefined;
+  state.opened = [PIKIBUN_RELAY];
+  for (const at of [0, 5_000, 10_000, 40_000, 45_000]) {
+    state.now = at;
+    await follower.check();
+  }
+  assert.deepEqual(reopened, [], "two without an answer, one answered, then two again: nothing reopened");
+  state.now = 50_000;
+  assert.equal((await follower.check()).reopened, true);
+  assert.deepEqual(reopened, [[...IROH_RELAYS]], "the third in a row moves it to iroh's");
+  assert.equal(told.at(-1), "relay.pikibun.com doesn't answer: it uses iroh's public relays until it does.");
+  assert.equal(answers.length, 0);
+});
+
+test("the follower checks relay.pikibun.com again five seconds after a check it didn't answer, and half a minute after one it did", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answered = false;
+  const asked: number[] = [];
+  const { state, reopened, follower } = followed({ own: () => [...PUBLIC_RELAYS], everyMs: 30_000, probe: async () => { asked.push(state.now); return answered; } });
+  state.relays = undefined;
+  state.opened = [PIKIBUN_RELAY];
+  t.after(() => follower.stop());
+  const settle = async () => { for (let index = 0; index < 30; index++) await new Promise<void>(resolve => setImmediate(resolve)); };
+  follower.start();
+  await settle();
+  state.now = 5_000;
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.deepEqual(asked, [0, 5_000], "five seconds after one it didn't answer");
+  answered = true;
+  state.now = 10_000;
+  t.mock.timers.tick(5_000);
+  await settle();
+  state.now = 35_000;
+  t.mock.timers.tick(25_000);
+  await settle();
+  assert.deepEqual(asked, [0, 5_000, 10_000], "half a minute after one it answered");
+  state.now = 40_000;
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.deepEqual(asked, [0, 5_000, 10_000, 40_000]);
+  assert.deepEqual(reopened, []);
 });
 
 test("the follower's timer comes back when a held change is due, not at the next tick", async t => {

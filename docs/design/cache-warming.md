@@ -16,7 +16,7 @@ in [Models and tools](../models-and-tools.md#prompt-cache-warming); this note sa
 | Wiring | `RunnerSession.openHarness`: the session's `Models` are wrapped, and the hooks sit on its `workspace-tools` extension, which every conversation of the session runs |
 | The workspace setting | `workspace_cache_warming_settings` (`apps/server/src/cache-warming-settings.ts`); hosts ask for a session's with `POST /api/connectors/self/cache-warming` (`{ sessionId }` → `{ mode, child }`), through `RunnerConfig.cacheWarming` and `cachedSettings`; `packages/shared/src/cache-warming.ts` |
 | The host switch | `HostConfig.cacheWarming` (`connector_configs.cache_warming`, `packages/shared/src/host-config.ts`, `apps/server/src/host-config.ts`), owner-only; `sessionCacheWarmingMode` in `packages/shared/src/cache-warming.ts` combines it with the workspace's mode, on the server's answer and again in the connector's `RunnerConfig.cacheWarming` (`apps/runner/src/connector/runner-config.ts`) |
-| Client | **Settings → Workspaces → Prompt cache** (`apps/nsh/src/settings/workspace-options.tsx`); the host's **Prompt cache warming** (`apps/nsh/src/settings/host-sections.tsx`) |
+| Client | **Settings → Workspaces →** the workspace **→ Sessions → Advanced settings → Prompt cache** (`apps/nsh/src/settings/workspace-options.tsx`); the host's **Prompt cache warming** (`apps/nsh/src/settings/host-sections.tsx`) |
 
 ## Decisions
 

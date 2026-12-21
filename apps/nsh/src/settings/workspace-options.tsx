@@ -66,7 +66,7 @@ export function ChildSessionSettings(props: { workspace: Workspace; admin: boole
   const resource = createResource<{ settings: ChildSettings }>(path);
   const action = createAction();
   return (
-    <Section title="Sub-task sessions" info={<View style={{ gap: 8 }}>
+    <Section title="Sub-task sessions" testID="workspace-child-sessions" info={<View style={{ gap: 8 }}>
       <If when={!props.admin}>{adminOnly}</If>
       <Note>A session's agent can start other sessions for sub-tasks with its sessions tool. With this on, it chooses each one's model, among those the person it works for can use here, and the reasoning level its first message runs at. What it leaves out is the same as its own session's.</Note>
       <Note>With this off, every session an agent starts runs on its parent session's current model and reasoning level. People still choose models and reasoning in any session's chat themselves.</Note>
@@ -160,7 +160,7 @@ export function PackingSettings(props: { workspace: Workspace; admin: boolean })
   const resource = createResource<{ settings: Packing }>(path);
   const action = createAction();
   return (
-    <Section title="Archived sessions" info={<View style={{ gap: 8 }}>
+    <Section title="Archived sessions" testID="workspace-packing" info={<View style={{ gap: 8 }}>
       <If when={!props.admin}>{adminOnly}</If>
       <Note>{`An archived session's files stay on its host: its clones, their dependencies and caches, often tens of thousands of files. With this on, ${automaticPackingDays} days after a session is archived its host packs them into one compressed file, as its owner can sooner with Pack files.`}</Note>
       <Note>A pack keeps the clones' branches, uncommitted changes and ignored files such as .env files, and leaves out dependencies and build output (node_modules, .venv, dist and the like), which are installed again when needed. Unarchiving unpacks it. Sessions a pack can't keep in full, or whose host can't pack, are left as they are.</Note>
@@ -190,7 +190,7 @@ export function AttachmentSettings(props: { workspace: Workspace; admin: boolean
   const limit = () => resource.data()?.settings.maxFileBytes;
   const options = () => (limit() === undefined || sizes.includes(limit()!) ? sizes : [...sizes, limit()!].sort((a, b) => a - b));
   return (
-    <Section title="Attachments" info={<View style={{ gap: 8 }}>
+    <Section title="Attachments" testID="workspace-attachments" info={<View style={{ gap: 8 }}>
       <If when={!props.admin}>{adminOnly}</If>
       <Note>{`Files attached to a message, other than the images the model looks at, are uploaded into the session's worktree, under attachments/, before the message is sent, and the message tells the agent where they are. This is the largest file one message may carry; it is ${formatBytes(fileUploadLimits.defaultBytes)} until changed, and at most ${formatBytes(fileUploadLimits.maxBytes)}.`}</Note>
     </View>}>

@@ -27,7 +27,7 @@ import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
 import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
-import { SectionPage, type SectionProps } from "./parts";
+import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
 import { CodeCard } from "./Profile";
 import { parseMeshLink } from "../lib/mesh";
@@ -129,11 +129,13 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
   const overview = () => (
     <>
       <General workspace={workspace()} admin={admin()} role={role()} />
-      <If when={admin()}><Presets workspace={workspace()} /></If>
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <WorkspaceExport workspace={workspace()} />
       <Leaving workspace={workspace()} go={props.go} />
+      <AdvancedSettings testID="workspace-overview-advanced" items={admin() ? ["Presets", "Data export"] : ["Data export"]}>
+        <If when={admin()}><Presets workspace={workspace()} /></If>
+        <WorkspaceExport workspace={workspace()} />
+      </AdvancedSettings>
     </>
   );
   const sourcesTab = () => (
@@ -144,42 +146,52 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       <DocumentSources workspaceId={workspace().id} workspaceName={workspace().name} admin={admin()} sources={sources.data()?.sources ?? null}
         loading={sources.loading() && !sources.data()} error={sources.error()} refresh={sources.refresh} connections={connections.data()?.connections ?? null}
         changed={sourcesChanged} go={props.go} />
-      <WorkspaceConnections workspaceId={workspace().id} admin={admin()} connections={connections.data()?.connections ?? null}
-        loading={connections.loading()} error={connections.error()} refresh={connections.refresh} changed={sourcesChanged} />
-      <PushAccess workspace={workspace()} admin={admin()} />
+      <AdvancedSettings testID="workspace-sources-advanced" items={["Connections", "Push access"]}>
+        <WorkspaceConnections workspaceId={workspace().id} admin={admin()} connections={connections.data()?.connections ?? null}
+          loading={connections.loading()} error={connections.error()} refresh={connections.refresh} changed={sourcesChanged} />
+        <PushAccess workspace={workspace()} admin={admin()} />
+      </AdvancedSettings>
     </>
   );
   const agents = () => (
     <>
       <NetworkAccess workspace={workspace()} admin={admin()} />
       <GitHubReachSettings workspace={workspace()} />
-      <ChildSessionSettings workspace={workspace()} admin={admin()} />
       <WorkspaceMemorySettings workspace={workspace()} />
       <WorkspaceAutoModels workspace={workspace()} />
+      <AdvancedSettings testID="workspace-agents-advanced" items={["Sub-task sessions"]}>
+        <ChildSessionSettings workspace={workspace()} admin={admin()} />
+      </AdvancedSettings>
     </>
   );
   const tools = () => (
     <>
       <WorkspaceExtensions workspace={workspace()} />
       <WorkspaceMcpServers workspace={workspace()} go={props.go} />
-      <ToolGroups workspace={workspace()} owner={role() === "owner"} />
+      <AdvancedSettings testID="workspace-tools-advanced" items={["Tool groups"]}>
+        <ToolGroups workspace={workspace()} owner={role() === "owner"} />
+      </AdvancedSettings>
     </>
   );
   const sessions = () => (
     <>
       <WorkspaceSchedules workspace={workspace()} go={props.go} />
       <TranscriptSettings workspace={workspace()} admin={admin()} />
-      <AttachmentSettings workspace={workspace()} admin={admin()} />
-      <CacheWarmingSettings workspace={workspace()} admin={admin()} />
-      <BuildCaches workspace={workspace()} />
-      <PackingSettings workspace={workspace()} admin={admin()} />
       <WorkspaceDatabaseHomeSection workspace={workspace()} />
+      <AdvancedSettings testID="workspace-sessions-advanced" items={["Attachments", "Prompt cache", "Build caches", "Archived sessions"]}>
+        <AttachmentSettings workspace={workspace()} admin={admin()} />
+        <CacheWarmingSettings workspace={workspace()} admin={admin()} />
+        <BuildCaches workspace={workspace()} />
+        <PackingSettings workspace={workspace()} admin={admin()} />
+      </AdvancedSettings>
     </>
   );
   const network = () => (
     <>
       <NetworkSection workspace={workspace()} owner={role() === "owner"} />
-      <WorkspaceRelaysSection workspace={workspace()} />
+      <AdvancedSettings testID="workspace-network-advanced" items={["Relays"]}>
+        <WorkspaceRelaysSection workspace={workspace()} />
+      </AdvancedSettings>
     </>
   );
   const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, tools, sessions, network };

@@ -2,7 +2,7 @@ import { fromBase64url } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { buildLogGraph, DEVICE_KEY, logLimits, OPERATION_ID, type LogEntry, type LogKind } from "./mesh-log.js";
 import {
-  foundingSlot, judgeRanks, latestSettings, parseSettings, seniority, settingAllowed, settingKey, settingValue, UnknownRules,
+  foundingSlot, judgeRanks, latestSettings, parseSettings, seniority, settingAllowed, settingKey, settingValue, settingWrites, UnknownRules,
   type Json, type Level, type Refusal, type Tier, type Vouch, type Vouching,
 } from "./log-rules.js";
 
@@ -49,6 +49,14 @@ export interface DeviceListing {
   signed: boolean;
 }
 
+export const TRUSTED_SETTING = "trusted.";
+export const SERVED_SETTING = "served.";
+
+export interface DeviceSettingWrite {
+  value: Json;
+  by: { device: string; browser?: true };
+}
+
 export interface UserLogState {
   log: string;
   rules: number;
@@ -58,6 +66,7 @@ export interface UserLogState {
   removed: Record<string, Record<string, string[]>>;
   removedBrowsers: string[];
   settings: Record<string, Json>;
+  trustWrites?: Record<string, DeviceSettingWrite[]>;
   heads: string[];
   waiting: string[];
   refused: { id: string; reason: Refusal }[];
@@ -231,10 +240,17 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     removed[key] = Object.fromEntries([...kept].sort(([left], [right]) => (left < right ? -1 : 1)).map(([other, heads]) => [other, [...heads].sort()]));
   }
 
-  const settings = latestSettings(graph, judged, founding.settings, node => {
+  const settingOf = (node: number) => {
     const action = actions[node]!;
     return action.type === "setting" ? action : undefined;
-  });
+  };
+  const settings = latestSettings(graph, judged, founding.settings, settingOf);
+  const trusting = (key: string) => key.startsWith(TRUSTED_SETTING) || key.startsWith(SERVED_SETTING);
+  const trustWrites = settingWrites(graph, judged, settingOf, trusting,
+    (node): DeviceSettingWrite["by"] => ({ device: actors[node]!, ...(judged.standing(node).level.kind === TIER.browser ? { browser: true as const } : {}) }));
+  for (const [key, value] of Object.entries(founding.settings ?? {})) {
+    if (trusting(key)) trustWrites[key] = [{ value, by: { device: first } }, ...trustWrites[key] ?? []];
+  }
   if (Object.keys(settings).some(key => key.startsWith(DEVICE_NAME_SETTING))) {
     for (const { device } of enrolled) {
       let renamed: Json | undefined;
@@ -250,6 +266,7 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
       devices: enrolled.sort((left, right) => seniority(left.level, right.level) || (left.device.key < right.device.key ? -1 : 1)).map(item => item.device),
       leaving, removed, removedBrowsers: removedBrowsers.sort(),
       settings,
+      ...(Object.keys(trustWrites).length ? { trustWrites: Object.fromEntries(Object.entries(trustWrites).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) } : {}),
       heads: graph.heads, waiting: graph.waiting,
       refused: [...judged.reasons.keys()].sort((left, right) => left - right).map(node => ({ id: ids[node]!, reason: judged.reasons.get(node)! })),
     },

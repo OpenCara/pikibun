@@ -393,7 +393,8 @@ is what a browser doesn't let a worker stop:
 Decision 10 limits a browser's key in what it may do, and until this part only its time did
 ([what the owner confirmed](mesh-sessions.md#what-the-owner-confirmed), 6). What the page's script can sign says
 where the limits belong. The first two are built, in the rules of the logs, and are **proposed**; the third, on the
-person's own hosts, the owner decided (#750, from finding 108 of the architecture review #654):
+person's own hosts, the owner decided (#750, from finding 108 of the architecture review #654), and what it allows of
+a person's private preferences too (#794); the fourth is how hosts read two settings of a person's log (#773):
 
 - **In a workspace's log, a browser's signature counts for less than its person's role.** Before, it counted for
   all of it: a script in an owner's page could remove every admin, or hand the workspace over, in operations that
@@ -427,7 +428,16 @@ person's own hosts, the owner decided (#750, from finding 108 of the architectur
   |---|---|
   | Its person's hosts, to start sessions on them | `host`, `host-directories` |
   | Its sessions' backups, kept on its person's hosts and handed between them | `backups`, `backup-take`, `backup-hand`, `backup-remove` |
-  | Its notifications and its person's private preferences | `notify-config`, `notify-preferences`, `notify-subscribe`, `notify-unsubscribe`, `notify-test`, `preferences` |
+  | Its notifications and its person's private preferences, all of them | `notify-config`, `notify-preferences`, `notify-subscribe`, `notify-unsubscribe`, `notify-test`, `preferences` |
+
+  **A browser sets all of its person's private preferences**, as the owner decided on #794, the three that hosts
+  act on included: the environment of the person's sessions, their own instructions, and the host settings their
+  hosts follow ([which ones](mesh-preferences.md#which-ones)). That is the trade: a script in the page can set, on
+  every host of its person, what each later session of theirs starts with and how those hosts are set up, and
+  what it sets outlasts its key, staying after the browser is removed or its time is up until a device sets
+  another. What a host still holds a browser to: it takes from a browser only the entries the browser set itself,
+  named by its own key, and from any device no entry dated more than five minutes ahead of its own clock
+  ([how they travel](mesh-preferences.md#how-they-travel)).
 
   Everything else is refused: credentials and signing in to GitHub (`credentials`, `credential-*`,
   `credentials-sync`, `github-device*`), model keys (`model-keys`, `model-key-*`, `model-keys-sync`,
@@ -444,6 +454,22 @@ person's own hosts, the owner decided (#750, from finding 108 of the architectur
   browser more by a setting of their log, and leaves it for later where there is none: there is none yet. It would
   be a reserved key of the person's log (`reserved.`), which only a full device signs, read by the host beside the
   list. In a session a browser still does whatever its person may.
+- **A browser's key trusts no host with its person's tokens, and lets no other member's host serve them.** Which
+  of a person's hosts keep their Git tokens and model keys is `trusted.<host>` in their log
+  ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)), and which other members' hosts
+  their own tokens serve is `served.<host>` ([a call through another host](mesh-credentials.md#a-call-through-another-host)).
+  In a person's log a browser signs settings as any device does, `reserved.` ones aside, and that log can't move
+  to other rules, as it has no successor (#757): so the rules still count a browser's write of either. Instead the
+  log's state records, for each `trusted.` and `served.` key, every write that counts, with the device that signed
+  it and whether that device was a browser where it signed (`trustWrites`, as a workspace's log records `peers.`),
+  and hosts and apps read the latest write of a full device and none of a browser's (`trustedHosts`, `servesOn` and
+  `servedHosts` in `packages/shared/src/mesh-trust.ts`). So trust comes from an app, a host or the recovery key
+  only, a browser's write after one changes nothing, and a host only a browser trusted is sent no token and no
+  model key, which follow the same setting since #782. Nor is it untrusted: it keeps what other hosts gave it
+  until a full device untrusts it (#823, [why](mesh-credentials.md#the-hosts-a-person-trusts)). A key enrolled again as a full device is still a browser in
+  what it wrote as one. In a browser the app's door refuses to write either (`MeshClient.trustHost` and
+  `serveOn`), and the web app shows both toggles disabled, with where to set them. Once a person's log can move
+  to new rules, those are to make both settings a full device's in the rules themselves.
 
 A workspace's judgement learns what a device is from its person's log: an enrolled key is what its enrolment says,
 and a removed one what its last enrolment that stands said. So a browser's key that is removed and then enrolled
@@ -625,6 +651,14 @@ the rules are the code a page runs:
   against others made at once, and what a removed browser's key counts for, enrolled again as a browser and as a
   full device. The random logs carry browsers: in every one of them no browser's operation changes an owner or an
   admin, hands over or sets a reserved key, in any order of arrival.
+- **What a browser sets of its person's** (`tests/mesh-browser.test.ts`, `tests/user-log.test.ts`,
+  `tests/mesh-preferences.test.ts`): a host only a browser trusted is sent no token and no model key and is
+  refused a sync of either, an app's trust passes both, and a browser's write after it changes nothing; the
+  person's log records who wrote each `trusted.` and `served.` key, and neither trusts nor serves from a browser's
+  write, even once its key is enrolled again as a full device; the app's door refuses both in a browser. A browser
+  sets every private preference, the three hosts act on included, while a host leaves out what it sends in
+  another device's name and what is dated far ahead. In the web app (`apps/nsh/tests/settings.test.tsx`), a
+  browser is shown both toggles disabled, with where to set them.
 - **A browser's time**: a host removes one whose time is up, once, keeping what it had seen, and the browser
   learns of it when it next syncs; of two hosts of one person the second leaves the first an hour, and removes
   the browser itself an hour on where the first is away, by clocks the test moves.

@@ -70,14 +70,32 @@ leaving them is one row in the same spot as the app's name: **Back to app**.
   stays under Agents. **Tools** holds its extensions, remote MCP servers and tool groups, which made Agents the
   longest tab; a member shares one of their own MCP connections with the workspace from there (**Share one of
   mine**), where its servers are.
-- **Profile** has four tabs: **Profile** (the person and their name), **Accounts** (connected accounts and remote
+- **Profile** has four tabs: **Profile** (the person and their name, their skills and templates, with their IDs and
+  hosts' defaults under Advanced settings), **Accounts** (connected accounts and remote
   MCP connections, each with the workspaces it is shared with), **Devices** (devices, recovery, backup) and
   **Network**, the person as a network by their ID: each of their devices, whether this device reaches each host and
   how, and the relays this device uses, which were a section of their own (**Relays**) and are only read there.
   Search reaches every tab (`profileSettings` in `search.ts`).
-- **A host's page** has four tabs: **Overview** (status, former sessions, details, danger zone), **Models**,
-  **Access** (sharing, command grants, admins) and **Setup** (config, compaction, extensions). A host this app runs
+- **A host's page** has four tabs: **Overview** (status, former sessions, danger zone, and its connection ID under
+  Advanced settings), **Models**, **Access** (sharing and your tokens, with command grants and admins under Advanced
+  settings) and **Setup** (configuration and extensions, with compaction under Advanced settings). A host this app runs
   links its page under Hosts and its page under Local hosts to each other (**On This Mac**, **In Hosts**).
+- **Uncommon settings fold under Advanced settings.** The tabs had grown to a dozen sections, most of which few people
+  change once they are set up, so each tab keeps what most people use in view and ends with one closed **Advanced
+  settings** group (`AdvancedSettings` in `apps/nsh/src/settings/parts.tsx`): a row that names what it holds
+  (**Attachments · Prompt cache · Build caches · Archived sessions**), so nothing is hidden without a trace, and that
+  opens in place. A host's **Configuration** does the same with its rows (`AdvancedRows`), keeping the command time
+  limit, Git credentials and sessions on the host in view, so one save button still covers every row. What went under
+  it: what is set once or by few (data export, connections, sub-task sessions, tool groups, attachments, prompt cache,
+  archived sessions, relays, a host's command grants, admins and compaction, the person's IDs and hosts' defaults),
+  and what the mesh no longer carries out but still lists (presets, push access, build caches). The groups start
+  closed on each visit, and mount their sections only once opened, so a tab asks its hosts for nothing it doesn't
+  show. Search still finds every setting: its result carries the setting's name (`setting` in `SettingsTarget`),
+  and the group that holds that name opens (`revealSetting` and `takeRevealed` in `apps/nsh/src/lib/settings-tabs.ts`),
+  on the page already shown too. A request no group took is dropped when Settings open anywhere else, so it can't open
+  a group of the same name on the next page. The app's own pointers to a folded setting (the relays note, the compaction
+  failure) name the step through Advanced settings. The connector's messages name a setting's place without the tabs
+  on the way, as they did before, and the group's row names the setting they point to.
 - **This app** (the app's version, platform and updates) moved from Profile to **Appearance**, with this device's
   other settings.
 - **Old addresses still open**: `#/settings/mcp-sharing` opens Profile's Accounts and `#/settings/relays` its
@@ -91,5 +109,7 @@ The two sets the settings come in, the server's and this device's, are unchanged
 - **Escape to leave Settings**, as Orca has: Escape already closes the palette, menus, sheets and dialogs over
   Settings, and an app-wide binding of it would compete with them.
 - **Scrolling to the setting found**: a result opens its page at the top. Pages have no anchors to scroll to yet.
+- **An app-wide "show advanced settings" switch**, or remembering a group left open: every page would then open on
+  whatever was last shown. Each group starts closed instead, and search opens the one that holds what it found.
 - **Configurable sidebar rows** (Paseo) and an **onboarding checklist** (Orca): the sidebar has no rows left to
   configure, and the home's first-run alerts already say what is missing.
