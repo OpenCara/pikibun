@@ -34,7 +34,14 @@ the played files (`apps/nsh/src/lib/media-files.ts`). None told the others.
    without reading the file: the transcript's list recycles its rows as they scroll out of view, a reply renders again
    as it streams, and a session is opened again, and none of that should read a 10 MB image or a 200 MB video over the
    mesh again, or write it again into the played files. A later entry that shows the same path has its own key, so the
-   store reads the file as it is now: a file written again shows as written in the reply that shows it again.
+   store reads the file as it is now: a file written again shows as written in the reply that shows it again. That
+   holds while the first read is still under way too (#858): the store keeps each key's read under way, and an ask
+   under that key waits for it and takes a hold on its snapshot instead of reading the file again, as the app's link
+   cache did before this store by keeping the promise rather than the answer. A large video is the file most likely
+   to be asked for again before it arrives, as its row scrolls out and back or its reply streams. A **Retry**
+   (`fresh`) starts a read of its own, which becomes the key's read under way; an ask from before it keeps the older
+   read's snapshot, which no message keeps once that ask lets go. A read that fails fails each ask that shared it and
+   leaves nothing under way, so the next ask reads again.
 3. **Everything else reads the file as it is now.** A view that isn't a message asks with no key, which always reads
    the file: the Files tab, each time it opens a file and at **Refresh file** (its media takes a `revision` that the
    button raises), and **Copy** and **Download**, which take the file as it is at the press, not as an older reply
@@ -76,6 +83,9 @@ the played files (`apps/nsh/src/lib/media-files.ts`). None told the others.
 
 - `tests/media-store.test.ts`: the keys, a later key and an unkeyed ask reading the file again, `fresh`, holds and
   releases, eviction of the least recently used snapshot that nothing holds, and that an evicted key reads again.
+  Asks at once (#858): asks under one key while its read is under way share one read and one snapshot, a **Retry**
+  during a read takes the key and the asks after it share its read, and a failed shared read fails each ask and
+  leaves the next to read again.
 - `tests/mesh-media.test.ts`, against a real host: a path written again is read anew for a later entry and for an ask
   with no key, the same entry gets the same URL, a release revokes what no message keeps, and a store with a small
   limit lets go of a message's snapshot, which is then read again.
