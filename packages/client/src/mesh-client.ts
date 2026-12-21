@@ -3,7 +3,7 @@ import { hostOffer, workspaceExtensions, type LentCredential, type LentMcp, type
 import { isPersonal, personalState } from "../../shared/src/mesh-personal";
 import type { BundleKind } from "../../shared/src/mesh-bundles";
 import { GITHUB_CLAIM_SETTING, githubClaim, type GithubClaim } from "../../shared/src/mesh-claims";
-import { servedHostKey, servedHosts, trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
+import { servedFromBrowserOnly, servedHostKey, servedHosts, trustedFromBrowserOnly, trustedHostKey, trustedHosts } from "../../shared/src/mesh-trust";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity } from "../../shared/src/mesh-sessions";
 import { workspaceNetwork, workspaceRepositories, type MeshRepository, workspaceSessionSetting, type SessionSettingName, type SessionSettings,
 } from "../../shared/src/mesh-workspace";
@@ -112,6 +112,7 @@ export interface OwnHost {
   device: string;
   name: string;
   trusted: boolean;
+  browserOnly?: true;
   address?: MeshAddress;
 }
 
@@ -814,7 +815,11 @@ export class MeshClient {
   async ownHosts(): Promise<OwnHost[]> {
     const { state } = await this.logs.me();
     const trusted = trustedHosts(state);
-    return state.devices.filter(device => device.kind === "host").map(device => ({ device: device.key, name: device.name, trusted: trusted.includes(device.key), ...(device.address ? { address: device.address } : {}) }));
+    const browserOnly = trustedFromBrowserOnly(state);
+    return state.devices.filter(device => device.kind === "host").map(device => ({
+      device: device.key, name: device.name, trusted: trusted.includes(device.key), ...(browserOnly.includes(device.key) ? { browserOnly: true as const } : {}),
+      ...(device.address ? { address: device.address } : {}),
+    }));
   }
 
   async #ownHost(device: string): Promise<MeshAddress> {
@@ -837,6 +842,10 @@ export class MeshClient {
 
   async servedHosts(): Promise<string[]> {
     return servedHosts((await this.logs.me()).state);
+  }
+
+  async servedFromBrowserOnly(): Promise<string[]> {
+    return servedFromBrowserOnly((await this.logs.me()).state);
   }
 
   async serveOn(device: string, served: boolean): Promise<void> {

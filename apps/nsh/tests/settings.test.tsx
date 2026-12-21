@@ -706,6 +706,134 @@ describe("settings", () => {
     expect(app.requests().some(item => item.method === "PUT" || item.method === "DELETE")).toBe(false);
   });
 
+  test("a host trusted only from a browser says so, with what to do if it ran the connector 0.66.0, and the app confirms it in one press under Accounts and Shared with you", async () => {
+    let trusted: string[] = [];
+    let served: string[] = [];
+    const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box" };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/git/accounts`]: () => ({ body: { accounts: [], hosts: [{ id: "c1", name: "ada-mac", trusted: trusted.includes("c1"), reached: true, ...(trusted.length ? {} : { browserOnly: true }) }] } }),
+      [`PUT ${ORIGIN}/api/trusted-hosts/c1`]: () => { trusted = ["c1"]; return { body: { ok: true } }; },
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"] }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host, theirs] } },
+      [`GET ${ORIGIN}/api/served-hosts`]: () => ({ body: { hosts: served.map(connectorId => ({ connectorId })), ...(served.length ? {} : { browserOnly: [{ connectorId: "c2" }] }) } }),
+      [`PUT ${ORIGIN}/api/served-hosts/c2`]: () => { served = ["c2"]; return { body: { ok: true } }; },
+    });
+    const asked: string[] = [];
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return null; });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:token-host-c1");
+    await app.waitFor("text:Trusted only from a browser, which your hosts no longer count: confirm it here, and it keeps the same tokens and model keys as the other hosts you trust");
+    await app.waitFor("id:token-hosts-browser-only");
+    expect(app.texts().join(" ")).toContain("if it ran that version, it may have forgotten the tokens and model keys your other hosts gave it, and withdrawn the ones you had lent to workspaces");
+    expect(app.shows("id:token-host-toggle-c1")).toBe(false);
+    await app.press("id:token-hosts-browser-only-docs");
+    await app.waitUntil(() => app.openedUrls().includes("https://github.com/OpenCara/pikibun/blob/main/docs/hosts.md#hosts-trusted-only-from-a-browser"));
+    await app.press("id:token-host-confirm-c1");
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/c1`));
+    await app.waitFor("text:ada-mac is trusted. Trust another of your hosts too: trusted hosts pass your tokens to each other.");
+    await app.waitFor("text:Trusted: keeps the same tokens and model keys as the other hosts you trust");
+    await app.waitUntil(() => !app.shows("id:token-hosts-browser-only"));
+    expect(app.shows("id:token-host-confirm-c1")).toBe(false);
+
+    await app.press("id:settings-section-hosts");
+    await app.waitFor("id:hosts-shared");
+    await app.waitFor("id:hosts-shared-browser-only");
+    await app.press("label:grace-box");
+    await app.waitFor("text:Trusted only from a browser, which your hosts no longer count: confirm it here, and your sessions here push and write with your account");
+    expect(app.shows("id:host-trust-toggle-c2")).toBe(false);
+    await app.press("id:host-trust-confirm-c2");
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/served-hosts/c2`));
+    await app.waitFor("text:Your sessions on grace-box now push and write with your account.");
+    await app.waitFor("text:Your sessions here push and write with your account");
+    expect(app.enabled("id:host-trust-toggle-c2")).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  test("a host's Access tab says it is trusted only from a browser, and the app confirms it there", async () => {
+    let trusted: string[] = [];
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"] }] } },
+      [`GET ${ORIGIN}/api/trusted-hosts`]: () => ({ body: { hosts: trusted.map(connectorId => ({ connectorId, trustedAt: "" })), ...(trusted.length ? {} : { browserOnly: [{ connectorId: "c1" }] }) } }),
+      [`PUT ${ORIGIN}/api/trusted-hosts/c1`]: () => { trusted = ["c1"]; return { body: { ok: true } }; },
+    });
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "access");
+    await app.waitFor("text:Trusted only from a browser, which your hosts no longer count: confirm it here, and it keeps the same tokens and model keys as the other hosts you trust");
+    await app.waitFor("id:host-token-trust-browser-only");
+    await app.press("id:host-token-trust-confirm");
+    await app.waitUntil(() => app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/trusted-hosts/c1`));
+    await app.waitFor("text:Trusted: keeps the same tokens and model keys as the other hosts you trust");
+    await app.waitFor("id:host-token-trust-toggle");
+    expect(app.shows("id:host-token-trust-browser-only")).toBe(false);
+  });
+
+  test("in a browser, a host trusted only from a browser says to confirm it from the app or one of your hosts, and Accounts lists your hosts without asking them for what a browser isn't given", async () => {
+    const theirs = { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box" };
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/devices`]: { body: { devices: [{ id: "d1", name: "This browser", kind: "browser", you: true, reached: true, removable: true },
+        { id: "c1", name: "ada-mac", kind: "host", you: false, reached: true, removable: false }, { id: "c3", name: "build-vm", kind: "host", you: false, reached: false, removable: false }],
+        enrolled: true, enrols: false, recovery: true, leaving: [] } },
+      [`GET ${ORIGIN}/api/trusted-hosts`]: { body: { hosts: [{ connectorId: "c3", trustedAt: "" }], browserOnly: [{ connectorId: "c1" }] } },
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"] }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [host, theirs] } },
+      [`GET ${ORIGIN}/api/served-hosts`]: { body: { hosts: [], browserOnly: [{ connectorId: "c2" }] } },
+    }, { host: { params: { browser: true } } });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:accounts-not-in-browser");
+    await app.waitFor("text:Your Git accounts, model keys, document accounts and MCP servers aren't shown in a browser: your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.");
+    await app.waitFor("id:token-host-c1");
+    await app.waitFor("text:Trusted only from a browser, which your hosts no longer count: confirm it from the app or one of your hosts, and it keeps the same tokens and model keys as the other hosts you trust");
+    await app.waitFor("text:Trusted: keeps the same tokens and model keys as the other hosts you trust · not reached now · set from the app or one of your hosts, not a browser");
+    expect(app.shows("id:token-host-d1")).toBe(false);
+    expect(app.enabled("id:token-host-toggle-c1")).toBe(false);
+    expect(app.shows("id:token-host-confirm-c1")).toBe(false);
+    await app.waitFor("id:token-hosts-browser-only");
+    await app.press("id:accounts-not-in-browser-app");
+    await app.waitUntil(() => app.openedUrls().includes("https://github.com/OpenCara/pikibun/releases/latest"));
+    const asked = (path: string) => app.requests().some(item => item.url.startsWith(`${ORIGIN}${path}`));
+    expect(["/api/git/accounts", "/api/me/model-keys", "/api/source-accounts", "/api/mcp-connections"].filter(asked)).toEqual([]);
+
+    await app.press("id:settings-section-hosts");
+    await app.waitFor("id:hosts-shared-browser-only");
+    await app.press("label:grace-box");
+    await app.waitFor("text:Trusted only from a browser, which your hosts no longer count: confirm it from the app or one of your hosts, and your sessions here push and write with your account");
+    expect(app.enabled("id:host-trust-toggle-c2")).toBe(false);
+    expect(app.shows("id:host-trust-confirm-c2")).toBe(false);
+    expect(app.requests().some(item => item.method === "PUT" || item.method === "DELETE")).toBe(false);
+  });
+
+  test("in a browser, what a browser's key isn't answered is shown disabled or left out, with why and where to get the app, and isn't asked of the hosts", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], config: defaultHostConfig, disabledModels: [] }] } },
+    }, { host: { params: { browser: true } } });
+    await app.waitFor("id:library-not-in-browser");
+    await app.waitFor("text:Your library isn't shown in a browser: your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.");
+    await app.waitFor("id:templates-not-in-browser");
+    expect(app.enabled("id:library-add")).toBe(false);
+    expect(app.enabled("id:template-add")).toBe(false);
+    expect(app.shows("id:library-empty")).toBe(false);
+    expect(app.shows("id:templates-empty")).toBe(false);
+    await app.press("id:library-not-in-browser-app");
+    await app.waitUntil(() => app.openedUrls().includes("https://github.com/OpenCara/pikibun/releases/latest"));
+
+    await openTab(app, "profile", "devices");
+    await app.waitFor("text:A backup isn't kept in your account from a browser: your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.");
+
+    await app.press("id:settings-section-hosts");
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "models");
+    await app.waitFor("id:host-models-not-in-browser");
+    expect(app.enabled("label:Enabled")).toBe(false);
+    await openTab(app, "host", "setup");
+    await app.waitFor("id:host-configuration-not-in-browser");
+    await app.waitFor("text:A host's configuration isn't changed from a browser: your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.");
+    expect(app.enabled("id:host-command-time-limit")).toBe(false);
+    await app.waitFor("id:host-extensions-not-in-browser");
+    const asked = (path: string) => app.requests().some(item => item.url.startsWith(`${ORIGIN}${path}`));
+    expect(["/api/me/library", "/api/me/templates", "/api/me/backup/account", "/api/connectors/c1/former-sessions"].filter(asked)).toEqual([]);
+    expect(app.requests().some(item => item.method !== "GET")).toBe(false);
+  });
+
   test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
     const at = "2026-11-20T10:00:00.000Z";
     let asked = false;

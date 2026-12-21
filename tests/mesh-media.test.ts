@@ -11,6 +11,7 @@ import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { ApiError } from "../packages/client/src/api.js";
 import { createMeshDoor, type MeshDoor } from "../packages/client/src/mesh-api.js";
+import { mediaStore, type MediaStore } from "../packages/client/src/media-store.js";
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { findMeshRow } from "../packages/client/src/mesh-map.js";
 import { meshSessionName } from "../packages/client/src/mesh-names.js";
@@ -72,10 +73,10 @@ async function joins(owner: Host, workspace: string, member: Host, role: "collab
   await until(() => owner.logs.members(workspace), members => members.some(item => item.person === member.person && item.devices > 0), `${role} joining`);
 }
 
-async function phone(t: TestContext, name: string, of: Host, workspace: string, at: Host): Promise<MeshDoor> {
+async function phone(t: TestContext, name: string, of: Host, workspace: string, at: Host, media?: MediaStore): Promise<MeshDoor> {
   const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name, relays: "none", bind: "127.0.0.1:0", background: false });
   t.after(() => client.close());
-  const door = createMeshDoor({ client, askMs: 5_000 });
+  const door = createMeshDoor({ client, askMs: 5_000, ...(media ? { media } : {}) });
   await client.enrol(await of.logs.enrolCode());
   await until(async () => { await client.sync(); return client.workspaces(); }, found => found.some(item => item.id === workspace), `${name} keeping the workspace`);
   await until(async () => { await client.sync(); return client.hosts(workspace); }, found => found.some(item => item.device === at.device && item.address), `${name} knowing where the host is reached`);
@@ -85,7 +86,7 @@ async function phone(t: TestContext, name: string, of: Host, workspace: string, 
 const declined = (status: number, code: string, text?: RegExp) => (error: unknown) => error instanceof ApiError && error.status === status && error.code === code && (!text || text.test(error.message));
 const texts = (view: SessionView) => view.entries.map(entry => entry.text).join("\n");
 
-interface Media { url: string; path: string; kind: string; mimeType: string; expiresAt: number }
+interface Media { url: string; path: string; kind: string; mimeType: string }
 
 test("the app asks a session's host for a video in parts and plays it from a blob kept on the device", sessions, async t => {
   assert.equal(findMeshRow("POST", "/api/sessions/s1/media")?.fate, "host");
@@ -112,13 +113,11 @@ test("the app asks a session's host for a video in parts and plays it from a blo
   const sketch = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), randomBytes(1536 * 1024)]);
   await writeFile(join(worktree, "out", "sketch.png"), sketch);
 
-  const cy = await phone(t, "Cy's phone", b, ws, a);
+  const cy = await phone(t, "Cy's phone", b, ws, a, mediaStore({ keptBytes: 3 * mediaLimits.chunkBytes }));
   const name = meshSessionName(id, a.device);
-  const asked = Date.now();
   const { media } = await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "./out/clip.mp4" } });
-  assert.deepEqual({ ...media, url: "", expiresAt: 0 }, { url: "", path: "out/clip.mp4", kind: "video", mimeType: "video/mp4", expiresAt: 0 });
+  assert.deepEqual({ ...media, url: "" }, { url: "", path: "out/clip.mp4", kind: "video", mimeType: "video/mp4" });
   assert.match(media.url, /^blob:/, "the player loads a blob the app keeps, which no other device opens");
-  assert.ok(media.expiresAt >= asked + mediaLimits.linkSeconds * 1000 - 1000);
   const loaded = await fetch(media.url);
   assert.equal(loaded.headers.get("content-type"), "video/mp4");
   assert.ok(Buffer.from(await loaded.arrayBuffer()).equals(clip), "every part, in its place");
@@ -146,6 +145,40 @@ test("the app asks a session's host for a video in parts and plays it from a blo
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "../outside.mp4" } }), declined(400, "invalid_input"));
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: {} }), declined(400, "invalid_input"));
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/gone.mp4" } }), (error: unknown) => error instanceof ApiError && error.code === "refused");
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV", entry: 7 } }), declined(400, "invalid_input"));
+  await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV", fresh: "yes" } }), declined(400, "invalid_input"));
+  await assert.rejects(cy.api(`/api/sessions/${name}/media/release`, { method: "POST", body: {} }), declined(400, "invalid_input"));
+
+  const shown = async (body: Record<string, unknown>) => (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV", ...body } })).media.url;
+  const release = (url: string) => cy.api(`/api/sessions/${name}/media/release`, { method: "POST", body: { url } });
+  const bytes = async (url: string) => (await fetch(url)).text();
+  const first = await shown({ entry: "0:4" });
+  assert.equal(await bytes(first), "RIFF");
+  await writeFile(join(worktree, "out", "beep.WAV"), Buffer.from("RIFF, written again"));
+  assert.equal(await shown({ entry: "0:4" }), first, "the message that showed it shows the same copy when it is shown again");
+  const later = await shown({ entry: "0:9" });
+  assert.equal(await bytes(later), "RIFF, written again", "a later message that shows the path again shows the file as it is now");
+  const saved = await shown({});
+  assert.equal(await bytes(saved), "RIFF, written again", "a copy or a download reads the file again");
+  await release(saved);
+  await assert.rejects(fetch(saved), "what no message keeps goes once it is let go");
+  const retried = await shown({ entry: "0:4", fresh: true });
+  assert.equal(await bytes(retried), "RIFF, written again", "a retry reads the file again");
+  await release(first);
+  await release(first);
+  await assert.rejects(fetch(first), "the copy a retry replaced goes once nothing holds it");
+  await release(media.url);
+  await release(big.url);
+  await release(later);
+  await release(retried);
+  const clipAgain = (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/clip.mp4", entry: "0:12" } })).media.url;
+  assert.equal(await bytes(retried), "RIFF, written again", "a message's copy is kept while the device keeps less than its limit");
+  await release(clipAgain);
+  await cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/clip.mp4", entry: "0:13" } });
+  await assert.rejects(fetch(later), "past its limit the device lets go of the oldest copy nothing holds");
+  const reread = await shown({ entry: "0:9" });
+  assert.notEqual(reread, later, "and a message whose copy went reads the file again rather than get a revoked URL");
+  assert.equal(await bytes(reread), "RIFF, written again");
 
   const vi = await phone(t, "Vi's phone", c, ws, a);
   await assert.rejects(vi.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/clip.mp4" } }), declined(403, "refused"), "a viewer sees the file's path, as the Files tab is a collaborator's");

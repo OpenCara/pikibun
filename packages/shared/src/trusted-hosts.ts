@@ -5,4 +5,5 @@ export interface TrustedHost {
 
 export interface TrustedHostsResponse {
   hosts: TrustedHost[];
+  browserOnly?: { connectorId: string }[];
 }

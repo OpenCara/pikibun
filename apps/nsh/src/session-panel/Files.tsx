@@ -4,7 +4,7 @@ import { fileBrowserLimits, type FileEntry, type SessionFiles, type SessionRecor
 import { mediaType } from "../../../../packages/shared/src/media";
 import { errorMessage, REDACTED, segment } from "../shared";
 import { createResource } from "../lib/resource";
-import { mediaLink, type MediaLink } from "../lib/media-links";
+import { showMediaLink, type MediaLink } from "../lib/media-links";
 import { WorktreeMedia } from "../components/Media";
 import { Icon, type IconName } from "../icons";
 import { monospace, palette, radius, text } from "../theme";
@@ -130,17 +130,16 @@ export function previewedMedia(path: string, file: { truncated: boolean; size: n
   return file.truncated ? "image" : null;
 }
 
-function LargeImage(props: { sessionId: string; path: string }) {
+function LargeImage(props: { sessionId: string; path: string; revision: number }) {
   const link = signal<MediaLink | null>(null);
   const error = signal("");
   effect(() => {
     const sessionId = props.sessionId;
     const path = props.path;
-    let live = true;
+    void props.revision;
     link.set(null);
     error.set("");
-    mediaLink(sessionId, path).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
-    return () => { live = false; };
+    return showMediaLink(sessionId, path, {}, value => value, value => link.set(value), reason => error.set(errorMessage(reason)));
   });
   return (
     <If when={!error()} else={<EmptyState title="Can't preview this image">{error()}</EmptyState>}>
@@ -151,6 +150,11 @@ function LargeImage(props: { sessionId: string; path: string }) {
 
 function FilePreview(props: { sessionId: string; path: string; onBack: () => void; onDirectory: (path: string) => void }) {
   const preview = createResource<{ files: SessionFiles }>(() => filesHref(props.sessionId, props.path));
+  const refreshed = signal(0);
+  const refresh = () => {
+    refreshed.update(value => value + 1);
+    preview.refresh();
+  };
   const files = () => preview.data()?.files;
   effect(() => { if (files()?.type === "directory") untracked(() => props.onDirectory(props.path)); });
   const file = () => (files()?.type === "file" ? files() as Extract<SessionFiles, { type: "file" }> : null);
@@ -159,7 +163,7 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <IconButton icon="chevron-left" label="Back to directory" size={28} onPress={props.onBack} testID="file-back" />
         <Breadcrumbs path={props.path} onOpen={props.onDirectory} />
-        <IconButton icon="refresh" label="Refresh file" size={28} disabled={preview.loading()} onPress={preview.refresh} />
+        <IconButton icon="refresh" label="Refresh file" size={28} disabled={preview.loading()} onPress={refresh} />
       </View>
       <ResourceState inline loading={preview.loading() && !files()} error={preview.error()} retry={preview.refresh}>
         <If when={file()}>
@@ -184,8 +188,8 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
                   </If>
                 }>
                 {kind => (
-                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} />}>
-                    <LargeImage sessionId={props.sessionId} path={props.path} />
+                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} revision={refreshed()} />}>
+                    <LargeImage sessionId={props.sessionId} path={props.path} revision={refreshed()} />
                   </If>
                 )}
               </If>

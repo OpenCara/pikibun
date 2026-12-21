@@ -1,5 +1,5 @@
 import { untracked } from "nsh";
-import { mediaLimits, type MediaLinkType } from "../../../../packages/shared/src/media";
+import type { MediaLinkType } from "../../../../packages/shared/src/media";
 import { segment } from "../shared";
 import { session } from "./auth";
 
@@ -8,21 +8,59 @@ export interface MediaLink {
   path: string;
   kind: MediaLinkType["kind"];
   mimeType: string;
-  expiresAt: number;
 }
 
-const REFRESH_MS = 5 * 60 * 1000;
-const links = new Map<string, { expiresAt: number; value: Promise<MediaLink> }>();
+export interface HeldMediaLink extends MediaLink {
+  release(): void;
+}
 
-export function mediaLink(sessionId: string, path: string): Promise<MediaLink> {
-  const current = untracked(session);
-  const key = `${current.user.id}\n${sessionId}\n${path}`;
-  const cached = links.get(key);
-  if (cached && cached.expiresAt - Date.now() > REFRESH_MS) return cached.value;
-  const value = current.api<{ media: MediaLink }>(`/api/sessions/${segment(sessionId)}/media`, { method: "POST", body: { path } })
-    .then(({ media }) => media);
-  const entry = { expiresAt: Date.now() + mediaLimits.linkSeconds * 1000, value };
-  links.set(key, entry);
-  value.then(media => { entry.expiresAt = media.expiresAt; }, () => { if (links.get(key) === entry) links.delete(key); });
-  return value;
+export interface MediaLinkOptions {
+  entry?: string;
+  fresh?: boolean;
+}
+
+export async function mediaLink(sessionId: string, path: string, options: MediaLinkOptions = {}): Promise<HeldMediaLink> {
+  const { api } = untracked(session);
+  const route = `/api/sessions/${segment(sessionId)}/media`;
+  const body = { path, ...(options.entry !== undefined ? { entry: options.entry } : {}), ...(options.fresh ? { fresh: true } : {}) };
+  const { media } = await api<{ media: MediaLink }>(route, { method: "POST", body });
+  let held = true;
+  return {
+    url: media.url, path: media.path, kind: media.kind, mimeType: media.mimeType,
+    release() {
+      if (!held) return;
+      held = false;
+      api(`${route}/release`, { method: "POST", body: { url: media.url } }).catch(() => undefined);
+    },
+  };
+}
+
+export async function withMediaLink<T>(sessionId: string, path: string, use: (link: MediaLink) => Promise<T>, options: MediaLinkOptions & { releaseAfterMs?: number } = {}): Promise<T> {
+  const { releaseAfterMs, ...asked } = options;
+  const link = await mediaLink(sessionId, path, asked);
+  try {
+    return await use(link);
+  } finally {
+    if (releaseAfterMs) setTimeout(() => link.release(), releaseAfterMs);
+    else link.release();
+  }
+}
+
+export function showMediaLink<T>(sessionId: string, path: string, options: MediaLinkOptions, prepare: (link: MediaLink) => T | Promise<T>,
+  shown: (value: T) => void, failed: (reason: unknown) => void): () => void {
+  let live = true;
+  let held: HeldMediaLink | undefined;
+  mediaLink(sessionId, path, options).then(async link => {
+    if (!live) {
+      link.release();
+      return;
+    }
+    held = link;
+    const value = await prepare(link);
+    if (live) shown(value);
+  }).catch(reason => { if (live) failed(reason); });
+  return () => {
+    live = false;
+    held?.release();
+  };
 }
