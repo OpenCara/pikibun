@@ -554,7 +554,7 @@ def start_display(xvnc: str, size: Tuple[int, int], stopping: List[bool], socket
         write_authority(authority, display)
         server_args = ([xvnc, ':%d' % display, '-geometry', '%dx%d' % size, '-depth', '24', '-rfbport', '-1', '-rfbunixpath', rfb,
                         '-rfbunixmode', '0600', '-localhost', '-SecurityTypes', 'None', '-AlwaysShared', '-nolisten', 'tcp']
-                       + ['-auth', authority, '-desktop', 'Pikibun'])
+                       + listeners + ['-auth', authority, '-desktop', 'Pikibun'])
         try:
             server_process = subprocess.Popen(server_args, stdin=subprocess.DEVNULL)
         except OSError as error:
