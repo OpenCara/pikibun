@@ -203,37 +203,111 @@ export function modelPatternMatches(pattern: string, model: { id: string; provid
   return expression.test(name);
 }
 
-export interface PlacementHost {
-  id: string;
-  hardware?: ReportedHardware;
-  gpuUsable: boolean;
+export interface DescribedGpu {
+  vendor: GpuVendor;
+  name?: string;
+  memoryGb?: number;
+}
+
+export interface DescribedHardware {
+  platform: string;
+  arch: string;
+  wsl?: true;
+  cpus: number;
+  cpuModel?: string;
+  memoryGb: number;
+  freeMemoryGb: number;
+  freeDiskGb?: number;
+  load1?: number;
+  gpus: DescribedGpu[];
+}
+
+const tenths = (bytes: number): number => Math.round(bytes / GiB * 10) / 10;
+
+export function describedHardware(hardware: HostHardware): DescribedHardware {
+  return {
+    platform: hardware.platform, arch: hardware.arch, ...(hardware.wsl ? { wsl: true as const } : {}), cpus: hardware.cpus, ...(hardware.cpuModel ? { cpuModel: hardware.cpuModel } : {}),
+    memoryGb: tenths(hardware.memoryBytes), freeMemoryGb: tenths(hardware.freeMemoryBytes),
+    ...(hardware.freeDiskBytes !== undefined ? { freeDiskGb: tenths(hardware.freeDiskBytes) } : {}), ...(hardware.load ? { load1: hardware.load[0] } : {}),
+    gpus: hardware.gpus.map(gpu => ({ vendor: gpu.vendor, ...(gpu.name ? { name: gpu.name } : {}), ...(gpu.memoryBytes ? { memoryGb: tenths(gpu.memoryBytes) } : {}) })),
+  };
+}
+
+function size(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function label(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= hardwareLimits.text && !/[\x00-\x1f\x7f\u2028\u2029]/.test(value) ? value : undefined;
+}
+
+export function readDescribedHardware(value: unknown): DescribedHardware | undefined {
+  if (!record(value)) return undefined;
+  const name = (item: unknown) => (typeof item === "string" && /^[A-Za-z0-9._-]{1,40}$/.test(item) ? item : undefined);
+  const platform = name(value.platform);
+  const arch = name(value.arch);
+  const memoryGb = size(value.memoryGb);
+  const freeMemoryGb = size(value.freeMemoryGb);
+  const cpus = value.cpus;
+  if (!platform || !arch || memoryGb === undefined || freeMemoryGb === undefined || !Number.isSafeInteger(cpus) || (cpus as number) < 1 || !Array.isArray(value.gpus)) return undefined;
+  const freeDiskGb = size(value.freeDiskGb);
+  const load1 = size(value.load1);
+  const cpuModel = label(value.cpuModel);
+  const gpus = value.gpus.slice(0, hardwareLimits.gpus).flatMap((gpu): DescribedGpu[] => {
+    if (!record(gpu) || !gpuVendors.includes(gpu.vendor as GpuVendor)) return [];
+    const named = label(gpu.name);
+    const memory = size(gpu.memoryGb);
+    return [{ vendor: gpu.vendor as GpuVendor, ...(named ? { name: named } : {}), ...(memory !== undefined ? { memoryGb: memory } : {}) }];
+  });
+  return { platform, arch, ...(value.wsl === true ? { wsl: true as const } : {}), cpus: cpus as number, ...(cpuModel ? { cpuModel } : {}), memoryGb, freeMemoryGb,
+    ...(freeDiskGb !== undefined ? { freeDiskGb } : {}), ...(load1 !== undefined ? { load1 } : {}), gpus };
 }
 
 export type PlacementCondition = Exclude<keyof PlacementRequirements, "hosts" | "models">;
 
-export function unmetConditions(host: PlacementHost, requirements: PlacementRequirements, now = Date.now()): PlacementCondition[] {
-  const unmet: PlacementCondition[] = [];
-  const hardware = host.hardware;
-  const fresh = hardwareFresh(hardware, now);
-  const gpus = hardware?.gpus ?? [];
-  if (requirements.gpu === true && !host.gpuUsable) unmet.push("gpu");
-  if (requirements.gpu === false && host.gpuUsable) unmet.push("gpu");
-  const usable = host.gpuUsable ? gpus : [];
-  if (requirements.gpuVendor !== undefined && !usable.some(gpu => gpu.vendor === requirements.gpuVendor)) unmet.push("gpuVendor");
-  if (requirements.gpuMemoryGb !== undefined && !usable.some(gpu => (gpu.memoryBytes ?? 0) >= requirements.gpuMemoryGb! * GiB)) unmet.push("gpuMemoryGb");
-  if (requirements.minCpus !== undefined && !(hardware && hardware.cpus >= requirements.minCpus)) unmet.push("minCpus");
-  if (requirements.minMemoryGb !== undefined && !(hardware && hardware.memoryBytes >= requirements.minMemoryGb * GiB)) unmet.push("minMemoryGb");
-  if (requirements.minFreeMemoryGb !== undefined && !(hardware && fresh && hardware.freeMemoryBytes >= requirements.minFreeMemoryGb * GiB)) unmet.push("minFreeMemoryGb");
-  if (requirements.minFreeDiskGb !== undefined && !(hardware?.freeDiskBytes !== undefined && fresh && hardware.freeDiskBytes >= requirements.minFreeDiskGb * GiB)) unmet.push("minFreeDiskGb");
-  if (requirements.platform !== undefined && hardware?.platform.toLowerCase() !== requirements.platform.toLowerCase()) unmet.push("platform");
-  if (requirements.arch !== undefined && hardware?.arch.toLowerCase() !== requirements.arch.toLowerCase()) unmet.push("arch");
-  return unmet;
+export const placementConditions = ["gpu", "gpuVendor", "gpuMemoryGb", "minCpus", "minMemoryGb", "minFreeMemoryGb", "minFreeDiskGb", "platform", "arch"] as const satisfies readonly PlacementCondition[];
+
+export interface PlacementCandidate {
+  gpu?: boolean;
+  hardware?: DescribedHardware;
 }
 
-export function loadScore(host: Pick<PlacementHost, "hardware">, activeSessions: number, now = Date.now()): number {
+export interface PlacementShortfall {
+  condition: PlacementCondition;
+  text: string;
+  unreported?: string;
+}
+
+const wireName = (condition: PlacementCondition): string => Object.entries(placementWireFields).find(([, key]) => key === condition)![0];
+
+export function placementShortfalls(host: PlacementCandidate, requirements: PlacementRequirements): PlacementShortfall[] {
+  const shortfalls: PlacementShortfall[] = [];
+  const short = (condition: PlacementCondition, has: string, unreported?: string) => {
+    shortfalls.push({ condition, text: `${has} (${wireName(condition)} ${String(requirements[condition])})`, ...(unreported ? { unreported } : {}) });
+  };
   const hardware = host.hardware;
-  const fresh = hardwareFresh(hardware, now);
-  const cpu = fresh && hardware?.load ? hardware.load[0] / Math.max(1, hardware.cpus) : 0.5;
-  const memory = fresh && hardware && hardware.memoryBytes > 0 ? 1 - hardware.freeMemoryBytes / hardware.memoryBytes : 0.5;
-  return Math.round((activeSessions + cpu + memory) * 1000) / 1000;
+  if (!hardware || host.gpu === undefined) {
+    for (const condition of placementConditions) if (requirements[condition] !== undefined) short(condition, "reports no hardware", "its hardware");
+    return shortfalls;
+  }
+  const usable = host.gpu ? hardware.gpus : [];
+  const { gpu, gpuVendor, gpuMemoryGb, minCpus, minMemoryGb, minFreeMemoryGb, minFreeDiskGb, platform, arch } = requirements;
+  if (gpu !== undefined && gpu !== host.gpu) short("gpu", host.gpu ? "a GPU its sessions can use" : "no GPU its sessions can use");
+  if (gpuVendor !== undefined && !usable.some(item => item.vendor === gpuVendor)) {
+    short("gpuVendor", usable.length ? `GPUs by ${[...new Set(usable.map(item => item.vendor))].join(", ")}` : "no GPU its sessions can use");
+  }
+  if (gpuMemoryGb !== undefined && !usable.some(item => (item.memoryGb ?? 0) >= gpuMemoryGb)) {
+    const sizes = usable.flatMap(item => (item.memoryGb === undefined ? [] : [item.memoryGb]));
+    if (!usable.length) short("gpuMemoryGb", "no GPU its sessions can use");
+    else if (sizes.length < usable.length) short("gpuMemoryGb", "reports no memory for a GPU", "its GPU memory");
+    else short("gpuMemoryGb", `${Math.max(...sizes)} GB on its largest GPU`);
+  }
+  if (minCpus !== undefined && hardware.cpus < minCpus) short("minCpus", `${hardware.cpus} CPUs`);
+  if (minMemoryGb !== undefined && hardware.memoryGb < minMemoryGb) short("minMemoryGb", `${hardware.memoryGb} GB of memory`);
+  if (minFreeMemoryGb !== undefined && hardware.freeMemoryGb < minFreeMemoryGb) short("minFreeMemoryGb", `${hardware.freeMemoryGb} GB of memory free`);
+  if (minFreeDiskGb !== undefined && hardware.freeDiskGb === undefined) short("minFreeDiskGb", "reports no free disk", "its free disk");
+  else if (minFreeDiskGb !== undefined && hardware.freeDiskGb! < minFreeDiskGb) short("minFreeDiskGb", `${hardware.freeDiskGb} GB of disk free`);
+  if (platform !== undefined && hardware.platform.toLowerCase() !== platform.toLowerCase()) short("platform", `platform ${hardware.platform}`);
+  if (arch !== undefined && hardware.arch.toLowerCase() !== arch.toLowerCase()) short("arch", `arch ${hardware.arch}`);
+  return shortfalls;
 }
