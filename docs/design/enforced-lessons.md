@@ -17,7 +17,9 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | After resolving a merge, search for conflict markers left behind (#644) | `tests/no-conflict-markers.test.ts` fails on a line of a tracked text file that starts with `<<<<<<< `, `>>>>>>> ` or `\|\|\|\|\|\|\| `, or is `=======` alone, naming the file and line; in `check:rules`. Nothing tracked needs an exclusion: a Markdown setext heading of exactly seven `=` would be one, and none is |
 | A new mesh, host or sandbox test file goes in the macOS and Windows job's list too (#632) | `tests/platform-tests.test.ts` reads the `platforms` job of `.github/workflows/ci.yml` and fails on a `tests/` file named `mesh*`, `host-*`, `sandbox*`, `native-*`, `windows-*`, `pi-file-tools`, `private-file` or `program-path` that is neither in its list nor in the test's exclusions, each with its reason (`mesh-relay` runs in the `mesh-wasm` job beside its relay), and on a name in either that doesn't exist; in `check:rules` |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
-| Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
+| Pin only an extension version npm has | `release.yml`'s `npm` job (`scripts/release-prerequisites.ts`) fails the connector's release while npm lacks a version it pins, before it publishes |
+| Release the connector before the app that installs it, and wait for npm (#606) | `release-app.yml`'s `prerequisites` job (`scripts/release-app-connector.mjs`, `tests/release-app-connector.test.ts`) fails the app's release while npm lacks the `pikibun` version `scripts/app-version.mjs` pins, after asking for 10 minutes, before any platform is built ([below](#release-blockers-and-the-apps-connector)) |
+| Fix what triage says must not reach a release before releasing (#837) | `release-check.yml` refuses a release while an issue labelled `release-blocker` or `priority: P0` is open, naming each (`scripts/release-blockers.mjs`, `tests/release-blockers.test.ts`), unless the run was started by hand to release over it ([below](#release-blockers-and-the-apps-connector)) |
 | Tests ignore the host's own model provider keys and Pi login (#545) | `tests/setup.ts`, which `pnpm test`, `pnpm check:rules` and CI's test steps load with `--import`, clears the variables Pi reads for them and gives Pi a temporary agent directory; `tests/test-setup.test.ts` fails on a variable the installed Pi reads that the setup doesn't clear ([below](#tests-without-the-hosts-model-credentials)) |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
 
@@ -32,8 +34,8 @@ in, where Windows has none of those or refuses it. The job took about two minute
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
 
-The prerequisites check runs only for a server release, not on pull requests: a pull request that raises the minimum
-is merged before the connector it names is released, and that order is right.
+The prerequisites checks run only for a release, not on pull requests: a pull request is merged before the release it
+prepares, and that order is right.
 
 A release tag started its workflow twice: `docs/development.md` said a tag made through `git_push` starts none, so
 agents started each one by hand as well, though the tag's push had started it (a host pushes a tag with its person's
@@ -63,6 +65,45 @@ released again. Three things now stop that:
 What CI can't exercise before merge: the workflows' new conditions run only on a release tag. `actionlint` passes on
 them, `tests/release-published.test.ts` holds each workflow's later jobs to the check's answer and tests the lookups
 against recorded answers, but the first real releases after the merge are the test that npm, GHCR and GitHub answer
+as recorded.
+
+### Release blockers and the app's connector
+
+`cli-v0.66.0`, `app-v0.58.0` and `server-v0.75.0` were tagged on a commit with a bug that triage had rated "not P0
+because nothing has been released with it yet" (#823): the condition "fix before release" lived only in a triage
+comment, and nothing in the release process read it (#837). Separately, an app release installs the `pikibun` command
+of the latest `cli-v` tag at its commit, and agents had to know to wait for npm to show it before tagging the app
+(#606).
+
+- **Where the blocker check runs.** In `release-check.yml`'s `check` job, which all four release workflows share
+  (`release.yml`, `release-server.yml`, `release-app.yml`, and `release-extensions.yml`, whose packages hosts install
+  too), before `ci` and every build. It runs after the released lookup and only when that says the run will publish,
+  so a released version's second run still passes without publishing, as above.
+- **What blocks.** Open issues labelled `release-blocker` or `priority: P0`, read with the run's `GITHUB_TOKEN` from
+  the issues list (two queries, since the API's `labels` filter means all of them), every page of it. Pull requests
+  with either label are left out: a fix's pull request isn't a blocker. The search API would take both labels at
+  once, but it lags behind a label just set and has a lower rate limit. The token needs `issues: read`, which each
+  caller grants its `check` job: a reusable workflow can only narrow the permissions its caller gives it.
+- **It fails closed.** Where GitHub doesn't answer, the check fails rather than release, unlike the released lookup,
+  which warns and releases: a release held until "Re-run failed jobs" costs less than one that ships what someone
+  marked must not ship.
+- **Releasing over a blocker.** The label holds every line, though an issue may concern one. Started by hand on the
+  tag, each workflow takes `release-over`, the numbers of the blockers to pass over; any other blocker, such as one
+  labelled after the run was planned, still refuses. A whole `force` would pass over those too. Removing the label
+  passes over the issue for every line, and stays possible. `release-over` takes only issue numbers, so a typing
+  error fails the run rather than pass over nothing in particular.
+- **The app's connector.** `release-app.yml`'s `prerequisites` job needs only `check`, so it runs beside `ci`, and
+  every platform's job (`windows`, `macos`, `linux`, `ios`, `tui-host`, and through them the rest) needs it. It reads
+  the pinned version with `pinnedCli` from `scripts/app-version.mjs`, the function the build stamps the app with, so
+  the two can't disagree (the latest `cli-v` release at the tagged commit, or prerelease for a prerelease app). It
+  asks npm's registry for that version's document, as the released lookup does, which answers a published version
+  at once, and asks again every 30 seconds for 10 minutes, since npm shows a new version some minutes after its run.
+  An answer that isn't a yes (no such version, or an error) counts as not yet, and after 10 minutes fails the
+  release: an app installs its host with `npm install pikibun@<that version>`, which fails while npm doesn't have it. "Re-run failed jobs" asks again and builds,
+  keeping the check's first answer. Pull requests build the app without it, since they release nothing.
+
+As for the released lookup, these run only on a release tag. The tests check the scripts against recorded answers
+and that each workflow runs them where it should; the first releases after the merge show that GitHub and npm answer
 as recorded.
 
 ### Tests without the host's model credentials

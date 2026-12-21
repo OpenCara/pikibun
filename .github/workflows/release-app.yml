@@ -19,6 +19,11 @@ name: Release app
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
 # workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing.
 #
+# Every package installs the pikibun command of the latest cli-v tag at the tagged commit (scripts/app-version.mjs), so
+# the `prerequisites` job waits for npm to have it before any platform is built, and fails the release if npm still
+# hasn't after 10 minutes: tag cli-v first and wait for npm. Like every release line, the check refuses while a release
+# blocker is open (release-check.yml).
+#
 # A run on a tag whose GitHub release has every platform's package and signature already, and whose terminal app,
 # @pikibun/tui, npm has at the tag's version (a second run of the tag, queued behind the first), builds and releases
 # nothing and passes (release-check.yml). Released means all of them, not the release alone: a release that failed part
@@ -76,6 +81,10 @@ on:
         description: On a tag, release even where its GitHub release has every platform's package already.
         type: boolean
         default: false
+      release-over:
+        description: Numbers of open release blockers to release over knowingly, such as "823 830" (release-check.yml).
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -90,10 +99,14 @@ env:
 jobs:
   check:
     if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      issues: read
     uses: ./.github/workflows/release-check.yml
     with:
       prefix: app-
       force: ${{ inputs.force == true }}
+      release-over: ${{ inputs.release-over || '' }}
 
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
@@ -104,8 +117,30 @@ jobs:
       actions: read
     uses: ./.github/workflows/release-ci.yml
 
+  # The pikibun command every package installs is the latest cli-v tag at the tagged commit (scripts/app-version.mjs),
+  # and npm must have it before any platform is built: the app installs its host with npm install pikibun@<version>.
+  # npm shows a new version a few minutes after its run, so this asks for up to 10 minutes, beside ci, then fails
+  # (scripts/release-app-connector.mjs, #606).
+  prerequisites:
+    if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - name: npm has the pikibun command the app installs
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: node scripts/release-app-connector.mjs "$VERSION"
+
   windows:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
@@ -268,7 +303,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
@@ -453,7 +488,7 @@ jobs:
   # Debian 13, Fedora 40 and newer, which have the GTK 4 and WebKitGTK 6.0 it links too; scripts/glibc.mjs
   # (LINUX_APP_GLIBC) fails the job where the package needs more.
   linux:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -535,7 +570,7 @@ jobs:
   # Paused for now: the Android job below is commented out; uncomment it, and add it to github-release's needs and
   # its APK to scripts/release-published.mjs's APP_ASSET_SUFFIXES, to bring it back.
 #  android:
-#    needs: [check, ci]
+#    needs: [check, ci, prerequisites]
 #    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
 #    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
 #    timeout-minutes: 60
@@ -670,7 +705,7 @@ jobs:
   # (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own (apps/nsh/locks/extra.Cargo.lock). `push` adds
   # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 90
@@ -891,7 +926,7 @@ jobs:
   # glibc 2.43 and started nowhere older. 22.04's 2.35 runs on Debian 12, Ubuntu 22.04, RHEL 10 and newer;
   # packages/tui/scripts/binary.mjs (LINUX_GLIBC) refuses to pack a host that needs more.
   tui-host:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
