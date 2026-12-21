@@ -5,7 +5,7 @@ import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
 import { credentialOfferName, modelKeyOfferName } from "../../../../packages/shared/src/mesh-offers.js";
 import { parseKeptPreferences, preferencesSetBy } from "../../../../packages/shared/src/mesh-preferences.js";
 import { deviceStanding } from "../../../../packages/shared/src/mesh-sessions.js";
-import { trustedHosts } from "../../../../packages/shared/src/mesh-trust.js";
+import { trustedHosts, untrustsHost } from "../../../../packages/shared/src/mesh-trust.js";
 import { browserMayAsk, type MeshAddress, type MeshOwnRequest, type MeshResponse } from "../../../../packages/shared/src/mesh.js";
 import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
@@ -35,6 +35,7 @@ export class OwnRequests {
   #sharing?: Promise<void>;
   #shareAgain?: Promise<void>;
   #sharedAt = -Infinity;
+  #unconfirmed = false;
 
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
@@ -221,7 +222,7 @@ export class OwnRequests {
   }
 
   async #merged(theirs: readonly HostCredential[], removed: RemovedCredentials): Promise<void> {
-    const merged = await this.credentials.merge(theirs, removed, this.now);
+    const merged = await this.credentials.merge(theirs, removed, this.now, () => this.trusted());
     for (const id of merged.removed) await this.#withdraw(id);
   }
 
@@ -261,7 +262,7 @@ export class OwnRequests {
   }
 
   async #mergedKeys(theirs: readonly HostModelKey[], removed: RemovedCredentials): Promise<void> {
-    const merged = await this.#keys().merge(theirs, removed, this.now);
+    const merged = await this.#keys().merge(theirs, removed, this.now, () => this.trusted());
     for (const id of merged.removed) await this.#withdrawKey(id);
   }
 
@@ -363,10 +364,13 @@ export class OwnRequests {
     const me = await this.logs.me();
     const hosts = trustedHosts(me.state);
     if (!hosts.includes(this.logs.device)) {
-      for (const id of await this.credentials.keepOnly(this.logs.device)) await this.#withdraw(id);
-      for (const id of await this.modelKeys?.keepOnly(this.logs.device) ?? []) await this.#withdrawKey(id);
+      if (!untrustsHost(me.state, this.logs.device)) return this.#trustUnknown();
+      this.#unconfirmed = false;
+      await this.credentials.keepOnly(this.logs.device);
+      await this.modelKeys?.keepOnly(this.logs.device);
       return;
     }
+    this.#unconfirmed = false;
     if (!this.endpoint) return;
     for (const device of me.state.devices) {
       if (device.key === this.logs.device || !hosts.includes(device.key) || !device.address) continue;
@@ -382,6 +386,17 @@ export class OwnRequests {
       }
       if (this.modelKeys) await this.#syncKeys(me.person, device.address);
     }
+  }
+
+  async #trustUnknown(): Promise<void> {
+    if (this.#unconfirmed) return;
+    const given = (records: readonly { origin?: string }[]) => records.filter(item => item.origin !== undefined && item.origin !== this.logs.device).length;
+    const [tokens, keys] = [given(await this.credentials.list()), given(await this.modelKeys?.list() ?? [])];
+    if (!tokens && !keys) return;
+    this.#unconfirmed = true;
+    const counted = [tokens ? `${tokens} token${tokens === 1 ? "" : "s"}` : "", keys ? `${keys} model key${keys === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+    this.failures.report("Mesh credentials", `this host keeps ${counted} another of your hosts gave it, and passes nothing between your hosts: it is trusted only from a browser, `
+      + "or its copy of your log doesn't say whether you trust it. Confirm it from the app or one of your hosts (\"pikibun mesh trust\" on this host), or stop trusting it there to make it forget them");
   }
 
   async #syncKeys(person: string, address: MeshAddress): Promise<void> {

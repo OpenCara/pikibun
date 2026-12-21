@@ -137,16 +137,33 @@ then says to trust the host or give it the token.
   run one after another, in the store tokens share with model keys ([a person's records](personal-records.md)).
 - **A host that isn't trusted is sent nothing**, and answers no such request. It keeps what was given to it
   directly.
-- **A host that is no longer trusted forgets what another host gave it**, the next time it hears of the change,
-  and withdraws those from the workspaces they were lent to. It keeps the ones given to it directly. It does so
-  at every sync that finds it untrusted, not only where the same process saw it trusted before
-  ([#795](https://github.com/OpenCara/pikibun/issues/795)): a host that was off or restarted when the change was
-  made forgets once it hears of it, and `pikibun mesh trust --untrust` for this host, run where no host is
-  running, forgets at once. A later sync finds nothing more to forget or withdraw. A host acts on its own copy of
-  its person's log: one that reads itself untrusted while the person already trusts it again forgets them too, is
-  given them again at its next sync once it hears, and leaves withdrawn what it withdrew. A host that doesn't
-  hear, or that someone else now controls, forgets nothing: untrusting a host is no substitute for replacing the
-  tokens it held.
+- **A host that is no longer trusted forgets what another host gave it**, the next time it hears of the change.
+  It keeps the ones given to it directly. It does so at every sync that finds it untrusted, not only where the
+  same process saw it trusted before ([#795](https://github.com/OpenCara/pikibun/issues/795)): a host that was off
+  or restarted when the change was made forgets once it hears of it, and `pikibun mesh trust --untrust` for this
+  host, run where no host is running, forgets at once. A sync that was under way when the change came writes
+  nothing back: its merge checks the trust again when its turn comes in the store
+  ([a person's records](personal-records.md)). A later sync finds nothing more to forget. A host acts on
+  its own copy of its person's log: one that reads itself untrusted while the person already trusts it again
+  forgets them too, and is given them again at its next sync once it hears. A host that doesn't hear, or that
+  someone else now controls, forgets nothing: untrusting a host is no substitute for replacing the tokens it held.
+- **Forgetting a copy withdraws nothing** ([#830](https://github.com/OpenCara/pikibun/issues/830)). An offer names
+  the person and the credential, not a host, so withdrawing it would take the lend away from every host of the
+  person, the one that was given the token directly included, which keeps it and goes on serving the lend. A host
+  that dropped its copy serves nothing anyway: it answers that the lend isn't served through it, and the asking
+  host asks the person's other hosts. A lend is withdrawn where the credential itself is forgotten:
+  `credential-remove`, `pikibun mesh credential ID --remove`, and a sync that brings that removal to another
+  host. Through cli-v0.66.0, a host withdrew each lent token it forgot this way, and a withdrawal stays.
+- **Only an untrust forgets** ([#823](https://github.com/OpenCara/pikibun/issues/823)). A host forgets where the
+  latest write of its `trusted.` key by an app, a host or the recovery key isn't `true`, or where its person
+  removed it (`untrustsHost` in `packages/shared/src/mesh-trust.ts`). Where no full device wrote that key, as for a
+  host only a browser trusted (below), or where its copy of the log lacks the write (an entry it couldn't read is
+  left out, and so are the entries that follow from it), the host is neither trusted nor untrusted: it passes
+  nothing and is passed nothing, and keeps what it holds. Where that includes a token or a model key another host
+  gave it, it says once in its log, while it runs, that it is trusted only from a browser or that its trust isn't
+  known, and to confirm it from the app or a host. Forgetting acts on a negative, and the negative is what a
+  change to how trust is read, or a log read short, gives too: cli-v0.66.0, which stopped counting a browser's
+  trust (#773), made every host only a browser trusted forget, and withdraw what it had lent, at its first sync.
 - **Only a person's own hosts.** A token never goes to another person's host: a session there that needs it calls
   through one of its owner's hosts ([below](#a-call-through-another-host)).
 - **Only a full device trusts a host** (#773). The setting is read as the latest value an app, a host or the
@@ -313,8 +330,15 @@ server.
   forgotten token is forgotten on the others and doesn't return, that an untrusted host is sent nothing and
   answers no sync, that a host never trusted keeps what it was given directly, and that a host no longer trusted
   forgets what it was given and keeps what is its own: as it runs, after a restart that missed the change, and
-  when `pikibun mesh trust --untrust` runs with no host running, withdrawing what was lent each time (#795). And
-  the endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+  when `pikibun mesh trust --untrust` runs with no host running (#795), withdrawing nothing each time, so the
+  host that gave a lent model key still serves another member's session with it (#830). That a host with no
+  trust write in its copy of its person's log, and then one only a browser trusted, keeps the token and the
+  model key another host gave it, withdraws neither and says so once in its log, while forgetting them on the
+  host that was given them withdraws them (#823). Each of those tests fails on the `#sync` before #823. And the
+  endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+- `tests/user-log.test.ts`: `untrustsHost` is true for a full device's untrust and for a host its person
+  removed, and false for a host only a browser trusted, one a browser untrusted after an app trusted it, one no
+  device wrote for, and a key the log doesn't list as the person's host.
 - `tests/mesh-app.test.ts`: the same from the app's door, with the token on the host and nowhere in what the door
   answers; a list of repositories asked of a stand-in for GitHub by the host; trusting a host; and an account lent
   to a workspace, read by another member, taken back by its lender alone, and withdrawn when it is forgotten.

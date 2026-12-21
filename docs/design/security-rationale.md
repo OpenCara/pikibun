@@ -798,7 +798,12 @@ on:
   [design](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A person's log has no successor, so its rules
   still count a browser's `trusted.` and `served.` settings; the log's state records who wrote each, and hosts and
   apps read only a full device's. Git tokens and model keys go to no host only a browser trusted, and no other
-  member's host serves a person because a browser said so.
+  member's host serves a person because a browser said so. Such a host isn't untrusted either: it keeps what
+  other hosts gave it while a browser's trust still counted, and forgets it only once an app, a host or the
+  recovery key untrusts it, or its person removes it (#823). The cost is that those copies stay where they were;
+  the other way, a change to how trust is read, or a copy of the log read short, made hosts forget for their
+  person. Forgetting a copy withdraws no lend, since the lend names the credential and the host that was given it
+  still serves it (#830).
 - **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
   recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
   confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled
