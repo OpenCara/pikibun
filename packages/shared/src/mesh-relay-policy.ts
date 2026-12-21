@@ -8,7 +8,8 @@ import type { MeshRelays } from "./mesh-transport.js";
 const FOLLOW_MS = 30_000;
 const RETRY_MS = 5_000;
 const PROBED_MS = 30_000;
-const PROBE_TIMEOUT_MS = 3_000;
+const PROBE_TIMEOUT_MS = 10_000;
+const UNANSWERED_CHECKS = 3;
 const ONLINE_MS = 15_000;
 const REFUSED_MS = 30 * 60_000;
 const FAILED_MS = 60_000;
@@ -90,6 +91,8 @@ export class RelayFollower {
   #policy?: RelayPolicy;
   #provisional?: string[];
   #probed?: { at: number; up: boolean };
+  #probing?: Promise<{ at: number; up: boolean }>;
+  #unanswered = 0;
   #refusedUntil?: number;
   #refusalRead = false;
   #verified = false;
@@ -111,7 +114,7 @@ export class RelayFollower {
   start(): void {
     if (this.#stopped || this.#timer) return;
     const tick = () => {
-      const wait = this.#again ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS;
+      const wait = this.#again || this.#doubting() ? RETRY_MS : this.options.everyMs ?? FOLLOW_MS;
       const held = this.#held ? Math.max(0, this.#held.until - this.#now()) : wait;
       this.#timer = setTimeout(() => { void this.#settled(this.check()).finally(() => { if (!this.#stopped) tick(); }); }, Math.min(wait, held));
       (this.#timer as { unref?(): void }).unref?.();
@@ -185,8 +188,25 @@ export class RelayFollower {
     const refusedUntil = await this.#refusal();
     if (refusedUntil !== undefined && now < refusedUntil) return { relays: [...IROH_RELAYS], fallback: "refused" };
     if (!probe) return { relays, verify: true };
-    if (!this.#probed || now - this.#probed.at >= PROBED_MS) this.#probed = { at: now, up: await this.options.probe(PIKIBUN_RELAY).catch(() => false) };
-    return this.#probed.up ? { relays, verify: true } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
+    const fresh = this.#doubting() ? RETRY_MS : PROBED_MS;
+    const probed = this.#probing || !this.#probed || now - this.#probed.at >= fresh ? await this.#ask(this.options.probe, now) : this.#probed;
+    if (probed.up) return { relays, verify: true };
+    return this.#doubting() ? { relays } : { relays: [...IROH_RELAYS], fallback: "unanswered" };
+  }
+
+  #ask(probe: (url: string) => Promise<boolean>, now: number): Promise<{ at: number; up: boolean }> {
+    this.#probing ??= probe(PIKIBUN_RELAY).catch(() => false).then(up => {
+      this.#probed = { at: now, up };
+      this.#unanswered = up ? 0 : this.#unanswered + 1;
+      return this.#probed;
+    }).finally(() => { this.#probing = undefined; });
+    return this.#probing;
+  }
+
+  #doubting(): boolean {
+    if (this.#unanswered < 1 || this.#unanswered >= UNANSWERED_CHECKS) return false;
+    try { return onlyPikibun(this.endpoint.relays()); }
+    catch { return false; }
   }
 
   #now(): number { return this.options.now?.() ?? Date.now(); }
