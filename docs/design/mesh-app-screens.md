@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 286 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 60 are new: 42 the logs', 15 asked of a host, and 3 the device's.
+The table has 287 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 61 are new: 42 the logs', 16 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -108,7 +108,7 @@ The table has 286 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (108)
+### Asked of a host (109)
 
 | The app asks | What it is |
 |---|---|
@@ -173,6 +173,7 @@ The table has 286 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/connectors/:host/extensions/requests` | Installing or removing an extension on one of the person's own hosts, which the host does while it is asked |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
+| `GET /api/connectors/:host/agent-activity` | What agents did on one of the person's own hosts in the last seven days outside the sandbox or across workspaces, from the host's ledger of what it allowed (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
 | `POST /api/sessions/:session/media` | Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown, each message's copy kept for when that message is shown again |
 | `POST /api/sessions/:session/migrate` | Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own |

@@ -88,7 +88,7 @@ export type MeshCommand =
   | { type: "hosted"; workspace: string; host?: string }
   | { type: "export"; workspace: string; file: string; session?: string; host?: string }
   | { type: "copy"; name: string; settings: Record<string, Json>; extensions: CopiedWorkspace["extensions"] }
-  | { type: "allowed"; forget?: boolean }
+  | { type: "allowed"; forget?: boolean; all?: boolean }
   | { type: "console"; action: ConsoleAction }
   | { type: "join-ask"; link: string }
   | { type: "sync" };
@@ -196,7 +196,9 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     if (command.type === "former-bring") return sessions.bringFormer(command.workspace, command.sessions);
     if (command.type === "share") return sessions.share(command.workspace, command.shared);
     if (command.type === "hosted") return hosted(logs, sessions, command.workspace, command.host);
-    return command.forget ? { forgotten: await sessions.forgetAllowed() } : { allowed: await sessions.allowed() };
+    if (command.forget) return { forgotten: await sessions.forgetAllowed() };
+    const allowed = await sessions.allowed();
+    return command.all ? { allowed, kept: await sessions.keptAllowed() } : { allowed };
   }
   if (command.type === "repository") {
     if (command.add) {

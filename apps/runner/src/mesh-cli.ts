@@ -38,7 +38,7 @@ import { defaultStateDir } from "./connect-setup.js";
 import { writePrivate } from "./private-file.js";
 import { importedFrom, importFile, ImportedMembers } from "./imported-members.js";
 import { processAlive } from "./lock-file.js";
-import type { Refused } from "./mesh/allowed.js";
+import type { Allowance, Allowed, HostEnvironment, Refused } from "./mesh/allowed.js";
 import { askHost, runMeshCommand, type MeshCommand } from "./mesh/control.js";
 import { deviceKey, savedDeviceKey } from "./mesh/device-key.js";
 import { HostMesh, LOCAL_RELAYS_ENV, meshDirectory, meshLogStore, meshRelays, readMeshStatus } from "./mesh/host.js";
@@ -224,7 +224,10 @@ Sessions:
                           --host, the ones a member's host keeps, asked over the network
   allowed                 What this host allowed that its logs, as merged since, refuse:
                           a removal takes effect here only once it arrives. With --forget,
-                          empty the list
+                          empty the list. With --all, first everything it allowed in the
+                          last seven days, most recent first: each request, and what
+                          agents did outside the sandbox or in another workspace, with
+                          the session that asked
   adopt                   The sessions on this host that a Pikibun server made, by
                           that server's workspace
   adopt WORKSPACE         This host's sessions that a Pikibun server made for the
@@ -435,7 +438,8 @@ Options:
                           their ID, login or name there
   --as WHO                With import: who you were there, likewise
   --give                  With adopt: give the sessions that can be given
-  --all                   With bring: every session that can be brought
+  --all                   With bring: every session that can be brought. With allowed:
+                          everything this host allowed in the last seven days too
   --session ID            With export: the session to export
   --recovery-code -       With remove, recover and backup: ask for your recovery code, or
                           read it from standard input where that isn't a terminal. A
@@ -475,19 +479,34 @@ const WAIT_FOR_CODE_MS = 15 * 60_000;
 type Write = (text: string) => void;
 const warnStderr = (line: string): void => { process.stderr.write(`${line}\n`); };
 
+const hostEnvironmentText: Record<HostEnvironment, string> = {
+  asked: "directly on this host, outside the sandbox (host_environment)",
+  inherited: "directly on this host, outside the sandbox (beside its parent there)",
+  unsandboxed: "on this host, which runs every session without a sandbox",
+};
+
+function ledgerText(item: Allowed & { count: number; first: string; last: string }): string {
+  const what = item.action.startsWith("act:") ? `acting in it (${item.action.slice(4)})`
+    : item.action.startsWith("reached:") ? `an agent's ${item.action.slice(8)} in workspace ${item.workspace}` : item.action;
+  const asker = item.fromSession ? `session ${item.fromSession}${item.fromTitle ? ` (${JSON.stringify(item.fromTitle)})` : ""}` : "a session";
+  const marks = [
+    ...(item.hostEnvironment ? [hostEnvironmentText[item.hostEnvironment]] : []),
+    ...(item.fromWorkspace ? [`asked from ${asker} of workspace ${item.fromWorkspace}`] : item.fromSession ? [`asked from ${asker}`] : []),
+  ];
+  return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}${marks.map(mark => `, ${mark}`).join("")}: `
+    + `${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}`;
+}
+
 export function allowedLine(item: Refused): string {
   const why = item.reason === "device" ? "that device was removed from its person's devices" : item.reason === "member" ? "they are no longer a member of the workspace"
     : item.reason === "owner-left" ? "the session's owner is no longer a member of the workspace" : "their role no longer allows it";
-  const what = item.action.startsWith("act:") ? `acting in it (${item.action.slice(4)})`
-    : item.action.startsWith("reached:") ? `an agent's ${item.action.slice(8)} in workspace ${item.workspace}` : item.action;
-  const marks = [
-    ...(item.hostEnvironment ? [`directly on this host, outside the sandbox (${item.hostEnvironment === "asked" ? "host_environment" : "beside its parent there"})`] : []),
-    ...(item.fromWorkspace ? [`asked from a session of workspace ${item.fromWorkspace}`] : []),
-  ];
   const change = item.change ? `\n    refused by ${item.change.id}, which ${item.change.actor ?? `device ${item.change.device}`} signed, saying ${item.change.at}; this host learned of it ${item.noticed}`
     : `\n    this host learned of it ${item.noticed}`;
-  return `${item.person}${item.device ? `, from device ${item.device}` : ""}\n    ${what}${item.session ? ` in session ${item.session}` : ""}${marks.map(mark => `, ${mark}`).join("")}: `
-    + `${item.count} time${item.count === 1 ? "" : "s"}, from ${item.first} until ${item.last}\n    now ${why}${change}\n`;
+  return `${ledgerText(item)}\n    now ${why}${change}\n`;
+}
+
+export function keptLine(item: Allowance): string {
+  return `${ledgerText(item)}${item.grant ? `, with their session role ${item.grant}` : ""}\n`;
 }
 
 export function reachedLine(index: number, milliseconds: number, path: MeshPath, interfaces: readonly MeshInterface[] = []): string {
@@ -2136,8 +2155,12 @@ export async function meshMain(given: string[], write: Write = text => { process
       write(`Forgot ${forgotten} of them.\n`);
       return;
     }
-    const { allowed } = await act<{ allowed: Refused[] }>(context, { type: "allowed" }, "none");
-    if (!allowed.length) write("Nothing: this host's logs refuse nothing it allowed in the last seven days.\n");
+    const { allowed, kept } = await act<{ allowed: Refused[]; kept?: Allowance[] }>(context, { type: "allowed", ...(values.all ? { all: true } : {}) }, "none");
+    if (values.all) {
+      write(kept?.length ? `What this host allowed in the last seven days, most recent first, by the hour (${kept.length}):\n` : "This host keeps nothing it allowed in the last seven days.\n");
+      for (const item of kept ?? []) write(keptLine(item));
+      write(allowed.length ? `\nWhat its logs, as merged since, refuse (${allowed.length}):\n` : "\nIts logs refuse nothing it allowed in the last seven days.\n");
+    } else if (!allowed.length) write("Nothing: this host's logs refuse nothing it allowed in the last seven days.\n");
     for (const item of allowed) write(allowedLine(item));
     return;
   }

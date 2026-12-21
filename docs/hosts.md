@@ -72,7 +72,8 @@ This is how a team shares one model subscription or set of API keys. Sign Pi in 
 
 - Sessions on a shared host belong to the members who start them. Your tokens for Git hosts serve only your own sessions there, unless you lend one to the workspace (`pikibun mesh lend WORKSPACE github.com`, `--read-only` to clone only): the token stays on your host, which uses it for the other members' sessions too, to clone and to push their sessions' own branches.
 - As the host's operator, you can see the prompts and repository files of every session that runs on it.
-- A removal reaches a host when it next hears of it. `pikibun mesh allowed` lists what the host allowed in between.
+- A removal reaches a host when it next hears of it. `pikibun mesh allowed` lists what the host allowed in between, and `pikibun mesh allowed --all` everything it allowed in the last seven days.
+- The host's page, **What agents did here** (for you, in the app), lists what agents did on it in the last seven days that nobody approved: the sessions they started directly on the host, outside the sandbox, or in another workspace than the asking session's, and the sessions of another workspace they listed, searched, read, messaged, stopped or archived, each naming the session whose agent did it.
 
 ## Tokens for Git hosts
 
