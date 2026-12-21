@@ -226,6 +226,17 @@ export async function loadManaged(store: ExtensionStore, installed: ManagedInsta
   return { installed: { source: installed.source }, root, files, managed: installed, ...(root ? { mount: installMount(root) } : {}), ...(skills.length ? { skills } : {}), summary };
 }
 
+export async function loadBuiltin(pikiExtensions: readonly PikiExtension[] = connectorPikiExtensions): Promise<LoadedSource[]> {
+  const cwd = await mkdtemp(join(tmpdir(), "pikibun-extensions-"));
+  try {
+    const loaded: LoadedSource[] = [];
+    for (const extension of pikiExtensions) loaded.push(await loadPikiExtension(extension, cwd));
+    return loaded;
+  } finally {
+    await rm(cwd, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function loadInstalled(store: ExtensionStore, pikiExtensions: readonly PikiExtension[] = connectorPikiExtensions,
   managed: readonly LoadedSource[] = [], options: LoadOptions = {}): Promise<LoadedSource[]> {
   const loaded: LoadedSource[] = [];

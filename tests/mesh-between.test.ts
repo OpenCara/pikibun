@@ -9,7 +9,8 @@ import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost 
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { admission, type HostedSession, type SessionRuntime } from "../apps/runner/src/mesh/runtime.js";
-import { allowedLine } from "../apps/runner/src/mesh-cli.js";
+import { allowedLine, keptLine, meshMain } from "../apps/runner/src/mesh-cli.js";
+import { agentActivityLine, parseAgentActivities } from "../packages/shared/src/mesh-agent-activity.js";
 import { crossSessionLimits, placementRefusals, type PlacementHostSummary, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
 import { describedHardware, type HostHardware } from "../packages/shared/src/hardware.js";
 import { defaultHostConfig } from "../packages/shared/src/host-config.js";
@@ -31,7 +32,8 @@ interface Stand {
   directory: string;
   submitted: { session: string; requestId: string }[];
   started: { sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }[];
-  reaches: { workspace: string; action: string; fromWorkspace: string; session?: string }[];
+  origins: { id: string; workspace: string; title?: string }[];
+  reaches: { workspace: string; action: string; fromWorkspace: string; fromSession: string; fromTitle: string; session?: string }[];
   sessions: Map<string, HostedSession>;
   again(): Promise<Stand>;
 }
@@ -48,6 +50,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
   const submitted: Stand["submitted"] = [];
   const started: Stand["started"] = [];
   const reaches: Stand["reaches"] = [];
+  const origins: Stand["origins"] = [];
   let made = 0;
   const view = { busy: false, entries: [], conversations: [] } as unknown as SessionView;
   const host = recordingUnattended({
@@ -72,13 +75,16 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     stop: async () => 0,
     archive: async session => { archived.add(session.id); },
     start: async (origin, _person, input) => {
+      origins.push({ ...origin });
       started.push({ ...(input.sandboxed ? { sandboxed: input.sandboxed } : {}), ...(input.onHost ? { onHost: input.onHost } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}) });
       const child = hosted(`schild${++made}`, origin.workspace);
       sessions.set(child.id, child);
       if (origin.id) parents.set(child.id, origin.id);
       return child;
     },
-    reached: async (_person, workspace, action, fromWorkspace, session) => { reaches.push({ workspace, action, fromWorkspace, ...(session ? { session: session.id } : {}) }); },
+    reached: async (_person, workspace, action, from, session) => {
+      reaches.push({ workspace, action, fromWorkspace: from.workspace, fromSession: from.session, fromTitle: from.title, ...(session ? { session: session.id } : {}) });
+    },
     sandboxed: async session => (session ? options.sandboxed[session.id] : options.sandboxes ?? true),
     models: async () => [{ ...faux, name: "Faux" }],
     childModels: async session => options.childModels?.[session.workspace] ?? true,
@@ -91,7 +97,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
   }, new UnattendedRuns(directory));
   const between = new SessionsBetween(directory, host);
   t.after(() => between.close());
-  return { between, host, directory, submitted, started, reaches, sessions, again: () => stand(t, { ...options, directory }) };
+  return { between, host, directory, submitted, started, origins, reaches, sessions, again: () => stand(t, { ...options, directory }) };
 }
 
 const request = (requestId: string, change: Partial<SessionsToolRequest>): SessionsToolRequest => ({
@@ -226,6 +232,7 @@ test("a sandboxed session's agent starts a session with a message on a host with
   await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", body({ sandboxed: true, person: true }));
   await unsandboxed.between.across(PEER, PERSON, WORKSPACE, "create", { ...body({ sandboxed: true }), request: { title: "Without a message" } });
   assert.equal(unsandboxed.started.length, 3, "a relayed message starts one as a person's does");
+  assert.deepEqual(unsandboxed.origins.at(-1), { id: `sremote.${PEER}`, workspace: WORKSPACE, title: "Remote" }, "and the host is told which session on which host asked for it");
 
   const sandboxed = await stand(t, { sandboxed: { sorigin: true } });
   await scheduled(sandboxed, "schedule:x:6");
@@ -338,7 +345,8 @@ test("the session's owner has its agent reach sessions of their other workspaces
   await assert.rejects(at.between.ask(origin, request("schedule:x:20", { action: "list", workspace: OTHER })), refusal(403, /only from a message the session's owner sent themselves/));
   await assert.rejects(at.between.ask(origin, request("schedule:x:20", { action: "read", targetSessionId: `sfar.${PEER}`, workspace: OTHER })), refusal(403, /only from a message the session's owner sent/));
   assert.deepEqual(await at.between.ask(origin, request("app-24", { action: "archive", targetSessionId: "sthere" })), { archived: "sthere" });
-  assert.ok(at.reaches.every(item => item.workspace === OTHER && item.fromWorkspace === WORKSPACE), "each reach is told to the host with the workspace it came from");
+  assert.ok(at.reaches.every(item => item.workspace === OTHER && item.fromWorkspace === WORKSPACE && item.fromSession === "sorigin" && item.fromTitle === "sorigin"),
+    "each reach is told to the host with the workspace and the session it came from");
   assert.deepEqual(at.reaches.map(item => `${item.action} ${item.session ?? "-"}`),
     ["list -", "search -", "read sthere", "read sthere", "send sthere", "read sviewed", "read -", "archive sthere"],
     "only what was done there, one on another host without its session, and nothing refused");
@@ -358,8 +366,9 @@ test("the session's owner has its agent start a session in another workspace of 
     session: { id: string; workspace?: string; parentSessionId?: string }; message: { id: string; kind: string; targetSessionId: string; notify?: string } };
   const child = created.session.id;
   assert.deepEqual([created.session.workspace, created.session.parentSessionId, created.message.kind, created.message.targetSessionId, created.message.notify], [OTHER, "sorigin", "create", child, "pending"]);
-  assert.deepEqual([at.sessions.get(child)!.workspace, at.started.at(-1), at.submitted.at(-1)!.session], [OTHER, { sandboxed: true, fromWorkspace: WORKSPACE }, child],
-    "it starts there, in the sandbox as a sandboxed session's child does, naming the workspace it was asked from, and gets the message");
+  assert.deepEqual([at.sessions.get(child)!.workspace, at.started.at(-1), at.origins.at(-1), at.submitted.at(-1)!.session],
+    [OTHER, { sandboxed: true, fromWorkspace: WORKSPACE }, { id: "sorigin", workspace: OTHER, title: "sorigin" }, child],
+    "it starts there, in the sandbox as a sandboxed session's child does, naming the workspace and the session it was asked from, and gets the message");
 
   const read = await at.between.ask(origin, request("app-13", { action: "read", targetSessionId: child, messageId: created.message.id, limit: 1 })) as { session: { workspace?: string }; message?: { id: string } };
   assert.deepEqual([read.session.workspace, read.message?.id], [OTHER, created.message.id], "the session reads what it started there, and waits for its message");
@@ -544,6 +553,7 @@ const bounded = { timeout: 120_000 };
 
 interface Hosting {
   mesh: HostMesh;
+  directory: string;
   sessions: Map<string, HostedSession>;
   submitted: string[];
   workspace: string;
@@ -554,7 +564,7 @@ interface Hosting {
   allowed(done: (entries: Allowance[]) => boolean): Promise<Allowance[]>;
 }
 
-async function hosting(t: TestContext): Promise<Hosting> {
+async function hosting(t: TestContext, options: { unsandboxed?: boolean } = {}): Promise<Hosting> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-between-host-")));
   if (process.platform !== "win32") await chmod(directory, 0o700);
   const sessions = new Map<string, HostedSession>();
@@ -578,11 +588,11 @@ async function hosting(t: TestContext): Promise<Hosting> {
       return { submissionId: `sub-${submitted.length}`, conversationId: "c", status: "accepted" };
     },
     view: async () => view,
-    sandboxes: true,
-    sandboxed: async id => !outside.has(id),
+    sandboxes: options.unsandboxed !== true,
+    sandboxed: async id => options.unsandboxed !== true && !outside.has(id),
     close: async () => {},
   };
-  const facet = { unsandboxed: false, config: async () => defaultHostConfig } as unknown as HostFacet;
+  const facet = { unsandboxed: options.unsandboxed === true, config: async () => defaultHostConfig } as unknown as HostFacet;
   const mesh = await HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Host", host: facet, sessions: () => runtime });
   t.after(async () => {
     await mesh.close();
@@ -590,7 +600,7 @@ async function hosting(t: TestContext): Promise<Hosting> {
   });
   const authority = mesh.sessions.authority();
   return {
-    mesh, sessions, submitted, workspace: await mesh.logs.foundWorkspace("Team"), other: await mesh.logs.foundWorkspace("Other"),
+    mesh, directory, sessions, submitted, workspace: await mesh.logs.foundWorkspace("Team"), other: await mesh.logs.foundWorkspace("Other"),
     session: (id, workspace, onHost = false) => made(id, workspace, mesh.person, id, onHost),
     ask: (origin, requestId, change) => authority.crossSessions(origin,
       { sessionId: origin.id, actorId: mesh.person, admissionId: admission(origin.id, mesh.person, requestId), callId: `call-${requestId}`, action: "send", ...change } as SessionsToolRequest),
@@ -634,9 +644,10 @@ test("a sandboxed workspace session's agent lists, reads and messages its owner'
     "a message from another session reaches none of it");
 
   const ledger = await at.allowed(entries => entries.some(entry => entry.action === "reached:send"));
-  assert.deepEqual(ledger.filter(entry => entry.action.startsWith("reached:")).map(entry => [entry.action, entry.workspace === personal, entry.session ?? "", entry.fromWorkspace === at.workspace, entry.count]).sort(),
-    [["reached:list", true, "", true, 1], ["reached:read", true, "spersonal", true, 1], ["reached:send", true, "spersonal", true, 1]],
-    "the host's ledger has each reach into Personal, counted, with the workspace it came from");
+  assert.deepEqual(ledger.filter(entry => entry.action.startsWith("reached:"))
+    .map(entry => [entry.action, entry.workspace === personal, entry.session ?? "", entry.fromWorkspace === at.workspace, entry.fromSession, entry.fromTitle, entry.count]).sort(),
+    [["reached:list", true, "", true, "sorigin", "sorigin", 1], ["reached:read", true, "spersonal", true, "sorigin", "sorigin", 1], ["reached:send", true, "spersonal", true, "sorigin", "sorigin", 1]],
+    "the host's ledger has each reach into Personal, counted, with the workspace and the session it came from");
 });
 
 test("a session an agent started directly on its host, asked for or beside its parent, or in another workspace, says so in its activity and in its host's ledger", bounded, async t => {
@@ -650,19 +661,60 @@ test("a session an agent started directly on its host, asked for or beside its p
   const both = id(await at.ask(at.sessions.get(asked)!, "app-5", { action: "create", title: "Over there, on the host", workspace: at.other }));
 
   assert.deepEqual(await Promise.all([asked, inherited, sandboxed, elsewhere, both].map(session => at.created(session))), [
-    { parent: "sorigin", hostEnvironment: "asked" },
-    { parent: asked, hostEnvironment: "inherited" },
-    { parent: "sorigin" },
-    { parent: "sorigin", fromWorkspace: at.workspace },
-    { parent: asked, hostEnvironment: "inherited", fromWorkspace: at.workspace },
-  ], "session.created names the parent, whether the session left the sandbox and how, and the workspace it was asked from where that is another");
+    { parent: "sorigin", fromTitle: "sorigin", hostEnvironment: "asked" },
+    { parent: asked, fromTitle: "On the host", hostEnvironment: "inherited" },
+    { parent: "sorigin", fromTitle: "sorigin" },
+    { parent: "sorigin", fromTitle: "sorigin", fromWorkspace: at.workspace },
+    { parent: asked, fromTitle: "On the host", hostEnvironment: "inherited", fromWorkspace: at.workspace },
+  ], "session.created names the asking session, whether the session left the sandbox and how, and the workspace it was asked from where that is another");
 
   const ledger = await at.allowed(entries => entries.filter(entry => entry.action === "create").length >= 5);
   const marks = (session: string) => ledger.filter(entry => entry.action === "create" && entry.session === session)
-    .map(entry => [entry.workspace === at.other ? "other" : "team", entry.hostEnvironment ?? "", entry.fromWorkspace === at.workspace ? "from team" : entry.fromWorkspace ?? ""]);
+    .map(entry => [entry.workspace === at.other ? "other" : "team", entry.hostEnvironment ?? "", entry.fromWorkspace === at.workspace ? "from team" : entry.fromWorkspace ?? "",
+      entry.fromSession === asked ? "asked" : entry.fromSession ?? "", entry.fromTitle ?? ""]);
   assert.deepEqual([asked, inherited, sandboxed, elsewhere, both].map(marks), [
-    [["team", "asked", ""]], [["team", "inherited", ""]], [["team", "", ""]], [["other", "", "from team"]], [["other", "inherited", "from team"]],
-  ], "and so does the host's ledger of what it allowed");
+    [["team", "asked", "", "sorigin", "sorigin"]], [["team", "inherited", "", "asked", "On the host"]], [["team", "", "", "sorigin", "sorigin"]],
+    [["other", "", "from team", "sorigin", "sorigin"]], [["other", "inherited", "from team", "asked", "On the host"]],
+  ], "and so does the host's ledger of what it allowed, naming the asking session by its ID too");
+
+  const activity = await at.mesh.sessions.agentActivity();
+  assert.deepEqual(activity.map(item => [item.action, item.workspaceName, item.sessionTitle, item.hostEnvironment ?? "", item.fromTitle]).sort(), [
+    ["create", "Other", "Over there, on the host", "inherited", "On the host"], ["create", "Other", "Over there", "", "sorigin"],
+    ["create", "Team", "Beside it", "inherited", "On the host"], ["create", "Team", "On the host", "asked", "sorigin"],
+  ], "the app is told of each that left the sandbox or crossed workspaces, with names, and not of the one in the sandbox");
+  assert.deepEqual(activity.filter(item => item.fromWorkspace).map(agentActivityLine).sort(), [
+    "An agent in Team's session \u201cOn the host\u201d started the session \u201cOver there, on the host\u201d in Other, directly on this host, outside the sandbox, beside its parent there",
+    "An agent in Team's session \u201csorigin\u201d started the session \u201cOver there\u201d in Other",
+  ]);
+
+  await at.mesh.sessions.review();
+  let output = "";
+  await meshMain(["allowed", "--all", "--state-dir", at.directory], text => { output += text; });
+  assert.match(output, /^What this host allowed in the last seven days, most recent first, by the hour \(\d+\):\n/);
+  assert.ok(output.includes(`\n    create in session ${both}, directly on this host, outside the sandbox (beside its parent there), asked from session ${asked} ("On the host") of workspace ${at.workspace}: 1 time`),
+    output);
+  assert.ok(output.includes(`\n    create in session ${sandboxed}, asked from session sorigin ("sorigin"): 1 time`), output);
+  assert.ok(output.endsWith("\nIts logs refuse nothing it allowed in the last seven days.\n"), output);
+  output = "";
+  await meshMain(["allowed", "--state-dir", at.directory], text => { output += text; });
+  assert.equal(output, "Nothing: this host's logs refuse nothing it allowed in the last seven days.\n", "without --all, it lists what the logs refuse, as before");
+});
+
+test("a session an agent started on a host without a sandbox says that it runs on the host, in its activity and in its host's ledger", bounded, async t => {
+  const at = await hosting(t, { unsandboxed: true });
+  const origin = at.session("sorigin", at.workspace);
+  const id = (result: SessionsToolResult) => (result as { session: { id: string } }).session.id;
+  const child = id(await at.ask(origin, "app-1", { action: "create", title: "Sub-task" }));
+  const asked = id(await at.ask(origin, "app-2", { action: "create", title: "Asked for", hostEnvironment: true, placement: { hosts: [at.mesh.device] } }));
+  const elsewhere = id(await at.ask(origin, "app-3", { action: "create", title: "Over there", workspace: at.other }));
+  assert.deepEqual(await Promise.all([child, asked, elsewhere].map(session => at.created(session))), [
+    { parent: "sorigin", fromTitle: "sorigin", hostEnvironment: "unsandboxed" },
+    { parent: "sorigin", fromTitle: "sorigin", hostEnvironment: "unsandboxed" },
+    { parent: "sorigin", fromTitle: "sorigin", hostEnvironment: "unsandboxed", fromWorkspace: at.workspace },
+  ], "every session an agent starts there runs on the host, host_environment or not, and says so");
+  const ledger = await at.allowed(entries => entries.filter(entry => entry.action === "create").length >= 3);
+  assert.deepEqual(ledger.filter(entry => entry.action === "create").map(entry => [entry.hostEnvironment, entry.fromSession]), [["unsandboxed", "sorigin"], ["unsandboxed", "sorigin"], ["unsandboxed", "sorigin"]]);
+  assert.deepEqual((await at.mesh.sessions.agentActivity()).map(item => item.sessionTitle).sort(), ["Asked for", "Over there", "Sub-task"]);
 });
 
 test("the ledger keeps whether what it allowed left the sandbox or came from another workspace, and the list says so", async t => {
@@ -686,4 +738,57 @@ test("the ledger keeps whether what it allowed left the sandbox or came from ano
   assert.match(lines.find(line => line.includes("beside its parent"))!, /\n {4}create in session s, directly on this host, outside the sandbox \(beside its parent there\), asked from a session of workspace o: 1 time/);
   assert.match(lines.find(line => line.includes("an agent's"))!, /\n {4}an agent's read in workspace w in session s, asked from a session of workspace o: 1 time/);
   assert.match(lines.find(line => !line.includes("outside the sandbox") && !line.includes("an agent's"))!, /\n {4}create in session s: 1 time/, "one with neither reads as before");
+});
+
+test("the ledger keeps the session that asked and a host without a sandbox, lists what it keeps most recent first, and the app reads each as a line", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-between-kept-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let now = Date.parse("2026-12-17T10:00:00Z");
+  const ledger = new AllowedLedger(join(directory, "allowed.json"), () => now);
+  const item = { workspace: "w", person: "p", session: "s", action: "reached:read", fromWorkspace: "o" };
+  ledger.record({ ...item, fromSession: "sa", fromTitle: "Fix the parser" });
+  ledger.record({ ...item, fromSession: "sa", fromTitle: "Fix the parser, renamed" });
+  ledger.record({ ...item, fromSession: "sb", fromTitle: "Another" });
+  now += 60_000;
+  ledger.record({ workspace: "w", person: "p", session: "t", action: "create", hostEnvironment: "unsandboxed", fromSession: "sa", fromTitle: "Fix the parser" });
+  ledger.record({ workspace: "w", person: "q", device: "d", session: "t", action: "view", grant: "collaborator" });
+  await ledger.flush();
+  const kept = await new AllowedLedger(join(directory, "allowed.json"), () => now).kept();
+  assert.deepEqual(kept.map(entry => [entry.action, entry.fromSession ?? "", entry.fromTitle ?? "", entry.hostEnvironment ?? "", entry.count]), [
+    ["create", "sa", "Fix the parser", "unsandboxed", 1], ["view", "", "", "", 1], ["reached:read", "sa", "Fix the parser, renamed", "", 2], ["reached:read", "sb", "Another", "", 1],
+  ], "each asking session is an entry of its own, with its latest title, read back from the file, most recent first");
+  assert.deepEqual(kept.map(keptLine), [
+    "p\n    create in session t, on this host, which runs every session without a sandbox, asked from session sa (\"Fix the parser\"): 1 time, from 2026-12-17T10:01:00.000Z until 2026-12-17T10:01:00.000Z\n",
+    "q, from device d\n    view in session t: 1 time, from 2026-12-17T10:01:00.000Z until 2026-12-17T10:01:00.000Z, with their session role collaborator\n",
+    "p\n    an agent's read in workspace w in session s, asked from session sa (\"Fix the parser, renamed\") of workspace o: 2 times, from 2026-12-17T10:00:00.000Z until 2026-12-17T10:00:00.000Z\n",
+    "p\n    an agent's read in workspace w in session s, asked from session sb (\"Another\") of workspace o: 1 time, from 2026-12-17T10:00:00.000Z until 2026-12-17T10:00:00.000Z\n",
+  ]);
+  await ledger.review(entry => Promise.resolve(entry.fromSession === "sb" ? { reason: "member" as const } : "allowed"));
+  assert.match(allowedLine((await ledger.listed())[0]!), /an agent's read in workspace w in session s, asked from session sb \("Another"\) of workspace o: 1 time/, "and keeps it on the list");
+  await ledger.flush();
+
+  const older = JSON.parse(await readFile(join(directory, "allowed.json"), "utf8")) as { version: 1; allowed: Record<string, unknown>[] };
+  older.allowed.push({ workspace: "w", person: "p", action: "reached:list", fromWorkspace: "o", hour: "2026-12-17T09", first: "2026-12-17T09:00:00.000Z", last: "2026-12-17T09:00:00.000Z", count: 1 },
+    { workspace: "w", person: "p", action: "create", hostEnvironment: "elsewhere", hour: "2026-12-17T09", first: "2026-12-17T09:00:00.000Z", last: "2026-12-17T09:00:00.000Z", count: 1 });
+  await writeFile(join(directory, "allowed.json"), JSON.stringify(older));
+  const read = await new AllowedLedger(join(directory, "allowed.json"), () => now).kept();
+  assert.deepEqual(read.at(-1), { workspace: "w", person: "p", action: "reached:list", fromWorkspace: "o", hour: "2026-12-17T09", first: "2026-12-17T09:00:00.000Z", last: "2026-12-17T09:00:00.000Z", count: 1 },
+    "an older entry without the asking session still reads, and one with a mark it doesn't know is dropped");
+  assert.equal(read.length, 4);
+
+  const at = { count: 1, first: "2026-12-17T10:00:00.000Z", last: "2026-12-17T10:00:00.000Z" };
+  const parsed = parseAgentActivities([
+    { action: "list", person: "p", workspace: "wpersonal", workspaceName: "Personal", fromWorkspace: "o", ...at },
+    { action: "send", person: "p", workspace: "wpersonal", session: "s9.host", fromWorkspace: "o", fromWorkspaceName: "Team", fromSession: "sa", fromTitle: "Fix the parser", ...at },
+    { action: "read", person: "p", workspace: "wpersonal", fromWorkspace: "o", fromSession: "sa", ...at },
+    { action: "create", person: "p", workspace: "w", workspaceName: "Team", session: "t", sessionTitle: "Sub-task", hostEnvironment: "inherited", fromSession: "sa", fromTitle: "Fix the parser", ...at },
+    { action: "delete", person: "p", workspace: "w", ...at }, { action: "read", person: "p", workspace: "w", ...at, count: -1 }, { action: "read", person: "p", workspace: "w", ...at, fromTitle: "two\nlines" },
+    { action: "create", person: "p", workspace: "w", hostEnvironment: "elsewhere", ...at }, "not an entry",
+  ]);
+  assert.deepEqual(parsed.map(agentActivityLine), [
+    "An agent in a session of workspace o listed the sessions of Personal",
+    "An agent in Team's session \u201cFix the parser\u201d sent a message to session s9.host of workspace wpersona",
+    "An agent in workspace o's session sa read a session on another host of workspace wpersona",
+    "An agent in Team's session \u201cFix the parser\u201d started the session \u201cSub-task\u201d, directly on this host, outside the sandbox, beside its parent there",
+  ], "each reads as a line, from what it holds, and what isn't an entry is left out");
 });

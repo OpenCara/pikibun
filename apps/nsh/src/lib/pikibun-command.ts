@@ -9,6 +9,7 @@ import { CMD, cmdArgs, cmdRun, cmdRunOwn, lastLines } from "./windows-cmd";
 
 const SHELLS = ["zsh", "bash", "sh"];
 const CLI_FOLDER = "cli";
+export const CHECK_FOLDER = "cli-check";
 export function globalPackage(version: string = CLI_VERSION): string {
   return `pikibun@${isVersion(version) && version.includes("-") ? version : "latest"}`;
 }
@@ -22,10 +23,10 @@ export function loginShell(os: string, shell: string | undefined): string {
 const shellWord = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
 export const shellArg = (text: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(text) ? text : shellWord(text));
 
-export function appCliFolder(os: string, dataDir: string | null | undefined): string | null {
+export function appCliFolder(os: string, dataDir: string | null | undefined, folder = CLI_FOLDER): string | null {
   if (!dataDir) return null;
   const separator = os === "windows" ? "\\" : "/";
-  return `${dataDir.replace(/[\\/]+$/, "")}${separator}${CLI_FOLDER}`;
+  return `${dataDir.replace(/[\\/]+$/, "")}${separator}${folder}`;
 }
 
 export function pikibunCommand(os: string, shell: string | undefined, cli: string | null | undefined, args: readonly string[]): { command: string; args: string[] } {
@@ -71,6 +72,37 @@ export function wslPikibunCommand(distro: string | undefined, args: readonly str
 export function wslInstallCommand(distro: string | undefined, version: string = CLI_VERSION): { command: string; args: string[]; line: string } {
   const line = `npm install --prefix "${WSL_CLI}" --no-audit --no-fund ${ownCopyPackage(version)}`;
   return { ...wslCommand(distro, line), line };
+}
+
+export const WSL_CHECK_CLI = "$HOME/.local/share/pikibun/app-cli-check";
+
+export function checkInstallCommand(os: string, shell: string | undefined, dataDir: string | null | undefined, version: string, target: CommandTarget = {}): { command: string; args: string[]; line: string } | null {
+  if (target.wsl) {
+    const line = `npm install --prefix "${WSL_CHECK_CLI}" --no-audit --no-fund ${ownCopyPackage(version)}`;
+    return { ...wslCommand(target.wsl.distro, line), line };
+  }
+  const folder = appCliFolder(os, dataDir, CHECK_FOLDER);
+  if (!folder) return null;
+  const words = ["npm", "install", "--prefix", os === "windows" ? CHECK_FOLDER : folder, "--no-audit", "--no-fund", ownCopyPackage(version)];
+  if (os === "windows") return { command: CMD, args: cmdArgs(cmdRun(words[0]!, words.slice(1))), line: words.join(" ") };
+  const line = words.map((word, index) => (index === 3 ? shellWord(word) : word)).join(" ");
+  return { command: loginShell(os, shell), args: ["-ilc", line], line };
+}
+
+export function checkedCommand(os: string, shell: string | undefined, dataDir: string | null | undefined, args: readonly string[], target: CommandTarget = {}): { command: string; args: string[] } | null {
+  if (target.wsl) return wslCommand(target.wsl.distro, `exec "${WSL_CHECK_CLI}/node_modules/.bin/pikibun" ${args.map(shellArg).join(" ")}`);
+  const folder = appCliFolder(os, dataDir, CHECK_FOLDER);
+  if (!folder) return null;
+  if (os === "windows") return { command: CMD, args: cmdArgs([`${CHECK_FOLDER}\\node_modules\\.bin\\pikibun.cmd`, ...args]) };
+  return { command: loginShell(os, shell), args: ["-ilc", `exec ${shellWord(`${folder}/node_modules/.bin/pikibun`)} ${args.map(shellArg).join(" ")}`] };
+}
+
+export function checkRemoveCommand(os: string, shell: string | undefined, dataDir: string | null | undefined, target: CommandTarget = {}): { command: string; args: string[] } | null {
+  if (target.wsl) return wslCommand(target.wsl.distro, `rm -rf "${WSL_CHECK_CLI}"`);
+  const folder = appCliFolder(os, dataDir, CHECK_FOLDER);
+  if (!folder) return null;
+  if (os === "windows") return { command: CMD, args: cmdArgs(["if", "exist", CHECK_FOLDER, "rmdir", "/s", "/q", CHECK_FOLDER]) };
+  return { command: loginShell(os, shell), args: ["-c", `rm -rf ${shellWord(folder)}`] };
 }
 
 export function parseWslList(output: string): string[] {
@@ -171,7 +203,7 @@ export interface ChannelOptions<Event extends { type: string }> {
   problem(lines: readonly string[], code: number | null | undefined): LaunchProblem;
   failure(id: number, message: string, notReady: boolean): Result<Event>;
   subject: string;
-  onReady?(version: string | undefined): void;
+  onReady?(version: string | undefined, features: string[]): void;
   onEvent(event: Exclude<Event, Result<Event> | { type: "ready" }>): void;
   onOutput(line: string): void;
   onExit(code: number | null | undefined, expected: boolean): void;
@@ -219,8 +251,9 @@ export class CommandChannel<Event extends { type: string }, Req extends { id: nu
         if (value.type === "ready") {
           isReady = true;
           settled = true;
-          const version = (value as { version?: unknown }).version;
-          this.options.onReady?.(typeof version === "string" ? version : undefined);
+          const { version, features } = value as { version?: unknown; features?: unknown };
+          this.options.onReady?.(typeof version === "string" ? version : undefined,
+            Array.isArray(features) ? features.filter((item): item is string => typeof item === "string").slice(0, 32) : []);
           resolve();
           return;
         }

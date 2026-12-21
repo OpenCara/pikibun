@@ -29,6 +29,10 @@ export interface Prerequisite {
 
 export const STDIO_FRAME = "\u001epikibun ";
 
+export const SAFE_MODE_FEATURE = "safe-mode";
+
+export const HOST_FEATURES: readonly string[] = [SAFE_MODE_FEATURE];
+
 interface DevelopmentOptions {
   allowFaux?: boolean;
 }
@@ -47,6 +51,7 @@ export interface StartRequest extends DevelopmentOptions, IsolationOptions {
   unsandboxedConsent?: boolean;
   models?: { provider: string; modelId: string }[];
   relays?: "public" | "none" | string[];
+  safeMode?: boolean;
 }
 
 export interface StopRequest { type: "stop"; id: number }
@@ -123,7 +128,7 @@ export interface HostError {
 }
 
 export type HostEvent =
-  | { type: "ready"; version?: string }
+  | { type: "ready"; version?: string; features?: string[] }
   | { type: "result"; id: number; ok: true; inspection?: HostInspection; providers?: LoginProvider[] }
   | { type: "login"; login: number; event: LoginEvent }
   | { type: "result"; id: number; ok: false; error: HostError }

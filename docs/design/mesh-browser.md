@@ -444,7 +444,8 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   [model keys](mesh-model-keys.md)), MCP servers and document accounts, which keep what they signed in with
   (`mcp*`, `source*`), claims (`claim-github`, `claims-check`), bundles (`bundle-put`), the person's library of skills and plugins (`library*`), their workspace templates (`template*`), the host's settings
   (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
-  (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), and the backup keys that open
+  (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), what agents did on a host
+  (`agent-activity`, read from its ledger, which names sessions of every workspace on it), and the backup keys that open
   the session backups a host saved in a folder or a bucket (`backup-keys`): a script in the page that had one would
   read those backups straight from the folder or the bucket, with no host asked again ([why they go into a person's
   backup](mesh-e2ee.md#where-it-isnt-worst-first)); a backup of the person made in a browser holds none. The web app
@@ -452,7 +453,7 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   **Get the app** (#774, `NotInBrowser` in `apps/nsh/src/components/NotInBrowser.tsx`): the person's accounts,
   tokens, model keys, MCP servers and document accounts, their library and templates, a backup kept in their
   account, a host's configuration, models, host command access and extensions, adding repositories or documents
-  with their own accounts, and former sessions. Each screen asks one check, `ownAvailable(kind, feature)` in
+  with their own accounts, former sessions, and what agents did on a host. Each screen asks one check, `ownAvailable(kind, feature)` in
   `packages/client/src/own-availability.ts`, which answers `true` or `{ reason }` from `browserRefusals`, a list
   of features each naming the actions it needs, read against `browserOwnActions`. The app's door asks the same
   list before it asks a host (`askAvailable` in `ownAsk`, in `packages/client/src/mesh-api.ts`), so what a browser
