@@ -658,12 +658,14 @@ jobs:
 #
   # Not a release asset: an App Store build installs only through TestFlight or the App Store.
   #
-  # App Store Connect takes only apps built with the current SDK (iOS 26) and with the build keys Xcode writes in
-  # Info.plist (DT*, and arm64 in UIRequiredDeviceCapabilities). Up to 0.5 NSH's prebuilt iPhone runner was linked
-  # with the iOS 18.5 SDK and `nsh package` wrote none of those keys, so this job built the runner from NSH's source and
-  # added the keys itself. Since 0.6 the prebuilt runner is linked with the iOS 26 SDK (longbridge/nsh#2089) and
-  # `nsh package` writes the keys from this runner's Xcode before it signs (longbridge/nsh#2137); the export compliance
-  # answer comes from nsh.json's `ios.infoPlist`. The job only checks that each still holds before the upload.
+  # App Store Connect takes only apps built with a current SDK and with the build keys Xcode writes in Info.plist (DT*,
+  # and arm64 in UIRequiredDeviceCapabilities). From April 2027 that is the iOS 27 SDK, in Xcode 27 (ITMS-90725, #520),
+  # so the job runs on GitHub's Xcode 27 image (`xcode-27`, macOS 27), never `macos-latest`, whose image only has Xcode
+  # 26, and selects a pinned Xcode (XCODE_VERSION) rather than the image's default, which GitHub moves. Up to 0.5 NSH's
+  # prebuilt iPhone runner was linked with the iOS 18.5 SDK and `nsh package` wrote none of those keys, so this job
+  # built the runner from NSH's source and added the keys itself. Since 0.6 `nsh package` writes the keys from this
+  # runner's Xcode before it signs (longbridge/nsh#2137); the export compliance answer comes from nsh.json's
+  # `ios.infoPlist`. The job only checks that each still holds before the upload, and that the SDK is iOS 27 or later.
   #
   # The iPhone app links a second Rust module, nsh-extra, with `push` for notifications while it is closed (#537) and
   # `share` for the share sheet, as the Mac and Android apps do: scripts/nsh.mjs adds it for those targets
@@ -672,8 +674,10 @@ jobs:
   ios:
     needs: [check, ci]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 90
+    env:
+      XCODE_VERSION: "27.2"
     environment: ${{ github.ref_type == 'tag' && 'release' || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'rust-cache-write' || '' }}
     steps:
       - name: Signing configured
@@ -738,7 +742,12 @@ jobs:
           echo "IOS_IDENTITY=$identity" >> "$GITHUB_ENV"
           printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
       - name: Xcode
-        run: xcodebuild -version
+        run: |
+          xcode="/Applications/Xcode_$XCODE_VERSION.app"
+          [ -d "$xcode" ] || { echo "::error::This runner's image has no Xcode $XCODE_VERSION: $(ls -d /Applications/Xcode_*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
       # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
       # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
       - name: The Rust toolchain the mesh's module pins
@@ -751,7 +760,8 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --no-self-update $targets
       - uses: ./.github/actions/cargo
         with:
-          cache: release-app-ios
+          # Named after the image: dependencies built with another Xcode and SDK carry their objects.
+          cache: release-app-ios-xcode-27
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
@@ -819,8 +829,8 @@ jobs:
           sdk=$(xcrun vtool -show-build "$executable" | awk '$1 == "sdk" {print $2; exit}')
           [[ "$sdk" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::Couldn't read the iOS SDK the app's runner ($executable) was built with."; exit 1; }
           echo "The app's runner is built with the iOS $sdk SDK."
-          if [ "${sdk%%.*}" -lt 26 ]; then
-            echo "::error::The app's runner was built with the iOS $sdk SDK; App Store Connect needs iOS 26 or later."
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::The app's runner was built with the iOS $sdk SDK; App Store Connect needs iOS 27 or later from April 2027 (ITMS-90725)."
             exit 1
           fi
           plutil -lint "$plist"
