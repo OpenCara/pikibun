@@ -272,7 +272,7 @@ export class MeshClient {
   relays(): MeshRelays { return this.endpoint.relays(); }
 
   async relayPolicy(): Promise<RelayPolicy | undefined> {
-    return (await this.#relays.wanted()).policy;
+    return (await this.#relays.wanted({ probe: false })).policy;
   }
 
   followRelays(): ReturnType<RelayFollower["check"]> {

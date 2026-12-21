@@ -225,10 +225,14 @@ recovering), where it held none with a role, in a browser whose page named no re
   with iroh's (an older build's choice, `--relay iroh`) counts as opened with the public relays (`plainRelays`).
 - **B. iroh's after it, as a fallback only**: listing both to iroh would let it keep the fastest as home, often iroh's.
   Instead, a device that uses `relay.pikibun.com` by default (opened with the public relays, and no workspace named
-  it explicitly) asks its `/ping` (`relayAnswers`, 3 seconds, at most every half minute) and, where it doesn't
-  answer, opens with iroh's (`fallback: "unanswered"`) and says so in its log, coming back once it answers. A
-  workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A browser doesn't ask: its page's
-  policy decides what it reaches.
+  it explicitly) asks its `/ping` (`relayAnswers`, which waits 10 seconds for the answer, at most every half minute)
+  and, where three checks in a row got no answer (`UNANSWERED_CHECKS`), opens with iroh's (`fallback: "unanswered"`)
+  and says so in its log, coming back once it answers. After a check without an answer it keeps the relays it has and
+  asks again five seconds later; an answer starts the count again. A device that isn't on `relay.pikibun.com`, on
+  iroh's after falling back say, doesn't move to it after a check without an answer. Checks asked for at once share
+  one request, and the app's **Relays** page reads the relays without one (`MeshClient.relayPolicy`), so only the
+  follower's own checks count. A workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A
+  browser doesn't ask: its page's policy decides what it reaches.
 - **C. The code's relay**: a code that enrols, joins or connects with a host's token names the address of the device
   that made it, relay included. Before using it, an app (`MeshClient.enrol`, `enrolByToken`, `join`, `recover`)
   adopts that relay (`RelayFollower.adopt`) until it holds a workspace that names relays, so it is reached where the
@@ -247,6 +251,20 @@ What is left on iroh's: a device whose workspaces all named none, and devices wh
 answer. **Settings → Relays** says what the device uses now (`inUse` of `GET /api/relays/workspaces`, its endpoint's
 relays), and that it differs from what its workspaces name while it falls back. A device offline from the internet but on a LAN with its hosts also finds it unanswered and reopens on
 iroh's, which drops its connections once; it comes back when the internet does.
+
+**Changed** ([#825](https://github.com/OpenCara/pikibun/pull/825)): a device left `relay.pikibun.com` at once at the
+first check that went 3 seconds without an answer, and came back five minutes later: two openings of its endpoint,
+each dropping every connection. A WSL2 host on a home network in Shanghai, about 150 ms from the relay, did so 290
+times in two weeks, up to 36 times a day and most of them between noon and midnight, and the Windows host on the same
+computer 319 times, counted from the addresses they signed into their person's log. The relay wasn't down: fewer than
+one in five of those fell within a minute of another host's. Measured from that network, 0.5 to 2% of checks took more
+than 3 seconds, the slowest 3.4, slowed by lost packets in the TCP and TLS handshakes and the first answer, and none
+failed; a device checks 2,880 times a day. Three checks in a row with 10 seconds each notice a relay that stopped
+answering about 40 seconds after the first check that missed it, and 10 where it refuses connections at once, rather
+than 3; until then the device keeps its connections, and its peers on the same network still reach it directly. The
+live relay connection (`MeshEndpoint.online`) doesn't skip the check: a host reads iroh's counters, which count a
+connection to any relay, and iroh keeps connections to other relays to reach peers that fell back, so it could hide an
+outage.
 
 ### Pikibun's releases by a token
 
@@ -337,8 +355,8 @@ whole workspace is what keeps its members reaching each other through the same r
   endpoint made is held, the device says so once, and it is followed when the five minutes are up, with the list the
   workspaces name then, so the latest wins; the follower's timer comes back at that moment rather than at its next
   30 seconds. These aren't held: the first follow after the device starts, one away from relays the endpoint isn't
-  connected to (`MeshEndpoint.online`, asked for a second), one to iroh's relays where `relay.pikibun.com` doesn't
-  answer or didn't let the device on. Taking the relay a code names, until the device holds a workspace, doesn't start the
+  connected to (`MeshEndpoint.online`, asked for a second), one to iroh's relays where `relay.pikibun.com` didn't
+  answer three checks in a row or didn't let the device on. Taking the relay a code names, until the device holds a workspace, doesn't start the
   five minutes.
   Where iroh can't open with them, it keeps the relays it has and tries that list again five minutes later, then ten,
   twenty, up to half an hour, not at every pass: each try drops every connection (finding 144), and counts as a
@@ -562,7 +580,12 @@ A workspace's relays:
   running once more after it, and the follower's timer waiting for it before choosing when to try again; relays the
   endpoint can't open with tried again after a minute, then two, and another list at once; a relay on a local
   network named only with `--local`, left out by a device that doesn't take local relays, and taken by one that does;
-  a workspace that names none beside one that names some said so. The relays
+  a workspace that names none beside one that names some said so. A device that uses `relay.pikibun.com` by default
+  kept on it through one and two checks without an answer, an answer between starting the count again, and moved to
+  iroh's by the third, at once, coming back after the five minutes; the follower asking again five seconds after a
+  check without an answer and half a minute after an answer; checks asked for at once sharing one request; the app's
+  **Relays** page reading its relays without a check once the last answer was five seconds old, where the follower's
+  next check asks again; a check waiting ten seconds for its answer. The relays
   in that test answer nobody, so it checks what each device opens with, not a relayed connection.
 - `tests/mesh.test.ts`: a host uses iroh's public relays where no workspace names any; the relays given where it
   runs are ignored and said to be, but for `none`. `tests/host-cli.test.ts`: an app's start request with relays
@@ -596,6 +619,8 @@ A workspace's relays:
   workspace.
 - **Vouching on more than one computer**, its timer and its pulls in a long-running host, and the hosts that use a
   relay vouching again after its host restarted: the tests call it once, on one computer.
+- **Three checks in a row against a real outage** of `relay.pikibun.com`, or over days on the hosts whose
+  connections a single check dropped: the follower was driven with a stand-in for the check and for the clock.
 
 - **Let's Encrypt**: no certificate was asked for; the configuration is iroh's documented one, checked as text.
 - **QUIC address discovery in use**: the relay listened on its port; no peer was seen to learn its address from it,
