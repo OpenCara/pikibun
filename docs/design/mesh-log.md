@@ -90,7 +90,8 @@ member.
   was listed with the address it signed ([why not](mesh-apps.md#where-it-is-reached)).
 - **Settings.** Any enrolled device sets its person's [settings](#settings); a reserved key needs a full device.
   Everyone the person shares a workspace with reads them, so they hold a name and nothing private: a person's own
-  preferences are to go between their devices and into no log, which isn't built. Of `trusted.` and `served.`, the
+  preferences go between their devices, passed on by their own hosts, and into no log
+  ([private preferences](mesh-preferences.md#how-they-travel)). Of `trusted.` and `served.`, the
   state also records who wrote each value that counts and whether it was a browser (`trustWrites`), and hosts and
   apps read only a full device's ([why](mesh-browser.md#what-else-limits-a-browsers-key-proposed)).
 
