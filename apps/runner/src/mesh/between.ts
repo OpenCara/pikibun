@@ -108,6 +108,8 @@ interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: b
 
 export interface AwayHost { device: string; name: string }
 
+export interface AskingSession { workspace: string; session: string; title: string }
+
 export interface BetweenAcross {
   reach(workspace: string, person: string): Promise<{ hosts: AwayHost[]; refusal?: string }>;
   ask(device: string, person: string, workspace: string, action: MeshBetweenAction, body: Record<string, unknown>): Promise<unknown>;
@@ -137,9 +139,9 @@ export interface BetweenHost {
   submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
-  start(origin: { id: string; workspace: string }, person: string,
+  start(origin: { id: string; workspace: string; title?: string }, person: string,
     input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }): Promise<HostedSession>;
-  reached?(person: string, workspace: string, action: string, fromWorkspace: string, session?: HostedSession): Promise<void>;
+  reached?(person: string, workspace: string, action: string, from: AskingSession, session?: HostedSession): Promise<void>;
   sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
   unattended(admission: string): Promise<boolean>;
   models(): Promise<MeshModel[]>;
@@ -517,7 +519,7 @@ export class SessionsBetween {
     if (away?.host && away.host !== self) {
       const sent = await this.#away(away.host, from, scope, { ...request, targetSessionId: away.session }, chain);
       if (scope === workspace) return sent;
-      await this.#reached(request.actorId, scope, request.action, workspace);
+      await this.#reached(from, request.actorId, scope, request.action, workspace);
       return inWorkspace(sent, scope, workspace);
     }
     const local = away ? { ...request, targetSessionId: away.session } : request;
@@ -536,14 +538,14 @@ export class SessionsBetween {
     if (request.action === "list" || request.action === "search") {
       const found = await this.#everywhere(request.action, from, scope, local, chain, await this.#perform(from, scope, local, chain));
       if (scope === workspace) return found;
-      await this.#reached(request.actorId, scope, request.action, workspace);
+      await this.#reached(from, request.actorId, scope, request.action, workspace);
       return inWorkspace(found, scope, workspace);
     }
     return this.#perform(from, workspace, local, chain, home);
   }
 
-  async #reached(person: string, there: string | undefined, action: string, workspace: string, session?: HostedSession): Promise<void> {
-    if (there !== undefined && there !== workspace) await this.host.reached?.(person, there, action, workspace, session);
+  async #reached(origin: Origin, person: string, there: string | undefined, action: string, workspace: string, session?: HostedSession): Promise<void> {
+    if (there !== undefined && there !== workspace) await this.host.reached?.(person, there, action, { workspace, session: origin.id, title: origin.title }, session);
   }
 
   #checked(request: SessionsToolRequest): SessionsToolRequest {
@@ -780,18 +782,18 @@ export class SessionsBetween {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write", chain.person, request.workspace);
       await this.#keptInSandbox(origin, chain, action, other.session);
       const sent = await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true));
-      await this.#reached(request.actorId, other.elsewhere, action, workspace, other.session);
+      await this.#reached(origin, request.actorId, other.elsewhere, action, workspace, other.session);
       return { message: sent };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain, home);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage", chain.person, request.workspace);
     if (action === "stop") {
       const stopped = await this.host.stop(other.session, request.actorId);
-      await this.#reached(request.actorId, other.elsewhere, action, workspace, other.session);
+      await this.#reached(origin, request.actorId, other.elsewhere, action, workspace, other.session);
       return { stopped };
     }
     await this.host.archive(other.session, request.actorId);
-    await this.#reached(request.actorId, other.elsewhere, action, workspace, other.session);
+    await this.#reached(origin, request.actorId, other.elsewhere, action, workspace, other.session);
     return { archived: other.session.id };
   }
 
@@ -894,7 +896,7 @@ export class SessionsBetween {
       id: entry.id, role: entry.role, kind: entry.kind, ...(entry.actorId ? { actorId: entry.actorId } : {}), text: cut(entry.text, crossSessionLimits.entryChars), ...(entry.error ? { error: entry.error } : {}),
     }));
     const summary = await this.#summary(other.session, other.permissions);
-    await this.#reached(person, other.elsewhere, "read", workspace, other.session);
+    await this.#reached(origin, person, other.elsewhere, "read", workspace, other.session);
     return { session: { ...summary, ...(other.elsewhere ? { workspace: other.elsewhere } : {}) }, busy: view.busy, entries,
       ...(message ? { message: shown(message), outcome: messageOutcome(view, message) } : {}) };
   }
@@ -1014,7 +1016,7 @@ export class SessionsBetween {
     const where = request.hostEnvironment === true ? { onHost: "asked" as const }
       : request.hostEnvironment === false || origin.sandboxed ? { sandboxed: true as const }
       : origin.local && chain.person ? { onHost: "inherited" as const } : {};
-    const started = await this.host.start({ id: origin.id, workspace: place }, request.actorId,
+    const started = await this.host.start({ id: origin.id, workspace: place, title: origin.title }, request.actorId,
       { title, model: { provider: model.provider, modelId: model.modelId }, ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
     const onHost = await this.host.sandboxed(started) === false;
     const permissions = await this.host.permissions(request.actorId, started);

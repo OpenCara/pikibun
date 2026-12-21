@@ -29,6 +29,7 @@ export const browserRefusals = {
   hostExtensions: { actions: ["host-extension", "host-config"], what: "A host's extensions aren't installed, removed or set up from a browser" },
   hostStorage: { actions: ["host-storage"], what: "Where a host keeps session backups isn't changed from a browser" },
   formerSessions: { actions: ["former-sessions", "former-bring"], what: "The sessions the previous version left on a host aren't listed in a browser" },
+  agentActivity: { actions: ["agent-activity"], what: "What agents did outside the sandbox or across workspaces on a host isn't listed in a browser" },
   githubClaim: { actions: ["claim-github"], what: "Your GitHub account isn't claimed from a browser" },
   githubNames: { actions: ["claims-check"], what: "Members' GitHub names aren't checked in a browser" },
 } as const satisfies Record<string, { actions: readonly MeshOwnAction[]; what: string }>;

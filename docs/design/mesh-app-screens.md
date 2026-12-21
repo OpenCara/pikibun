@@ -173,6 +173,7 @@ The table has 286 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/connectors/:host/extensions/requests` | Installing or removing an extension on one of the person's own hosts, which the host does while it is asked |
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
+| `GET /api/connectors/:host/agent-activity` | What agents did on one of the person's own hosts in the last seven days outside the sandbox or across workspaces, from the host's ledger of what it allowed (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
 | `POST /api/sessions/:session/media` | Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown, each message's copy kept for when that message is shown again |
 | `POST /api/sessions/:session/migrate` | Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own |
