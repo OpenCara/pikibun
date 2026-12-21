@@ -230,8 +230,9 @@ recovering), where it held none with a role, in a browser whose page named no re
   and says so in its log, coming back once it answers. After a check without an answer it keeps the relays it has and
   asks again five seconds later; an answer starts the count again. A device that isn't on `relay.pikibun.com`, on
   iroh's after falling back say, doesn't move to it after a check without an answer. Checks asked for at once share
-  one request. A workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A browser doesn't
-  ask: its page's policy decides what it reaches.
+  one request, and the app's **Relays** page reads the relays without one (`MeshClient.relayPolicy`), so only the
+  follower's own checks count. A workspace that names `relay.pikibun.com` explicitly keeps it, answering or not. A
+  browser doesn't ask: its page's policy decides what it reaches.
 - **C. The code's relay**: a code that enrols, joins or connects with a host's token names the address of the device
   that made it, relay included. Before using it, an app (`MeshClient.enrol`, `enrolByToken`, `join`, `recover`)
   adopts that relay (`RelayFollower.adopt`) until it holds a workspace that names relays, so it is reached where the
@@ -582,8 +583,9 @@ A workspace's relays:
   a workspace that names none beside one that names some said so. A device that uses `relay.pikibun.com` by default
   kept on it through one and two checks without an answer, an answer between starting the count again, and moved to
   iroh's by the third, at once, coming back after the five minutes; the follower asking again five seconds after a
-  check without an answer and half a minute after an answer; checks asked for at once sharing one request; a check
-  waiting ten seconds for its answer. The relays
+  check without an answer and half a minute after an answer; checks asked for at once sharing one request; the app's
+  **Relays** page reading its relays without a check once the last answer was five seconds old, where the follower's
+  next check asks again; a check waiting ten seconds for its answer. The relays
   in that test answer nobody, so it checks what each device opens with, not a relayed connection.
 - `tests/mesh.test.ts`: a host uses iroh's public relays where no workspace names any; the relays given where it
   runs are ignored and said to be, but for `none`. `tests/host-cli.test.ts`: an app's start request with relays

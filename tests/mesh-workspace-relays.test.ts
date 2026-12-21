@@ -262,6 +262,29 @@ test("an app opens with the relays its workspaces name, rather than with the def
   assert.equal(again.device, first.device);
 });
 
+test("the app's Relays page reads the relays without checking relay.pikibun.com, so it neither waits for a check nor adds to their count", { timeout: 60_000 }, async t => {
+  const pinged: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/ping")) pinged.push(String(input));
+    return new Response("", { status: 503 });
+  });
+  const owner = await host(t, "Owner's host");
+  const real = irohTransport();
+  const transport: MeshTransport = { open: options => real.open({ ...options, relays: "none" }) };
+  const client = await MeshClient.open({ transport, storage: memoryStorage(), name: "Phone", relays: [...PUBLIC_RELAYS], bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  assert.equal(await client.enrol(await owner.logs.enrolCode()), owner.person);
+  assert.deepEqual((await client.followRelays()).relays, [PIKIBUN_RELAY], "a check without an answer keeps it there");
+  const asked = pinged.length;
+  assert.ok(asked >= 1, "the follower's own check asks");
+  await delay(5_100);
+  const door = createMeshDoor({ client, askMs: 5_000 });
+  const seen = await door.api<{ policy: unknown; inUse: string[] }>("/api/relays/workspaces");
+  assert.deepEqual([seen.policy, seen.inUse, pinged.length], [null, [PIKIBUN_RELAY], asked], "the page's read, once the last answer is five seconds old, asks nothing");
+  await client.followRelays();
+  assert.equal(pinged.length, asked + 1, "where the follower's next check asks again");
+});
+
 test("a device takes the relay a code names until it holds a workspace that names relays", async () => {
   let held = false;
   const reopens: string[][] = [];
