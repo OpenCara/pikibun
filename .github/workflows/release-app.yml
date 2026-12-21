@@ -17,7 +17,9 @@ name: Release app
 # hosts are built on runners of their kinds (docs/design/mesh-native.md).
 #
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
-# workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing.
+# workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing. Like every
+# release line's, its check fails while a release blocker is open (release-check.yml), and before any platform is built
+# the `prerequisites` job checks that npm has the pikibun command the app pins.
 #
 # A run on a tag whose GitHub release has every platform's package and signature already, and whose terminal app,
 # @pikibun/tui, npm has at the tag's version (a second run of the tag, queued behind the first), builds and releases
