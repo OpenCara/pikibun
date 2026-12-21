@@ -1,7 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { HostEvent, HostRequest } from "../../../packages/shared/src/app-host-protocol";
 import { agentSocketImport } from "../src/lib/agent-socket";
-import { checkedCommand, checkInstallCommand, CommandChannel, pikibunCommand, reportedVersion } from "../src/lib/pikibun-command";
+import { checkedCommand, checkInstallCommand, checkRemoveCommand, CommandChannel, pikibunCommand, reportedVersion } from "../src/lib/pikibun-command";
 import {
   appCliFolder, COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_ROLLED_BACK_KEY, COMMAND_UPDATED_KEY, HOST_JOURNAL_KEY, hostArgs, hostCommand, installCommand, installFailure, launchProblem,
   ownCopyManifest, parseWslList, updateFailure, validHostConfigs, validJournal, wslInstallCommand, wslPikibunCommand,
@@ -120,6 +120,10 @@ describe("starting Pikibun's command", () => {
     expect(checkedCommand("windows", undefined, "C:\\data", ["--version"], { wsl: {} }))
       .toEqual({ command: "wsl", args: ["--cd", "~", "--exec", "bash", "-ilc", `exec "$HOME/.local/share/pikibun/app-cli-check/node_modules/.bin/pikibun" --version`] });
     expect(checkInstallCommand("macos", "/bin/zsh", null, "0.42.0")).toBe(null);
+    expect(checkRemoveCommand("macos", "/bin/zsh", mac)).toEqual({ command: "zsh", args: ["-c", "rm -rf '/Users/ada/Library/Application Support/com.pikibun.app/cli-check'"] });
+    expect(checkRemoveCommand("windows", undefined, "C:\\data"))
+      .toEqual({ command: "cmd", args: ["/d", "/c", "chcp", "65001", ">nul", "2>nul", "&", "if", "exist", "cli-check", "rmdir", "/s", "/q", "cli-check"] });
+    expect(checkRemoveCommand("windows", undefined, "C:\\data", { wsl: { distro: "Debian" } })?.args.at(-1)).toBe(`rm -rf "$HOME/.local/share/pikibun/app-cli-check"`);
   });
 
   test("tells a missing command from an old one, and shows anything else as it said", () => {

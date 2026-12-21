@@ -97,6 +97,14 @@ export function checkedCommand(os: string, shell: string | undefined, dataDir: s
   return { command: loginShell(os, shell), args: ["-ilc", `exec ${shellWord(`${folder}/node_modules/.bin/pikibun`)} ${args.map(shellArg).join(" ")}`] };
 }
 
+export function checkRemoveCommand(os: string, shell: string | undefined, dataDir: string | null | undefined, target: CommandTarget = {}): { command: string; args: string[] } | null {
+  if (target.wsl) return wslCommand(target.wsl.distro, `rm -rf "${WSL_CHECK_CLI}"`);
+  const folder = appCliFolder(os, dataDir, CHECK_FOLDER);
+  if (!folder) return null;
+  if (os === "windows") return { command: CMD, args: cmdArgs(["if", "exist", CHECK_FOLDER, "rmdir", "/s", "/q", CHECK_FOLDER]) };
+  return { command: loginShell(os, shell), args: ["-c", `rm -rf ${shellWord(folder)}`] };
+}
+
 export function parseWslList(output: string): string[] {
   const names = output.replace(/\u0000/g, "").replace(/\uFEFF/g, "").split(/\r?\n/).map(line => line.trim())
     .filter(name => WSL_DISTRO.test(name) && !DOCKER_DISTRO.test(name));

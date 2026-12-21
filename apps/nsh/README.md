@@ -198,8 +198,8 @@ version came from (`src/lib/npm-provenance.ts`): npm's provenance for it must na
 `release.yml` and the tag `cli-v<version>`, for the package digest npm serves. A version without it isn't installed,
 nothing is stopped, and **Check now** and **Recent activity** say why. Otherwise it checks the version before it stops
 anything ([hosts survive a bad update](../../docs/design/host-supervision.md)): it installs it into a folder of its own
-(`cli-check` beside `cli`; `~/.local/share/pikibun/app-cli-check` in WSL) and runs it there, `pikibun --version` and
-`pikibun host --check` for each host it would restart (`src/lib/command-check.ts`). A version that fails is refused,
+(`cli-check` beside `cli`; `~/.local/share/pikibun/app-cli-check` in WSL), runs it there, `pikibun --version` and
+`pikibun host --check` for each host it would restart, and removes the folder (`src/lib/command-check.ts`). A version that fails is refused,
 and nothing is stopped or replaced. One that passes is installed where the hosts run: the app stops them, installs it
 with npm, and starts them again with the consent they ran with, then watches them. A host that doesn't come online
 within two minutes, or exits within a minute of it, makes the app go back: it installs the version they ran before

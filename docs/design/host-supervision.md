@@ -17,25 +17,26 @@ itself is #851.
    its own beside the one the hosts run (`cli-check` in the app's data folder; `~/.local/share/pikibun/app-cli-check`
    in WSL), and runs it there: `pikibun --version` must print that version, and `pikibun host --check` must pass for
    each host the update would restart (with its `--state-dir`), or once without one where none runs. Only then does
-   it stop the hosts and install the version where they run, which npm takes from its cache. A version that fails
+   it stop the hosts and install the version where they run, which npm can take from its cache. A version that fails
    is refused: nothing is stopped or replaced, and the app remembers it as it remembers a rolled-back one (below).
    - `pikibun host --check` is a start-up self-check that serves nothing: it reads the host's configuration
      (`HostSettings`, read only) and loads every extension built into the command (`piki:`) through Pi's loader, as a
      start does, then exits 0, or 1 with what failed. A version from before it answers `host --check` with its
      refusal of an unknown option (or of a missing `--stdio`), which the app takes as "no self-check" and passes on
      `--version` alone.
-   - The checked folder stays, one copy, replaced at the next check: removing it would need a command of its own on
-     each platform, and the next check needs the folder anyway.
+   - The checked folder is removed once the check is done, passed or not (`rm -rf`, or `rmdir /s /q` on Windows): a
+     copy of `pikibun` with what it brings took about 700 MB on a Mac (0.66.2).
    - Why a folder of its own: the hosts keep running the copy they started from, which npm must not replace under
-     them (on Windows it can't: their files are in use), and `npm exec` would keep a copy of every version it ran,
-     never removed.
+     them (on Windows it can't: their files are in use), and `npm exec` would keep a copy of every version it ran in
+     npm's cache, never removed.
 2. **Roll back on a failed start.** After the install, the app starts the hosts it stopped and watches each one: it
    must come online within two minutes and stay up for a minute after. A host that doesn't start, fails to start, or
    whose process exits within that minute makes the app go back: it stops the other hosts of that copy, installs the
    version they ran before (the version the app had installed, so one that passed the provenance check or the one
    the app was released with), and starts them again on it. That reinstall is the same `npm install` the app always
-   runs, which npm's cache normally serves; the app keeps no copy of the old files, since it has no write access to
-   its command's folder (`nsh.json`) and a copy would need a command of its own on each platform.
+   runs, which can take the package from npm's cache; the app keeps no copy of the old files, since it has no write
+   access to its command's folder (`nsh.json`) and a second copy would take as much room as the first. During the
+   watch a `failed` event counts as a failed start, unlike in decision 3.
    - The version that failed is remembered per copy of the command (`pikibun.commandRolledBack` in the app's storage,
      so it outlasts a restart of the app): no later check installs it by itself. **Check now**, which already tries
      again a version npm failed to install, tries it again too; a newer version on npm is tried as usual.
@@ -60,8 +61,8 @@ itself is #851.
      is still there, and starting it again wouldn't help.
 4. **A short journal.** Each update, refused version, rollback and safe-mode start (and the end of safe mode) is
    kept with its time, the versions and the reason (`pikibun.hostJournal`, the newest 40), shown under **Updates and
-   recoveries** on the host's page (the entries of its copy of the command and its own), and written as a line of
-   **Recent activity**.
+   recoveries** on the host's page (the entries of its copy of the command and its own), with a line in **Recent
+   activity** for each step.
 
 ## Bounds
 
