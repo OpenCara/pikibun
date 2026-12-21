@@ -311,9 +311,11 @@ jobs:
           r2-bucket: ${{ vars.R2_BUCKET }}
           r2-access-key-id: ${{ secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY }}
+      # `--sign -` signs it ad hoc, which a run without signing keeps: since Native Shell 0.10 a package without --sign is
+      # left unsigned (longbridge/nsh#6154). A release signs it again with its Developer ID below.
       - name: Package
         run: |
-          node scripts/nsh.mjs package App.tsx --target macos --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
+          node scripts/nsh.mjs package App.tsx --target macos --sign - --app-version "$APP_VERSION" --build "$BUILD" --out "$RUNNER_TEMP/app"
           echo "APP=$RUNNER_TEMP/app/Pikibun.app" >> "$GITHUB_ENV"
       - uses: ./.github/actions/cargo/save
         with:
