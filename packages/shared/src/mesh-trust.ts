@@ -19,6 +19,12 @@ export function trustedHosts(user: UserLogState | undefined): string[] {
 
 export const trustsHost = (user: UserLogState | undefined, device: string): boolean => trustedHosts(user).includes(device);
 
+export function trustedFromBrowserOnly(user: UserLogState | undefined): string[] {
+  if (!user) return [];
+  const trusted = trustedHosts(user);
+  return user.devices.filter(device => device.kind === "host" && !trusted.includes(device.key) && user.settings[trustedHostKey(device.key)] === true).map(device => device.key);
+}
+
 export function untrustsHost(user: UserLogState | undefined, device: string): boolean {
   if (!user) return false;
   if (user.removed[device] !== undefined) return true;
@@ -33,12 +39,25 @@ export function servedHostKey(device: string): string {
 
 export const servesOn = (user: UserLogState | undefined, device: string): boolean => setByFullDevice(user, servedHostKey(device)) === true;
 
+function servedDevice(key: string): string | undefined {
+  const hex = key.startsWith(SERVED_SETTING) ? key.slice(SERVED_SETTING.length) : "";
+  return /^[0-9a-f]{64}$/.test(hex) ? base64url(Uint8Array.from(hex.match(/../g)!, byte => Number.parseInt(byte, 16))) : undefined;
+}
+
 export function servedHosts(user: UserLogState | undefined): string[] {
   const found: string[] = [];
   for (const key of Object.keys(user?.trustWrites ?? {})) {
-    const hex = key.startsWith(SERVED_SETTING) && setByFullDevice(user, key) === true ? key.slice(SERVED_SETTING.length) : "";
-    if (!/^[0-9a-f]{64}$/.test(hex)) continue;
-    found.push(base64url(Uint8Array.from(hex.match(/../g)!, byte => Number.parseInt(byte, 16))));
+    const device = setByFullDevice(user, key) === true ? servedDevice(key) : undefined;
+    if (device) found.push(device);
+  }
+  return found.sort();
+}
+
+export function servedFromBrowserOnly(user: UserLogState | undefined): string[] {
+  const found: string[] = [];
+  for (const [key, value] of Object.entries(user?.settings ?? {})) {
+    const device = value === true && setByFullDevice(user, key) !== true ? servedDevice(key) : undefined;
+    if (device) found.push(device);
   }
   return found.sort();
 }
