@@ -91,7 +91,8 @@ of the latest `cli-v` tag at its commit, and agents had to know to wait for npm 
   tag, each workflow takes `release-over`, the numbers of the blockers to pass over; any other blocker, such as one
   labelled after the run was planned, still refuses. A whole `force` would pass over those too. Removing the label
   passes over the issue for every line, and stays possible. `release-over` takes only issue numbers, so a typing
-  error fails the run rather than pass over nothing in particular.
+  error fails the run rather than pass over nothing in particular. Prereleases are held too, since the preview
+  server and npm's `next` reach people as well; a preview that tries a blocker's fix is released over it.
 - **The app's connector.** `release-app.yml`'s `prerequisites` job needs only `check`, so it runs beside `ci`, and
   every platform's job (`windows`, `macos`, `linux`, `ios`, `tui-host`, and through them the rest) needs it. It reads
   the pinned version with `pinnedCli` from `scripts/app-version.mjs`, the function the build stamps the app with, so
