@@ -79,7 +79,7 @@ each sub-task on what suits it. `list` returns, with the models, the reasoning l
   only where the new session's model runs at it.
 - A workspace's owners and admins decide whether agents choose at all: `workspace_child_session_settings.child_models`
   (`GET`/`PUT /api/workspaces/:id/child-sessions`, `{ childModels }`, on by default, audited as
-  `workspace.child_sessions.updated`), under **Settings → Workspaces → Sub-task sessions**. Off, a `create` that names
+  `workspace.child_sessions.updated`), under **Settings → Workspaces →** the workspace **→ Agents → Advanced settings → Sub-task sessions**. Off, a `create` that names
   `model` or `thinking` is refused (`child_models_disabled`), and every new session runs on its parent's current model
   and reasoning level.
 - The permission card shows the choice (`create · model <id> · thinking <level> · …`), the result names the model and

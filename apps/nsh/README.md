@@ -67,7 +67,8 @@ needs a decision stand out:
 - **Settings**: on wider windows they take the sidebar's place, headed **Back to app**, with a search over every
   section, setting and workspace's settings (`src/settings/search.ts`), each workspace listed under Workspaces, and
   the page titled with its section; phones list the sections, with the same search, and open each as a page.
-  Ctrl/⌘ , opens them.
+  A tab's uncommon settings fold into a closed **Advanced settings** group at its end, which search opens
+  ([why](../../docs/design/app-layout.md#settings)). Ctrl/⌘ , opens them.
 - **Session**: a header with where the session lives and runs and its connection; the transcript in one readable column,
   user messages as bubbles, the agent's replies as Markdown, each tool call one quiet line that opens to its exact text;
   the chat box's pickers (shared or side ask, model, reasoning, access)

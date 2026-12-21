@@ -26,7 +26,7 @@ test("a compaction failure says what happened and that retrying as before won't 
   assert.match(text, /lower reasoning level/);
   assert.match(text, /new session/);
   assert.match(text, /reserveTokens/);
-  assert.match(text, /Settings → Hosts → the host → Compaction/);
+  assert.match(text, /Settings → Hosts → the host → Setup → Advanced settings → Compaction/);
   assert.doesNotMatch(compactionFailureText("token_limit", { advice: false }), /reasoning level/);
 });
 

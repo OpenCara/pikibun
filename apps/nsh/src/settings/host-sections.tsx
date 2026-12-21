@@ -15,6 +15,7 @@ import { palette, text } from "../theme";
 import { Checkbox, Select, TextField } from "../form";
 import { Badge, Button, CardBody, CollapsibleRow, confirm, Feedback, Note, Row, Section, Segmented, Small } from "../ui";
 import { Card } from "./accounts";
+import { AdvancedRows } from "./parts";
 
 export const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
 export const NO_LIMIT = 0;
@@ -35,6 +36,8 @@ export function duration(seconds: number): string {
 }
 
 const settings = (Object.keys(defaultHostConfig) as (keyof HostConfig)[]).filter(key => key !== "compaction" && key !== "builtinExtensions" && key !== "browser" && key !== "tunnel");
+
+const advancedConfig = ["Service lifetime", "GPU", "Pikibun account on the host", "Repository cache", "Build caches", "Prompt cache warming", "Preview size limit", "Fake-IP proxy"];
 
 const cacheLabels: Record<RepositoryCacheMode, string> = { off: "Off", host: "Shared", owner: "Per owner" };
 const cacheHints: Record<RepositoryCacheMode, string> = {
@@ -61,7 +64,7 @@ const configInfo = (
   <View style={{ gap: 8 }}>
     <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, how large a file the app previews from its sessions, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
     <Note>Running sessions pick up a change within a minute. A repository cache change applies when the host's connector next connects.</Note>
-    <Note>Build caches are directories this host keeps for each workspace's declared caches (Settings → Workspaces → Build caches), which commands find through an environment variable, so tools such as ccache, Gradle or Bazel reuse earlier builds. Past the size limit, the caches holding more than their fair share lose their least recently changed files first. They never enter backups, packs or moves.</Note>
+    <Note>Build caches are directories this host keeps for each workspace's declared caches (Settings → Workspaces → the workspace → Sessions → Advanced settings → Build caches), which commands find through an environment variable, so tools such as ccache, Gradle or Bazel reuse earlier builds. Past the size limit, the caches holding more than their fair share lose their least recently changed files first. They never enter backups, packs or moves.</Note>
     <Note>The service lifetime bounds a session service: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online. It stops then, and goes offline.</Note>
     <Note>The time limit starts at an hour, and the 30-second one also keeps the per-process limits of short commands (25 seconds of CPU, 64 MiB files, 256 open files). With No limit a command runs until it ends, the agent's own timeout for the call passes, or someone stops the session's work; a host on a connector from before it applies the time above it instead. Without provisioned resource limits on the host (connect --resources), a command can use the whole machine for that long.</Note>
   </View>
@@ -144,54 +147,9 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
           options={[...choices().map(seconds => ({ value: seconds, label: duration(seconds), ...(seconds === defaultHostConfig.commandTimeoutSeconds ? { hint: "Default" } : {}) })),
             { value: NO_LIMIT, label: "No limit", hint: "Runs until it ends or is stopped" }]}
           onChange={value => set(value === NO_LIMIT ? { commandTimeoutUnlimited: true } : { commandTimeoutSeconds: value, commandTimeoutUnlimited: false })} />} />
-      <If when={!capabilities().unsandboxed}>
-        <Row title="Service lifetime" hint="The longest a session's server keeps running after the call that started it, online through its tunnel, before it is stopped"
-          trailing={<Select<number> compact label="Service lifetime" value={config().serviceLifetimeSeconds} disabled={!editable()}
-            options={lifetimeChoices().map(seconds => ({ value: seconds, label: duration(seconds), ...(seconds === defaultHostConfig.serviceLifetimeSeconds ? { hint: "Default" } : {}) }))}
-            onChange={value => set({ serviceLifetimeSeconds: value })} />} />
-      </If>
-      <Row title="GPU" hint={gpuHint()} trailing={<Checkbox label="Lend to sandboxed commands" checked={config().gpu}
-        disabled={!editable() || (!config().gpu && (!capabilities().gpu || capabilities().unsandboxed))} onChange={gpu => set({ gpu })} />} />
       <Row title="Git credentials" hint={owner() ? "Your own sessions push, open pull requests and issues, comment and merge with this machine's Git credential helpers (such as after gh auth setup-git), where the host keeps no token of yours for that Git host" : "Only the host's owner changes this"}
         trailing={owner() ? <Checkbox label="Use for my pushes" checked={config().gitCredentials} disabled={!editable()} onChange={gitCredentials => set({ gitCredentials })} />
           : <Badge tone={saved().gitCredentials ? "warning" : "neutral"}>{saved().gitCredentials ? "On" : "Off"}</Badge>} />
-      <Row title="Pikibun account on the host" testID="host-owner-forge-access" hint={owner()
-        ? "Your own sessions that run on this host (not in the sandbox) reach the workspace's repositories, in git and gh, glab and az, with your Pikibun account instead of this machine's credentials; other remotes keep this machine's. Members' sessions on the host always use their own account. Applies to sessions' next commands"
-        : "Only the host's owner changes this"}
-        trailing={owner() ? <Checkbox label="Use in my host sessions" testID="host-owner-forge-access-use" checked={config().ownerForgeAccess} disabled={!editable()} onChange={ownerForgeAccess => set({ ownerForgeAccess })} />
-          : <Badge tone={saved().ownerForgeAccess ? "success" : "neutral"}>{saved().ownerForgeAccess ? "On" : "Off"}</Badge>} />
-      <Row title="Repository cache" hint={owner() ? `${cacheHints[config().repositoryCache]}. Applies when the host next connects.` : "Only the host's owner changes this"}
-        trailing={owner() && editable()
-          ? <Segmented small value={config().repositoryCache} onChange={repositoryCache => set({ repositoryCache })}
-            options={(["off", "host", "owner"] as const).map(value => ({ value, label: cacheLabels[value] }))} />
-          : <Badge tone={saved().repositoryCache === "off" ? "neutral" : "success"}>{cacheLabels[saved().repositoryCache]}</Badge>} />
-      <Row title="Build caches" testID="host-build-caches" hint={!owner() ? "Only the host's owner changes this"
-        : !capabilities().buildCaches ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply. Only sandboxed Linux and macOS hosts offer it"
-        : `${buildCacheHints[config().buildCaches]}. Applies to sessions' next commands`}
-        trailing={owner() && editable() && (capabilities().buildCaches || config().buildCaches !== "off")
-          ? <Segmented small value={config().buildCaches} onChange={buildCaches => set({ buildCaches })}
-            options={buildCacheModes.map(value => ({ value, label: buildCacheLabels[value] }))} />
-          : <Badge tone={saved().buildCaches === "off" ? "neutral" : saved().buildCaches === "workspace" ? "warning" : "success"}>{buildCacheLabels[saved().buildCaches]}</Badge>} />
-      <If when={(owner() ? config() : saved()).buildCaches !== "off"}>
-        <Row title="Build cache size limit" hint={owner() ? `GiB for all of this host's build caches, ${buildCacheLimits.gib.min} to ${buildCacheLimits.gib.max}. A connector started with --build-caches uses that filesystem's capacity instead` : "Only the host's owner changes this"}
-          trailing={owner()
-            ? <View style={{ width: 96 }}><TextField compact keyboardType="number-pad" testID="host-build-cache-gib" accessibilityLabel="Build cache size limit in GiB" value={gib()}
-              disabled={!editable()} onChange={setGiB} /></View>
-            : <Badge>{`${saved().buildCacheGiB} GiB`}</Badge>} />
-      </If>
-      <Row title="Prompt cache warming" testID="host-cache-warming" hint={owner()
-        ? "Sessions' workspaces may keep their prompt caches warm on this host, re-sending a request with this host's model accounts shortly before its cache expires. Off stops it on this host whatever a workspace chooses. Applies within a minute"
-        : "Only the host's owner changes this"}
-        trailing={owner() ? <Checkbox label="Allow" testID="host-cache-warming-allow" checked={config().cacheWarming} disabled={!editable()} onChange={cacheWarming => set({ cacheWarming })} />
-          : <Badge tone={saved().cacheWarming ? "success" : "neutral"}>{saved().cacheWarming ? "Allowed" : "Off"}</Badge>} />
-      <Row title="Preview size limit" testID="host-preview-size" hint={!previewKnown() ? "This host's connector predates this setting and previews images up to 2 MB in the Files tab: update it (npx pikibun@latest connect) to change it"
-        : owner() ? "The largest file of a session's worktree the app shows or plays from this host: images in the Files tab, and images, videos, sounds and 3D models in the Files tab and the chat"
-        : "Only the host's owner changes this"}
-        trailing={owner() && previewKnown()
-          ? <Select<number> compact testID="host-preview-size-select" label="Preview size limit" value={config().previewMiB} disabled={!editable()}
-            options={previewChoices().map(mib => ({ value: mib, label: `${mib} MB`, ...(mib === defaultHostConfig.previewMiB ? { hint: "Default" } : {}) }))}
-            onChange={previewMiB => set({ previewMiB })} />
-          : <Badge>{previewKnown() ? `${saved().previewMiB} MB` : "Older connector"}</Badge>} />
       <Row title="Sessions on the host" hint={capabilities().unsandboxed ? "This host runs every session without the sandbox"
         : !owner() ? "Only the host's owner changes this"
         : capabilities().ownerHostSessions ? "You may always start sessions that run directly on this machine, without the sandbox, as its user. Members you grant it under Host command access may too while this is on. Turning it off stops their commands within half a minute"
@@ -199,12 +157,6 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         trailing={capabilities().unsandboxed ? <Badge tone="danger">Every session</Badge>
           : owner() ? <Checkbox label={capabilities().ownerHostSessions ? "Allow members' sessions on the host" : "Allow sessions on the host"} checked={config().hostSessions} disabled={!editable()} onChange={hostSessions => set({ hostSessions })} />
           : <Badge tone={saved().hostSessions ? "danger" : "neutral"}>{saved().hostSessions ? "On" : "Off"}</Badge>} />
-      <Row title="Fake-IP proxy" testID="host-fake-ip" hint={!owner() ? "Only the host's owner changes this"
-        : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
-        : `Where this machine's DNS answers with ${FAKE_IP_RANGE}, and this is on: ${fakeIpReach(capabilities().unsandboxed)} That proxy then connects where Pikibun can't check`}
-        trailing={owner() ? <Checkbox label="Trust for every host" testID="host-fake-ip-trust" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
-          onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
-          : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
       <If when={owner() && props.connector.profileSettings}>
         <Row title="Your profile's defaults" testID="host-profile-defaults"
           hint={[
@@ -218,6 +170,59 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
       <If when={!capabilities().hostConfig}>
         <Row title="Update the host's connector" hint="This host's connector predates configuration in Pikibun and keeps its connect options until it is updated (npx pikibun@latest connect). What you save here applies then." />
       </If>
+      <AdvancedRows testID="host-configuration-advanced" items={capabilities().unsandboxed ? advancedConfig.filter(item => item !== "Service lifetime") : advancedConfig}>
+        <If when={!capabilities().unsandboxed}>
+          <Row title="Service lifetime" hint="The longest a session's server keeps running after the call that started it, online through its tunnel, before it is stopped"
+            trailing={<Select<number> compact label="Service lifetime" value={config().serviceLifetimeSeconds} disabled={!editable()}
+              options={lifetimeChoices().map(seconds => ({ value: seconds, label: duration(seconds), ...(seconds === defaultHostConfig.serviceLifetimeSeconds ? { hint: "Default" } : {}) }))}
+              onChange={value => set({ serviceLifetimeSeconds: value })} />} />
+        </If>
+        <Row title="GPU" hint={gpuHint()} trailing={<Checkbox label="Lend to sandboxed commands" checked={config().gpu}
+          disabled={!editable() || (!config().gpu && (!capabilities().gpu || capabilities().unsandboxed))} onChange={gpu => set({ gpu })} />} />
+        <Row title="Pikibun account on the host" testID="host-owner-forge-access" hint={owner()
+          ? "Your own sessions that run on this host (not in the sandbox) reach the workspace's repositories, in git and gh, glab and az, with your Pikibun account instead of this machine's credentials; other remotes keep this machine's. Members' sessions on the host always use their own account. Applies to sessions' next commands"
+          : "Only the host's owner changes this"}
+          trailing={owner() ? <Checkbox label="Use in my host sessions" testID="host-owner-forge-access-use" checked={config().ownerForgeAccess} disabled={!editable()} onChange={ownerForgeAccess => set({ ownerForgeAccess })} />
+            : <Badge tone={saved().ownerForgeAccess ? "success" : "neutral"}>{saved().ownerForgeAccess ? "On" : "Off"}</Badge>} />
+        <Row title="Repository cache" hint={owner() ? `${cacheHints[config().repositoryCache]}. Applies when the host next connects.` : "Only the host's owner changes this"}
+          trailing={owner() && editable()
+            ? <Segmented small value={config().repositoryCache} onChange={repositoryCache => set({ repositoryCache })}
+              options={(["off", "host", "owner"] as const).map(value => ({ value, label: cacheLabels[value] }))} />
+            : <Badge tone={saved().repositoryCache === "off" ? "neutral" : "success"}>{cacheLabels[saved().repositoryCache]}</Badge>} />
+        <Row title="Build caches" testID="host-build-caches" hint={!owner() ? "Only the host's owner changes this"
+          : !capabilities().buildCaches ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply. Only sandboxed Linux and macOS hosts offer it"
+          : `${buildCacheHints[config().buildCaches]}. Applies to sessions' next commands`}
+          trailing={owner() && editable() && (capabilities().buildCaches || config().buildCaches !== "off")
+            ? <Segmented small value={config().buildCaches} onChange={buildCaches => set({ buildCaches })}
+              options={buildCacheModes.map(value => ({ value, label: buildCacheLabels[value] }))} />
+            : <Badge tone={saved().buildCaches === "off" ? "neutral" : saved().buildCaches === "workspace" ? "warning" : "success"}>{buildCacheLabels[saved().buildCaches]}</Badge>} />
+        <If when={(owner() ? config() : saved()).buildCaches !== "off"}>
+          <Row title="Build cache size limit" hint={owner() ? `GiB for all of this host's build caches, ${buildCacheLimits.gib.min} to ${buildCacheLimits.gib.max}. A connector started with --build-caches uses that filesystem's capacity instead` : "Only the host's owner changes this"}
+            trailing={owner()
+              ? <View style={{ width: 96 }}><TextField compact keyboardType="number-pad" testID="host-build-cache-gib" accessibilityLabel="Build cache size limit in GiB" value={gib()}
+                disabled={!editable()} onChange={setGiB} /></View>
+              : <Badge>{`${saved().buildCacheGiB} GiB`}</Badge>} />
+        </If>
+        <Row title="Prompt cache warming" testID="host-cache-warming" hint={owner()
+          ? "Sessions' workspaces may keep their prompt caches warm on this host, re-sending a request with this host's model accounts shortly before its cache expires. Off stops it on this host whatever a workspace chooses. Applies within a minute"
+          : "Only the host's owner changes this"}
+          trailing={owner() ? <Checkbox label="Allow" testID="host-cache-warming-allow" checked={config().cacheWarming} disabled={!editable()} onChange={cacheWarming => set({ cacheWarming })} />
+            : <Badge tone={saved().cacheWarming ? "success" : "neutral"}>{saved().cacheWarming ? "Allowed" : "Off"}</Badge>} />
+        <Row title="Preview size limit" testID="host-preview-size" hint={!previewKnown() ? "This host's connector predates this setting and previews images up to 2 MB in the Files tab: update it (npx pikibun@latest connect) to change it"
+          : owner() ? "The largest file of a session's worktree the app shows or plays from this host: images in the Files tab, and images, videos, sounds and 3D models in the Files tab and the chat"
+          : "Only the host's owner changes this"}
+          trailing={owner() && previewKnown()
+            ? <Select<number> compact testID="host-preview-size-select" label="Preview size limit" value={config().previewMiB} disabled={!editable()}
+              options={previewChoices().map(mib => ({ value: mib, label: `${mib} MB`, ...(mib === defaultHostConfig.previewMiB ? { hint: "Default" } : {}) }))}
+              onChange={previewMiB => set({ previewMiB })} />
+            : <Badge>{previewKnown() ? `${saved().previewMiB} MB` : "Older connector"}</Badge>} />
+        <Row title="Fake-IP proxy" testID="host-fake-ip" hint={!owner() ? "Only the host's owner changes this"
+          : !capabilities().fakeIpTunnels ? "This host's connector predates this setting: update it (npx pikibun@latest connect) for it to apply"
+          : `Where this machine's DNS answers with ${FAKE_IP_RANGE}, and this is on: ${fakeIpReach(capabilities().unsandboxed)} That proxy then connects where Pikibun can't check`}
+          trailing={owner() ? <Checkbox label="Trust for every host" testID="host-fake-ip-trust" checked={config().fakeIpTunnels} disabled={!editable() || (!config().fakeIpTunnels && !capabilities().fakeIpTunnels)}
+            onChange={fakeIpTunnels => set({ fakeIpTunnels })} />
+            : <Badge tone={saved().fakeIpTunnels ? "warning" : "neutral"}>{saved().fakeIpTunnels ? "On" : "Off"}</Badge>} />
+      </AdvancedRows>
       <If when={changes().length > 0 || gibInvalid() || action.error() || action.notice()}>
         <CardBody>
           <Feedback error={action.error()} notice={action.notice()} />

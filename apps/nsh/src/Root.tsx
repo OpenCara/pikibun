@@ -10,7 +10,7 @@ import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRe
 import { auth, restore, session } from "./lib/auth";
 import { followNetwork } from "./lib/mesh";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
-import { firstTab, isTabOf, shownTab, showTab } from "./lib/settings-tabs";
+import { firstTab, isTabOf, revealSetting, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
 import { OpenSession } from "./screens/OpenSession";
@@ -134,6 +134,7 @@ function Shell() {
   function openSettingsAt(wanted: SettingsTarget) {
     const target = resolveTarget(wanted);
     wantTab(target.section, target.id, target.tab);
+    if (target.setting) revealSetting(target.setting);
     openSettings(target.section, target.id);
   }
   function leaveSettings() {

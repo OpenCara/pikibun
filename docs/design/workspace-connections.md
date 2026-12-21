@@ -48,5 +48,5 @@ where "the workspace's account" would be whoever signed in.
   `workspaceDocumentAccount`); `network.ts` picks the read identity in `gitAuthority`; `sources.ts` in `sourceRead`.
   A connection's Git credential is a `LoadedCredential` with `workspaceId`, rechecked against its own row.
 - Migrations: SQLite `0042_workspace_connections.sql`, Postgres `0035_workspace_connections.sql`.
-- Web: Settings → Workspaces → the workspace → **Connections**, and **Reads with** on each repository and document row
+- Web: Settings → Workspaces → the workspace → Sources → Advanced settings → **Connections**, and **Reads with** on each repository and document row
   of **Sources**; the repository picker and **Add document source** offer the workspace's connections.

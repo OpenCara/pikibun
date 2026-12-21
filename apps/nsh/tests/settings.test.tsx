@@ -26,6 +26,11 @@ async function openTab(app: Pressing, prefix: "profile" | "workspace" | "host", 
   await app.waitFor(`id:${prefix}-tab-${tab}`);
 }
 
+async function openAdvanced(app: Pressing, group: string) {
+  await app.waitFor(`id:${group}-toggle`);
+  await app.press(`id:${group}-toggle`);
+}
+
 async function openRelays(overrides: Record<string, unknown> = {}, options: Partial<Parameters<typeof open>[1]> = {}) {
   const app = await openSettings("profile", overrides, options);
   await openTab(app, "profile", "network");
@@ -53,6 +58,7 @@ describe("settings", () => {
       },
     });
     await openWorkspace(app);
+    await openAdvanced(app, "workspace-overview-advanced");
     await app.waitFor("id:workspace-export");
     await app.press("id:workspace-export-button");
     await app.waitFor("text:Saved as /data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json, and shared.");
@@ -71,6 +77,7 @@ describe("settings", () => {
       },
     });
     await openWorkspace(app);
+    await openAdvanced(app, "workspace-overview-advanced");
     await app.press("id:workspace-export-button");
     await app.waitUntil(() => app.texts().some(text => text.includes("no space left on device")));
     full = false;
@@ -586,6 +593,7 @@ describe("settings", () => {
       [`GET ${ORIGIN}/api/me/preferences`]: () => ({ body: { preferences } }),
       [`PUT ${ORIGIN}/api/me/preferences`]: (request: { body?: string | null }) => { preferences = { ...preferences, ...JSON.parse(request.body ?? "{}") }; return { body: { preferences } }; },
     });
+    await openAdvanced(app, "profile-advanced");
     await app.waitFor("id:profile-host-defaults");
     await app.waitFor("text:25 MB");
     await app.press("id:profile-host-time-limit");
@@ -773,6 +781,43 @@ describe("settings", () => {
     expect(app.value("id:settings-search")).toBe("");
   });
 
+  test("Advanced settings keep a tab's uncommon settings folded and unloaded until opened, naming what they hold", async () => {
+    const app = await openSettings("workspaces");
+    await openWorkspace(app, "sessions");
+    await app.waitFor("id:workspace-schedules");
+    await app.waitFor("id:workspace-sessions-advanced-toggle");
+    expect(app.texts()).toContain("Attachments · Prompt cache · Build caches · Archived sessions");
+    expect(app.shows("id:workspace-cache-warming")).toBe(false);
+    expect(app.requests().some(item => item.url.endsWith("/api/workspaces/w1/cache-warming"))).toBe(false);
+    await app.press("id:workspace-sessions-advanced-toggle");
+    await app.waitFor("id:workspace-cache-warming");
+    await app.waitFor("id:workspace-packing");
+    await app.waitUntil(() => app.requests().some(item => item.url.endsWith("/api/workspaces/w1/cache-warming")));
+    await app.press("id:workspace-sessions-advanced-toggle");
+    await app.waitUntil(() => !app.shows("id:workspace-cache-warming"));
+    expect(app.shows("id:workspace-schedules")).toBe(true);
+  });
+
+  test("Search opens Advanced settings where the setting found is folded, on the page already shown too", async () => {
+    const app = await openSettings("workspaces");
+    await openWorkspace(app, "sessions");
+    await app.waitFor("id:workspace-sessions-advanced-toggle");
+    expect(app.shows("id:workspace-cache-warming")).toBe(false);
+    await app.type("id:settings-search", "prompt cache");
+    await app.press("id:settings-result-workspace-setting-w1-prompt-cache");
+    await app.waitFor("id:workspace-cache-warming");
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "relays analytical");
+    await app.press("id:settings-result-workspace-setting-w1-relays");
+    await app.waitFor("id:workspace-tab-network");
+    await app.waitFor("id:workspace-relays");
+    await app.clear("id:settings-search");
+    await app.type("id:settings-search", "hosts' defaults");
+    await app.press("id:settings-result-profile-setting-your-hosts-defaults");
+    await app.waitFor("id:profile-host-defaults");
+    expect(app.shows("id:profile-person")).toBe(true);
+  });
+
   test("the settings' sidebar lists sections, not workspaces, and a workspace's page switches to another workspace on the same tab", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
     const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } } });
@@ -816,16 +861,21 @@ describe("settings", () => {
     await app.waitFor("id:host-detail");
     expect(app.texts()).toContain("ada-mac");
     const tabs: Record<string, string[]> = {
-      overview: ["host-danger"],
+      overview: ["host-danger", "host-overview-advanced"],
       models: ["host-models"],
-      access: ["host-sharing", "host-admins"],
+      access: ["host-sharing", "host-access-advanced"],
       setup: ["host-configuration", "host-extensions"],
     };
+    const advanced: Record<string, string[]> = { overview: ["host-details"], access: ["host-admins"] };
     const everyPart = Object.values(tabs).flat();
     for (const [tab, parts] of Object.entries(tabs)) {
       await openTab(app, "host", tab);
       for (const part of parts) await app.waitFor(`id:${part}`);
       for (const part of everyPart.filter(item => !parts.includes(item))) expect(app.shows(`id:${part}`)).toBe(false);
+      for (const part of advanced[tab] ?? []) expect(app.shows(`id:${part}`)).toBe(false);
+      if (!advanced[tab]) continue;
+      await openAdvanced(app, `host-${tab}-advanced`);
+      for (const part of advanced[tab]) await app.waitFor(`id:${part}`);
     }
     await app.press("id:hosts-back");
     await app.waitFor("id:host-row-c1");
@@ -927,7 +977,7 @@ describe("settings", () => {
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
-    expect(texts()).toContain("Settings → Workspaces → the workspace → Network → Relays");
+    expect(texts()).toContain("Settings → Workspaces → the workspace → Network → Advanced settings → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
   });
@@ -982,6 +1032,7 @@ describe("settings", () => {
       },
     });
     await openWorkspace(app, "network");
+    await openAdvanced(app, "workspace-network-advanced");
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("Pikibun's public relay relay.pikibun.com, the default"));
@@ -1028,6 +1079,7 @@ describe("settings", () => {
       },
     });
     await openWorkspace(app, "network");
+    await openAdvanced(app, "workspace-network-advanced");
     await app.waitFor("id:workspace-relays");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("relay.pikibun.com, the default"));
@@ -1118,6 +1170,8 @@ describe("settings", () => {
     await app.waitFor("text:anthropic / claude-sonnet · 200K-token window · compacts at about 151K");
     expect(app.shows("text:ollama / qwen · 32.8K-token window · compaction off")).toBe(true);
     await openTab(app, "host", "setup");
+    expect(app.shows("id:host-compaction")).toBe(false);
+    await openAdvanced(app, "host-setup-advanced");
     await app.waitFor("text:Per model");
     await app.press("text:Per model");
     await app.waitFor("text:anthropic / claude-sonnet · 200K-token window · compacts at about 151K");
@@ -1320,12 +1374,20 @@ describe("settings", () => {
     await openWorkspace(app);
     expect(app.shows("id:workspace-title")).toBe(true);
     const tabs: Record<string, string[]> = {
-      overview: ["workspace-members", "invite-member"],
-      sources: ["workspace-sources", "workspace-connections", "workspace-push-access"],
-      agents: ["workspace-network", "workspace-github-reach", "workspace-memory"],
-      tools: ["workspace-extensions", "workspace-mcp-servers", "workspace-tool-groups"],
-      sessions: ["workspace-schedules", "workspace-cache-warming", "workspace-database"],
-      network: ["workspace-mesh-network", "workspace-relays"],
+      overview: ["workspace-members", "invite-member", "workspace-overview-advanced"],
+      sources: ["workspace-sources", "workspace-sources-advanced"],
+      agents: ["workspace-network", "workspace-github-reach", "workspace-memory", "workspace-agents-advanced"],
+      tools: ["workspace-extensions", "workspace-mcp-servers", "workspace-tools-advanced"],
+      sessions: ["workspace-schedules", "workspace-database", "workspace-sessions-advanced"],
+      network: ["workspace-mesh-network", "workspace-network-advanced"],
+    };
+    const advanced: Record<string, string[]> = {
+      overview: ["workspace-presets", "workspace-export"],
+      sources: ["workspace-connections", "workspace-push-access"],
+      agents: ["workspace-child-sessions"],
+      tools: ["workspace-tool-groups"],
+      sessions: ["workspace-attachments", "workspace-cache-warming", "workspace-build-caches", "workspace-packing"],
+      network: ["workspace-relays"],
     };
     const everyPart = Object.values(tabs).flat();
     for (const [tab, parts] of Object.entries(tabs)) {
@@ -1333,6 +1395,9 @@ describe("settings", () => {
       await app.waitFor(`id:workspace-tab-${tab}`);
       for (const part of parts) await app.waitFor(`id:${part}`);
       for (const part of everyPart.filter(item => !parts.includes(item))) expect(app.shows(`id:${part}`)).toBe(false);
+      for (const part of advanced[tab]!) expect(app.shows(`id:${part}`)).toBe(false);
+      await openAdvanced(app, `workspace-${tab}-advanced`);
+      for (const part of advanced[tab]!) await app.waitFor(`id:${part}`);
     }
     await app.press("id:workspace-tabs-sources");
     await app.waitFor("text:OpenCara/pikibun");
@@ -1399,6 +1464,7 @@ describe("settings", () => {
       [`PUT ${ORIGIN}/api/workspaces/w1/cache-warming`]: { body: { settings: { mode: "streaming" } } },
     });
     await openWorkspace(app, "sessions");
+    await openAdvanced(app, "workspace-sessions-advanced");
     await app.waitFor("id:cache-warming-mode");
     expect(app.texts().join(" ")).toContain("Working and waiting");
     await app.press("id:cache-warming-mode");
@@ -1914,6 +1980,7 @@ describe("settings", () => {
   test("Workspaces shows each role's tools and creates a tool group with the tools an admin picks", async () => {
     const app = await openSettings("workspaces");
     await openWorkspace(app, "tools");
+    await openAdvanced(app, "workspace-tools-advanced");
     await app.waitFor("id:workspace-tool-groups");
     await app.waitFor("id:workspace-member-tools");
     expect(app.texts().join(" ")).toContain("Members (role)");
@@ -1935,6 +2002,9 @@ describe("settings", () => {
     });
     await app.press("id:host-row-c1");
     await openTab(app, "host", "setup");
+    await app.waitFor("id:host-command-time-limit");
+    expect(app.shows("id:host-build-caches")).toBe(false);
+    await openAdvanced(app, "host-configuration-advanced");
     await app.waitFor("id:host-build-caches");
     expect(app.shows("id:host-build-cache-gib")).toBe(false);
     await app.press("text:By role");
@@ -1945,6 +2015,9 @@ describe("settings", () => {
     await app.clear("id:host-build-cache-gib");
     await app.type("id:host-build-cache-gib", "50");
     await app.waitUntil(() => !app.shows("text:The build caches' size limit is a whole number of GiB from 1 to 10000."));
+    await app.press("id:host-configuration-advanced-toggle");
+    await app.waitUntil(() => !app.shows("id:host-build-caches"));
+    expect(app.shows("id:host-config-save")).toBe(true);
     const asked: string[] = [];
     app.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Cancel"; });
     await app.press("id:host-config-save");
@@ -2061,6 +2134,7 @@ describe("settings", () => {
     });
     await app.press("id:host-row-c1");
     await openTab(app, "host", "setup");
+    await openAdvanced(app, "host-configuration-advanced");
     await app.waitFor("id:host-cache-warming-allow");
     await app.press("id:host-cache-warming-allow");
     await app.press("id:host-config-save");
@@ -2074,6 +2148,7 @@ describe("settings", () => {
     });
     await admin.press("id:host-row-c1");
     await openTab(admin, "host", "setup");
+    await openAdvanced(admin, "host-configuration-advanced");
     await admin.waitFor("id:host-cache-warming");
     expect(admin.shows("id:host-cache-warming-allow")).toBe(false);
     expect(admin.texts().join(" ")).toContain("Only the host's owner changes this");
@@ -2087,6 +2162,7 @@ describe("settings", () => {
     });
     await app.press("id:host-row-c1");
     await openTab(app, "host", "setup");
+    await openAdvanced(app, "host-configuration-advanced");
     await app.waitFor("id:host-preview-size-select");
     expect(app.texts()).toContain("10 MB");
     await app.press("id:host-preview-size-select");
@@ -2102,6 +2178,7 @@ describe("settings", () => {
     });
     await admin.press("id:host-row-c1");
     await openTab(admin, "host", "setup");
+    await openAdvanced(admin, "host-configuration-advanced");
     await admin.waitFor("id:host-preview-size");
     expect(admin.shows("id:host-preview-size-select")).toBe(false);
     expect(admin.texts()).toContain("25 MB");
@@ -2114,6 +2191,7 @@ describe("settings", () => {
     });
     await old.press("id:host-row-c1");
     await openTab(old, "host", "setup");
+    await openAdvanced(old, "host-configuration-advanced");
     await old.waitFor("id:host-preview-size");
     expect(old.shows("id:host-preview-size-select")).toBe(false);
     expect(old.texts().join(" ")).toContain("This host's connector predates this setting");
@@ -2127,6 +2205,7 @@ describe("settings", () => {
     });
     await app.press("id:host-row-c1");
     await openTab(app, "host", "setup");
+    await openAdvanced(app, "host-configuration-advanced");
     await app.waitFor("id:host-owner-forge-access-use");
     await app.press("id:host-owner-forge-access-use");
     await app.press("id:host-config-save");
@@ -2140,6 +2219,7 @@ describe("settings", () => {
     });
     await admin.press("id:host-row-c1");
     await openTab(admin, "host", "setup");
+    await openAdvanced(admin, "host-configuration-advanced");
     await admin.waitFor("id:host-owner-forge-access");
     expect(admin.shows("id:host-owner-forge-access-use")).toBe(false);
   });
@@ -2199,6 +2279,8 @@ describe("settings", () => {
 
     const existing = await openSettings("workspaces", { [`POST ${ORIGIN}/api/workspaces/w1/preset`]: { body: { preset: "locked" } } });
     await openWorkspace(existing);
+    expect(existing.shows("id:workspace-presets")).toBe(false);
+    await openAdvanced(existing, "workspace-overview-advanced");
     await existing.waitFor("id:workspace-presets");
     const asked: string[] = [];
     existing.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Cancel"; });
@@ -2256,6 +2338,7 @@ describe("settings", () => {
       app.onDialog(dialog => { asked.push(dialog.message ?? ""); return "Trust it"; });
       await app.press("id:host-row-c1");
       await openTab(app, "host", "setup");
+      await openAdvanced(app, "host-configuration-advanced");
       await app.waitFor("id:host-fake-ip");
       expect(app.texts().join(" ")).toContain("remote MCP servers this host keeps");
       await app.press("id:host-fake-ip-trust");
@@ -2303,6 +2386,7 @@ describe("settings", () => {
     });
     await older.press("id:host-row-c1");
     await openTab(older, "host", "setup");
+    await openAdvanced(older, "host-configuration-advanced");
     await older.waitFor("id:host-build-caches");
     expect(older.texts().join(" ")).toContain("Only sandboxed Linux and macOS hosts offer it");
     expect(older.shows("text:By role")).toBe(false);
@@ -2313,6 +2397,7 @@ describe("settings", () => {
     });
     await admin.press("id:host-row-c1");
     await openTab(admin, "host", "setup");
+    await openAdvanced(admin, "host-configuration-advanced");
     await admin.waitFor("id:host-build-caches");
     expect(admin.shows("text:By role")).toBe(false);
     expect(admin.shows("id:host-build-cache-gib")).toBe(false);
@@ -2331,6 +2416,7 @@ describe("settings", () => {
       [`DELETE ${ORIGIN}/api/workspaces/w1/build-caches/ccache`]: { body: { ...list, caches: [] } },
     });
     await openWorkspace(app, "sessions");
+    await openAdvanced(app, "workspace-sessions-advanced");
     await app.waitFor("id:build-cache-ccache");
     await app.waitUntil(() => app.texts().join(" ").includes("CCACHE_DIR · Shared by the workspace's owner and: deleted group"));
 
@@ -2398,6 +2484,7 @@ describe("settings", () => {
         admin: false, limits: { caches: 16, writerGroups: 16 } } },
     });
     await openWorkspace(app, "sessions");
+    await openAdvanced(app, "workspace-sessions-advanced");
     await app.waitFor("id:build-cache-turbo");
     expect(app.texts().join(" ")).toContain("TURBO_CACHE_DIR · Shared by owners, admins and collaborators who can write files");
     expect(app.shows("id:new-build-cache")).toBe(false);
