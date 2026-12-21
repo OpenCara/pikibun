@@ -19,7 +19,7 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
 | Pin only an extension version npm has | `release.yml`'s `npm` job (`scripts/release-prerequisites.ts`) fails the connector's release while npm lacks a version it pins, before it publishes |
 | Release the connector before the app that installs it, and wait for npm (#606) | `release-app.yml`'s `prerequisites` job (`scripts/release-app-connector.mjs`, `tests/release-app-connector.test.ts`) fails the app's release while npm lacks the `pikibun` version `scripts/app-version.mjs` pins, after asking for 10 minutes, before any platform is built ([below](#release-blockers-and-the-apps-connector)) |
-| Fix what triage says must not reach a release before releasing (#837) | `release-check.yml` refuses a release while an issue labelled `release-blocker` or `priority: P0` is open, naming each (`scripts/release-blockers.mjs`, `tests/release-blockers.test.ts`), unless the run was started by hand to release over it ([below](#release-blockers-and-the-apps-connector)) |
+| Don't release while an issue that must be fixed first is open (#837) | `release-check.yml` refuses a release while an issue labelled `release-blocker` or `priority: P0` is open, naming each (`scripts/release-blockers.mjs`, `tests/release-blockers.test.ts`), unless the run was started by hand to release over it ([below](#release-blockers-and-the-apps-connector)) |
 | Tests ignore the host's own model provider keys and Pi login (#545) | `tests/setup.ts`, which `pnpm test`, `pnpm check:rules` and CI's test steps load with `--import`, clears the variables Pi reads for them and gives Pi a temporary agent directory; `tests/test-setup.test.ts` fails on a variable the installed Pi reads that the setup doesn't clear ([below](#tests-without-the-hosts-model-credentials)) |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
 
@@ -99,8 +99,9 @@ of the latest `cli-v` tag at its commit, and agents had to know to wait for npm 
   asks npm's registry for that version's document, as the released lookup does, which answers a published version
   at once, and asks again every 30 seconds for 10 minutes, since npm shows a new version some minutes after its run.
   An answer that isn't a yes (no such version, or an error) counts as not yet, and after 10 minutes fails the
-  release: an app installs its host with `npm install pikibun@<that version>`, which fails while npm doesn't have it. "Re-run failed jobs" asks again and builds,
-  keeping the check's first answer. Pull requests build the app without it, since they release nothing.
+  release: an app installs its host with `npm install pikibun@<that version>`, which fails while npm doesn't have
+  it. "Re-run failed jobs" asks again and builds, keeping the check's first answer. Pull requests build the app
+  without it, since they release nothing.
 
 As for the released lookup, these run only on a release tag. The tests check the scripts against recorded answers
 and that each workflow runs them where it should; the first releases after the merge show that GitHub and npm answer
