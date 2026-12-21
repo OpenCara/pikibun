@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -73,6 +73,16 @@ test("the app's version script still stamps the version it pins", async t => {
   stamp("1.2.0", "0.9.0");
   assert.match(await stamped(), /CLI_VERSION: string = "0\.9\.0"/);
   assert.throws(() => stamp("latest"), /Not a semantic version: "latest"/);
+  await symlink(join(r.directory, "scripts", "app-version.mjs"), join(r.directory, "linked.mjs"));
+  execFileSync(process.execPath, ["linked.mjs", "1.3.0"], { cwd: r.directory, stdio: "pipe" });
+  assert.match(await stamped(), /APP_VERSION: string = "1\.3\.0"/, "started through a link, it still stamps");
+});
+
+test("the connector check runs when started through a link, rather than pass without looking", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "pikibun-app-connector-link-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await symlink(join(root, "scripts", "release-app-connector.mjs"), join(directory, "linked.mjs"));
+  assert.throws(() => execFileSync(process.execPath, [join(directory, "linked.mjs")], { stdio: "pipe" }), /usage: release-app-connector\.mjs/);
 });
 
 test("an app release whose connector npm has goes on at once", async t => {

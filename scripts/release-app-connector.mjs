@@ -1,5 +1,5 @@
-import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { releasedCli, VERSION } from "./app-version.mjs";
 import { releaseState } from "./release-published.mjs";
 
@@ -31,4 +31,4 @@ export async function main(argv = process.argv.slice(2), options = {}) {
   return 1;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) process.exitCode = await main();
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();

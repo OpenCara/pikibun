@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { BLOCKER_LABELS, main, openBlockers, releaseOver } from "../scripts/release-blockers.mjs";
@@ -116,6 +118,13 @@ test("where GitHub doesn't answer, the release stops rather than go on unchecked
   assert.equal(strange.code, 1);
   assert.match(strange.logged[0]!, /isn't a list/);
   await assert.rejects(main({ GH_TOKEN: "the-token" }, failing), /GITHUB_REPOSITORY/);
+});
+
+test("the check runs when started through a link, rather than pass without looking", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "pikibun-release-blockers-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await symlink(join(import.meta.dirname, "..", "scripts", "release-blockers.mjs"), join(directory, "linked.mjs"));
+  assert.throws(() => execFileSync(process.execPath, [join(directory, "linked.mjs")], { stdio: "pipe", env: { ...process.env, GITHUB_REPOSITORY: "" } }), /Set GITHUB_REPOSITORY/);
 });
 
 function section(workflow: string, start: RegExp): string {
