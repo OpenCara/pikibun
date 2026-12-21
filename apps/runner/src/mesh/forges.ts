@@ -208,7 +208,7 @@ function bitbucket(repository: ForgeRepository, authorization: string, fetcher: 
     defaultBranch,
     openPullRequest: input => branchPull(input, { kind: "pull request", prefix: `${repository.fullName}#`, defaultBranch,
       async open() {
-        const query = encodeURIComponent(`source.branch.name="${input.head.replace(/["\\]/g, "")}" AND state="OPEN"`);
+        const query = encodeURIComponent(`source.branch.name="${input.head.replace(/["\\]/g, "\\$&")}" AND state="OPEN"`);
         const answer = await call(fetcher, `${base}/pullrequests?q=${query}&pagelen=50`, authorization);
         if (answer.status !== 200) refused(answer, `Bitbucket didn't list ${input.head}'s open pull requests, so nothing was opened`);
         return list(record(answer.body).values)

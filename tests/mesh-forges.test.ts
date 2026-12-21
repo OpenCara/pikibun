@@ -210,6 +210,11 @@ test("a second push of a branch finds its open pull request on Bitbucket and Git
   assert.deepEqual(found, { url: "https://git.example.com/acme/widget/pull/4", number: 4, created: false, draft: true });
   assert.match(enterprise.asked.at(-1)!.url, /head=acme%3Ab/);
   assert.ok(![...bitbucket.asked, ...enterprise.asked].some(call => call.method === "POST"), "the open one is found before anything is opened");
+
+  const quoted = standIn({ "GET https://api.bitbucket.org/2.0/repositories/team/widget/pullrequests?*": { status: 200, body: { values: [{ id: 5, links: { html: { href: "https://bitbucket.org/team/widget/pull-requests/5" } },
+    source: { branch: { name: 'say-"hi"' } }, destination: { branch: { name: "main" } } }] } } });
+  assert.equal((await forgeApi({ provider: "bitbucket", host: "bitbucket.org", fullName: "team/widget" }, "Bearer b", quoted.fetcher)!.openPullRequest({ head: 'say-"hi"', title: "T", body: "" })).number, 5);
+  assert.equal(new URL(quoted.asked[0]!.url).searchParams.get("q"), 'source.branch.name="say-\\"hi\\"" AND state="OPEN"', "a quote in the branch's name is escaped in Bitbucket's query, not dropped");
 });
 
 test("a host checks a branch or tag a new session names on the repository's remote, and gives repositories of one name folders of their own", async t => {
