@@ -30,6 +30,12 @@ name: Release check
 # can be: the image and its deploy, the app's packages (replaced on the release) and TestFlight. The npm lines take no
 # force, since npm never takes a version twice; their publish step looks again just before, as npm may show a new
 # version a little late.
+#
+# A version not released yet is then held while an issue is open with the label release-blocker or priority: P0
+# (scripts/release-blockers.mjs, which lists them with the run's token: each caller's check job grants issues: read).
+# Where GitHub doesn't answer, it fails rather than release unchecked. To release anyway, remove the label, or start the
+# workflow by hand on the tag with release-over naming the issues to release over: only those are passed over. A
+# version released already skips it, so a second run of its tag still passes without building.
 on:
   workflow_call:
     inputs:
@@ -42,6 +48,11 @@ on:
         required: false
         type: boolean
         default: false
+      release-over:
+        description: The open release blockers to release over, by issue number, such as 837 or "837, 606".
+        required: false
+        type: string
+        default: ""
     outputs:
       version:
         value: ${{ jobs.check.outputs.version }}
@@ -55,6 +66,7 @@ on:
         value: ${{ jobs.check.outputs.released }}
 permissions:
   contents: read
+  issues: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -125,3 +137,9 @@ jobs:
             exit 0
           fi
           node scripts/release-published.mjs "$PREFIX" "$VERSION"
+      - name: No open release blocker
+        if: steps.released.outputs.released != 'true'
+        env:
+          RELEASE_OVER: ${{ inputs.release-over }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-blockers.mjs
