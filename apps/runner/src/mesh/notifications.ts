@@ -17,7 +17,9 @@ import type { FailureLog } from "../failure-log.js";
 import { RunnerError } from "../protocol.js";
 import type { HostedSession } from "./runtime.js";
 import { StateSeal } from "./sealed.js";
-import { allowedPushEndpoint, encryptPushPayload, generateVapidKeys, vapidAuthorization, validP256Point, validVapidKeys, type VapidKeys } from "./web-push.js";
+import {
+  allowedPushEndpoint, encryptPushPayload, generateVapidKeys, pushSubscriptionGone, readPushAnswer, vapidAuthorization, validP256Point, validVapidKeys, type PushAnswer, type VapidKeys,
+} from "./web-push.js";
 
 const STATE_FILE = "notifications.json";
 const FEED_LIMIT = 50;
@@ -67,7 +69,7 @@ interface Kept {
   subscriptions: Subscription[];
 }
 
-export type PushSend = (endpoint: string, request: { headers: Record<string, string>; body: Uint8Array<ArrayBuffer> }) => Promise<number>;
+export type PushSend = (endpoint: string, request: { headers: Record<string, string>; body: Uint8Array<ArrayBuffer> }) => Promise<PushAnswer>;
 
 export interface NotifiedHost {
   reads(person: string, session: HostedSession): Promise<boolean>;
@@ -78,8 +80,7 @@ export interface NotifiedHost {
 
 const fetchSend: PushSend = async (endpoint, request) => {
   const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(PUSH_TIMEOUT_MS), headers: request.headers, body: request.body });
-  await response.body?.cancel().catch(() => {});
-  return response.status;
+  return readPushAnswer(response);
 };
 
 function fields(value: unknown, known: readonly string[]): Record<string, unknown> | undefined {
@@ -238,7 +239,7 @@ export class HostNotifications {
       }
       if (log && await this.host.off(me.person, subscription.device, log)) return false;
       try {
-        const status = await this.#send(subscription.endpoint, {
+        const answer = await this.#send(subscription.endpoint, {
           headers: {
             Authorization: vapidAuthorization(subscription.endpoint, this.#contact, keys, Math.floor(this.now() / 1000)), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
             TTL: payload.kind === "approval" ? "86400" : "14400", Urgency: payload.kind === "approval" ? "high" : "normal",
@@ -246,8 +247,8 @@ export class HostNotifications {
           },
           body: encryptPushPayload(body, subscription.p256dh, subscription.auth),
         });
-        if (status === 404 || status === 410) gone.add(subscription.id);
-        return status >= 200 && status < 300;
+        if (pushSubscriptionGone(subscription.endpoint, answer)) gone.add(subscription.id);
+        return answer.status >= 200 && answer.status < 300;
       } catch (error) {
         this.failures.report("Sending a Web Push failed", error);
         return false;

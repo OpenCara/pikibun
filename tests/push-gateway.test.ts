@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createDecipheriv, createECDH, generateKeyPairSync, hkdfSync, randomBytes, verify, type KeyObject } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, constants, type IncomingHttpHeaders, type ServerHttp2Session } from "node:http2";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +13,12 @@ import { clientAddress } from "../apps/server/src/forwarded.js";
 import { ApnsProvider, FcmProvider, PUSH_ALERT, type PushMessage, type PushOutcome, type PushProvider, type PushTarget } from "../apps/server/src/push/providers.js";
 import { PUSH_BODY_BYTES } from "../apps/server/src/push/web-push.js";
 import type { Env } from "../apps/server/src/types.js";
-import { allowedPushEndpoint, encryptPushPayload, generateVapidKeys, pushGateways, vapidAuthorization, type VapidKeys } from "../apps/runner/src/mesh/web-push.js";
+import {
+  allowedPushEndpoint, encryptPushPayload, generateVapidKeys, PUSH_GATEWAYS_ENV, pushGatewayEndpoint, pushGateways, pushSubscriptionGone, readPushAnswer, vapidAuthorization, type VapidKeys,
+} from "../apps/runner/src/mesh/web-push.js";
+import { HostNotifications, type PushSend } from "../apps/runner/src/mesh/notifications.js";
+import { FailureLog } from "../apps/runner/src/failure-log.js";
+import type { MeshLogs } from "../packages/shared/src/mesh-logs.js";
 import { testDatabase } from "./helpers/accounts.js";
 
 const ORIGIN = "https://push.example";
@@ -115,7 +120,7 @@ test("a phone subscribes with its token and the pushing host's VAPID key, and ge
   const { db } = await testDatabase();
   t.after(() => db.close());
   const off = await app.request(`${ORIGIN}/push/subscriptions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: "apns", token: APNS_TOKEN, key: host.publicKey }) }, { DB: db, APP_ORIGIN: ORIGIN });
-  assert.equal(off.status, 404, "a server that is no gateway takes no subscription");
+  assert.deepEqual([off.status, (await off.json() as { code: string }).code], [503, "push_gateway_off"], "a server that is no gateway now takes no subscription, and says to try later");
   assert.equal((await (await app.request(`${ORIGIN}/api/health`, {}, { DB: db, APP_ORIGIN: ORIGIN })).json() as { pushGateway?: unknown }).pushGateway, false);
 });
 
@@ -209,7 +214,112 @@ test("a device its provider says is gone is forgotten, and the host told so; a f
   g.providers.apns.next = { kind: "gone", reason: "Unregistered" };
   assert.equal((await g.call("POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a"))).status, 410, "a host forgets a subscription on 410");
   assert.equal(g.sqlite.prepare("SELECT COUNT(*) AS n FROM push_subscriptions").get()!.n, 0);
-  assert.equal((await g.call("POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a"))).status, 404);
+  const after = await g.call("POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a"));
+  assert.deepEqual([after.status, (await after.json() as { code: string }).code], [404, "no_subscription"], "and a push to it afterwards is told there is none");
+});
+
+test("a server that is no push gateway now answers 503, which a host keeps subscriptions through, and never 404 or 410", async t => {
+  const g = await gateway(t);
+  const host = generateVapidKeys();
+  const receiver = phone();
+  const { endpoint, id } = (await g.subscribe({ platform: "apns", token: APNS_TOKEN, key: host.publicKey })).body;
+  g.env.PUSH = undefined;
+  for (const [method, path, init] of [
+    ["POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a")],
+    ["POST", `/push/${"A".repeat(43)}`, pushRequest(endpoint!, host, receiver, "a")],
+    ["DELETE", `/push/${id}`, {}],
+    ["POST", "/push/subscriptions", { json: { platform: "apns", token: APNS_TOKEN, key: host.publicKey } }],
+  ] as const) {
+    const answer = await g.call(method, path, init);
+    assert.deepEqual([answer.status, (await answer.json() as { code: string }).code], [503, "push_gateway_off"], `${method} ${path}`);
+  }
+  assert.equal(g.sqlite.prepare("SELECT COUNT(*) AS n FROM push_subscriptions").get()!.n, 1, "nothing was removed while it was off");
+  assert.equal(g.providers.apns.sent.length, 0);
+  g.env.PUSH = g.push;
+  assert.equal((await g.call("POST", `/push/${id}`, pushRequest(endpoint!, host, receiver, "a"))).status, 201, "turned on again, it pushes to the same address");
+});
+
+test("a host forgets a gateway's subscription only on its 410 or its no_subscription, and a browser's on its push service's 404 or 410", async () => {
+  const id = "C".repeat(43);
+  const gateways = pushGateways(undefined);
+  const atGateway = `https://push.pikibun.com/push/${id}`;
+  const atBrowser = "https://fcm.googleapis.com/fcm/send/abc";
+  assert.deepEqual([pushGatewayEndpoint(atGateway, gateways), pushGatewayEndpoint(atBrowser, gateways), pushGatewayEndpoint(`https://push.team.example/push/${id}`, gateways)], [true, false, false]);
+  for (const [answer, gone] of [
+    [{ status: 410 }, true], [{ status: 404, code: "no_subscription" }, true], [{ status: 404 }, false], [{ status: 404, code: "not_found" }, false],
+    [{ status: 503, code: "push_gateway_off" }, false], [{ status: 502 }, false], [{ status: 429 }, false], [{ status: 201 }, false],
+  ] as const) assert.equal(pushSubscriptionGone(atGateway, answer, gateways), gone, `a gateway's ${JSON.stringify(answer)}`);
+  for (const [answer, gone] of [[{ status: 410 }, true], [{ status: 404 }, true], [{ status: 503 }, false], [{ status: 201 }, false]] as const) {
+    assert.equal(pushSubscriptionGone(atBrowser, answer, gateways), gone, `a push service's ${JSON.stringify(answer)}`);
+  }
+  assert.deepEqual(await readPushAnswer(Response.json({ error: "There is no such subscription.", code: "no_subscription" }, { status: 404 })), { status: 404, code: "no_subscription" });
+  assert.deepEqual(await readPushAnswer(new Response("<html>Not Found</html>", { status: 404, headers: { "Content-Type": "text/html" } })), { status: 404 }, "a proxy's page says no code");
+  assert.deepEqual(await readPushAnswer(Response.json({ code: "no_subscription", more: "x".repeat(5000) }, { status: 404 })), { status: 404 }, "a long answer isn't read through");
+  assert.deepEqual(await readPushAnswer(Response.json({ code: ["no_subscription"] }, { status: 404 })), { status: 404 });
+  assert.deepEqual(await readPushAnswer(Response.json({ code: "no_subscription" }, { status: 503 })), { status: 503 }, "only a 404's answer is read");
+});
+
+test("a host keeps a phone's subscription through a gateway that is off or a bare 404 at its address, and forgets it when the gateway says it is gone", async t => {
+  const previous = process.env[PUSH_GATEWAYS_ENV];
+  process.env[PUSH_GATEWAYS_ENV] = new URL(ORIGIN).hostname;
+  t.after(() => { if (previous === undefined) delete process.env[PUSH_GATEWAYS_ENV]; else process.env[PUSH_GATEWAYS_ENV] = previous; });
+  const g = await gateway(t);
+  const directory = await mkdtemp(join(tmpdir(), "push-gateway-host-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, "mesh"));
+  const [person, device, laptop] = ["p", "a", "l"].map(seed => seed.repeat(43)) as [string, string, string];
+  const devices = [{ key: device, kind: "app" }, { key: laptop, kind: "host" }];
+  const logs = { device: laptop, me: async () => ({ person, state: { devices } }), store: { user: async () => ({ devices, settings: {} }) } } as unknown as MeshLogs;
+  const browserEndpoint = "https://fcm.googleapis.com/fcm/send/ana-browser";
+  let browserStatus = 201;
+  let atGateway: (() => Response) | undefined;
+  const send: PushSend = async (endpoint, request) => {
+    if (endpoint === browserEndpoint) return { status: browserStatus };
+    return readPushAnswer(atGateway?.() ?? await app.request(endpoint, { method: "POST", headers: request.headers, body: request.body }, g.env));
+  };
+  const notifications = new HostNotifications(join(directory, "mesh"), logs, undefined, Date.now, new FailureLog(() => {}),
+    { reads: async () => true, described: async () => undefined, shares: async () => undefined, off: async () => false }, send);
+  const config = async () => await notifications.perform("notify-config", undefined, device) as { webPushKey: string; devices: { id: string }[] };
+  const listed = async () => (await config()).devices.map(item => item.id).sort();
+  const pushed = async () => (await notifications.perform("notify-test", {}, device) as { web: number }).web;
+  const keep = async (endpoint: string) => {
+    const receiver = phone();
+    return (await notifications.perform("notify-subscribe", { endpoint, keys: { p256dh: receiver.p256dh, auth: receiver.auth }, name: "Phone" }, device) as { device: { id: string } }).device.id;
+  };
+  const { webPushKey } = await config();
+  const onGateway = async (platform: "apns" | "fcm", token: string) => (await g.subscribe({ platform, token, key: webPushKey })).body as { id: string; endpoint: string };
+  const kept = await onGateway("apns", APNS_TOKEN);
+  const removed = await onGateway("apns", "b2".repeat(32));
+  const unregistered = await onGateway("fcm", FCM_TOKEN);
+  const ids = { kept: await keep(kept.endpoint), removed: await keep(removed.endpoint), unregistered: await keep(unregistered.endpoint), browser: await keep(browserEndpoint) };
+  const all = Object.values(ids).sort();
+  assert.equal(await pushed(), 4, "the gateway takes the host's pushes for each phone, as a push service does for the browser");
+  assert.deepEqual([g.providers.apns.sent.length, g.providers.fcm.sent.length], [2, 1]);
+
+  g.env.PUSH = undefined;
+  assert.equal(await pushed(), 1, "a gateway that is off delivers nothing");
+  assert.deepEqual(await listed(), all, "and its phones are kept");
+  g.env.PUSH = g.push;
+  for (const page of [
+    () => new Response("<html><body>404 Not Found</body></html>", { status: 404, headers: { "Content-Type": "text/html" } }),
+    () => new Response(null, { status: 404 }),
+    () => Response.json({ error: "This server is no push gateway.", code: "not_found" }, { status: 404 }),
+  ]) {
+    atGateway = page;
+    assert.equal(await pushed(), 1);
+    assert.deepEqual(await listed(), all, "a 404 at a gateway's address that isn't the gateway's no_subscription forgets no phone");
+  }
+  atGateway = undefined;
+
+  browserStatus = 404;
+  assert.equal(await pushed(), 3, "the gateway is back");
+  assert.deepEqual(await listed(), [ids.kept, ids.removed, ids.unregistered].sort(), "a browser's push service's 404 still forgets the browser");
+
+  assert.equal((await g.call("DELETE", `/push/${removed.id}`)).status, 204);
+  g.providers.fcm.next = { kind: "gone", reason: "UNREGISTERED" };
+  assert.equal(await pushed(), 1);
+  assert.deepEqual(await listed(), [ids.kept], "a subscription the gateway has no more (no_subscription), or whose device is gone (410), is forgotten");
+  assert.equal(await pushed(), 1, "and the phone it still has is pushed to");
 });
 
 test("one address makes a bounded number of subscriptions an hour, an IPv6 network counting as one", async t => {
