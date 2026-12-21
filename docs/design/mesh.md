@@ -419,7 +419,7 @@ says which phase brought a row back.
 | A workspace's database in Postgres | The workspace's database, kept sealed by the host an owner chose ([phase 3](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it)) |
 | A workspace's memory | Back, in that database |
 | Build caches | Nothing: a session builds from what its sandbox holds |
-| Placing a session on the least loaded host | A person chooses a host; auto mode chooses the model among the host's ([phase 5](mesh-brought-back.md#phase-5-auto-mode)) |
+| Placing a session on the least loaded host | A person chooses a host; auto mode chooses the model among the host's ([phase 5](mesh-brought-back.md#phase-5-auto-mode)). An agent's `create` with placement conditions is back (#821): its host picks, among the hosts that meet them by what each reports of its hardware, the one with the fewest active sessions; with none, the session starts on the agent's host or the one it names ([Placement on the mesh](host-placement.md#placement-on-the-mesh)) |
 | A workspace's presets, and deleting and restoring a workspace | A member leaves; the first owner hands the workspace over |
 | Sessions a person keeps on their own computer for themselves alone (private sessions, `pikibun serve`), and portable sessions | [Personal sessions](mesh-personal-sessions.md): in no workspace, on the person's own hosts, run directly on the host and answered to their devices alone |
 | A person's environment variables for their sessions | Back: a private preference, given by the person's hosts to the sessions they start for them, with the server's bounds ([preferences](mesh-preferences.md#the-environment-of-a-persons-sessions)) |

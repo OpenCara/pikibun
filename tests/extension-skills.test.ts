@@ -296,7 +296,7 @@ test("in a session's extensions, pr-flow and sub-agents offer their skills throu
   t.after(() => session.shutdown());
   const first = await session.beforeAgentStart("Fix the parser", undefined);
   assert.match(first["piki:pr-flow"]!, /4\. Wait for review: 45 minutes/, "a host that never asks for skills gets the whole procedure, as connectors from before this do");
-  assert.match(first["piki:sub-agents"]!, /- Where: Pikibun places each sub-agent/);
+  assert.match(first["piki:sub-agents"]!, /- Where: a sub-agent with no placement conditions starts on this session's host/);
   const provided = await session.skills(["piki:pr-flow", "piki:sub-agents", "piki:gh"]);
   assert.deepEqual(provided.map(item => [item.source, item.skills.map(skill => [skill.name, skill.file, skill.files.map(file => file.path)])]), [
     ["piki:pr-flow", [["pull-request-flow", "SKILL.md", ["SKILL.md"]]]],

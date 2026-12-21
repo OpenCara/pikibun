@@ -8,9 +8,8 @@ export const subAgentsFlags = Object.freeze({
     + "\"min_free_memory_gb=4, platform=linux\". Keys: gpu (true or false), gpu_vendor, gpu_memory_gb, min_cpus, min_memory_gb, min_free_memory_gb, "
     + "min_free_disk_gb, platform, arch, hosts and models (lists separated by |)",
   models: "Model patterns for sub-agents that name no model, separated by commas: model ids, provider/model, or globs such as anthropic/*. "
-    + "Any of them may run a sub-agent, and load decides among them (their order only breaks ties). Empty runs them on the session's own model, on whichever host offers it",
-  balance: "Let Pikibun place every sub-agent on the least loaded host that meets its conditions, even when neither the agent nor the placement setting names any. "
-    + "Off, a sub-agent with no conditions runs on the host of the model it names",
+    + "The host chosen is one that offers a match, the one with the fewest active sessions among them; the first pattern it matches runs the sub-agent. Empty runs them on the session's own model",
+  balance: "Add an empty placement to a create that has none. An empty placement chooses no host: such a sub-agent starts on the session's own host, as with this off",
   "max-sub-agents": "How many sub-agents one message may start. Empty sets no limit; 0 lets the agent start none",
   notify: "Have each sub-agent's outcome sent back to the session that started it once it finishes",
   delegate: "When the agent hands work to sub-agents: when-useful (independent parts that can run at once, or that need hardware or models this host lacks) or when-asked (only when the person asks)",
@@ -101,10 +100,8 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export class SubAgentsState {
   started = 0;
-  placementUnsupported = false;
   modelsRefused = false;
-  balanceRefused = false;
-  readonly #pending = new Map<string, { balanced: boolean }>();
+  readonly #pending = new Set<string>();
 
   newMessage(): void {
     this.started = 0;
@@ -118,53 +115,37 @@ export class SubAgentsState {
       return { block: `This message already started ${this.started} sub-agents${this.#pending.size ? ` and is starting ${this.#pending.size} more` : ""}, the most the workspace's max-sub-agents allows. `
         + "Collect their results (sessions wait or read), then do the rest in this session or in a later message." };
     }
-    let balanced = false;
-    if (!this.placementUnsupported && input.host_environment !== true) {
+    if (input.host_environment !== true) {
       const given = record(input.placement) ? { ...input.placement } : undefined;
       const namesModel = typeof input.model === "string" && input.model !== "";
       const defaults: Placement = { ...settings.placement };
       if (namesModel || this.modelsRefused || (given && "models" in given)) delete defaults.models;
       const merged: Record<string, unknown> = { ...defaults, ...given };
       if (!namesModel && !this.modelsRefused && !("models" in merged) && settings.models.length) merged.models = [...settings.models];
-      balanced = !given && !Object.keys(merged).length;
-      if (given || Object.keys(merged).length || (settings.balance && !this.balanceRefused)) input.placement = merged;
-      else balanced = false;
+      if (given || Object.keys(merged).length || settings.balance) input.placement = merged;
     }
     if (settings.notify && typeof input.message === "string" && input.notify === undefined) input.notify = true;
-    this.#pending.set(callId, { balanced });
+    this.#pending.add(callId);
     return {};
   }
 
   observe(call: { toolName: string; toolCallId?: string; input: Record<string, unknown>; content: readonly { type: string; text?: string }[]; isError: boolean },
     settings: SubAgentsSettings): string | undefined {
     if (call.toolName !== "sessions" || call.input.action !== "create") return undefined;
-    const pending = this.#pending.get(call.toolCallId ?? "");
     this.#pending.delete(call.toolCallId ?? "");
     const text = call.content.map(item => item.type === "text" ? item.text ?? "" : "").join("\n");
     if (call.isError) {
-      if (pending?.balanced && /No host offers/.test(text) && !this.balanceRefused) {
-        this.balanceRefused = true;
-        return "[sub-agents] Pikibun couldn't place this sub-agent by load: no host offers its model. The extension stops adding a placement of its own for this session: call create again.";
-      }
-      if (/takes no placement|Unexpected sessions tool field/.test(text) && !this.placementUnsupported) {
-        this.placementUnsupported = true;
-        return "[sub-agents] This Pikibun server can't place sessions by host conditions yet, so placement is left out from now on: "
-          + "call create again, naming the model (a model list returns, which also names its host) for where the sub-agent should run.";
-      }
-      if (/placement models|child_models_disabled/.test(text) && !this.modelsRefused) {
+      if (/runs the sessions agents start on their parent's model/.test(text) && !this.modelsRefused) {
         this.modelsRefused = true;
         return "[sub-agents] This workspace runs sub-agents on this session's own model, so models are left out of placement from now on: call create again.";
       }
-      const unsandboxed = /without a sandbox|runs sessions without one/.test(text);
-      const sandboxNote = "Pikibun keeps the sub-agents of a sandboxed session in a sandbox, so hosts that run sessions without one are left out (sessions list shows each host's sandbox). "
-        + "Don't work around it: only where the message you work on asks for such a host, call create with host_environment: true and placement {hosts: [its id]}.";
-      if (/No host qualifies|No model you may use matches|No host offers/.test(text)) {
+      if (/No host qualifies for placement|No host reports/.test(text)) {
         const defaults = placementText(settings.placement);
         return `[sub-agents] No host met this sub-agent's conditions${defaults ? ` (the workspace adds ${defaults} to every sub-agent)` : ""}. `
-          + "Relax the conditions you set (sessions list shows each host's hardware and load), or do the work in this session, or tell the person what it needs."
-          + (unsandboxed ? ` ${sandboxNote}` : "");
+          + "Relax the conditions you set (sessions list shows each host's hardware and active sessions), name a host in placement hosts, do the work in this session, or tell the person what it needs."
+          + (/without a sandbox/.test(text) ? " Conditions never place a sandboxed session's sub-agent on a host that runs sessions without a sandbox: name such a host in placement hosts "
+            + "only where the message you work on asks for one." : "");
       }
-      if (unsandboxed) return `[sub-agents] ${sandboxNote} Otherwise name a model on a sandboxed host, or do the work in this session.`;
       return undefined;
     }
     this.started++;
@@ -175,7 +156,7 @@ export class SubAgentsState {
     const placement = record(result.placement) ? result.placement : undefined;
     const host = placement && record(placement.host) ? placement.host : undefined;
     const message = record(result.message) ? result.message : undefined;
-    const where = host ? ` on host ${String(host.name ?? host.id)} (load ${String(placement!.load)}, the least loaded of ${String(placement!.qualified)} that qualified)` : "";
+    const where = host ? ` on host ${String(host.name ?? host.id)} (${String(placement!.activeSessions)} active sessions, the fewest of the ${String(placement!.qualified)} hosts that met its placement)` : "";
     const left = settings.maxSubAgents - this.started;
     const collect = message
       ? (call.input.notify === true ? `It reports back when it finishes; meanwhile carry on, and before you answer, collect its result with sessions wait {session: "${String(session.id ?? "")}", message_id: "${String(message.id ?? "")}"}.`
@@ -186,7 +167,7 @@ export class SubAgentsState {
   }
 }
 
-export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgentsState, "placementUnsupported" | "modelsRefused"> & { balanceRefused?: boolean }): string {
+export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgentsState, "modelsRefused">): string {
   if (settings.maxSubAgents === 0) return "## Sub-agents\n\nThis workspace lets no message start sub-agent sessions: do the work in this session.";
   const defaults = placementText(state.modelsRefused ? Object.fromEntries(Object.entries(settings.placement).filter(([key]) => key !== "models")) : settings.placement);
   const models = !state.modelsRefused && settings.models.length ? settings.models.join(", ") : "";
@@ -196,12 +177,12 @@ export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgen
     "With the sessions tool you can hand sub-tasks to sub-agents: new sessions you start with sessions create {title, message, placement?, model?, thinking?}, each on the host that suits its task. "
       + "Without the sessions tool (the workspace adds it as Other sessions), none of this applies.",
     whenLine(settings),
-    state.placementUnsupported
-      ? "- Where: this Pikibun server can't place by host conditions; name a model sessions list returns, which runs on that model's host."
-      : `- Where: Pikibun places each sub-agent on the least loaded online host you may start sessions on that meets its placement: {gpu: true} for rendering, ML or CUDA work, min_cpus and min_memory_gb for heavy builds, min_free_disk_gb for large data, platform and arch for platform-specific work${state.modelsRefused ? "" : ", models for the models a task may run on (a strong one for hard work, a fast one for simple work; any match qualifies and load decides, so name one alone to insist on it)"}. sessions list shows each host's hardware, active sessions and load. The result names the host it chose.`,
-    ...(defaults || models || (settings.balance && !state.placementUnsupported && !state.balanceRefused) ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[
+    "- Where: a sub-agent with no placement conditions starts on this session's host, or on the one host placement hosts names (its id, as sessions list returns it). "
+      + "With conditions and no hosts, this session's host chooses, among the hosts you may start sessions on that offer the sub-agent's model and meet every condition, the one with the fewest active sessions: "
+      + `{gpu: true} for rendering, ML or CUDA work, min_cpus and min_memory_gb for heavy builds, min_free_disk_gb for large data, platform and arch for platform-specific work${state.modelsRefused ? "" : ", models for the models a task may run on (a strong one for hard work, a fast one for simple work; any match qualifies, so name one alone to insist on it)"}. `
+      + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen, and a refusal says what each host lacks.",
+    ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[
       defaults ? `conditions ${defaults}` : "", models ? `models ${models} for sub-agents that name no model` : "",
-      settings.balance && !state.placementUnsupported && !state.balanceRefused ? "placement on the least loaded qualifying host for every sub-agent" : "",
     ].filter(Boolean).join("; ")}.`] : []),
     ...howManyLine(settings),
     "- Each sub-agent starts knowing nothing of this conversation: its message carries the whole task: the goal, the repository and branch to work on, the files concerned, the constraints, what to report back and when it is done. Have each work on a branch of its own where several change one repository.",
