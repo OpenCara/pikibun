@@ -108,8 +108,11 @@ both, so its person can see afterwards that an agent left the sandbox or crossed
   `asked` (`host_environment: true`) or `inherited` (left out, beside a parent that runs directly on the host) on a
   host that has a sandbox, and `unsandboxed` on a host without one, where every session runs on the host.
   `fromWorkspace` is the asking session's workspace, for a session started in another one. The new session's
-  readers see the asking session's title, as they see it in the header of the message a `create` sends with it.
-  The app shows an event's fields as they are (**Activity**).
+  readers see the asking session's title. For a session started in another workspace, that puts a line of the
+  asking workspace's into the new one's activity, whether or not the `create` sends a message (whose header shows
+  the title too). It is accepted: only the asking session's owner starts a session in another workspace of theirs,
+  in a message they sent themselves, and the event already named the asking session's ID and workspace. The app
+  shows an event's fields as they are (**Activity**).
 - **The ledger of what the host allowed** (`mesh/allowed.json`,
   [What a host allowed that the merged log refuses](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
   Its `create` entry carries the same `hostEnvironment`, `fromWorkspace` and `fromTitle`, and names the asking
