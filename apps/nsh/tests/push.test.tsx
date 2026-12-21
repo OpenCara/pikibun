@@ -48,6 +48,53 @@ async function openNotifications(app: Awaited<ReturnType<typeof openPhone>>) {
   await app.waitFor("id:notifications-device-toggle");
 }
 
+const WEB_PUSH_KEY = `B${"k".repeat(86)}`;
+const browserDevice = { id: "d-browser", kind: "web", name: "Firefox on Linux", createdAt: "2026-11-20T10:00:00.000Z", current: true };
+const pushSubscription = { endpoint: "https://updates.push.services.mozilla.com/wpush/v2/ada", keys: { p256dh: `B${"p".repeat(86)}`, auth: "a".repeat(22) }, name: "Firefox on Linux" };
+const notificationsOnHere = { ...signedIn, [`pikibun.notifications.${user.id}`]: "on", [`pikibun.notificationDevice.${user.id}`]: browserDevice.id };
+
+async function openBrowser(listed: boolean, storage: Record<string, string> = notificationsOnHere) {
+  const asked = { subscribe: [] as unknown[], unsubscribed: 0 };
+  const app = await open("../TestApp.tsx", {
+    platform: "web", storage,
+    network: server({
+      [`GET ${ORIGIN}/api/notifications/config`]: { body: { preferences, devices: listed ? [browserDevice] : [], webPushKey: WEB_PUSH_KEY, pushesToPhones: false } },
+      [`POST ${ORIGIN}/api/notifications/devices`]: { body: { device: browserDevice } },
+      [`DELETE ${ORIGIN}/api/notifications/devices/${browserDevice.id}`]: { status: 404, body: { error: "None of your hosts that are up pushes to such a browser.", code: "not_found" } },
+      [`GET ${ORIGIN}/api/notifications/feed*`]: { body: { notifications: [], cursor: "c1" } },
+    }),
+    host: { handlers: {
+      "page.route": "#/", "page.setRoute": null, "page.open": null, "page.base": "https://ada.example",
+      "page.notifications.support": () => ({ kind: "push", permission: "granted" }),
+      "page.notifications.subscribe": (args: unknown) => { asked.subscribe.push(args); return pushSubscription; },
+      "page.notifications.unsubscribe": () => { asked.unsubscribed++; return null; },
+    } },
+  });
+  await app.waitFor("id:session-row-s1");
+  return { app, asked, subscribed: () => bodies(app, "POST", `${ORIGIN}/api/notifications/devices`) };
+}
+
+describe("Web Push in a browser", () => {
+  test("a browser with notifications on subscribes again with its host each time it opens, and keeps the ID it was given", async () => {
+    const first = await openBrowser(true);
+    await first.app.waitUntil(() => first.subscribed().length === 1);
+    expect(first.subscribed()).toEqual([{ kind: "web", ...pushSubscription }]);
+    expect(first.asked.subscribe).toEqual([{ webPushKey: WEB_PUSH_KEY }]);
+    expect(first.app.storage()[`pikibun.notificationDevice.${user.id}`]).toBe(browserDevice.id);
+    const again = await openBrowser(true, first.app.storage());
+    await again.app.waitUntil(() => again.subscribed().length === 1);
+    expect(again.subscribed()).toEqual([{ kind: "web", ...pushSubscription }]);
+    expect([again.asked.unsubscribed, again.app.storage()[`pikibun.notifications.${user.id}`]]).toEqual([0, "on"]);
+  });
+
+  test("a browser whose saved ID its host no longer lists turns notifications off, as removed from another device", async () => {
+    const { app, asked, subscribed } = await openBrowser(false);
+    await app.waitUntil(() => asked.unsubscribed === 1);
+    expect(subscribed()).toEqual([]);
+    expect([app.storage()[`pikibun.notifications.${user.id}`], app.storage()[`pikibun.notificationDevice.${user.id}`]]).toEqual([undefined, undefined]);
+  });
+});
+
 describe("pushes on iPhone", () => {
   test("a push that names no page of the app opens nothing", () => {
     expect(pushedRoute({ aps: {}, body: { path: "/#/s/s1", origin: ORIGIN } })).toEqual({ route: { name: "session", sessionId: "s1" }, origin: ORIGIN });
