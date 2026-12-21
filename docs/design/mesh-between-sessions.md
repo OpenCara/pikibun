@@ -102,25 +102,49 @@ Nothing asks a person before an agent starts a session directly on its host or r
 something should, and whether a switch should turn either off, is left to a later decision (#810). The host records
 both, so its person can see afterwards that an agent left the sandbox or crossed workspaces:
 
-- **The new session's activity.** `session.created` names the parent (or a workspace's schedule) and, where they
-  hold, `hostEnvironment` and `fromWorkspace`. `hostEnvironment` is `asked` (`host_environment: true`) or
-  `inherited` (left out, beside a parent that runs directly on the host), for a session that runs directly on a host
-  that has a sandbox. `fromWorkspace` is the asking session's workspace, for a session started in another one. The
-  app shows an event's fields as they are (**Activity**). A session an agent started on a host without a sandbox,
-  where every session runs without one, has no `hostEnvironment`.
+- **The new session's activity.** `session.created` names the asking session by its ID, `parent` (or `by` a
+  workspace's schedule), and by its title, `fromTitle` (one line, cut to 100 characters), and, where they hold,
+  `hostEnvironment` and `fromWorkspace`. `hostEnvironment` says why the session runs directly on the host:
+  `asked` (`host_environment: true`) or `inherited` (left out, beside a parent that runs directly on the host) on a
+  host that has a sandbox, and `unsandboxed` on a host without one, where every session runs on the host.
+  `fromWorkspace` is the asking session's workspace, for a session started in another one. The new session's
+  readers see the asking session's title, as they see it in the header of the message a `create` sends with it.
+  The app shows an event's fields as they are (**Activity**).
 - **The ledger of what the host allowed** (`mesh/allowed.json`,
   [What a host allowed that the merged log refuses](mesh-sessions.md#what-a-host-allowed-that-the-merged-log-refuses)).
-  Its `create` entry carries the same `hostEnvironment` and `fromWorkspace`. Each `list`, `search`, `read`, `ask`,
-  `send`, `stop` and `archive` the sessions tool did in another workspace is an entry `reached:` and the action, in
-  that workspace, with `fromWorkspace`, and with the session where it is on this host. One on another host is
-  entered without it, and the host asked enters the request as it enters any `between`. Each one done counts, reads
-  and lists too (another host's `between` doesn't count those), so a listed entry never says it happened 0 times. A
-  refused call enters nothing. The review decides these entries again as it decides the others: one with a session by the permission the
-  action needs there, one without by the person's membership. `pikibun mesh allowed` names the marks of what it
-  lists.
-- **Not recorded**: which session asked, beyond its workspace (and the parent of a session it started), and the
-  content that crossed. The ledger keeps seven days, and `pikibun mesh allowed` lists only what the logs refuse
-  later: the rest is read in the file.
+  Its `create` entry carries the same `hostEnvironment`, `fromWorkspace` and `fromTitle`, and names the asking
+  session by its ID as `fromSession`, since the entry has no `parent`. Each `list`, `search`, `read`, `ask`, `send`,
+  `stop` and `archive` the sessions tool did in another workspace is an entry `reached:` and the action, in that
+  workspace, with `fromWorkspace`, `fromSession` and `fromTitle`, and with the session where it is on this host.
+  One on another host is entered without it, and the host asked enters the request as it enters any `between`. Each
+  one done counts, reads and lists too (another host's `between` doesn't count those), so a listed entry never says
+  it happened 0 times. A refused call enters nothing. `fromSession` is part of an entry's key, so each asking
+  session has entries of its own; `fromTitle` isn't, and an entry keeps the latest title it was given. The review
+  decides these entries again as it decides the others: one with a session by the permission the action needs
+  there, one without by the person's membership. An entry written before these marks has none, and reads as
+  before; one with a `hostEnvironment` it doesn't know is dropped when the file is read, as any entry it can't read.
+- **Where it is read.** `pikibun mesh allowed --all` lists every entry the ledger keeps, most recent first, each
+  with its fields, before the entries the logs refuse; without `--all` it lists only those, as before. The app lists
+  what agents did on the host's page (**Settings → Hosts →** the host **→ What agents did here**, for the host's
+  own person, in the app and not in a browser): each session an agent started that runs directly on the host or in
+  another workspace than the asking session's, and each reach into another workspace, at most 200 of the last seven
+  days, as a line such as "An agent in Team's session “Fix the parser” read the session “Notes” of Personal". The
+  host answers it with the names it knows (`agent-activity`, an `own` action, in
+  `packages/shared/src/mesh-agent-activity.ts`), and an older connector's answer, which doesn't know the action,
+  says to update it.
+- **Not recorded**: the content that crossed. A session another host asked for names that host's session as
+  `<session>.<host>`, as the asking host gave it.
+
+**Why a host without a sandbox is marked.** On such a host every session runs on the host, so `hostEnvironment`
+once said nothing new there and was left out (#820). But the record is there to show that an agent started work
+outside a sandbox, and on such a host every session an agent starts is that, the case of a sandboxed agent on
+another host that starts one there with a message included (#812). So a session an agent or a workspace's schedule
+starts there says `unsandboxed`, a value of its own rather than `asked` or `inherited`, which would claim a choice
+that made no difference there. A person's own session is marked on neither kind of host: that is their choice,
+made on the screen that shows it ([security-rationale](security-rationale.md)). A session an agent starts in its
+person's **Personal** workspace, which a host with a sandbox runs on the host by default, is still unmarked where
+neither `host_environment` nor a parent on the host put it there (a workspace's schedule, or a relayed message to a
+session on the host).
 
 ### Across hosts
 
@@ -215,15 +239,25 @@ its workspace; refused: an ask or send where the owner only views, a scheduled r
 one didn't start, its list there and its read on another host there, a session in a workspace they aren't a member of,
 a workspace named that isn't the session's, a collaborator's read and list there, a workspace the host doesn't follow
 for them, and another host's agent asking for a session outside the workspace it asked in. Each reach that was done
-is told to the host, with the workspace it came from, and no refused one is.
+is told to the host, with the workspace and the session it came from, and no refused one is. A session started in
+another workspace, and one another host's agent asked for, is started with the asking session's ID (with its host,
+for another host's) and title.
 
 `tests/mesh-between.test.ts`, on a real host whose sessions are stood in for: a sandboxed session of a workspace lists,
 reads and messages its owner's Personal session, which runs directly on the host, in a message the owner sent, and in a
 message relayed from another session reaches none of it (today's rule, pinned for #810); the host's ledger has each
-reach into Personal with the workspace it came from. Sessions an agent started with `host_environment`, beside a parent
-on the host, in the sandbox, in another workspace, and beside a parent on the host in another workspace each say so
-in `session.created` and in the ledger. The ledger keeps those marks in its file and on its list, and
-`pikibun mesh allowed` names them.
+reach into Personal with the workspace and the session it came from. Sessions an agent started with
+`host_environment`, beside a parent on the host, in the sandbox, in another workspace, and beside a parent on the host
+in another workspace each say so in `session.created` and in the ledger, with the asking session's title (and in the
+ledger its ID); the app's `agent-activity` lists all of them but the one in the sandbox, with the workspaces' names
+and the sessions' titles, and `pikibun mesh allowed --all` lists them with their marks, while `pikibun mesh allowed`
+still lists only what the logs refuse. On a host without a sandbox, sessions an agent started, with
+`host_environment` or without, in this workspace or another, say `hostEnvironment: unsandboxed`, in the event and
+the ledger. The ledger keeps those marks in its file and on its list, an entry for each asking session with its
+latest title, and reads an older entry without them; `pikibun mesh allowed` names them, and so does `--all`, most
+recent first; the app's line for each kind of entry reads from what it holds, and what isn't an entry is left out.
+`apps/nsh/tests/settings.test.tsx`: the host's page lists them as those lines, with whose message, how often and
+when, says when there is nothing, and passes on an older connector's refusal; a browser doesn't ask.
 
 `tests/mesh-between.test.ts`, *placement*: with this host and four others stood in for (a GPU host, a large host
 without a sandbox, an older host that reports no hardware, and another member's), `list` reports each host's active

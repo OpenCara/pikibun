@@ -190,9 +190,10 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   runs without a sandbox.
 - **Recorded, not approved.** No approval shows the target, as the Pikibun server's did. The host that starts the
   session records it instead: `session.created` in the new session's activity says `hostEnvironment: asked` or
-  `inherited` where it runs directly on a host that has a sandbox, and the `create` in the host's ledger of what it
-  allowed says the same ([What the host records](mesh-between-sessions.md#what-the-host-records)). A session started
-  with a message on a host without a sandbox isn't marked, as every session there runs without one.
+  `inherited` where it runs directly on a host that has a sandbox, and `unsandboxed` on a host without one, where
+  every session an agent starts runs on the host, with the asking session's title; the `create` in the host's ledger
+  of what it allowed says the same, with the asking session's ID, and the host's page in the app lists it
+  ([What the host records](mesh-between-sessions.md#what-the-host-records)).
 
 ### Sessions directly on a host
 

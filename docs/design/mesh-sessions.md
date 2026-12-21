@@ -300,8 +300,9 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
   without a device, what was done for a person inside a session (`act:` and the permission it took), which is each
   request once more and every tool call of a message's run. A session an agent started, and what an agent's
   sessions tool did in another workspace (`reached:` and its action), also say whether that session runs directly on
-  the host and why (`hostEnvironment`), and which workspace the agent asked from (`fromWorkspace`)
-  ([What the host records](mesh-between-sessions.md#what-the-host-records)).
+  the host and why (`hostEnvironment`), and which workspace and session the agent asked from (`fromWorkspace`,
+  `fromSession` and `fromTitle`) ([What the host records](mesh-between-sessions.md#what-the-host-records)).
+  `pikibun mesh allowed --all` lists every entry it keeps, most recent first, with its fields.
 - **The review.** Once its logs have changed, the host decides every entry of the ledger again, against the logs
   as they are now: after a sync, after a peer said a log changed, and before it next answers anything. An entry they refuse leaves the
   ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
