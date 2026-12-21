@@ -18,6 +18,7 @@ import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
+import { HostAgentActivitySection } from "./host-agents";
 import { BROWSER_ONLY, BROWSER_TRUST, BrowserOnlyNote, confirmWhere, HostTokenTrustSection } from "./token-trust";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
@@ -287,6 +288,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         </View>
       </Section>
       <If when={connector().role === "owner"}><HostFormerSessionsSection connector={connector()} /></If>
+      <If when={connector().role === "owner"}><HostAgentActivitySection connector={connector()} /></If>
       <If when={owner()}>
         <Section title="Danger zone" testID="host-danger">
           <Row title="Revoke host" hint={connector().revokedAt ? `Revoked ${timestamp(connector().revokedAt!)}` : "Disconnects its runtime and blocks work in every connected workspace"}

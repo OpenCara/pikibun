@@ -290,10 +290,15 @@ server.
   than the open one's is refused, naming it, and so is a missing base when several are open. With none open, one is
   opened against the base asked for, or the repository's default branch. A push that asks for none is told of the
   open one for its branch.
+- **On GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and GitHub Enterprise** the host finds and opens the pull
+  request by the same rules, with the credential that pushed (`apps/runner/src/mesh/forges.ts`): found by the branch
+  alone, another base refused, naming it. It doesn't check the pushed tip there, reports an open draft as it is
+  rather than make it ready, and tells a push that asks for no pull request nothing.
 - **A push is completed once**, by the tool call that asked for its credential. What a host remembers of a push
   between the two is in memory: a host that restarts in between opens no pull request for it, and the tool says
   that completion wasn't confirmed.
-- **Other forges**: the branch is pushed, and a pull request is refused before the push, in words.
+- **A Git server without a forge's API**: the branch is pushed, and a pull request is refused before the push, in
+  words.
 
 ## What it doesn't protect against
 

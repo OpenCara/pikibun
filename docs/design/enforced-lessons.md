@@ -201,7 +201,14 @@ connector's, so it reaches hosts with a `cli-v` release.
   pull request is against another base, naming it and its base, rather than open a second one. Several open with
   different bases and no `base` is refused too, naming each. A draft against a long-lived feature branch, marked ready
   without `base`, had opened a second, ready pull request against `main` that the review flow could have merged
-  (#615, #622). Other forges still look an open pull request up by head and base.
+  (#615, #622). GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and GitHub Enterprise follow the same rules
+  (#714): `pushComplete` passes `base` only when the push gave one, and each forge lists the branch's open pull
+  requests with its own filter (GitLab's `source_branch`, Bitbucket's `q` on `source.branch.name`, Azure DevOps'
+  `searchCriteria.sourceRefName`, GitHub Enterprise's `head`). Gitea's list has no filter for the source branch, so
+  the host reads the open pull requests 50 a page, at most 10 pages, and keeps the branch's. A pull request from a
+  fork's branch of the same name doesn't count. A listing that fails opens nothing. On these forges an open draft
+  is reported as it is, not made ready. Where a forge refuses the new pull request, the host lists again and uses
+  one against that base if it is there now, since two pushes of the branch can cross.
 - **The runner keeps the broker's words.** A GitHub effect the broker refused before reaching GitHub (4xx but 409) is
   `failed` with the broker's reason, such as the rate limit, rather than "outcome is ambiguous", which sent agents
   inspecting GitHub for an effect that never left Pikibun. A 409 (already attempted) and a 5xx stay `interrupted`, now

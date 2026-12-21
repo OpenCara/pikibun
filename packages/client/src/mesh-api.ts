@@ -53,6 +53,7 @@ import { parseTemplate, TEMPLATE_ID, templateLimits, templateName, type Workspac
 import { environment, preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
 import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
+import { parseAgentActivities } from "../../shared/src/mesh-agent-activity";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
 
 export * from "./mesh-names";
@@ -2171,6 +2172,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const said = await ownAsk(await ownHost(params.host), "former-sessions", undefined, Math.max(askMs, DESCRIBE_MS * 6));
       return { sessions: formerSessions(said.sessions), more: typeof said.more === "number" && Number.isSafeInteger(said.more) && said.more > 0 ? said.more : 0,
         directory: typeof said.directory === "string" ? said.directory : "" };
+    },
+    "GET /api/connectors/:host/agent-activity": async ({ params }) => {
+      const host = await ownHost(params.host);
+      const said = await ownAsk(host, "agent-activity").catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 400 && error.message === "Invalid mesh request") {
+          throw new ApiError(409, "connector_update_required", `${host.name} runs a connector that doesn't list what agents did there yet: update it with npx pikibun@latest connect.`);
+        }
+        throw error;
+      });
+      return { activity: parseAgentActivities(said.activity) };
     },
     "POST /api/connectors/:host/former-sessions": async ({ params, body }) => {
       const host = await ownHost(params.host);
