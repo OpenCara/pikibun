@@ -107,6 +107,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0" }] } },
     [`GET ${ORIGIN}/api/connectors/c1/extensions`]: { body: { role: "owner", automaticTools: false, requests: [], workspaces: [] } },
     [`GET ${ORIGIN}/api/connectors/c1/former-sessions`]: { body: { sessions: [], more: 0, directory: "/Users/ada/.local/share/pikibun/connector/runner" } },
+    [`GET ${ORIGIN}/api/connectors/c1/agent-activity`]: { body: { activity: [] } },
     [`POST ${ORIGIN}/api/connectors/pairings`]: { status: 201, body: { pairing: { id: "p1", code: "pair-secret-code", expiresAt: "2099-01-01T00:00:00.000Z" } } },
     [`GET ${ORIGIN}/api/workspaces/w1/sources`]: { body: { sources: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/connections`]: { body: { connections: [] } },

@@ -17,7 +17,9 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | After resolving a merge, search for conflict markers left behind (#644) | `tests/no-conflict-markers.test.ts` fails on a line of a tracked text file that starts with `<<<<<<< `, `>>>>>>> ` or `\|\|\|\|\|\|\| `, or is `=======` alone, naming the file and line; in `check:rules`. Nothing tracked needs an exclusion: a Markdown setext heading of exactly seven `=` would be one, and none is |
 | A new mesh, host or sandbox test file goes in the macOS and Windows job's list too (#632) | `tests/platform-tests.test.ts` reads the `platforms` job of `.github/workflows/ci.yml` and fails on a `tests/` file named `mesh*`, `host-*`, `sandbox*`, `native-*`, `windows-*`, `pi-file-tools`, `private-file` or `program-path` that is neither in its list nor in the test's exclusions, each with its reason (`mesh-relay` runs in the `mesh-wasm` job beside its relay), and on a name in either that doesn't exist; in `check:rules` |
 | `pnpm --filter pikibun run shrinkwrap` fails under npm 12 | `packages/cli/scripts/shrinkwrap.mjs` copies `package-lock.json` to `npm-shrinkwrap.json` instead of running `npm shrinkwrap`, which npm 12 dropped. The two are the same file under another name since npm 7 |
-| Release the connector before the server that raises `MINIMUM_CONNECTOR_VERSION`; pin only an extension version npm has | `release-server.yml`'s `prerequisites` job (`scripts/release-prerequisites.ts`) fails the release while npm lacks either, before the image is built |
+| Pin only an extension version npm has | `release.yml`'s `npm` job (`scripts/release-prerequisites.ts`) fails the connector's release while npm lacks a pinned version, or has it with another integrity, before anything is published |
+| Release the connector before the app that installs it, and wait for npm (#606) | `release-app.yml`'s `prerequisites` job (`scripts/release-app-connector.mjs`) fails the app's release before any platform is built while npm lacks the `pikibun` version that `scripts/app-version.mjs` pins ([below](#release-blockers-and-the-apps-connector)) |
+| Don't release while an issue triaged "fix before release" is open (#837) | `release-check.yml` fails every line's release while an issue labelled `release-blocker` or `priority: P0` is open (`scripts/release-blockers.mjs`), unless a run by hand names it in `release-over` ([below](#release-blockers-and-the-apps-connector)) |
 | Tests ignore the host's own model provider keys and Pi login (#545) | `tests/setup.ts`, which `pnpm test`, `pnpm check:rules` and CI's test steps load with `--import`, clears the variables Pi reads for them and gives Pi a temporary agent directory; `tests/test-setup.test.ts` fails on a variable the installed Pi reads that the setup doesn't clear ([below](#tests-without-the-hosts-model-credentials)) |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
 
@@ -32,8 +34,8 @@ in, where Windows has none of those or refuses it. The job took about two minute
 `pre-push-check` gates a `git_push` or `git push` that pushes a branch; one of only tags or deletions, or a dry run,
 passes ([its design](piki-extensions.md), note 40).
 
-The prerequisites check runs only for a server release, not on pull requests: a pull request that raises the minimum
-is merged before the connector it names is released, and that order is right.
+The prerequisites checks run only for a release, not on pull requests: a pull request that pins an extension version
+is merged before that version is released, and that order is right; and the app pins its connector only at its tag.
 
 A release tag started its workflow twice: `docs/development.md` said a tag made through `git_push` starts none, so
 agents started each one by hand as well, though the tag's push had started it (a host pushes a tag with its person's
@@ -64,6 +66,61 @@ What CI can't exercise before merge: the workflows' new conditions run only on a
 them, `tests/release-published.test.ts` holds each workflow's later jobs to the check's answer and tests the lookups
 against recorded answers, but the first real releases after the merge are the test that npm, GHCR and GitHub answer
 as recorded.
+
+### Release blockers and the app's connector
+
+#823 was triaged P1 with "not P0 because nothing has been released with #818 yet, so it can still be fixed before
+hosts get it". Three days later `cli-v0.66.0`, `app-v0.58.0` and `server-v0.75.0` were tagged on a commit with that bug,
+and hosts ran it until the `cli-v0.66.1` hotfix (#833): "fix before release" lived only in a triage comment, and nothing
+in the release process read open issues (#837). Separately, agents tagged `cli-v`, polled npm and only then tagged `app-v`
+by hand, because nothing checked that the connector an app installs was on npm (#606).
+
+**Release blockers.** A step of `release-check.yml`'s `check` job, which the four release workflows share, lists the
+open issues labelled `release-blocker` or `priority: P0` (`scripts/release-blockers.mjs`) and fails naming each by
+number and title.
+
+- It runs after the "Released already" step and only when the version is not released: a second run of a released
+  tag still passes without building, and a blocker filed after a release doesn't turn that release's re-run red. It runs
+  before CI and any build, so a held release costs a minute, not a CI run. `force` doesn't skip it.
+- It reads GitHub's REST issues API with the run's token. A called workflow's token has only what the caller's job
+  grants, so each release workflow's `check` job grants `issues: read`, and `release-check.yml` asks for it too. It asks
+  once per label, since the API's `labels` filter takes only issues with every label it names, reads every page (by
+  the `Link` header, followed only within `api.github.com`, as the token goes with it), and leaves out pull requests,
+  which that API lists as issues.
+- Where GitHub doesn't answer, it fails. "Released already" warns and releases where it can't tell, as releases did
+  before it; a blocker check that did the same would release what it is there to hold. Running it again once GitHub
+  answers costs little.
+- `priority: P0` holds a release too: its label means broken production, data loss or security. Its fix closes it
+  when it merges ("Fixes #n"), so the release that ships the fix isn't held by it; where the issue stays open until the
+  release, release over it.
+- A person releases anyway by removing the label (seen on the issue, and a re-run of the failed jobs then passes), or
+  by starting the workflow by hand on the tag with `release-over` set to issue numbers. Only those are passed over,
+  each with a warning in the run: a blocker filed after the person decided still holds, which a `force`-like switch
+  would pass over unseen. A value that isn't a list of numbers fails before GitHub is asked; a number that isn't an open
+  blocker gets a notice.
+- It holds every line, the extensions' too (connectors install them as managed packages). The label's description
+  says "the lines it names", but the check can't read which lines an issue names; `release-over` releases a line over
+  an issue that doesn't concern it.
+
+**The app's connector.** `scripts/app-version.mjs` pins the app to the `pikibun` of the latest `cli-v` tag at or before
+its commit (a release's for a release, a prerelease's too for a prerelease), which the app installs from npm. A
+`prerequisites` job in `release-app.yml` runs `scripts/release-app-connector.mjs`, which takes that version from the
+same function, `releasedCli`, so the check and the build can't disagree, and asks npm's registry for it as
+`scripts/release-published.mjs` does (the version's document, not a cached `npm view`).
+
+- It needs only the check, so it runs beside CI and costs no time when npm has the version. Every job that waits for
+  CI waits for it too (every platform and the terminal app's jobs), so nothing is built or published without it. It
+  runs on a tag only, as a pull request's build releases nothing, and skips with the rest for a version released already.
+- It looks every 30 seconds for up to 15 minutes: npm shows a version a few minutes after its run, and a connector
+  tagged shortly before the app is usually there within that time. An npm that doesn't answer fails it too, after the
+  same looks. The error says to tag `cli-v<version>` and wait for npm first; "Re-run failed jobs" then finishes the
+  run, keeping the check's answer.
+
+What CI can't exercise before merge: both run only on a release tag. `tests/release-blockers.test.ts` and
+`tests/release-app-connector.test.ts` test the scripts against recorded answers (blockers, pull requests, pages,
+`release-over`, no answer; npm with, without, and late with the version) and hold the workflows to them: each
+release workflow's check runs the blocker step with `issues: read`, and every job of `release-app.yml` that waits for
+CI waits for `prerequisites`. The first releases after the merge are the test that GitHub and npm answer as recorded.
 
 ### Tests without the host's model credentials
 
@@ -144,7 +201,14 @@ connector's, so it reaches hosts with a `cli-v` release.
   pull request is against another base, naming it and its base, rather than open a second one. Several open with
   different bases and no `base` is refused too, naming each. A draft against a long-lived feature branch, marked ready
   without `base`, had opened a second, ready pull request against `main` that the review flow could have merged
-  (#615, #622). Other forges still look an open pull request up by head and base.
+  (#615, #622). GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and GitHub Enterprise follow the same rules
+  (#714): `pushComplete` passes `base` only when the push gave one, and each forge lists the branch's open pull
+  requests with its own filter (GitLab's `source_branch`, Bitbucket's `q` on `source.branch.name`, Azure DevOps'
+  `searchCriteria.sourceRefName`, GitHub Enterprise's `head`). Gitea's list has no filter for the source branch, so
+  the host reads the open pull requests 50 a page, at most 10 pages, and keeps the branch's. A pull request from a
+  fork's branch of the same name doesn't count. A listing that fails opens nothing. On these forges an open draft
+  is reported as it is, not made ready. Where a forge refuses the new pull request, the host lists again and uses
+  one against that base if it is there now, since two pushes of the branch can cross.
 - **The runner keeps the broker's words.** A GitHub effect the broker refused before reaching GitHub (4xx but 409) is
   `failed` with the broker's reason, such as the rate limit, rather than "outcome is ambiguous", which sent agents
   inspecting GitHub for an effect that never left Pikibun. A 409 (already attempted) and a 5xx stay `interrupted`, now

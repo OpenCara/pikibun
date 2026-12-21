@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { SAFE_MODE } from "../apps/runner/src/app-host.js";
 import { appUnsandboxedWarning } from "../apps/runner/src/connect-setup.js";
+import { checkHost } from "../apps/runner/src/host-check.js";
+import type { PikiExtension } from "../apps/runner/src/extensions/piki/index.js";
 import { HostMesh, RETIRED_RELAYS } from "../apps/runner/src/mesh/host.js";
 import { STDIO_FRAME, type HostEvent } from "../packages/shared/src/app-host-protocol.js";
 import { acquireRunnerLease } from "../apps/runner/src/lease.js";
@@ -65,6 +69,8 @@ test("pikibun host --stdio speaks the host's protocol over stdin and stdout, and
   const host = await launch("~/state", home);
   let closed = false;
   t.after(async () => { if (!closed) await host.close(); });
+  const ready = host.events.find(event => event.type === "ready");
+  assert.ok(ready?.type === "ready" && ready.features?.includes("safe-mode"), "it says it can start in safe mode");
   const inspected = await host.request({ type: "inspect", allowFaux: true });
   assert.ok(inspected.type === "result" && inspected.ok && inspected.inspection);
   assert.equal(inspected.inspection.stateDir, join(home, "state"));
@@ -89,6 +95,7 @@ test("the host refuses malformed requests and reports what this machine would ru
       { type: "start", id: 9, relays: [] },
       { type: "start", id: 10, relays: "iroh" },
       { type: "start", id: 11, relays: ["https://relay.example.com/", 7] },
+      { type: "start", id: 12, safeMode: "yes" },
       { type: "entries", id: 8, sessionId: "session", conversation: "0", before: "0:1", limit: 5 },
       { type: "stop", id: -1 },
     ]) {
@@ -146,6 +153,12 @@ test("starting needs consent where unsandboxed, and another host's lease on the 
       assert.equal(failed.error.code, "lease-busy");
       assert.match(failed.error.message, /pikibun connect/);
       await host.next(event => event.type === "status" && event.state === "stopped");
+      assert.equal(host.events.some(event => event.type === "log" && event.message === SAFE_MODE), false);
+      assert.equal(await code({ safeMode: true }), "ok", "the app's safe mode is a start like any other");
+      const safe = await host.next(event => event.type === "log" && event.message === SAFE_MODE);
+      assert.ok(safe.type === "log" && safe.level === "warning");
+      const again = await host.next(event => event.type === "failed" && event !== failed);
+      assert.equal(again.type === "failed" ? again.error.code : undefined, "lease-busy");
     } finally { await release(); }
   } finally {
     await host.close();
@@ -243,6 +256,28 @@ test("the host lists Pi's providers to sign in to, and answers only the sign-in 
   }
 });
 
+test("pikibun host --check reads the host's configuration and loads the extensions built into it without serving or writing, and says what failed", async t => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "pikibun-host-check-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", cli, "host", "--check", ...args], {
+    cwd: repository, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
+  });
+  const passed = run("--state-dir", "~/state");
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /^pikibun .+ starts here: this host's configuration and the \d+ extensions built into it load\.\n$/);
+  assert.equal(existsSync(join(home, "state")), false, "it writes nothing in the state directory");
+  await mkdir(join(home, "unreadable", "mesh", "host.json"), { recursive: true });
+  const unreadable = run("--state-dir", join(home, "unreadable"));
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /^This host's configuration in .+unreadable can't be read: /);
+  const unknown = run("--bogus");
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /Unknown option\. Run "pikibun host --help"\./);
+
+  const broken = { info: { name: "broken", source: "piki:broken", title: "Broken", description: "Throws as it loads" }, factory: () => { throw new Error("boom"); }, forSession: () => () => {} } as unknown as PikiExtension;
+  await assert.rejects(checkHost(["--check", "--state-dir", join(home, "state")], [broken]), /Extensions built into pikibun didn't load: piki:broken: .*boom/);
+});
+
 test("pikibun host is only for the app: without --stdio it says to run pikibun connect, and --help explains it", () => {
   const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", cli, ...args], { cwd: repository, encoding: "utf8" });
   const bare = run("host");
@@ -251,6 +286,7 @@ test("pikibun host is only for the app: without --stdio it says to run pikibun c
   const help = run("host", "--help");
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Usage: pikibun host --stdio/);
+  assert.match(help.stdout, /pikibun host --check \[--state-dir PATH\]/);
   const unknown = run("host", "--stdio", "--bogus");
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Unknown option/);

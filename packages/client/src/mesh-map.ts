@@ -238,6 +238,7 @@ waits("later", "PATCH", `${C}/extensions`, "A host's settings for extensions, wh
 host("POST", `${C}/extensions/requests`, "Installing or removing an extension on one of the person's own hosts, which the host does while it is asked");
 host("GET", `${C}/directories`, "Browsing the directories of one of the person's own hosts");
 host("GET POST", `${C}/former-sessions`, "The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace", true);
+host("GET", `${C}/agent-activity`, "What agents did on one of the person's own hosts in the last seven days outside the sandbox or across workspaces, from the host's ledger of what it allowed", true);
 
 host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
 host("POST", `${S}/media`, "Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown, each message's copy kept for when that message is shown again");

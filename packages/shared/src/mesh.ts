@@ -102,7 +102,8 @@ export const meshOwnActions = ["credentials", "credential-add", "credential-remo
   "backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage", "claim-github", "claims-check", "github-device", "github-device-check",
   "mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish",
   "sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish",
-  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring"] as const;
+  "notify-config", "notify-preferences", "notify-subscribe", "notify-unsubscribe", "notify-test", "preferences", "account", "account-backup", "former-sessions", "former-bring",
+  "agent-activity"] as const;
 export type MeshOwnAction = (typeof meshOwnActions)[number];
 
 export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Object.freeze({
@@ -115,7 +116,7 @@ export const browserOwnActions: Readonly<Record<MeshOwnAction, boolean>> = Objec
   "mcp": false, "mcp-add": false, "mcp-remove": false, "mcp-discover": false, "mcp-read-only": false, "mcp-sign-in": false, "mcp-sign-in-finish": false,
   "sources": false, "source-connect": false, "source-remove": false, "source-resolve": false, "source-sign-in": false, "source-sign-in-finish": false,
   "notify-config": true, "notify-preferences": true, "notify-subscribe": true, "notify-unsubscribe": true, "notify-test": true, "preferences": true,
-  "account": false, "account-backup": false, "former-sessions": false, "former-bring": false,
+  "account": false, "account-backup": false, "former-sessions": false, "former-bring": false, "agent-activity": false,
 });
 
 export const browserMayAsk = (action: MeshOwnAction): boolean => browserOwnActions[action] === true;

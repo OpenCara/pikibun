@@ -1,17 +1,16 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createConnector, type LocalConnector } from "./connector.js";
 import { diskNotice } from "./disk-encryption.js";
-import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, defaultStateDir, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
+import { SERVING, hostNotice, assertConnectorPlatform, assertPrerequisites, hostIsolation, loadConnectorModels, npmPrerequisite, pythonVenvPrerequisite, appUnsandboxedWarning, verifySandboxIsolation, isolationMessage, type HostIsolation } from "./connect-setup.js";
 import { stdioTransport, type Transport } from "./app-host-transport.js";
-import type { HostError, HostErrorCode, HostEvent, HostIdentity, HostInspection, HostRequest, HostState } from "../../../packages/shared/src/app-host-protocol.js";
+import { HOST_FEATURES, type HostError, type HostErrorCode, type HostEvent, type HostIdentity, type HostInspection, type HostRequest, type HostState } from "../../../packages/shared/src/app-host-protocol.js";
 import { RunnerLeaseBusyError } from "./lease.js";
 import { buildVersion } from "../../../packages/shared/src/version.js";
 import { AnotherPerson, hostIdentity, meshAnnouncer, meshRelays } from "./mesh/host.js";
 import { meshDiscovery } from "./mesh/nearby.js";
 import { ConnectorSetupError } from "./protocol.js";
+import { hostStateDir } from "./host-check.js";
 import { meshLimits } from "../../../packages/shared/src/mesh.js";
 import { LoginError, LoginSession, loginProviders, piLogin, runLogin } from "./pi-login.js";
 import { DEFAULT_WINDOWS_LIMITS, windowsRuntimeDirectory, type SandboxBackendConfig } from "./sandbox-backend.js";
@@ -31,6 +30,7 @@ const hostRequestSchema: z.ZodType<HostRequest> = z.discriminatedUnion("type", [
     name: z.string().min(1).max(100).regex(/^[^\u0000-\u001f\u007f]+$/).optional(), unsandboxedConsent: z.boolean().optional(),
     models: z.array(z.object({ provider: z.string().min(1).max(128), modelId: z.string().min(1).max(256) }).strict()).min(1).max(200).optional(),
     relays: z.union([z.literal("public"), z.literal("none"), z.array(z.string().min(1).max(meshLimits.relayUrl)).min(1).max(16)]).optional(),
+    safeMode: z.boolean().optional(),
     ...isolationOptions, ...developmentOptions,
   }).strict(),
   z.object({ type: z.literal("stop"), id: requestId }).strict(),
@@ -47,6 +47,8 @@ function hostError(error: unknown, fallback: string): HostError {
   if (error instanceof ConnectorSetupError) return { code: "setup", message: error.message };
   return { code: "failed", message: fallback };
 }
+
+export const SAFE_MODE = "Safe mode: only the extensions built into pikibun run. Extensions installed on this host, managed copies and cached packages stay unloaded until it starts normally again.";
 
 let stateDir: string;
 let transport: Transport<HostEvent>;
@@ -108,7 +110,7 @@ async function start(request: Start): Promise<void> {
   const verified = !unsandboxed && !backend ? await verifySandboxIsolation() : undefined;
   const connector = createConnector({
     dataDir: stateDir, localModels, unsandboxed, sessionsLeaveSandbox: unsandboxed, ...(backend ? { sandboxBackend: backend } : {}),
-    allowFaux: request.allowFaux,
+    allowFaux: request.allowFaux, ...(request.safeMode ? { builtinExtensionsOnly: true } : {}),
     mesh: { relays, nearby: meshDiscovery(), ...(request.enrol !== undefined ? { enrol: request.enrol } : {}), ...(request.name?.trim() ? { name: request.name.trim() } : {}) }, onMeshAddress: meshAnnouncer(line => log("info", line), relays, stateDir),
     onStatus: state => {
       if (running?.connector !== connector || state !== "stopped") return;
@@ -126,6 +128,7 @@ async function start(request: Start): Promise<void> {
     ? "Running unsandboxed: commands execute directly on this machine."
     : backend ? `Experimental ${backend.kind === "seatbelt" ? "macOS (Seatbelt)" : "Windows (process container)"} sandbox: not yet verified; report what breaks.`
     : isolationMessage(verified));
+  if (request.safeMode) log("warning", SAFE_MODE);
   log("info", SERVING);
   void connector.start().then(
     async () => {
@@ -209,8 +212,7 @@ export function runAppHost(args: string[]): void {
   if (transport) throw new Error("The host is already running in this process.");
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: { "state-dir": { type: "string" }, stdio: { type: "boolean" } } });
   if (!values.stdio) throw new Error("The host speaks only over --stdio.");
-  const givenStateDir = values["state-dir"];
-  stateDir = givenStateDir === undefined ? defaultStateDir() : givenStateDir.startsWith("~/") ? join(homedir(), givenStateDir.slice(2)) : givenStateDir;
+  stateDir = hostStateDir(values["state-dir"]);
   transport = stdioTransport<HostEvent>();
   transport.onMessage(value => {
     const request = hostRequestSchema.safeParse(value);
@@ -222,5 +224,5 @@ export function runAppHost(args: string[]): void {
   transport.onClose(() => { void shutdown(); });
   process.once("SIGTERM", () => { void shutdown(); });
   process.once("SIGINT", () => { void shutdown(); });
-  emit({ type: "ready", ...(buildVersion ? { version: buildVersion } : {}) });
+  emit({ type: "ready", ...(buildVersion ? { version: buildVersion } : {}), features: [...HOST_FEATURES] });
 }

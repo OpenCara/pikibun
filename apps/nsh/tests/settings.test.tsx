@@ -830,7 +830,7 @@ describe("settings", () => {
     expect(app.enabled("id:host-command-time-limit")).toBe(false);
     await app.waitFor("id:host-extensions-not-in-browser");
     const asked = (path: string) => app.requests().some(item => item.url.startsWith(`${ORIGIN}${path}`));
-    expect(["/api/me/library", "/api/me/templates", "/api/me/backup/account", "/api/connectors/c1/former-sessions"].filter(asked)).toEqual([]);
+    expect(["/api/me/library", "/api/me/templates", "/api/me/backup/account", "/api/connectors/c1/former-sessions", "/api/connectors/c1/agent-activity"].filter(asked)).toEqual([]);
     expect(app.requests().some(item => item.method !== "GET")).toBe(false);
   });
 
@@ -2212,6 +2212,42 @@ describe("settings", () => {
     await none.waitUntil(() => none.requests().some(item => item.url === `${ORIGIN}/api/connectors/c1/former-sessions`));
     await none.waitUntil(() => !none.shows("id:host-former"));
     expect(none.shows("id:host-tab-overview")).toBe(true);
+  });
+
+  test("Hosts list what agents did there outside the sandbox or across workspaces, a readable line each, and say when the host's connector is too old to", async () => {
+    const at = { first: "2026-11-20T10:00:00.000Z", last: "2026-11-20T10:20:00.000Z" };
+    const asking = { fromSession: "s1", fromTitle: "Fix the flaky login test" };
+    const activity = [
+      { action: "read", person: "u1", personName: "Ada", workspace: "pw", workspaceName: "Personal", session: "s9", sessionTitle: "Notes", fromWorkspace: "w1",
+        fromWorkspaceName: "Analytical Engine", ...asking, count: 2, ...at },
+      { action: "create", person: "u1", personName: "Ada", workspace: "w1", workspaceName: "Analytical Engine", session: "s4", sessionTitle: "Run the benchmarks", hostEnvironment: "asked",
+        ...asking, count: 1, ...at },
+      { action: "create", person: "u2", workspace: "w1", workspaceName: "Analytical Engine", session: "s5", hostEnvironment: "unsandboxed", ...asking, count: 1, ...at },
+      { action: "list", person: "u1", personName: "Ada", workspace: "pw", workspaceName: "Personal", fromWorkspace: "w1", fromWorkspaceName: "Analytical Engine", count: 3, ...at },
+    ];
+    const app = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors/c1/agent-activity`]: { body: { activity } } });
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-agents-entry");
+    const texts = app.texts();
+    expect(texts).toContain("An agent in Analytical Engine's session \u201cFix the flaky login test\u201d read the session \u201cNotes\u201d of Personal");
+    expect(texts).toContain("An agent in Analytical Engine's session \u201cFix the flaky login test\u201d started the session \u201cRun the benchmarks\u201d, directly on this host, outside the sandbox, as it asked (host_environment)");
+    expect(texts).toContain("An agent in Analytical Engine's session \u201cFix the flaky login test\u201d started session s5 on this host, which runs every session without a sandbox");
+    expect(texts).toContain("An agent in a session of Analytical Engine listed the sessions of Personal");
+    expect(texts.some(item => item.startsWith("For Ada \u00b7 twice \u00b7 "))).toBe(true);
+    expect(texts.some(item => item.startsWith("For u2 \u00b7 once \u00b7 "))).toBe(true);
+    expect(texts).toContain("4 in seven days");
+    expect(texts.some(item => item.includes("{"))).toBe(false);
+    app.dispose();
+
+    const none = await openSettings("hosts");
+    await none.press("id:host-row-c1");
+    await none.waitFor("text:Nothing in the last seven days");
+    none.dispose();
+
+    const older = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors/c1/agent-activity`]: { status: 409,
+      body: { error: "ada-mac runs a connector that doesn't list what agents did there yet: update it with npx pikibun@latest connect." } } });
+    await older.press("id:host-row-c1");
+    await older.waitFor("text:ada-mac runs a connector that doesn't list what agents did there yet: update it with npx pikibun@latest connect.");
   });
 
   test("Hosts say how many sessions were brought before a later batch failed", async () => {

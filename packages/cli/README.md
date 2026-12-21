@@ -60,7 +60,9 @@ The Pikibun app for macOS, Windows and Linux hosts sessions without a terminal: 
 npm install -g pikibun@latest
 ```
 
-The app starts `pikibun host --stdio` itself, through your login shell (cmd.exe on Windows), and talks to it over stdin and stdout. It uses `connect`'s state directory for the first host, and only one of the two runs at a time. A host there that is another identity's device isn't started by the app: `pikibun mesh join CODE` on it makes it yours. Hosting lasts while the app is open, and starts again when it opens if it was running when it quit.
+The app starts `pikibun host --stdio` itself, through your login shell (cmd.exe on Windows), and talks to it over stdin and stdout. It uses `connect`'s state directory for the first host, and only one of the two runs at a time. A host there that is another identity's device isn't started by the app: `pikibun mesh join CODE` on it makes it yours. Hosting lasts while the app is open, and starts again when it opens if it was running when it quit. A host whose process exits on its own is started again; after three such exits within ten minutes the app starts it in safe mode, with only the extensions built into this command (`safeMode` in its start request).
+
+`pikibun host --check [--state-dir PATH]` checks that this version starts here without serving anything: it reads the host's configuration and loads the extensions built into the command, then exits (1, saying what failed). The app runs it on a new version, in a folder of its own, before it stops its hosts for that version.
 
 ### In a terminal
 

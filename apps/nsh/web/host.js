@@ -75,7 +75,7 @@ const functions = new Map([
     return null;
   }],
   ["page.base", () => (page ? new URL(".", location.href.split("#")[0]).href.replace(/\/$/, "") : "")],
-  ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
+  ...["open", "identity", "enrol", "found", "recover", "api", "follow", "unfollow", "forget"].map(name => [`mesh.${name}`, args => meshCall(name, args)]),
   ["page.kept.ids", () => keptDo("readonly", store => store.getAllKeys()).then(keys => (keys ?? []).filter(key => typeof key === "string"))],
   ["page.kept.read", args => keptDo("readonly", store => store.get(keptKey(args?.id))).then(text => (typeof text === "string" ? text : null))],
   ["page.kept.write", args => {

@@ -90,6 +90,16 @@ needs no new request between hosts: it speaks Web Push, which hosts already send
   key (`POST /push/subscriptions`), and gets back an address, `https://push.pikibun.com/push/<id>`, where `<id>` is
   32 random bytes. It then keeps that subscription on its host exactly as a browser does
   (`POST /api/notifications/devices`, kind `web`).
+- **The app subscribes again each time it opens** with notifications on, as a browser does
+  ([Web Push](mesh-notifications.md#web-push)). It reads its host's VAPID key again, asks the gateway again with the
+  same token and key, which answers 200 with the same address and renews it (`seen_at`), and keeps that address with
+  its host again, which keeps the ID it gave. Where nothing was lost these two requests change nothing, and they are
+  what keeps a phone in use from the 30-day prune. Where its host no longer lists the ID the app saved, the gateway's
+  answer says why. The same address (200) means the gateway still has it, so the subscription was removed from another
+  device: the app turns notifications off, as a browser does, and removes the gateway's subscription too
+  (`DELETE /push/<id>`). A new address (201) means the gateway had forgotten the old one (and said so to the host at
+  its next push), or the phone's token changed: the app keeps the new address with its host and stays on. Turning
+  notifications off on the phone removes the subscription from its host and from the gateway.
 - **Hosts send as they do now.** Only a person's own hosts push to their devices, and only to a subscription one of
   their devices made, so no other member can point a person's pushes anywhere. A host encrypts the notification for
   the app's key (`aes128gcm`) and signs the request with its own VAPID key. The gateway can't read it.
@@ -99,7 +109,18 @@ needs no new request between hosts: it speaks Web Push, which hosts already send
   subscription.
 - **It forwards the ciphertext** to APNs (an alert with `mutable-content`, the ciphertext in the payload) or FCM (a
   data message), and answers 201. Where the provider says the token is gone it forgets the subscription and answers
-  410, which a host already takes as "forget this subscription".
+  410.
+- **Only the gateway says that a subscription is gone, in one of two ways** ([#778](https://github.com/OpenCara/pikibun/issues/778)):
+  410, or 404 with `code: "no_subscription"` (it has no such subscription: removed, or pruned). A host forgets a
+  gateway's subscription on those two alone (`pushSubscriptionGone` in `apps/runner/src/mesh/web-push.ts`), for an
+  endpoint on one of its gateways (`pushGateways()`), and takes any other answer as a push that failed, keeping the
+  subscription for the next one: a 5xx, a 429, and a 404 without that code. A gateway's name can answer such a 404
+  for reasons that say nothing of the phone: a proxy's own page during a deployment, a server of an earlier release,
+  another upstream. A server whose push gateway is off (`HUB_PUSH` unset, the default) answers every `/push/` route
+  503, `push_gateway_off`, never 404 or 410, so a deployment that loses the variable stops pushes while it lasts and
+  loses no subscription. A browser's push service is read as before: its 404 and its 410 both mean the subscription
+  is gone, since neither is ever a matter of its configuration. Without this, every host that pushed while a gateway
+  was off would have dropped every phone it pushed to for good, and nothing would have told the phones.
 - **The phone decrypts it**: a Notification Service Extension on iOS, which the app doesn't have yet, and a
   messaging service on Android, where the app has no push module yet. **Both start early** ([decision 8](#decisions)): they are
   native work, and the extension waits on App Store review.
@@ -384,8 +405,12 @@ random bytes; `POST /push/<id>` takes a push only with that key's VAPID signatur
 an expiry within 24 hours), `aes128gcm`, a TTL and at most 2,900 bytes, and forwards the ciphertext as it came, to APNs
 over HTTP/2 with a provider token made every 40 minutes, or to FCM's HTTP v1 API with a service account's token;
 `DELETE /push/<id>` removes one. A device the provider says is gone (APNs' 410 or token errors, FCM's `UNREGISTERED`, and no other 404) is deleted and
-answered 410, which hosts take as "forget this subscription"; so is a subscription neither its phone nor a push
-renewed (`seen_at`) in 30 days. Limits: 20 subscriptions for one device token, 10 new ones an hour from one client
+answered 410, which hosts take as "forget this subscription"; a subscription neither its phone nor a push renewed
+(`seen_at`) in 30 days is deleted, and a push to a subscription the gateway doesn't have is answered 404
+`no_subscription`, which hosts take the same way. With `HUB_PUSH` off, every `/push/` route answers 503
+`push_gateway_off`. Hosts forget a gateway's subscription on its 410 and its `no_subscription` alone, and keep it
+through any other answer, a bare 404 included; a browser's push service's 404 or 410 still forgets the browser
+([above](#the-push-gateway-for-the-phone-apps)). Limits: 20 subscriptions for one device token, 10 new ones an hour from one client
 address (an IPv6 /64 counting as one; the proxy's last `X-Forwarded-For` hop behind `TRUST_PROXY`), 120 new ones a
 minute for the gateway, and 60 pushes every ten minutes for one subscription. Two identical subscriptions made at once
 are one (`ON CONFLICT DO NOTHING`). Hosts send to `push.pikibun.com` and the gateways named in
@@ -395,8 +420,13 @@ are one (`ON CONFLICT DO NOTHING`). Hosts send to `push.pikibun.com` and the gat
 provider byte for byte and opens with the phone's key; every refusal above; a gone device forgotten; the limits; APNs
 against a local HTTP/2 server (headers, payload, the provider token verified with its public key and made again, and
 Apple's answers); FCM against a stand-in for Google (the service account's assertion verified, the message, and its
-answers); and the configuration.
+answers); and the configuration. It also checks the contract between hosts and gateways with the host's own
+`HostNotifications`: a server with `HUB_PUSH` off answers a push, a subscription and a removal 503 and removes
+nothing; a host keeps a phone through a gateway that is off and through a 404 at the gateway's address that isn't
+`no_subscription` (a proxy's page, an empty answer, an earlier release's `not_found`), forgets one the gateway removed
+(`no_subscription`) or whose device is gone (410), and still forgets a browser its push service answers 404 for.
 
-**Not built, and not checked**: the apps' half (subscribing through the gateway, the iOS Notification Service
-Extension that decrypts a push, Android's push module), without which nothing uses the gateway; and a push sent to
+**Not built, and not checked**: the apps' half (subscribing through the gateway, and again each time the app opens,
+the iOS Notification Service Extension that decrypts a push, Android's push module), without which nothing uses the
+gateway; and a push sent to
 Apple's or Google's real services, which needs the project's credentials. `push.pikibun.com` isn't deployed.
