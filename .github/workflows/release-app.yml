@@ -17,7 +17,9 @@ name: Release app
 # hosts are built on runners of their kinds (docs/design/mesh-native.md).
 #
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
-# workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing.
+# workflow from" the tag), for a tag whose push started nothing. A run by hand on a branch releases nothing. Like every
+# release line's, its check fails while a release blocker is open (release-check.yml), and before any platform is built
+# the `prerequisites` job checks that npm has the pikibun command the app pins.
 #
 # A run on a tag whose GitHub release has every platform's package and signature already, and whose terminal app,
 # @pikibun/tui, npm has at the tag's version (a second run of the tag, queued behind the first), builds and releases
@@ -76,6 +78,10 @@ on:
         description: On a tag, release even where its GitHub release has every platform's package already.
         type: boolean
         default: false
+      release-over:
+        description: On a tag, release over these open release blockers, by issue number, such as 837 or "837, 606" (release-check.yml).
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -90,10 +96,14 @@ env:
 jobs:
   check:
     if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      issues: read
     uses: ./.github/workflows/release-check.yml
     with:
       prefix: app-
       force: ${{ inputs.force == true }}
+      release-over: ${{ inputs.release-over || '' }}
 
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
@@ -104,8 +114,29 @@ jobs:
       actions: read
     uses: ./.github/workflows/release-ci.yml
 
+  # Beside CI, before any platform is built: npm has the connector the app pins (scripts/app-version.mjs, the latest
+  # cli-v tag at the tagged commit), or the release stops. scripts/release-app-connector.mjs looks again for up to 15
+  # minutes, as npm shows a new version a few minutes after its run.
+  prerequisites:
+    if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # The whole history with its tags: scripts/app-version.mjs pins the pikibun command to the latest cli-v tag.
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - name: npm has the connector this app pins
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: node scripts/release-app-connector.mjs "$VERSION"
+
   windows:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
@@ -268,7 +299,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
@@ -453,7 +484,7 @@ jobs:
   # Debian 13, Fedora 40 and newer, which have the GTK 4 and WebKitGTK 6.0 it links too; scripts/glibc.mjs
   # (LINUX_APP_GLIBC) fails the job where the package needs more.
   linux:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -535,7 +566,7 @@ jobs:
   # Paused for now: the Android job below is commented out; uncomment it, and add it to github-release's needs and
   # its APK to scripts/release-published.mjs's APP_ASSET_SUFFIXES, to bring it back.
 #  android:
-#    needs: [check, ci]
+#    needs: [check, ci, prerequisites]
 #    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
 #    runs-on: ubuntu-latest # With the Android SDK (ANDROID_HOME), its NDK and a JDK, which packaging needs.
 #    timeout-minutes: 60
@@ -670,7 +701,7 @@ jobs:
   # (NSH_TARGET_MODULES) beside the mesh's, with a lock file of its own (apps/nsh/locks/extra.Cargo.lock). `push` adds
   # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 90
@@ -891,7 +922,7 @@ jobs:
   # glibc 2.43 and started nowhere older. 22.04's 2.35 runs on Debian 12, Ubuntu 22.04, RHEL 10 and newer;
   # packages/tui/scripts/binary.mjs (LINUX_GLIBC) refuses to pack a host that needs more.
   tui-host:
-    needs: [check, ci]
+    needs: [check, ci, prerequisites]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
@@ -975,7 +1006,7 @@ jobs:
   # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
   # tarballs.
   tui:
-    needs: [check, ci, tui-host]
+    needs: [check, ci, prerequisites, tui-host]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -1062,7 +1093,7 @@ jobs:
   # bundle loads it. Nothing is published before each of the six did. Linux starts on the oldest Ubuntu the hosts
   # support, 22.04, where a host needing a newer glibc would fail to start.
   tui-start:
-    needs: [check, ci, tui]
+    needs: [check, ci, prerequisites, tui]
     if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false

@@ -17,6 +17,10 @@ on:
         description: Build, push and deploy even where GHCR has the version's image already.
         type: boolean
         default: false
+      release-over:
+        description: Release over these open release blockers, by issue number, such as 837 or "837, 606" (release-check.yml).
+        type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -24,10 +28,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
+    permissions:
+      contents: read
+      issues: read
     uses: ./.github/workflows/release-check.yml
     with:
       prefix: server-
       force: ${{ inputs.force == true }}
+      release-over: ${{ inputs.release-over || '' }}
 
   # CI on the tagged commit: main's own run if it passed, otherwise run here (release-ci.yml).
   ci:
