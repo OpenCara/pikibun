@@ -203,7 +203,7 @@ The table has 285 names. 226 are ones the app asked a Pikibun server: 55 are now
 |---|---|
 | `PUT /api/workspaces/order` | The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
-| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, and their sessions' environment and instructions): kept on this device and passed to their own hosts, in no log (new) |
+| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log (new) |
 
 ### Gone with the Pikibun server (48)
 
