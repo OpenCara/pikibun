@@ -6,6 +6,7 @@ import { createAction, createResource, type Action } from "../lib/resource";
 import { CheckControl } from "../form";
 import { Button, CardBody, confirm, EmptyState, Feedback, FormSheet, Note, ResourceState, Row } from "../ui";
 import type { SectionProps } from "./parts";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 export const sharesOf = (connection: McpConnection): McpConnectionShare[] => connection.shares ?? [];
 
@@ -62,7 +63,8 @@ export function McpShareRow(props: { connection: McpConnection; share: McpConnec
 }
 
 export function ShareMineSheet(props: { workspaceId: string; workspaceName: string; close: () => void; changed: () => void; go?: SectionProps["go"] }) {
-  const resource = createResource<{ connections: McpConnection[] }>(() => "/api/mcp-connections");
+  const refused = refusal("mcp");
+  const resource = createResource<{ connections: McpConnection[] }>(() => (refused ? null : "/api/mcp-connections"));
   const sharing = createMcpSharing(() => { resource.refresh(); props.changed(); });
   const shareable = () => (resource.data()?.connections ?? []).flatMap(connection => {
     const share = sharesOf(connection).find(item => item.id === props.workspaceId);
@@ -72,8 +74,9 @@ export function ShareMineSheet(props: { workspaceId: string; workspaceName: stri
   return (
     <FormSheet open title={`Share with ${props.workspaceName}`} onClose={props.close} testID="mcp-share-mine-sheet" footer={<Button label="Done" onPress={props.close} />}>
       <McpSharingAbout />
+      <If when={refused}>{reason => <NotInBrowser testID="mcp-share-mine-not-in-browser" reason={reason()} />}</If>
       <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
-        <If when={shareable().length}
+        <If when={shareable().length || refused}
           else={<EmptyState title="No remote MCP servers of yours"
             action={props.go ? <Button small variant="outline" label="Open Accounts" testID="mcp-share-mine-accounts" onPress={openAccounts} /> : undefined}>
             Connect your own account on a remote MCP server in your profile, under Accounts, then share it here.

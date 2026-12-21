@@ -26,6 +26,7 @@ import type { ConsoleJoinRequest, ConsoleJoinRequests, ConsoleNetwork, ConsoleNe
 import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
 import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
 import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
@@ -341,7 +342,8 @@ function Repositories(props: {
   connections: WorkspaceConnection[] | null; changed: () => void; go: SectionProps["go"];
 }) {
   const action = createAction();
-  const accounts = createResource<{ accounts: GitAccount[] }>(() => (props.admin ? "/api/git/accounts" : null));
+  const refused = props.admin ? refusal("gitAccounts") : undefined;
+  const accounts = createResource<{ accounts: GitAccount[] }>(() => (props.admin && !refused ? "/api/git/accounts" : null));
   const picking = signal(false);
   const gitConnections = () => props.connections?.filter(item => item.family === "git") ?? [];
   const canAdd = () => props.admin && Boolean(accounts.data()?.accounts.length || gitConnections().length);
@@ -397,6 +399,9 @@ function Repositories(props: {
           </ResourceState>
           <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
         </Card>
+        <If when={refused && !gitConnections().length ? refused : undefined}>
+          {reason => <Card><NotInBrowser testID="repositories-not-in-browser" title="Adding repositories with your Git accounts" reason={reason()} /></Card>}
+        </If>
         <If when={props.admin && accounts.error()}>
           <Banner tone="danger" title="Unable to load Git accounts" actions={<Button small variant="outline" label="Try again" onPress={accounts.refresh} />}>{accounts.error()}</Banner>
         </If>
@@ -667,6 +672,7 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
             </Each>
           </If>
         </ResourceState>
+        <If when={refusal("githubNames")}>{reason => <CardBody><Small testID="members-github-names">{reason()}</Small></CardBody>}</If>
         <If when={action.error() || notice()}><CardBody><Feedback error={action.error()} notice={notice()} /></CardBody></If>
       </Section>
       <If when={props.admin}>

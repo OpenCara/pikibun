@@ -22,6 +22,7 @@ import { palette } from "../theme";
 import { Checkbox, CheckControl, Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, Feedback, FormSheet, Note, ResourceState, Row, Section, Segmented, Small, Value } from "../ui";
 import { ExtensionSettingsFields } from "./extension-fields";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 interface HostRequest { id: string; action: "install" | "remove"; source: string; status: "pending" | "done" | "failed"; error?: string; requestedAt: string; finishedAt?: string }
 interface HostExtensionsResponse {
@@ -184,7 +185,8 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
   const installing = signal(false);
   const configuring = signal<{ extension: RequiredExtension; flags: InstalledExtension["modules"][number]["flags"] } | null>(null);
   const data = () => resource.data();
-  const owner = () => data()?.role === "owner";
+  const refused = refusal("hostExtensions");
+  const owner = () => !refused && data()?.role === "owner";
   const pending = () => data()?.requests.filter(request => request.status === "pending") ?? [];
   const config = () => props.connector.config;
   const report = () => data()?.report;
@@ -308,6 +310,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
   return (
     <Section title="Extensions" info={info} testID="host-extensions" action={owner() && report()?.remoteInstalls !== false
       ? <Button small variant="outline" icon="plus" label="Install extension" disabled={revoked()} onPress={() => installing.set(true)} /> : undefined}>
+      <If when={refused}>{reason => <NotInBrowser testID="host-extensions-not-in-browser" reason={reason()} />}</If>
       <ResourceState inline loading={resource.loading() && !data()} error={resource.error()} retry={resource.refresh}>
         <If when={config()}>
           <Each of={builtinExtensions} key={item => item.name}>
@@ -317,7 +320,7 @@ export function HostExtensionsSection(props: { connector: ConnectorInfo; refresh
                 <Row leading={<Icon name="tool" size={16} color={palette().muted} />} title={`${item().title} · ${item().name}`}
                   hint={props.connector.capabilities.builtinExtensions ? `${item().description} Tools: ${item().tools.join(", ")}${core() ? ". Always on with connectors of this release or later; older ones run it only where it's ticked here." : ""}`
                     : "This host's connector predates built-in extensions: its sessions run without them until it is updated (npx pikibun@latest connect)"}
-                  trailing={<Checkbox label={core() ? "Older connectors too" : "Every session"} checked={builtin().includes(item().name)} disabled={action.busy() || revoked()}
+                  trailing={<Checkbox label={core() ? "Older connectors too" : "Every session"} checked={builtin().includes(item().name)} disabled={action.busy() || revoked() || Boolean(refused)}
                     onChange={on => setBuiltin(item().name, on)} />} />
               );
             }}

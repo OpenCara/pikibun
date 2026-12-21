@@ -16,6 +16,7 @@ import { Checkbox, Select, TextField } from "../form";
 import { Badge, Button, CardBody, CollapsibleRow, confirm, Feedback, Note, Row, Section, Segmented, Small } from "../ui";
 import { Card } from "./accounts";
 import { AdvancedRows } from "./parts";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 export const timeouts = [30, 60, 120, 300, 600, 1800, 3600];
 export const NO_LIMIT = 0;
@@ -96,8 +97,9 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
     if (parsed !== undefined) set({ buildCacheGiB: parsed });
   };
   const action = createAction();
+  const refused = refusal("hostConfig");
   const changes = () => settings.filter(key => config()[key] !== saved()[key] && (owner() || !ownerOnlyHostConfig.includes(key)));
-  const editable = () => !props.connector.revokedAt && !action.busy();
+  const editable = () => !refused && !props.connector.revokedAt && !action.busy();
   const capabilities = () => props.connector.capabilities;
   const set = (change: Partial<HostConfig>) => config.update(current => ({ ...current, ...change }));
   async function save() {
@@ -142,6 +144,7 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
     : `${capabilities().gpu === "dxg" ? "WSL GPU (/dev/dxg)" : capabilities().gpu === "metal" ? "The Mac's GPU, through Metal" : "Linux render nodes (/dev/dri)"}: rendering and compute, never the screen, windows or input`);
   return (
     <Section title="Configuration" info={configInfo} testID="host-configuration">
+      <If when={refused}>{reason => <NotInBrowser testID="host-configuration-not-in-browser" reason={reason()} />}</If>
       <Row title="Command time limit" hint={capabilities().unsandboxed ? "How long a command (git, node, python, …) may run before it is stopped" : "How long a command (git, node, python, …) may run in the sandbox before it is stopped"}
         trailing={<Select<number> compact testID="host-command-time-limit" label="Command time limit" value={config().commandTimeoutUnlimited ? NO_LIMIT : config().commandTimeoutSeconds} disabled={!editable()}
           options={[...choices().map(seconds => ({ value: seconds, label: duration(seconds), ...(seconds === defaultHostConfig.commandTimeoutSeconds ? { hint: "Default" } : {}) })),
@@ -307,7 +310,8 @@ export function HostCompactionSection(props: { connector: ConnectorInfo; refresh
     untracked(() => { if (json !== shown) { shown = json; value.set(drafts(JSON.parse(json) as HostCompaction)); } });
   });
   const action = createAction();
-  const editable = () => Boolean(props.connector.role) && !props.connector.revokedAt && !action.busy();
+  const refused = refusal("hostConfig");
+  const editable = () => !refused && Boolean(props.connector.role) && !props.connector.revokedAt && !action.busy();
   const current = () => compactionOf(value());
   const changed = () => current() === undefined || JSON.stringify(current()) !== savedJson();
   const offered = () => [...props.connector.models, ...(props.connector.disabledModels ?? [])]
@@ -341,6 +345,7 @@ export function HostCompactionSection(props: { connector: ConnectorInfo; refresh
       <Note>By default a reasoning model reserves a tenth of its context window, from 16K to 64K tokens. If messages fail because Pi's summary hit its token limit, raise the reserve for that model.</Note>
       <Note>Sessions on the host pick up a change within a minute, from the next message they send after it.</Note>
     </View>}>
+      <If when={refused && props.connector.role ? refused : undefined}>{reason => <NotInBrowser testID="host-compaction-not-in-browser" reason={reason()} />}</If>
       <Row title="All models" hint="Tokens kept free for compaction, and recent tokens kept unsummarized. Empty keeps the host's Pi setting"
         trailing={<TokenInputs label="all models" value={value().overall} disabled={!editable()} onChange={overall => value.update(form => ({ ...form, overall }))} />} />
       <If when={offered().length + others().length > 0}>
@@ -453,6 +458,7 @@ export function HostCommandGrantsSection(props: { connector: ConnectorInfo; refr
   const action = createAction();
   const owner = () => props.connector.role === "owner";
   const grants = () => props.connector.hostGrants ?? [];
+  const refused = refusal("hostGrants");
   const names = () => new Map(data.workspaces().map(workspace => [workspace.id, workspace.name]));
   const shared = () => data.workspaces().filter(workspace => props.connector.workspaceIds.includes(workspace.id));
   const workspaceId = signal("");
@@ -514,12 +520,13 @@ export function HostCommandGrantsSection(props: { connector: ConnectorInfo; refr
               trailing={<>
                 <Badge tone="warning">{"Host commands"}</Badge>
                 <If when={item().hostSessions}><Badge tone="danger">Sessions on host</Badge></If>
-                <Button small variant="outline" label="Remove" disabled={action.busy()} onPress={() => revoke(item())} />
+                <Button small variant="outline" label="Remove" disabled={action.busy() || Boolean(refused)} onPress={() => revoke(item())} />
               </>} />
           )}
         </Each>
       </If>
-      <If when={!props.connector.revokedAt}>
+      <If when={refused}>{reason => <NotInBrowser testID="host-grants-not-in-browser" reason={reason()} />}</If>
+      <If when={!props.connector.revokedAt && !refused}>
         <If when={shared().length > 0} else={<Row title="Grant access" hint="Share the host with a workspace first" />}>
           <Row title="Grant access" hint={members.loading() ? "Loading members…" : levelLabels[level()].hint} trailing={<>
             <If when={shared().length > 1}>
@@ -560,7 +567,8 @@ export function ModelsSection(props: { connector: ConnectorInfo; refresh: () => 
   const disabled = () => new Set((props.connector.disabledModels ?? []).map(props.modelKey));
   const models = () => [...props.connector.models, ...(props.connector.disabledModels ?? [])]
     .sort((a, b) => byCodeUnit(a.provider, b.provider) || byCodeUnit(a.modelId, b.modelId));
-  const manage = () => Boolean(props.connector.role) && !props.connector.revokedAt;
+  const refused = refusal("hostModels");
+  const manage = () => !refused && Boolean(props.connector.role) && !props.connector.revokedAt;
   function setEnabled(model: LocalModelSummary, enabled: boolean) {
     if (action.busy() || !manage()) return;
     void action.run(async () => {
@@ -573,6 +581,7 @@ export function ModelsSection(props: { connector: ConnectorInfo; refresh: () => 
       <Note>The models Pi on this host offers. Configure providers and models in Pi on the host; credentials never leave it.</Note>
       <Note>The owner and admins can disable a model: no session starts from it and no message switches to it, for everyone who uses this host, the owner included, in every workspace. Sessions already on it keep their history and continue on another model.</Note>
     </View>}>
+      <If when={refused && props.connector.role ? refused : undefined}>{reason => <NotInBrowser testID="host-models-not-in-browser" reason={reason()} />}</If>
       <If when={models().length > 0} else={<Row title="No models advertised" hint="Configure models in Pi on the host" />}>
         <Each of={models()} key={model => props.modelKey(model)}>
           {model => (

@@ -5,12 +5,14 @@ import { session } from "../lib/auth";
 import { createAction, createResource } from "../lib/resource";
 import { Field, Select, TextField } from "../form";
 import { Button, CardBody, confirm, Feedback, Note, ResourceState, Row, Section } from "../ui";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
 
 export function TemplatesSection() {
   const data = useAppData();
-  const kept = createResource<{ templates: TemplateSummary[]; host: string | null }>(() => "/api/me/templates");
+  const refused = refusal("templates");
+  const kept = createResource<{ templates: TemplateSummary[]; host: string | null }>(() => (refused ? null : "/api/me/templates"));
   const action = createAction();
   const saving = signal(false);
   const workspace = signal("");
@@ -39,9 +41,10 @@ export function TemplatesSection() {
   return (
     <Section title="Workspace templates" testID="profile-templates"
       info="A workspace's settings and extensions, saved under a name. A new workspace can start as a copy of one; after that the workspace and the template change apart. Your hosts keep them and pass them between them; nobody else sees them."
-      action={<Button small variant="outline" label="Save a workspace" testID="template-add" disabled={saving() || !workspaces().length} onPress={() => saving.set(true)} />}>
+      action={<Button small variant="outline" label="Save a workspace" testID="template-add" disabled={saving() || !workspaces().length || Boolean(refused)} onPress={() => saving.set(true)} />}>
+      <If when={refused}>{reason => <NotInBrowser testID="templates-not-in-browser" reason={reason()} />}</If>
       <ResourceState inline loading={kept.loading() && !kept.data()} error={kept.error()} retry={kept.refresh}>
-        <If when={templates().length} else={<CardBody><Note testID="templates-empty">No templates yet. Save a workspace's settings as one, then start new workspaces from it.</Note></CardBody>}>
+        <If when={templates().length} else={<If when={!refused}><CardBody><Note testID="templates-empty">No templates yet. Save a workspace's settings as one, then start new workspaces from it.</Note></CardBody></If>}>
           <Each of={templates()} key={item => item.id}>
             {item => (
               <Row testID={`template-item-${item().name}`} title={item().name}

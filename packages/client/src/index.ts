@@ -1,5 +1,6 @@
 export { ApiError, errorMessage, segment, waits, type Api, type RequestOptions } from "./api";
 export { findMeshRow, meshRefusal } from "./mesh-map";
+export { APP_DOWNLOADS, askAvailable, browserRefusals, ownAvailable, type Availability, type OwnFeature } from "./own-availability";
 export { shortId, toldText, type MeshDeviceRow, type MeshDevices, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshOfferState, type MeshTold, type MeshWorkspace } from "./mesh-names";
 export {
   autoChatOptionsBody, chatOptionsBody, chatPreference, clampLevel, CONNECTOR_UPDATE_HINT,

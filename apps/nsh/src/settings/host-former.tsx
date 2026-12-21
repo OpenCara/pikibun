@@ -8,6 +8,7 @@ import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { Checkbox, Select } from "../form";
 import { Badge, Button, CardBody, confirm, Feedback, Note, ResourceState, Row, Section } from "../ui";
+import { available } from "../components/NotInBrowser";
 
 export const FORMER_BATCH = 10;
 const ALL = "";
@@ -26,7 +27,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export function HostFormerSessionsSection(props: { connector: ConnectorInfo }) {
   const data = useAppData();
   const action = createAction();
-  const path = () => (props.connector.online && props.connector.role === "owner" ? `/api/connectors/${segment(props.connector.id)}/former-sessions` : null);
+  const asked = available("formerSessions") === true;
+  const path = () => (asked && props.connector.online && props.connector.role === "owner" ? `/api/connectors/${segment(props.connector.id)}/former-sessions` : null);
   const former = createResource<FormerList>(path);
   const chosen = signal<ReadonlySet<string>>(new Set());
   const from = signal(ALL);
