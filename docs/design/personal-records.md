@@ -30,13 +30,18 @@ IDs, how a kept record is read and checked, its order, and its limits.
   records change (an MCP sign-in renews its token, for example) can name when each was last changed. A newer copy
   then replaces the one kept. Tokens and keys don't change once kept, so their kinds name nothing, and a copy never
   replaces the one kept.
-- **Forgetting what another host gave**: when a host is no longer trusted, it drops every record that names another
-  host as its origin, and keeps the ones it was given directly or that have no origin. The host does this at every
-  sync that finds it untrusted, whatever it read before, so a host that was off or restarted when trust was taken
-  away forgets once it hears ([#795](https://github.com/OpenCara/pikibun/issues/795)). It costs one listing of
-  each kind's records, and on a host that was never trusted, or already forgot, it drops nothing: an untrusted
-  host is sent nothing, a backup holds none of these records, and one given to the host directly names it as its
-  origin.
+- **Forgetting what another host gave**: when a full device untrusted a host, or its person removed it, it drops
+  every record that names another host as its origin, and keeps the ones it was given directly or that have no
+  origin. The host does this at every sync that finds it untrusted, whatever it read before, so a host that was
+  off or restarted when trust was taken away forgets once it hears
+  ([#795](https://github.com/OpenCara/pikibun/issues/795)). It costs one listing of each kind's records, and on a
+  host that was never trusted, or already forgot, it drops nothing: an untrusted host is sent nothing, a backup
+  holds none of these records, and one given to the host directly names it as its origin. Dropping a record
+  withdraws nothing from the workspaces it was lent to: the host that gave it still keeps it and serves the lend
+  ([#830](https://github.com/OpenCara/pikibun/issues/830)). A host that no full device trusted or untrusted (only
+  a browser trusted it, or its copy of its person's log lacks the write) drops nothing
+  ([#823](https://github.com/OpenCara/pikibun/issues/823),
+  [credentials](mesh-credentials.md#the-hosts-a-person-trusts)).
 
 The requests that carry records between hosts stay those of each kind (`credentials-sync`, `model-keys-sync`), with
 their own checks of what they are sent. A host that knows one kind and not another answers what it knows. The
@@ -88,4 +93,6 @@ These follow, each in its own pull request, in this order:
 `tests/model-keys.test.ts` and the credential tests in `tests/mesh-sessions.test.ts` run unchanged on the shared
 store. `tests/mesh-sessions.test.ts` also checks that a host that was off when trust was taken away forgets the Git
 tokens and model keys another host gave it once it restarts and hears, as does `pikibun mesh trust --untrust` run
-with no host running, and that both withdraw the ones lent to a workspace (#795).
+with no host running (#795), that neither withdraws the ones lent to a workspace, which the host that gave them
+still serves (#830), and that a host only a browser trusted, or with no trust write in its copy of its person's
+log, drops none of them (#823).
