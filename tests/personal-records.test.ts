@@ -82,6 +82,13 @@ test("a Git credential being removed doesn't come back from a host that passes i
   assert.deepEqual(parseRemoved(await store.removed(() => at + 2)), await store.removed(() => at + 2));
   assert.equal(parseRemoved({ "not-an-id": new Date(at).toISOString() }), undefined);
 
+  const given = await store.add({ host: "github.com", token: "ghp_givengivenGIVEN" }, () => at, device("a"));
+  assert.deepEqual(await Promise.all([store.keepOnly(device("b")), store.merge([given], {}, () => at, () => Promise.resolve(false))]), [[given.id], { added: [], removed: [] }],
+    "a merge that waited behind a host's forgetting, and that its trust no longer admits, writes nothing back (#823)");
+  assert.deepEqual(await store.list(), []);
+  assert.deepEqual(await store.merge([given], {}, () => at, () => Promise.resolve(true)), { added: [given.id], removed: [] }, "and one it admits does");
+  assert.equal(await store.remove(given.id, () => at), true);
+
   const many = await Promise.all(Array.from({ length: 3 }, (_, index) => store.add({ host: "gitlab.com", token: `glpat-${index}xxxxxxxx`, account: `account ${index}` }, () => at + index)));
   assert.deepEqual((await store.list()).map(item => item.id), many.map(item => item.id), "credentials added at once are all kept");
   assert.equal(credentialLimits.credentials, 200);

@@ -151,8 +151,8 @@ export class HostModelKeys {
     return this.#records.removed(now);
   }
 
-  async merge(theirs: readonly HostModelKey[], removed: RemovedRecords, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
-    const merged = await this.#records.merge(theirs, removed, now);
+  async merge(theirs: readonly HostModelKey[], removed: RemovedRecords, now: () => number = Date.now, admits?: () => Promise<boolean>): Promise<{ added: string[]; removed: string[] }> {
+    const merged = await this.#records.merge(theirs, removed, now, undefined, admits);
     return { added: merged.added, removed: merged.removed };
   }
 

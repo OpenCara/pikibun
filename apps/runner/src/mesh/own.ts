@@ -222,7 +222,7 @@ export class OwnRequests {
   }
 
   async #merged(theirs: readonly HostCredential[], removed: RemovedCredentials): Promise<void> {
-    const merged = await this.credentials.merge(theirs, removed, this.now);
+    const merged = await this.credentials.merge(theirs, removed, this.now, () => this.trusted());
     for (const id of merged.removed) await this.#withdraw(id);
   }
 
@@ -262,7 +262,7 @@ export class OwnRequests {
   }
 
   async #mergedKeys(theirs: readonly HostModelKey[], removed: RemovedCredentials): Promise<void> {
-    const merged = await this.#keys().merge(theirs, removed, this.now);
+    const merged = await this.#keys().merge(theirs, removed, this.now, () => this.trusted());
     for (const id of merged.removed) await this.#withdrawKey(id);
   }
 

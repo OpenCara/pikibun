@@ -141,7 +141,9 @@ then says to trust the host or give it the token.
   It keeps the ones given to it directly. It does so at every sync that finds it untrusted, not only where the
   same process saw it trusted before ([#795](https://github.com/OpenCara/pikibun/issues/795)): a host that was off
   or restarted when the change was made forgets once it hears of it, and `pikibun mesh trust --untrust` for this
-  host, run where no host is running, forgets at once. A later sync finds nothing more to forget. A host acts on
+  host, run where no host is running, forgets at once. A sync that was under way when the change came writes
+  nothing back: its merge checks the trust again when its turn comes in the store
+  ([a person's records](personal-records.md)). A later sync finds nothing more to forget. A host acts on
   its own copy of its person's log: one that reads itself untrusted while the person already trusts it again
   forgets them too, and is given them again at its next sync once it hears. A host that doesn't hear, or that
   someone else now controls, forgets nothing: untrusting a host is no substitute for replacing the tokens it held.

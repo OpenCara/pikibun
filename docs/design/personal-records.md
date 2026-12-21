@@ -26,7 +26,11 @@ IDs, how a kept record is read and checked, its order, and its limits.
   removal and doesn't write the record back. Git credentials used to remove the file first and merge with no order,
   so a record could come back that way ([#783](https://github.com/OpenCara/pikibun/issues/783)). Model keys were
   fixed this way when they were built. Both now share the fix.
-- **Merging** writes what this host lacks, up to the kind's limit, and drops what either host removed. A kind whose
+- **Merging** writes what this host lacks, up to the kind's limit, and drops what either host removed. A merge of
+  what another host sent first checks again, once its turn comes, that this host is still trusted, and changes
+  nothing otherwise. A sync whose trust was checked before an untrust, and which waited behind the forgetting it
+  started, would otherwise write a record back once it was forgotten, as a CI run of the `--untrust` test showed
+  ([#823](https://github.com/OpenCara/pikibun/issues/823)). A kind whose
   records change (an MCP sign-in renews its token, for example) can name when each was last changed. A newer copy
   then replaces the one kept. Tokens and keys don't change once kept, so their kinds name nothing, and a copy never
   replaces the one kept.
@@ -88,7 +92,9 @@ These follow, each in its own pull request, in this order:
 - a host no longer trusted forgets what another gave it;
 - changes run one after another, and a change that fails doesn't stop the next one;
 - a Git credential being removed while two merges carry it back stays removed (#783), and credentials added at the
-  same moment are all kept.
+  same moment are all kept;
+- a merge that waited behind a host's forgetting, and that the host's trust no longer admits, writes nothing
+  back, while one it admits does (#823).
 
 `tests/model-keys.test.ts` and the credential tests in `tests/mesh-sessions.test.ts` run unchanged on the shared
 store. `tests/mesh-sessions.test.ts` also checks that a host that was off when trust was taken away forgets the Git

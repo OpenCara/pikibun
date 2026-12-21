@@ -138,8 +138,9 @@ export class SealedRecords<T extends { id: string; origin?: string }> {
     return this.serial(() => this.drop(id, now));
   }
 
-  merge(theirs: readonly T[], removed: RemovedRecords, now: () => number = Date.now, keep?: (mine: T, theirs: T) => T): Promise<Merged> {
+  merge(theirs: readonly T[], removed: RemovedRecords, now: () => number = Date.now, keep?: (mine: T, theirs: T) => T, admits?: () => Promise<boolean>): Promise<Merged> {
     return this.serial(async () => {
+      if (admits && !await admits()) return { added: [], replaced: [], removed: [] };
       const gone = { ...await this.tombstones.read(now), ...removed };
       const mine = await this.list();
       await this.tombstones.add(removed, now);
