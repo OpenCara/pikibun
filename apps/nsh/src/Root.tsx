@@ -9,6 +9,7 @@ import { startUpdateChecks } from "./lib/app-update";
 import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRegistry } from "./lib/commands";
 import { auth, restore, session } from "./lib/auth";
 import { followNetwork } from "./lib/mesh";
+import { createNotificationDelivery } from "./lib/notifications";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { firstTab, isTabOf, revealSetting, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
@@ -74,6 +75,7 @@ export function Root() {
 
 function Shell() {
   const data = createAppData();
+  createNotificationDelivery(untracked(session).user.id);
   followPreferences({
     current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null },
     apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value) },

@@ -114,7 +114,7 @@ const subscribeBody = fields({
 
 function gateway(c: AppContext): PushGateway {
   const push = c.env.PUSH;
-  if (!push) fail(404, 'not_found', 'This server is no push gateway.');
+  if (!push) fail(503, 'push_gateway_off', 'This server is no push gateway now.');
   return push;
 }
 
