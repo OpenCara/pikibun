@@ -197,7 +197,8 @@ in: its agent is told to clone them.
 | The GitHub repositories a workspace's sessions reach beyond its own | A log setting `github.reach` listing them, which the hosts' GitHub tools read |
 
 **Built**: pull requests on every forge are opened by the pushing host, with the credential that pushed
-(`apps/runner/src/mesh/forges.ts`); a second push of a branch finds its open pull request. The session keeps the pull
+(`apps/runner/src/mesh/forges.ts`); a push finds the branch's open pull request by the branch alone, whatever its
+base, as on github.com (#714). The session keeps the pull
 request on any forge (a session's `pull` is any https address ending in the forge's pull or merge request path), its host looks at its state, and the app reads its files and commits from the session's host.
 The default-branch rule is a boolean field of the repository's setting, `forbidDefaultBranch`, which forbids every
 session's push there, not a choice of who may. The pushing host refuses such a push unless it read the default branch
