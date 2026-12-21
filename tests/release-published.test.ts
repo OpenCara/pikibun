@@ -148,7 +148,7 @@ function jobs(workflow: string): Map<string, string> {
 
 test("every release workflow skips all but its check when the version is released already", async () => {
   const lines = { "release.yml": ["ci", "npm"], "release-server.yml": ["ci", "docker", "deploy", "deploy-preview"],
-    "release-extensions.yml": ["ci", "npm"], "release-app.yml": ["ci", "windows", "macos", "linux", "ios", "tui-host", "tui", "tui-start", "npm-tui", "github-release"] };
+    "release-extensions.yml": ["ci", "npm"], "release-app.yml": ["ci", "prerequisites", "windows", "macos", "linux", "ios", "tui-host", "tui", "tui-start", "npm-tui", "github-release"] };
   for (const [file, gated] of Object.entries(lines)) {
     const workflow = await readFile(join(workflows, file), "utf8");
     const found = jobs(workflow);
