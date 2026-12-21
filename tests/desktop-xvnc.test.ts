@@ -25,6 +25,7 @@ const required = process.env.PIKIBUN_TEST_XVNC === "required";
 
 const SECRET = "a-secret-of-the-desktop-start_0123456789ab";
 const REFUSED = /Authorization required|No protocol specified|not authorized/;
+const SIZE = /dimensions:\s+800x600 pixels/;
 const PROBE = `xdpyinfo > "$1/admitted.txt" 2>&1
 admitted=$?
 XAUTHORITY=/dev/null xdpyinfo > "$1/refused.txt" 2>&1
@@ -106,8 +107,8 @@ async function probes(desktop: Awaited<ReturnType<typeof start>>, abstract: bool
   const report = (name: string) => readFile(join(desktop.root, name), "utf8");
   const admitted = await report("admitted.txt");
   assert.equal(desktop.admitted, "0", `the desktop's program opens its display with the cookie it was given:\n${admitted}\n${desktop.output()}`);
-  assert.match(admitted, new RegExp(`^name of display:\\s+:${desktop.display}\\b`, "m"));
-  assert.match(admitted, /VNC-EXTENSION/, "the display is TigerVNC's own");
+  assert.match(admitted, new RegExp(`^name of display:\\s+:${desktop.display}\\b`, "m"), admitted);
+  assert.match(admitted, SIZE, `the desktop's own display, at the size it was given:\n${admitted}`);
   const refused = await report("refused.txt");
   assert.notEqual(desktop.refused, "0", `a client without the cookie is refused:\n${refused}`);
   assert.match(refused, REFUSED, "by the display's access control, not for want of a socket");
@@ -138,7 +139,7 @@ test("a real Xvnc admits the desktop's program and any client with its cookie, r
     assert.match(`${forged.stdout}${forged.stderr}`, /Invalid MIT-MAGIC-COOKIE-1 key/);
     const given = client(authority);
     assert.equal(given.status, 0, `a client given the file is admitted, as the program's own children are: ${given.stderr}`);
-    assert.match(given.stdout, /VNC-EXTENSION/);
+    assert.match(given.stdout, SIZE);
 
     process.kill(desktop.child.pid!, "SIGTERM");
     assert.equal(await desktop.closed, 0, desktop.output());
