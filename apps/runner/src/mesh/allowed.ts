@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { agentHostEnvironments, type AgentHostEnvironment } from "../../../../packages/shared/src/mesh-agent-activity.js";
 import type { SessionRole } from "../../../../packages/shared/src/types.js";
 import { writePrivate } from "../private-file.js";
 
@@ -14,8 +15,7 @@ export const allowedLimits = {
   titleChars: 100,
 } as const;
 
-export const hostEnvironments = ["asked", "inherited", "unsandboxed"] as const;
-export type HostEnvironment = (typeof hostEnvironments)[number];
+export type HostEnvironment = AgentHostEnvironment;
 
 export interface AllowedMarks {
   hostEnvironment?: HostEnvironment;
@@ -68,7 +68,7 @@ export type Verdict = "allowed" | "gone" | { reason: RefusedReason; change?: Ref
 
 const text = (value: unknown, most = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= most;
 const optional = (value: unknown): boolean => value === undefined || text(value);
-const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefined || (hostEnvironments as readonly unknown[]).includes(item.hostEnvironment))
+const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefined || (agentHostEnvironments as readonly unknown[]).includes(item.hostEnvironment))
   && optional(item.fromWorkspace) && optional(item.fromSession) && (item.fromTitle === undefined || text(item.fromTitle, allowedLimits.titleChars));
 const marks = (item: AllowedMarks): AllowedMarks => ({ ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}), ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace } : {}),
   ...(item.fromSession ? { fromSession: item.fromSession } : {}), ...(item.fromTitle ? { fromTitle: item.fromTitle } : {}) });

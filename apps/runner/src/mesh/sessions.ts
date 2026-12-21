@@ -622,9 +622,9 @@ export class MeshSessions {
       ...(onHost ? { onHost: true as const } : {}),
     });
     const hostEnvironment: HostEnvironment | undefined = mayOnHost && input.onHost ? input.onHost : this.host?.unsandboxed === true ? "unsandboxed" : undefined;
-    const { fromTitle } = asking(origin.id, origin.title);
-    const marks: AllowedMarks = { ...(hostEnvironment ? { hostEnvironment } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}), ...(fromTitle ? { fromTitle } : {}) };
-    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asking(origin.id, origin.title) });
+    const asker = asking(origin.id, origin.title);
+    const marks: AllowedMarks = { ...(hostEnvironment ? { hostEnvironment } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}), ...(asker.fromTitle ? { fromTitle: asker.fromTitle } : {}) };
+    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker });
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
       person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...marks })));
