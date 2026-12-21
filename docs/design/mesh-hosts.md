@@ -19,8 +19,9 @@ The logs themselves, and the rules, are in [The logs and their rules](mesh-log.m
   host says that it still keeps the code each time it starts (never the code), until its owner forgot it there. The
   owner chose this over making no code unless asked, which would leave an identity made by a plain first start with
   no recovery, ever. A backup holds the code too, with what else recovering needs, sealed with a passphrase
-  (`pikibun mesh backup`; [A person's backup](mesh-backup.md)); an account to keep it in is still to come
-  ([decision 13](mesh.md#decisions)).
+  (`pikibun mesh backup`; [A person's backup](mesh-backup.md)), which an account service can keep for the person
+  (`pikibun mesh account backup`; [A person's backup, kept by their account](mesh-account-backup.md);
+  [decision 13](mesh.md#decisions)).
 - **A host joins a person it didn't make by a code** ([Codes](#codes)), and then drops the one it made.
 - **The identity key of [portable sessions](portable-sessions.md#the-identity) signs nothing here.** Step 1's `device`
   statement is gone: a device is a person's because their log says so. The identity key still marks portable
@@ -220,8 +221,5 @@ starts with a single dash is taken as an ID or a name, never as an option.
 
 ## Not built
 
-- **A person's backup kept in an account** (decision 13, part 7b of step 7). The file itself is built
-  ([A person's backup](mesh-backup.md)), and holds the private preferences of the device that makes it
-  ([in the backup](mesh-preferences.md#in-the-backup)).
 - **A link that opens a host's command.** A code is text to paste into `pikibun mesh join`; the apps take a code
   as a link too ([in place of signing in](mesh-app-screens.md#in-place-of-signing-in)).
