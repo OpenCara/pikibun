@@ -149,7 +149,7 @@ Three extensions are built into the host, so there is nothing to install: `piki:
 
 ## Not built, not checked
 
-Pikibun moved from a Pikibun server to the network of peers, and some of what the Pikibun server did wasn't built again: build caches, placing a session on the least loaded host, automatic backups, notifications pushed to the phone apps while they are closed, and share links that let someone who isn't a member write. [The design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md#what-went-with-the-pikibun-server) lists them, and each part's note says what was run and what wasn't: nearly every check was on one computer, with a test model and a stand-in for the forge.
+Pikibun moved from a Pikibun server to the network of peers, and some of what the Pikibun server did wasn't built again: build caches, placing every session on the least loaded host (only an agent's sub-task with placement conditions is placed now), automatic backups, notifications pushed to the phone apps while they are closed, and share links that let someone who isn't a member write. [The design](https://github.com/OpenCara/pikibun/blob/main/docs/design/mesh.md#what-went-with-the-pikibun-server) lists them, and each part's note says what was run and what wasn't: nearly every check was on one computer, with a test model and a stand-in for the forge.
 
 ## License
 

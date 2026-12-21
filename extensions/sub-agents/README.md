@@ -2,17 +2,19 @@
 
 Has the agent hand sub-tasks to sub-agents: new Pikibun sessions it starts with the `sessions` tool. The session's own
 host answers that tool: it starts each one on itself, or asks another of the workspace's hosts to start it where the
-call's `placement` names that one host under `hosts`. No host is chosen by load or hardware: the Pikibun server did
-that, and it is gone ([what went with it](../../docs/design/mesh.md#what-went-with-the-pikibun-server)).
+call's `placement` names that one host under `hosts`. Where the placement gives conditions instead (a GPU, CPUs,
+memory, disk, platform, models), the session's host picks, among the hosts that meet them all by what each reports of
+its hardware, the one with the fewest active sessions, and refuses with what each host lacks where none does
+([placement on the mesh](../../docs/design/host-placement.md#placement-on-the-mesh)).
 
 1. **When to delegate.** It tells the agent to split work into sub-agents where the parts are independent and can run at
    once, or where a part needs hardware or a model the session's host lacks (`delegate: when-useful`), or only when the
    person asks (`when-asked`).
 2. **Where each runs.** Every `sessions create` gets the workspace's conditions (`placement`) and model preferences
-   (`models`) where the agent left them out, and, with `balance` on, a placement even with no conditions. The agent's
-   own conditions win. Of a placement, the session's host reads `hosts` and `models` and nothing else: the sub-agent
-   runs on the session's host unless `hosts` names one other host, and on the first of `models` that names a model
-   its host offers, or else on the session's own model.
+   (`models`) where the agent left them out, and, with `balance` on, an empty placement even with no conditions. The
+   agent's own conditions win. The sub-agent runs on the session's host unless `hosts` names one other host or
+   conditions choose one, and on the first of `models` that matches a model its host offers, or else on the session's
+   own model. An empty placement chooses nothing.
 3. **How many.** No limit by default; where `max-sub-agents` is set, at most that many per message, and one more
    `create` is refused with why.
 4. **Collecting results.** With `notify` on, each sub-agent's outcome comes back to the session when it finishes, and
@@ -37,9 +39,9 @@ the whole policy; with `max-sub-agents` 0 there is no skill.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `placement` | empty | Conditions for every sub-agent's host: `key=value` pairs separated by commas, such as `min_free_memory_gb=4, platform=linux`. Keys: `gpu`, `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`, `platform`, `arch`, `hosts` and `models` (lists separated by `\|`). The session's host reads `hosts` and `models` only |
-| `models` | empty | Model patterns for sub-agents that name no model, separated by commas: model ids, `provider/model`, or globs such as `anthropic/*`. The sub-agent's host takes the first that names one of its models by its id or `provider/model`; a glob names none. Empty runs them on the session's own model |
-| `balance` | on | Adds an empty `placement` to a `create` that has none. With a Pikibun server it placed every sub-agent on the least loaded qualifying host; now it changes nothing |
+| `placement` | empty | Conditions for every sub-agent's host: `key=value` pairs separated by commas, such as `min_free_memory_gb=4, platform=linux`. Keys: `gpu`, `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`, `platform`, `arch`, `hosts` and `models` (lists separated by `\|`). A host that doesn't report what a condition asks about doesn't qualify |
+| `models` | empty | Model patterns for sub-agents that name no model, separated by commas: model ids, `provider/model`, or globs such as `anthropic/*`. The host chosen is one that offers a match; the first pattern it matches runs the sub-agent. Empty runs them on the session's own model |
+| `balance` | on | Adds an empty `placement` to a `create` that has none. An empty placement chooses no host, so this changes nothing ([#842](https://github.com/OpenCara/pikibun/issues/842)) |
 | `max-sub-agents` | empty | How many sub-agents one message may start; empty sets no limit, 0 starts none |
 | `notify` | on | Send each sub-agent's outcome back to the session that started it |
 | `delegate` | `when-useful` | `when-useful` or `when-asked` |
@@ -48,9 +50,10 @@ the whole policy; with `max-sub-agents` 0 there is no skill.
 
 Every connector has it built in as `piki:sub-agents`. A workspace's owners and admins add it under **Settings →
 Workspaces →** the workspace **→ Tools → Extensions → Add extension → Workflows → Sub-agents**. Adding it adds **Other sessions**
-(`piki:sessions`) too, whose `sessions` tool it drives; the extensions page warns while that is off. Placement by
-load and hardware needed a Pikibun server, and went with it: [the design](../../docs/design/host-placement.md) describes
-it as it was, and [Sessions that work together](../../docs/design/mesh-between-sessions.md) says what a host does now.
+(`piki:sessions`) too, whose `sessions` tool it drives; the extensions page warns while that is off. Hosts report
+their hardware to `list` from the connector release that brought placement back (#821); an older host qualifies only
+for a placement with no hardware condition. [The design](../../docs/design/host-placement.md#placement-on-the-mesh)
+says how a host chooses.
 
 ## In Pi
 

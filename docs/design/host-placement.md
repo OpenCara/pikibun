@@ -1,6 +1,6 @@
 # Host hardware and placement of sub-task sessions
 
-> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise.
+> **From before the mesh.** This note describes Pikibun with a Pikibun server. [Pikibun as a mesh](mesh.md) replaces that server, and [what went with it](mesh.md#what-went-with-the-pikibun-server) says what of this is gone. What a host itself does, in its sandbox and with its sessions, is as described here unless a mesh note says otherwise. How a host places a sub-task's session on the mesh is [Placement on the mesh](#placement-on-the-mesh), below.
 
 Two pieces that build on each other:
 
@@ -229,6 +229,71 @@ their source in it, `xs:<message>` for a cross-session message or notification (
 to the sessions API. A new path that submits messages on its own must name itself with such a prefix and add it to
 `personSent` in `cross-session.ts`. A person choosing a `requestId` with one of these prefixes only refuses themselves.
 
+## Placement on the mesh
+
+With no Pikibun server, the asking session's host answers the `sessions` tool (`apps/runner/src/mesh/between.ts`), and it
+places a session by what the hosts say of themselves. Until #821 it read only `placement.hosts` and exact
+`placement.models`, dropped every other condition without a word, and `list` said `gpu: false` and `load: 0` for every
+host, while the tool's description and the sub-agents extension promised the least loaded qualifying host. The owner
+chose to make placement real where the hosts can tell (#821):
+
+- **What a host says of itself.** Each host's own entry in `list` (`#hostEntry`) carries `activeSessions`: its
+  sessions working or waiting now, in every workspace, from each session's recorded activity, the honest load figure
+  a host has. Where its connector measures its hardware (`HardwareProbe`, as for the host's description), the entry
+  also carries `hardware`, in gigabytes (`describedHardware`: platform, arch, CPUs, memory and free memory, free disk
+  where `statfs` answers, the 1-minute load average where the platform has one, and its GPUs with vendor, name and
+  memory where found), and `gpu`: whether its sessions can use a GPU (on a host without a sandbox, whether it has one;
+  on a sandboxed host, whether it lends one to sandboxed commands, its GPU setting, and the sandbox reaches it). The
+  connector's facet answers both (`HostFacet.hardware`). A host that doesn't know its hardware leaves both out, and no
+  host says `load` any more. In the merged list, an older host's `gpu: false` and `load: 0` are dropped where it
+  reports no hardware, since they said nothing.
+- **When the asking host chooses.** A `create` whose `placement` has conditions (`models`, or any of `gpu`,
+  `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`, `platform`,
+  `arch`) and no `hosts`. An empty `placement`, which the extension's `balance` adds, has no conditions and chooses
+  nothing: the session starts on the asking host, as before. Whether it should spread such sub-agents too is #842.
+- **How it chooses.** The asking host lists the hosts as `list` does, itself and every host it reaches for the person
+  (`#everywhere`), and keeps those that may start the person's sessions (`agentMayStart`), that run sessions in a
+  sandbox where the asking session runs in one, that offer the model (`model`, any of `placement.models`, or else the
+  asking session's current model, which the asking host isn't held to, as it falls back to the session's own), and
+  that meet every condition by what they report (`placementShortfalls`). Of those it takes the one with the fewest
+  active sessions; a tie goes to the asking host, then by name, then by ID. It then starts the session there exactly
+  as if `placement.hosts` named it: itself, or through `between` to the host chosen, with the conditions carried on
+  and `models` narrowed to the one model it matched there, so an older host, which compares names exactly, starts
+  the same model. The result adds `placement`: the host chosen, the conditions, its active sessions, and how many
+  hosts qualified of how many answered. Choosing lists every host the asking host reaches (16 at most, 15 seconds
+  each, as `list`), so a create with conditions takes as long as a `list`.
+- **`models` take globs.** Model IDs, `provider/model`, or globs over `provider/model` such as `anthropic/*`
+  (`modelPatternMatches`), on the choosing host and on a host named in `hosts`; the first pattern that matches one of
+  the host's models runs the session. A host named that offers no match refuses now, rather than starting the asking
+  session's own model.
+- **What a host doesn't report, it doesn't meet.** A condition on something a host doesn't report (its hardware at
+  all, its free disk, a GPU's memory) rules that host out. Where no host reports it, the refusal says so: `No host
+  reports its free disk, so none can be chosen for min_free_disk_gb 10: name a host in placement hosts, ...`. Of the
+  two ways the owner left open, refusing and returning the condition as `ignored`, this is the refusal: the agent
+  learns before anything starts that the condition can't be checked, and naming a host is how it goes on without the
+  check.
+- **A named host checks itself.** With `hosts` there is nothing to choose, but the host named checks the conditions
+  against what it reports (`#create`) and refuses one it reports and doesn't meet; one it doesn't report isn't held
+  against it, as the agent chose that host. The same check runs again on a host that was chosen, so one whose free
+  memory dropped between the list and the create refuses rather than starts.
+- **Refusals.** Where no host qualifies: `No host qualifies for placement (<conditions>): <host>: <what it lacks>;
+  ...`, each host's reasons in a few words (`8 CPUs (min_cpus 16)`, `reports no hardware (gpu true)`, `takes no
+  session of yours in this workspace`), with how many hosts didn't answer. These texts, and the refusal of `models`
+  where the workspace keeps sub-agents on their parent's model, are `placementRefusals` in
+  `packages/shared/src/cross-session.ts`: `between.ts` builds its refusals from them, and the tests of `between.ts`
+  and of the sub-agents extension read them, so rewording one fails a test where the extension stops recognising it.
+- **Sandboxed work stays sandboxed.** #812 lets an agent start a session on a host without a sandbox by naming it.
+  Conditions never choose such a host for a sandboxed session, for the reason finding 61 of #479 gave: an idle host
+  without a sandbox would often have the fewest active sessions. The refusal names such a host and the way to it,
+  `placement.hosts`.
+- **Older hosts.** An older connector reports no hardware in `list`, so its host qualifies only where no hardware
+  condition is set (its `activeSessions` counted the person's sessions there that aren't archived, which is what it
+  is compared by then); chosen, it starts the session as it starts one named in `hosts`. An older asking host drops
+  the conditions, as before. Agents get the new behaviour where the asking host has this connector.
+
+A host measures its hardware when it answers `list`, so nothing is older than the request; there is no report every
+five minutes, as there was for the Pikibun server, and no freshness to judge.
+
 ## The sub-agents extension: piki:sub-agents
 
 Placement is a parameter the agent may or may not use. `piki:sub-agents` (`extensions/sub-agents/`, a hook package like
@@ -239,14 +304,14 @@ policy, without a tool of its own:
   the per-message limit where the workspace sets one, and how to collect results.
 - `tool_call` on `sessions` `create` fills the workspace's `placement` conditions in where the call leaves them out
   (the agent's own win), adds its `models` patterns where the call names no model, adds an empty placement with
-  `balance` on so even an unconditioned sub-agent goes to the least loaded host offering its model, sets `notify` for a
+  `balance` on (which on the mesh chooses no host: [above](#placement-on-the-mesh), #842), sets `notify` for a
   call with a message, and, where the workspace sets `max-sub-agents` (by default there is no limit), blocks a create past it for the message (counting successful creates and
   those still under way, so creates the runtime started together can't pass it; reset by each message's
-  `before_agent_start`). A refusal that no host offers the model, of a placement only the extension added, stops it
-  adding one for the session. Pikibun's adapter applies changes to `event.input`
+  `before_agent_start`). Pikibun's adapter applies changes to `event.input`
   ([host extensions](host-extensions.md)), and the tool's own checks run on the changed call.
-- `tool_result` notes where the sub-agent runs and how to collect it, or why no host qualified; where hosts were left
-  out for running without a sandbox, it says that this is Pikibun's rule and not a condition to relax.
+- `tool_result` notes where the sub-agent runs (the host chosen, from the result's `placement`) and how to collect it,
+  or, on a refusal that no host qualifies or reports a condition, what to do; where a host was left out for running
+  without a sandbox, it says that this is Pikibun's rule and not a condition to relax.
 
 It needs `piki:sessions`, a session-tool switch, rather than being merged into it: merging would give that switch
 hooks and settings, which session-tool extensions don't have, change every workspace that already uses the tool
@@ -257,9 +322,15 @@ needed` and `by`), an entry turned off stays off, and the extensions page shows 
 a needed extension is off (`missingNeeds`).
 
 It only shapes calls the agent makes with the sender's own `sessions` tool, so it adds no authority: trust, sandboxing
-and the tool's limits apply as above. It degrades with what it talks to: a refusal that names `placement` (a server
-from before it) stops it adding placement for the session, and a `child_models_disabled` refusal stops it adding
-models; each says so in its note, and the agent calls again. Its state is in memory per session, as `pr-flow`'s.
+and the tool's limits apply as above. A refusal that the workspace keeps sub-agents on their parent's model stops it
+adding models for the session; it says so in its note, and the agent calls again. Its state is in memory per session,
+as `pr-flow`'s.
+
+It reads the host's refusals by their words, since a published extension can't import `packages/shared`. Until #821
+it also matched refusals no host said any more (a Pikibun server's `No host offers`, `takes no placement`,
+`child_models_disabled`, and the sandbox refusal of a `create` that #812 removed), and its tests fed it hand-written
+texts, so nothing failed when a host's wording changed. Those branches are gone; what is left matches the texts of
+`placementRefusals`, and its tests feed it those, and the refusals `between.ts` actually throws.
 
 ## Compatibility
 

@@ -10,7 +10,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { RunnerService } from "../apps/runner/src/server.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
 import type { AuthorizationRequest, RunnerAction, RunnerBinding, RunnerTicket } from "../packages/shared/src/types.js";
-import { audienceTarget, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
+import { audienceTarget, placementRefusals, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
+import { RunnerError } from "../apps/runner/src/protocol.js";
 import { sha256 } from "../packages/shared/src/crypto.js";
 
 function binding(id: string): RunnerBinding {
@@ -39,7 +40,7 @@ test("the agent works with other sessions through the control plane at once; a R
   const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-sessions-tool-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests: SessionsToolRequest[] = [];
-  const answers: SessionsToolResult[] = [];
+  const answers: (SessionsToolResult | Error)[] = [];
   const faux = fauxProvider({ models: [{ id: "faux-1" }] });
   faux.setResponses([
     fauxAssistantMessage([fauxToolCall("sessions", { action: "list" })], { stopReason: "toolUse" }),
@@ -57,6 +58,8 @@ test("the agent works with other sessions through the control plane at once; a R
     fauxAssistantMessage([fauxToolCall("sessions", { action: "create", title: "Render", message: "Render it",
       placement: { gpu: true, gpu_vendor: "nvidia", min_memory_gb: 32, models: ["faux/*"] } })], { stopReason: "toolUse" }),
     fauxAssistantMessage("Placed."),
+    fauxAssistantMessage([fauxToolCall("sessions", { action: "create", title: "Train", message: "Train it", placement: { gpu: true, min_memory_gb: 64 } })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("Refused."),
   ]);
   const models = createModels();
   models.setProvider(faux.provider);
@@ -64,7 +67,12 @@ test("the agent works with other sessions through the control plane at once; a R
     dataDir: directory, sharedSecret: "runner-sessions-test-secret-not-a-production-secret", controlPlaneUrl: "http://127.0.0.1:8787", allowFaux: true, unsandboxed: true,
     authorize: async (input: AuthorizationRequest) => ({ allowed: true, ownerId: input.ownerId, policyVersion: 1 }),
     resolveModels: async model => ({ models, provider: model.provider, modelId: model.modelId }),
-    crossSessions: async request => { requests.push(request); return answers.shift() ?? { sessions: [], models: [], childModels: true }; },
+    crossSessions: async request => {
+      requests.push(request);
+      const answer = answers.shift();
+      if (answer instanceof Error) throw answer;
+      return answer ?? { sessions: [], models: [], childModels: true };
+    },
   });
   await service.initialize();
   t.after(() => service.close());
@@ -118,10 +126,17 @@ test("the agent works with other sessions through the control plane at once; a R
 
   answers.push({ session: { id: "render", title: "Render", ownerId: "test:alice", status: "ready", permissions: ["read"], parentSessionId: id, createdAt: "" },
     model: { id: "gpu-model", provider: "faux", modelId: "faux-2" },
-    placement: { host: { id: "gpu-host", name: "GPU box" }, conditions: "models faux/*, gpu true", load: 0.4, activeSessions: 0, qualified: 1, considered: 2 } });
+    placement: { host: { id: "gpu-host", name: "GPU box" }, conditions: "models faux/*, gpu true", activeSessions: 0, qualified: 1, considered: 2 } });
   await session.submit(await ticket(id, "submit"), { content: "Render it where there is a GPU.", requestId: "placed", admissionId }, "write");
   await idle(session);
   assert.deepEqual(strip(requests[6]!), { sessionId: id, actorId: "test:alice", admissionId, callId: undefined, action: "create", title: "Render", message: "Render it",
     placement: { gpu: true, gpuVendor: "nvidia", minMemoryGb: 32, models: ["faux/*"] } });
   assert.match(await transcript(), /GPU box/);
+
+  const refusal = placementRefusals.noHost("gpu true, min_memory_gb 64", [{ name: "Laptop", lacks: ["no GPU its sessions can use (gpu true)", "16 GB of memory (min_memory_gb 64)"] }]);
+  answers.push(new RunnerError(409, refusal));
+  await session.submit(await ticket(id, "submit"), { content: "Train it where there is room.", requestId: "refused", admissionId }, "write");
+  await idle(session);
+  assert.deepEqual(requests[7]!.placement, { gpu: true, minMemoryGb: 64 });
+  assert.ok((await transcript()).includes(refusal), "the host's refusal reaches the agent as the host said it");
 });

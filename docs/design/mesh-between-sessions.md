@@ -15,7 +15,8 @@ A session's agent works with **the sessions of its workspace on every host that 
 message it is working on and with that person's permissions in each of them. Its own host answers for its own
 sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
 
-- **list** gives those sessions, the models its host offers, the host itself, and whether the workspace lets a
+- **list** gives those sessions, the models its host offers, the host itself (with its active sessions and, where it
+  knows it, its hardware: [Placement on the mesh](host-placement.md#placement-on-the-mesh)), and whether the workspace lets a
   session choose the model of the sessions it starts ([a setting of the workspace's log](mesh-sessions.md#what-a-workspaces-log-sets-for-its-sessions)).
 - **read** and **search** read a session's shared conversation as its host shapes it for that person.
 - **ask** and **send** put a message in the other session, as that person. It starts with a line that names the
@@ -90,8 +91,10 @@ the host. The asking host checks the one host before it asks another host, and c
 `host_environment: true` needed a message a person sent too, so an agent asked by another session or a schedule to
 start one on the host was refused; now only the second, left out, needs the host's own person's message. With the mesh
 cut-over the first was refused outright while the tool still offered it, so an agent asked for a session on the host
-failed. **Proposed**: that placement (choosing among hosts by load and hardware) waits for
-[auto mode](mesh-brought-back.md#phase-5-auto-mode).
+failed. Placement by conditions is back since #821: a `create` whose `placement` has conditions and no `hosts`
+starts on the host that meets them, by what each host reports, with the fewest active sessions
+([Placement on the mesh](host-placement.md#placement-on-the-mesh)); with none, a session starts on the asking host
+or the one `placement.hosts` names.
 
 ### What the host records
 
@@ -131,8 +134,8 @@ Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mes
   16 at once, fifteen seconds each, and put their sessions, models and hosts after the host's own. Hosts that didn't
   answer, or that this host may not ask for the person, are listed under `unreached` with why.
 - **read, ask, send, stop, archive** go to the session's host. **create** starts a session on another host where
-  `placement.hosts` names that one host; it runs on the asking session's model where that host offers it, and on
-  the model named otherwise.
+  `placement.hosts` names that one host, or where the asking host chose it for the placement's conditions; it runs on
+  the asking session's model where that host offers it, and on the model named otherwise.
 - **Whose request it is.** The asking host sends `between`: the person, the workspace, the action, and a body with
   the asking session (its ID, title and, for create, its model), the hop count, the sessions the message came
   through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox and whether a
@@ -221,6 +224,17 @@ reach into Personal with the workspace it came from. Sessions an agent started w
 on the host, in the sandbox, in another workspace, and beside a parent on the host in another workspace each say so
 in `session.created` and in the ledger. The ledger keeps those marks in its file and on its list, and
 `pikibun mesh allowed` names them.
+
+`tests/mesh-between.test.ts`, *placement*: with this host and four others stood in for (a GPU host, a large host
+without a sandbox, an older host that reports no hardware, and another member's), `list` reports each host's active
+sessions and hardware, and nothing a host doesn't report; `gpu` picks the GPU host, `min_memory_gb` leaves the small
+host out and the one with fewer active sessions wins, a sandboxed session's conditions leave out the host without a
+sandbox, a tie goes to the asking host, which starts it itself, a glob in `models` finds the host that offers a match,
+and an empty placement chooses nothing; the result names the host. Refused, in the words of `placementRefusals`,
+which the sub-agents extension's note is checked against: nothing qualifies (each host's reasons), a condition no host
+reports, models no host offers, a named host or a host another host asks that lacks the condition, and models where the
+workspace keeps sub-agents on their parent's model. Not run: hosts' real hardware probes (`tests/hardware.test.ts`
+runs the probe) and two real hosts.
 
 `tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
 outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
