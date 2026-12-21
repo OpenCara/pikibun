@@ -92,3 +92,53 @@ export function allowedPushEndpoint(endpoint: string, gateways: readonly string[
   if (pushServiceHosts.some(host => host.test(url.hostname))) return true;
   return gateways.includes(url.hostname) && GATEWAY_PATH.test(url.pathname) && !url.search && !url.hash;
 }
+
+export function pushGatewayEndpoint(endpoint: string, gateways: readonly string[] = pushGateways()): boolean {
+  const url = URL.parse(endpoint);
+  return url !== null && !pushServiceHosts.some(host => host.test(url.hostname)) && gateways.includes(url.hostname);
+}
+
+export interface PushAnswer {
+  status: number;
+  code?: string;
+}
+
+export const GATEWAY_GONE_CODE = "no_subscription";
+
+export function pushSubscriptionGone(endpoint: string, answer: PushAnswer, gateways: readonly string[] = pushGateways()): boolean {
+  if (answer.status === 410) return true;
+  if (answer.status !== 404) return false;
+  return !pushGatewayEndpoint(endpoint, gateways) || answer.code === GATEWAY_GONE_CODE;
+}
+
+const ANSWER_BYTES = 4096;
+
+export async function readPushAnswer(response: Response): Promise<PushAnswer> {
+  if (response.status !== 404 || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    return { status: response.status };
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size <= ANSWER_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.length;
+    }
+  } catch {
+    return { status: response.status };
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (size > ANSWER_BYTES) return { status: response.status };
+  try {
+    const said = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    const code = said && typeof said === "object" ? (said as { code?: unknown }).code : undefined;
+    return typeof code === "string" && code.length <= 64 ? { status: response.status, code } : { status: response.status };
+  } catch {
+    return { status: response.status };
+  }
+}
