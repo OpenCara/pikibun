@@ -12,7 +12,7 @@ import { linuxSandboxMissing } from "./helpers/workspaces.js";
 
 const which = (command: string) => spawnSync("sh", ["-c", `command -v ${command}`], { encoding: "utf8" }).stdout?.trim() ?? "";
 const python = which("python3");
-const xvnc = which("Xvnc");
+const xvnc = which("Xvnc") || which("Xtigervnc");
 const xdpyinfo = which("xdpyinfo");
 const help = xvnc ? (spawnSync(xvnc, ["-help"], { encoding: "utf8", timeout: 10_000 }).output ?? []).join("") : "";
 const version = /TigerVNC [\d.]+/.exec(help)?.[0] ?? "an Xvnc that didn't say its version";
