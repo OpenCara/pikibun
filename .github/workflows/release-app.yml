@@ -747,7 +747,9 @@ jobs:
           [ -d "$xcode" ] || { echo "::error::This runner's image has no Xcode $XCODE_VERSION: $(ls -d /Applications/Xcode_*.app | xargs -n1 basename | tr '\n' ' ')"; exit 1; }
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
-          xcodebuild -showsdks | grep -i iphoneos
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "Xcode $XCODE_VERSION builds with the iOS $sdk SDK."
+          [ "${sdk%%.*}" -ge 27 ] || { echo "::error::Xcode $XCODE_VERSION has the iOS $sdk SDK; App Store Connect needs iOS 27 or later from April 2027 (ITMS-90725)."; exit 1; }
       # The app carries iroh in a Rust module (apps/nsh/ext/pikibun-mesh), so its runner is built from source, with the
       # Rust that module pins and the crates apps/nsh/locks pins: scripts/nsh.mjs fails a build that resolved others.
       - name: The Rust toolchain the mesh's module pins

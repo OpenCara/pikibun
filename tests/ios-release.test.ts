@@ -21,6 +21,7 @@ test("the iPhone app is built with a pinned Xcode 27 and refused below the iOS 2
   assert.ok(version, "the job pins an Xcode version rather than taking the image's default");
   assert.ok(Number(version[1]) >= 27, `Xcode ${version[1]}.${version[2]} builds with an SDK older than iOS 27`);
   assert.match(ios, /sudo xcode-select -s "\$xcode\/Contents\/Developer"/, "the pinned Xcode is the one selected");
+  assert.match(ios, /xcrun --sdk iphoneos --show-sdk-version[\s\S]*-ge 27 \]/, "an Xcode whose iPhone SDK is older than 27 fails before the build");
   assert.match(ios, /^ {10}cache: release-app-ios-xcode-\d+$/m, "the Rust cache is named after the image");
   assert.match(ios, /if \[ "\$\{sdk%%\.\*\}" -lt 27 \]; then/, "a package built with an SDK older than iOS 27 fails before the upload");
 });
