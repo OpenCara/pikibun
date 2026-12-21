@@ -80,6 +80,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view, revision: "r1" } },
     [`GET ${ORIGIN}/api/sessions/s1/events*`]: { status: 200, headers: { "content-type": "text/event-stream" }, body: "" },
     [`POST ${ORIGIN}/api/sessions/s1/approvals/ap1`]: { body: { ok: true } },
+    [`POST ${ORIGIN}/api/sessions/s1/media/release`]: { body: { ok: true } },
     [`POST ${ORIGIN}/api/sessions/s1/submit`]: (request: Request) => ({ body: { submissionId: "q2", conversationId: "0", status: "queued", queuePosition: 1, echo: JSON.parse(request.body ?? "{}") } }),
     [`POST ${ORIGIN}/api/sessions`]: { status: 201, body: { session: { ...sessionRecord, id: "s3", title: "Add a dark mode" } } },
     [`GET ${ORIGIN}/api/sessions/s3`]: { body: { session: { ...sessionRecord, id: "s3", title: "Add a dark mode", viewable: true } } },

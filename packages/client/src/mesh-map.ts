@@ -130,6 +130,7 @@ host("GET", `${S}/audit`, "A session's activity: what its host recorded of who c
 
 device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
 device("PUT", `${W}/hidden`, "Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
+device("POST", `${S}/media/release`, "Letting go of a file from a session's worktree that a message, the Files tab, a copy or a download held: one no message keeps is dropped at once, the others once the device keeps more than its limit", true);
 device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log", true);
 
 const lent = "an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with";
@@ -239,7 +240,7 @@ host("GET", `${C}/directories`, "Browsing the directories of one of the person's
 host("GET POST", `${C}/former-sessions`, "The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace", true);
 
 host("POST", `${S}/fork`, "A session started on the same host with another's conversation up to an entry");
-host("POST", `${S}/media`, "Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown");
+host("POST", `${S}/media`, "Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown, each message's copy kept for when that message is shown again");
 host("POST", `${S}/migrate`, "Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own");
 host("GET", `${S}/migrations`, "A session's moves under way: none, since a move is one step");
 gone("POST", `${S}/migrations/:migration/cancel`, "Cancelling a session's move", "a move is one step: nothing waits between the host that sets a session aside and the one that makes it again");

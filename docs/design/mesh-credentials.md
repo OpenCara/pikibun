@@ -169,7 +169,10 @@ then says to trust the host or give it the token.
 - **Only a full device trusts a host** (#773). The setting is read as the latest value an app, a host or the
   recovery key wrote; a browser's write counts in the log, which can't move to other rules, and is passed over
   ([why](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). So a browser's key trusts no host, and
-  untrusts none. In a browser, the app shows the toggles disabled and says to use the app or a host.
+  untrusts none. In a browser, the app shows the toggles disabled and says to use the app or a host. A host whose
+  setting is `true` by a browser's write alone (`trustedFromBrowserOnly`) is shown as trusted only from a
+  browser: the app confirms it with one press, a browser says to confirm it from the app or a host, and both say
+  what to do if it ran cli-v0.66.0 (#835).
 
 **Proposed**: that the setting is in the person's log, which the people they share a workspace with can read, so
 they can see which of someone's hosts are trusted and not what with; and that trust starts off.

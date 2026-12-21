@@ -4,9 +4,9 @@ import { mediaType, type MediaKind } from "../../../../packages/shared/src/media
 import { errorMessage } from "../shared";
 import { writeClipboard } from "../lib/clipboard";
 import { downloadName } from "../lib/download-paths";
-import { copyImage, imageCopies, saveDownload } from "../lib/downloads";
+import { copyImage, imageCopies, pageReadsDownloadFor, saveDownload } from "../lib/downloads";
 import { holdPlayable, playableLink } from "../lib/media-files";
-import { mediaLink, type MediaLink } from "../lib/media-links";
+import { showMediaLink, withMediaLink, type MediaLink } from "../lib/media-links";
 import { inTerminal } from "../lib/terminal";
 import { AssetActions } from "./AssetActions";
 import { ModelMedia } from "./ModelMedia";
@@ -15,7 +15,7 @@ import { ImageView } from "../session-panel/Files";
 import { palette, radius, text } from "../theme";
 import { FormSheet } from "../ui";
 
-export { mediaLink, type MediaLink };
+export type { MediaLink };
 
 const kindIcons: Record<MediaKind, IconName> = { image: "image", video: "video", audio: "music", model: "box" };
 const kindLabels: Record<MediaKind, string> = { image: "Image", video: "Video", audio: "Audio", model: "3D model" };
@@ -54,21 +54,24 @@ function MediaChip(props: { kind: MediaKind; path: string; note?: string; onRetr
   );
 }
 
-export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: string }) {
+export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: string; entry?: string; revision?: number }) {
   const type = () => mediaType(props.path);
   const link = signal<MediaLink | null>(null);
   const error = signal("");
   const attempt = signal(0);
+  let tried = 0;
   effect(() => {
     const sessionId = props.sessionId;
     const path = props.path;
-    attempt();
-    let live = true;
+    const entry = props.entry;
+    void props.revision;
+    const attempted = attempt();
+    const fresh = attempted !== tried;
+    tried = attempted;
     link.set(null);
     error.set("");
     if (sessionId === undefined || !mediaType(path)) return;
-    mediaLink(sessionId, path).then(playableLink).then(value => { if (live) link.set(value); }, reason => { if (live) error.set(errorMessage(reason)); });
-    return () => { live = false; };
+    return showMediaLink(sessionId, path, { entry, fresh }, playableLink, value => link.set(value), reason => error.set(errorMessage(reason)));
   });
   const failed = (message: string) => error.set(message);
   const retry = () => attempt.update(value => value + 1);
@@ -85,7 +88,7 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
                     <If when={current().kind === "video"}><VideoMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "audio"}><AudioMedia link={current()} alt={props.alt} onError={failed} /></If>
                     <If when={current().kind === "model" ? props.sessionId : undefined}>
-                      {sessionId => <ModelMedia link={current()} sessionId={sessionId()} alt={props.alt} onError={failed} />}
+                      {sessionId => <ModelMedia link={current()} sessionId={sessionId()} entry={props.entry} alt={props.alt} onError={failed} />}
                     </If>
                     <If when={props.sessionId}>
                       {sessionId => <MediaActions sessionId={sessionId()} path={props.path} kind={current().kind} mimeType={current().mimeType} />}
@@ -104,13 +107,15 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
 function MediaActions(props: { sessionId: string; path: string; kind: MediaLink["kind"]; mimeType: string }) {
   const name = () => fileName(props.path);
   const copiesImage = () => props.kind === "image" && imageCopies();
-  const source = async () => (await mediaLink(props.sessionId, props.path)).url;
   return (
     <AssetActions testID="media-actions" name={name()}
       copyLabel={copiesImage() ? `Copy ${name()}` : `Copy the path of ${name()}`}
       copiedNotice={copiesImage() ? "Image copied" : "Path copied"}
-      copy={async () => { if (copiesImage()) await copyImage(await source(), props.mimeType); else await writeClipboard(props.path); }}
-      download={async () => saveDownload(downloadName(props.path), { url: await source() })} />
+      copy={async () => {
+        if (copiesImage()) await withMediaLink(props.sessionId, props.path, link => copyImage(link.url, props.mimeType));
+        else await writeClipboard(props.path);
+      }}
+      download={() => withMediaLink(props.sessionId, props.path, link => saveDownload(downloadName(props.path), { url: link.url }), { releaseAfterMs: pageReadsDownloadFor() })} />
   );
 }
 

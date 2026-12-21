@@ -86,4 +86,5 @@ host. It says nothing of other sessions on the host.
   together on a callback of its own, and the Pikibun server to show each viewer only the sessions they may read.
 - Windows: job objects (see [Windows sandbox](windows-sandbox.md)) would give exact CPU and memory once the runner
   holds a job per step.
-- Placement: it still scores hosts by active sessions and the host's load average, not by what sessions use.
+- Placement: among the hosts that meet a placement's conditions, a host chooses by active sessions, not by what
+  sessions use ([Placement on the mesh](host-placement.md#placement-on-the-mesh)).

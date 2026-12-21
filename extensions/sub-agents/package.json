@@ -1,7 +1,7 @@
 {
   "name": "@pikibun/pi-sub-agents",
   "version": "0.1.0",
-  "description": "A Pi extension that has the agent hand sub-tasks to sub-agents, sessions it starts with Pikibun's sessions tool, each placed on the least loaded host that meets its conditions: a GPU, CPUs, memory, disk, platform, models.",
+  "description": "A Pi extension that has the agent hand sub-tasks to sub-agents, sessions it starts with Pikibun's sessions tool, each on the host that meets its conditions (a GPU, CPUs, memory, disk, platform, models) with the fewest active sessions.",
   "type": "module",
   "license": "MIT",
   "keywords": ["pi-package", "pi-extension", "sub-agents", "delegation", "load-balancing"],

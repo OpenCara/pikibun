@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  hardwareFresh, hardwareSummary, loadScore, modelPatternMatches, parseHardware, parsePlacement, placementTarget, readReportedHardware, unmetConditions,
+  describedHardware, hardwareFresh, hardwareSummary, modelPatternMatches, parseHardware, parsePlacement, placementShortfalls, placementTarget, readDescribedHardware, readReportedHardware,
   type HostHardware,
 } from '../packages/shared/src/hardware.js';
 import { HardwareProbe, parseNvidiaSmi, parseSystemProfiler, probeGpus, sysfsGpus } from '../apps/runner/src/hardware.js';
@@ -72,19 +72,34 @@ test('model patterns match a model id, provider/model exactly, or a glob over pr
   assert.equal(modelPatternMatches('anthropic/claude.sonnet-5*', model), false, 'a dot is a dot');
 });
 
-test('a host meets the conditions its hardware and GPU setting meet, and its load counts sessions, CPU and memory', () => {
-  const now = Date.parse('2026-06-01T12:00:00.000Z');
-  const host = { id: 'h', gpuUsable: true, hardware: { ...machine, reportedAt: new Date(now).toISOString() } };
-  assert.deepEqual(unmetConditions(host, { gpu: true, gpuVendor: 'nvidia', gpuMemoryGb: 24, minCpus: 32, minMemoryGb: 64, minFreeMemoryGb: 48, minFreeDiskGb: 400, platform: 'Linux', arch: 'x64' }, now), []);
-  assert.deepEqual(unmetConditions(host, { gpu: false, gpuVendor: 'amd', gpuMemoryGb: 25, minCpus: 33, minMemoryGb: 65, minFreeMemoryGb: 49, minFreeDiskGb: 401, platform: 'darwin', arch: 'arm64' }, now),
-    ['gpu', 'gpuVendor', 'gpuMemoryGb', 'minCpus', 'minMemoryGb', 'minFreeMemoryGb', 'minFreeDiskGb', 'platform', 'arch']);
-  assert.deepEqual(unmetConditions({ ...host, gpuUsable: false }, { gpu: true, gpuVendor: 'nvidia' }, now), ['gpu', 'gpuVendor'], 'a GPU sandboxed sessions can\'t reach doesn\'t count');
-  assert.deepEqual(unmetConditions(host, { minFreeMemoryGb: 1, minMemoryGb: 1 }, now + 20 * 60_000), ['minFreeMemoryGb'], 'free memory is only trusted while fresh');
-  assert.deepEqual(unmetConditions({ id: 'unknown', gpuUsable: false }, {}, now), []);
-  assert.deepEqual(unmetConditions({ id: 'unknown', gpuUsable: false }, { minCpus: 1, platform: 'linux' }, now), ['minCpus', 'platform']);
-  assert.equal(loadScore(host, 2, now), 2 + 4 / 32 + 0.25);
-  assert.equal(loadScore(host, 0, now + 20 * 60_000), 1, 'a stale report counts as half busy');
-  assert.equal(loadScore({}, 1, now), 2);
+test('a host describes its hardware in gigabytes, and meets the conditions its description and GPU setting meet', () => {
+  const described = describedHardware(machine);
+  assert.deepEqual(described, { platform: 'linux', arch: 'x64', cpus: 32, cpuModel: 'AMD Ryzen 9 7950X', memoryGb: 64, freeMemoryGb: 48, freeDiskGb: 400, load1: 4,
+    gpus: [{ vendor: 'nvidia', name: 'NVIDIA GeForce RTX 4090', memoryGb: 24 }] });
+  assert.deepEqual(readDescribedHardware(JSON.parse(JSON.stringify(described))), described);
+  for (const value of [undefined, [], { ...described, cpus: 0 }, { ...described, memoryGb: '64' }, { ...described, platform: 'linux os' }, { ...described, gpus: 'none' }]) {
+    assert.equal(readDescribedHardware(value), undefined, JSON.stringify(value));
+  }
+  const { freeDiskGb: _disk, ...diskless } = described;
+  assert.deepEqual(readDescribedHardware({ ...described, freeDiskGb: -1, gpus: [{ vendor: 'voodoo' }, { vendor: 'amd', memoryGb: Infinity }] }), { ...diskless, gpus: [{ vendor: 'amd' }] },
+    'what doesn\'t read as a size is left out, and so is a GPU of no known vendor');
+
+  const host = { gpu: true, hardware: described };
+  const conditions = (shortfalls: ReturnType<typeof placementShortfalls>) => shortfalls.map(item => item.condition);
+  assert.deepEqual(placementShortfalls(host, { gpu: true, gpuVendor: 'nvidia', gpuMemoryGb: 24, minCpus: 32, minMemoryGb: 64, minFreeMemoryGb: 48, minFreeDiskGb: 400, platform: 'Linux', arch: 'x64' }), []);
+  const all = placementShortfalls(host, { gpu: false, gpuVendor: 'amd', gpuMemoryGb: 25, minCpus: 33, minMemoryGb: 65, minFreeMemoryGb: 49, minFreeDiskGb: 401, platform: 'darwin', arch: 'arm64' });
+  assert.deepEqual(conditions(all), ['gpu', 'gpuVendor', 'gpuMemoryGb', 'minCpus', 'minMemoryGb', 'minFreeMemoryGb', 'minFreeDiskGb', 'platform', 'arch']);
+  assert.deepEqual(all.map(item => item.text), ['a GPU its sessions can use (gpu false)', 'GPUs by nvidia (gpu_vendor amd)', '24 GB on its largest GPU (gpu_memory_gb 25)', '32 CPUs (min_cpus 33)',
+    '64 GB of memory (min_memory_gb 65)', '48 GB of memory free (min_free_memory_gb 49)', '400 GB of disk free (min_free_disk_gb 401)', 'platform linux (platform darwin)', 'arch x64 (arch arm64)']);
+  assert.ok(all.every(item => item.unreported === undefined), 'each is what the host reports, not what it leaves out');
+  assert.deepEqual(conditions(placementShortfalls({ ...host, gpu: false }, { gpu: true, gpuVendor: 'nvidia' })), ['gpu', 'gpuVendor'], 'a GPU its sessions can\'t reach doesn\'t count');
+
+  const vague = { gpu: true, hardware: { ...diskless, gpus: [{ vendor: 'nvidia' as const }] } };
+  assert.deepEqual(placementShortfalls(vague, { minFreeDiskGb: 1, gpuMemoryGb: 8 }).map(item => [item.condition, item.unreported]),
+    [['gpuMemoryGb', 'its GPU memory'], ['minFreeDiskGb', 'its free disk']], 'what a host doesn\'t report is unmet, and says so');
+  assert.deepEqual(placementShortfalls({}, {}), []);
+  assert.deepEqual(placementShortfalls({}, { minCpus: 1, platform: 'linux' }).map(item => [item.condition, item.text, item.unreported]),
+    [['minCpus', 'reports no hardware (min_cpus 1)', 'its hardware'], ['platform', 'reports no hardware (platform linux)', 'its hardware']]);
 });
 
 test('the connector reads GPUs from sysfs, nvidia-smi and system_profiler, best effort', async t => {

@@ -16,6 +16,7 @@ import { palette } from "../theme";
 import { Field, Select, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyField, DropdownMenu, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
 import { Card, ConnectDocumentSheet, ConnectGitAccountSheet, GroupTitle } from "./accounts";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 export function gitProviderLabel(provider: GitProvider, host: string): string {
   return host === gitProviderHosts[provider].default ? gitProviderNames[provider] : `${gitProviderNames[provider]} (${host})`;
@@ -135,7 +136,8 @@ export function DocumentSources(props: {
   connections: WorkspaceConnection[] | null; go: (route: { name: "settings"; section: string; tab?: string }) => void;
 }) {
   const action = createAction();
-  const accounts = createResource<SourceAccountList>(() => (props.admin ? "/api/source-accounts" : null));
+  const refused = props.admin ? refusal("documents") : undefined;
+  const accounts = createResource<SourceAccountList>(() => (props.admin && !refused ? "/api/source-accounts" : null));
   const adding = signal(false);
   const own = () => documentKinds.filter(kind => accounts.data()?.accounts.some(account => account.provider === kind));
   const workspaceKinds = () => documentKinds.filter(kind => documentConnectionFor(props.connections, kind));
@@ -174,6 +176,7 @@ export function DocumentSources(props: {
             </Each>
           </If>
         </ResourceState>
+        <If when={refused}>{reason => <NotInBrowser testID="document-sources-not-in-browser" title="Adding documents" reason={reason()} />}</If>
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Card>
       <If when={props.admin && accounts.data() && !connected().length}>

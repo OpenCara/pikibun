@@ -12,6 +12,10 @@ import { inTerminal } from "./terminal";
 
 export type DownloadSource = { url: string } | { text: string; type: string };
 
+const PAGE_READS_MS = 60_000;
+
+export const pageReadsDownloadFor = (): number => (pageAvailable() ? PAGE_READS_MS : 0);
+
 function home(): string | undefined {
   try { return homedir(); } catch { return undefined; }
 }
