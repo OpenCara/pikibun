@@ -469,10 +469,25 @@ A screen learns of any of it through `onChange`, as before.
   it settled before, as if it had asked a moment ago: used while the host is asked again, a fresh answer replacing
   them, and a late one telling the session list. The hosts page shows a host so with the path it last had until a
   live one replaces it. What changes from moment to moment is left out (a session's activity, a path's round trip),
-  as are the archived lists; what is kept is for its person alone, ignored for another, read strictly (a session as
-  a host's answer is), dropped after 30 days and held to 1 MB, newest first. Its times are kept to the day, so it is
-  written, a second after a change at most, only when an answer or a path changed or a day turned (a path in use is
-  kept fresh so), not each time a host answers the same; a write that failed is tried again at the next change.
+  as are the archived lists; what is kept is read strictly (a session as a host's answer is), dropped after 30 days
+  and held to 1 MB, newest first. Its times are kept to the day, so it is written, a second after a change at most,
+  only when an answer or a path changed or a day turned (a path in use is kept fresh so), not each time a host
+  answers the same; a write that failed is tried again at the next change.
+- **What the door keeps is its person's alone.** It holds its answers and paths, in memory and in the file, for one
+  person, and the file names that person. Like the kept lists, they are removed when the device's person changes or
+  signs out: `setAuth` (`apps/nsh/src/lib/auth.ts`) then runs `clearDrafts`, and with it what each store registered
+  with `onClearDrafts`, and the app's mesh (`apps/nsh/src/lib/mesh.ts`) registers there to tell the door to forget
+  (`MeshDoor.forget()`, through the page's `mesh.forget` in a browser). The door then empties what it holds in
+  memory and removes the file. It does the same itself when it reads another person, or nobody, than the one it
+  holds for, so what it settled for one person is neither shown nor written as another's even where nothing told
+  it: a device removed from one person and enrolled as another without a restart wrote the last person's answers
+  under the new person's name before (#726). An answer that arrives for the last person after that is dropped. A
+  file kept for another person is ignored and removed when read, and so is one of an earlier version (version 1,
+  the file before #726), since an app of that version could have written one person's answers under another's
+  name. File operations take turns, so a write that was under way when the door forgot can't bring the file back.
+  **Not done**: one kept session list. The app's kept lists and the door's file keep the same lists in two layers,
+  with different limits (24 lists and 1.5 MB with no age; 1 MB and 30 days); serving the session list from one of
+  them alone is left for later.
 - **The app keeps a session it opened for an hour.** A session's view (its latest page of transcript, its queue
   and approvals) and its record are kept with when its host last confirmed them: each view the host sends, and the
   moment the watch ends, the app goes to the background or the session is closed while the watch was live, so the

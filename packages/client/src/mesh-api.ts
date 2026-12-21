@@ -313,7 +313,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function seenPerson(): Promise<string | undefined> {
-    const person = (await client.identity())?.person;
+    let person: string | undefined;
+    try { person = (await client.identity())?.person; } catch { return undefined; }
     holdFor(person);
     if (person) await restoreSeen(person);
     return person;
@@ -423,6 +424,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   async function identity(): Promise<MeshIdentity> {
     const found = await client.identity();
+    holdFor(found?.person);
     if (!found) throw new ApiError(401, "nobody", "This device is nobody's yet: enrol it by a code from one of your devices, or start as a new person.");
     return found;
   }
@@ -542,7 +544,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         const unreachable = error.status === 502 || error.status === 504;
-        const last = settled.get(name);
+        const last = holder === person ? settled.get(name) : undefined;
         if (unreachable && last?.answer.state === "listed" && (asking <= networkAsks || now() - networkAt < NETWORK_SETTLE_MS)) {
           shaken = true;
           return { ...last.answer, host };
@@ -556,8 +558,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       entry.at = now();
       entry.pending = false;
       entry.away = answer.state === "unreachable";
-      const last = settled.get(name);
-      if (!shaken && (!last || last.asked < entry.asked)) {
+      const last = holder === person ? settled.get(name) : undefined;
+      if (!shaken && holder === person && (!last || last.asked < entry.asked)) {
         settled.set(name, { asked: entry.asked, at: now(), answer });
         if (active) keepSeen();
       }
@@ -574,7 +576,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   async function askedQuickly(workspace: string, options: { active: boolean; asking?: boolean }): Promise<HostSessions[]> {
     const { person } = await identity();
-    await restoreSeen();
+    await restoreSeen(person);
     const hosts = await client.hosts(workspace);
     const entries = hosts.map(host => askedOf(person, host, workspace, options.active));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -586,7 +588,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         if (answer !== "waited" && answer !== "failed") return [{ ...answer, host }];
         const entry = entries[index]!;
         if (answer === "waited" && entry.pending) entry.late = true;
-        const last = settled.get(answerName(workspace, host.device, options.active));
+        const last = holder === person ? settled.get(answerName(workspace, host.device, options.active)) : undefined;
         if (last) return [{ ...last.answer, host }];
         return options.asking && answer === "waited" ? [{ host, state: "asking", sessions: [], creates: false, models: [] }] : [];
       });
@@ -1026,21 +1028,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { ...fields, modelId: fields.modelId.slice(device.length + 1) };
   }
 
-  async function withLink(row: MeshHost): Promise<MeshHost> {
+  async function withLink(row: MeshHost, person: string | undefined): Promise<MeshHost> {
     if (!row.online) return row;
     const path = await client.endpoint.path(row.id).catch(() => undefined);
     if (path) {
       const link = meshLink(path);
-      rememberLink(row.id, link);
+      if (person) rememberLink(person, row.id, link);
       return { ...row, mesh: { ...row.mesh, link } };
     }
-    const seen = links.get(row.id)?.link;
+    const seen = person !== undefined && holder === person ? links.get(row.id)?.link : undefined;
     return seen ? { ...row, mesh: { ...row.mesh, link: seen } } : row;
   }
 
   async function withSettings(rows: MeshHost[], models: boolean): Promise<MeshHost[]> {
-    await restoreSeen();
-    return Promise.all((await withDescriptions(rows, models)).map(withLink));
+    const person = await seenPerson();
+    return Promise.all((await withDescriptions(rows, models)).map(row => withLink(row, person)));
   }
 
   function withWindows(models: LocalModelSummary[], described: LocalModelSummary[]): LocalModelSummary[] {
@@ -2781,6 +2783,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         answers.clear();
         sessionsChanged();
       }
+    },
+    forget() {
+      holder = undefined;
+      return forgetSeen();
     },
     async follow(session, shown, followOptions = {}) {
       let at: Located;
