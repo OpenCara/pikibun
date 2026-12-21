@@ -135,8 +135,8 @@ export class HostCredentials {
     return this.#records.removed(now);
   }
 
-  async merge(theirs: readonly HostCredential[], removed: RemovedCredentials, now: () => number = Date.now): Promise<{ added: string[]; removed: string[] }> {
-    const merged = await this.#records.merge(theirs, removed, now);
+  async merge(theirs: readonly HostCredential[], removed: RemovedCredentials, now: () => number = Date.now, admits?: () => Promise<boolean>): Promise<{ added: string[]; removed: string[] }> {
+    const merged = await this.#records.merge(theirs, removed, now, undefined, admits);
     return { added: merged.added, removed: merged.removed };
   }
 

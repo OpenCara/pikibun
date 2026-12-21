@@ -130,7 +130,7 @@ host("GET", `${S}/audit`, "A session's activity: what its host recorded of who c
 
 device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
 device("PUT", `${W}/hidden`, "Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
-device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, and their sessions' environment and instructions): kept on this device and passed to their own hosts, in no log", true);
+device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log", true);
 
 const lent = "an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with";
 gone("GET POST", `${W}/push-identities`, "A workspace's push identities", lent);

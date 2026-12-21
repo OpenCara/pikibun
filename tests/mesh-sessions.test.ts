@@ -17,7 +17,10 @@ import { AllowedLedger } from "../apps/runner/src/mesh/allowed.js";
 import { savedDeviceKey } from "../apps/runner/src/mesh/device-key.js";
 import { parseEgressGrant } from "../apps/runner/src/egress.js";
 import { parseGitDirectGrant } from "../apps/runner/src/git-direct.js";
+import type { LogLine } from "../apps/runner/src/failure-log.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { MeshClient } from "../packages/client/src/mesh-client.js";
+import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { hostedSession, meshBinding, RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
@@ -28,10 +31,10 @@ import {
 } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
 import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
-import { trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
+import { trustedHostKey, trustedHosts, trustsHost } from "../packages/shared/src/mesh-trust.js";
 import { extensionOfferName, extensionOfferValue, offeredExtension, starterExtensionOffers, workspaceExtensions } from "../packages/shared/src/mesh-offers.js";
 import { defaultWorkspaceExtensions, starterWorkspaceExtensions } from "../packages/shared/src/host-extensions.js";
-import { keySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { keySigner, newBrowserKey, signingKey } from "../packages/shared/src/mesh-keys.js";
 import {
   decideSession, deviceStanding, grantRefusal, memberSessionPermissions, memberToolGroups, memberTools, personSettingName, sessionActionPermissions, startsSessions, toolGroupKey, toolMemberKey,
 } from "../packages/shared/src/mesh-sessions.js";
@@ -60,7 +63,7 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number; directory?: string } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number; directory?: string; log?: LogLine } = {}): Promise<Host> {
   const directory = options.directory ?? await temporary(t);
   const mesh = await HostMesh.start(directory, {
     ...loopback, name, ...(options.now ? { now: options.now } : {}),
@@ -71,7 +74,7 @@ async function host(t: TestContext, name: string, options: { serves?: boolean; n
         runner: { allowFaux: true, unsandboxed: true },
       }, authority),
     } : {}),
-  });
+  }, options.log ? { log: options.log } : {});
   t.after(() => mesh.close());
   return Object.assign(mesh, { directory });
 }
@@ -1103,13 +1106,14 @@ test("a person's model keys run their own sessions on their hosts in every works
   assert.deepEqual(await kept(a), [["anthropic", "sk-ant-oat01-abcdefgh5678"]], "and the host it was given to keeps it");
 });
 
-test("a host that was off when its person stopped trusting it forgets what another gave it when it hears, and so does pikibun mesh trust --untrust with no host running (#795)", bounded, async t => {
-  const [a, b] = await Promise.all([host(t, "First host"), host(t, "Second host")]);
+test("a host that was off when its person stopped trusting it forgets what another gave it when it hears, and so does pikibun mesh trust --untrust with no host running, and neither withdraws what the other host still serves (#795, #830)", bounded, async t => {
+  const [a, b, c] = await Promise.all([host(t, "First host"), host(t, "Second host"), host(t, "Bo's host")]);
   const code = decodeMeshCode(await a.logs.enrolCode());
   assert.ok(code?.kind === "enrol");
   assert.equal(await b.logs.enrolWith(code), a.person);
   await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
   const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, c, "collaborator");
   await a.logs.set(trustedHostKey(a.device), true);
   await a.logs.set(trustedHostKey(b.device), true);
   await b.logs.pull(a.address(), [a.person]);
@@ -1129,6 +1133,9 @@ test("a host that was off when its person stopped trusting it forgets what anoth
     await until(async () => { await to.logs.pull(a.address(), [ws]); return lent(to); }, names => names.length === 2, "the second host hearing of what was lent");
   };
   await lend(b);
+  const both = [`credential.${token.id}`, `model-key.${key.id}`];
+  const serves = async () => (await a.sessions.authority().modelKey!({ id: sessionId(), workspace: ws, owner: c.person, title: "Work", createdAt: new Date().toISOString(), model: faux },
+    `openai.key-${key.id}`, "gpt-5")).key;
 
   await b.close();
   await a.logs.set(trustedHostKey(b.device), null);
@@ -1136,15 +1143,16 @@ test("a host that was off when its person stopped trusting it forgets what anoth
   await restarted.logs.pull(a.address(), [a.person]);
   await restarted.sessions.own.sync();
   assert.deepEqual(await holds(restarted), [["gitlab.com"], ["Mine"]], "a host that was off when its person stopped trusting it forgets what another gave it once it hears, and keeps its own");
-  assert.deepEqual(await lent(restarted), [], "and withdraws them from the workspaces they were lent to");
-  await until(async () => { await a.logs.pull(restarted.address(), [ws]); return lent(a); }, names => names.length === 0, "the first host hearing they were withdrawn");
+  assert.deepEqual(await lent(restarted), both, "and withdraws nothing from the workspaces they were lent to");
+  await a.logs.pull(restarted.address(), [ws]);
+  assert.deepEqual(await lent(a), both);
   assert.deepEqual(await holds(a), [["ada", "gitlab.com"], ["Mine", "Work"]], "and the host that gave them keeps them");
+  assert.equal(await serves(), "sk-proj-abcdefgh1234", "and still serves the workspace's other members with what was lent");
 
   await a.logs.set(trustedHostKey(b.device), true);
   await restarted.logs.pull(a.address(), [a.person]);
   await restarted.sessions.own.sync();
   assert.deepEqual(await holds(restarted), [["ada", "gitlab.com"], ["Mine", "Work"]], "trusted again, it is given them again");
-  await lend(restarted);
   await restarted.close();
   let said = "";
   await meshMain(["trust", "--untrust", "--state-dir", b.directory, "--relay", "none", "--bind", "127.0.0.1:0"], text => { said += text; }, 20_000);
@@ -1152,7 +1160,71 @@ test("a host that was off when its person stopped trusting it forgets what anoth
   const mesh = join(b.directory, "mesh");
   assert.deepEqual(await held(new HostCredentials(mesh), new HostModelKeys(mesh)), [["gitlab.com"], ["Mine"]], "pikibun mesh trust --untrust with no host running forgets them at once");
   const later = await host(t, "Second host", { directory: b.directory });
-  assert.deepEqual(await lent(later), [], "and withdraws them");
+  assert.deepEqual(await lent(later), both, "and withdraws nothing");
+  await a.logs.pull(later.address(), [ws]);
+  assert.deepEqual([await lent(a), await serves()], [both, "sk-proj-abcdefgh1234"], "so the first host still serves them");
+});
+
+test("a host trusted only from a browser, or whose copy of its person's log says nothing of its trust, keeps what another host gave it, withdraws nothing and says so once; untrusted from a full device it forgets them, and forgetting them still withdraws them (#823, #830)", bounded, async t => {
+  const said: string[] = [];
+  const [a, b, c] = await Promise.all([host(t, "First host"), host(t, "Second host", { log: line => { said.push(line); } }), host(t, "Bo's host")]);
+  const code = decodeMeshCode(await a.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  assert.equal(await b.logs.enrolWith(code), a.person);
+  await until(async () => (await a.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, c, "collaborator");
+  await a.logs.set(trustedHostKey(a.device), true);
+  const token = await a.sessions.credentials.add({ host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" }, Date.now, a.device);
+  const key = await a.sessions.modelKeys.add({ provider: "openai", key: "sk-proj-abcdefgh1234", name: "Work", models: ["gpt-5*"] }, Date.now, a.device);
+  const holds = async (mesh: Host) => [(await mesh.sessions.credentials.list()).map(item => item.account), (await mesh.sessions.modelKeys.list()).map(item => item.name)];
+  const both = [`credential.${token.id}`, `model-key.${key.id}`];
+  const lent = async (mesh: Host) => (await mesh.logs.store.workspace(ws))?.offers.map(offer => offer.name).filter(name => both.includes(name)).sort() ?? [];
+  await a.logs.lendCredential(ws, { id: token.id, provider: token.provider, host: token.host, account: token.account, writes: false }, true);
+  await a.sessions.lendModelKey(ws, key.id, true);
+  await until(async () => { await b.logs.pull(a.address(), [ws, a.person]); return lent(b); }, names => names.length === 2, "the second host hearing of what was lent");
+  await b.sessions.credentials.merge([token], {});
+  await b.sessions.modelKeys.merge([key], {});
+  const serves = async () => (await a.sessions.authority().modelKey!({ id: sessionId(), workspace: ws, owner: c.person, title: "Work", createdAt: new Date().toISOString(), model: faux },
+    `openai.key-${key.id}`, "gpt-5")).key;
+  const reported = () => said.filter(line => line.startsWith("Mesh credentials: this host keeps 1 token and 1 model key another of your hosts gave it, and passes nothing")).length;
+
+  await b.sessions.own.sync();
+  await b.sessions.own.sync();
+  assert.deepEqual(await holds(b), [["ada"], ["Work"]], "a host whose copy of its person's log has no trust write for it keeps what another host gave it");
+  assert.deepEqual(await lent(b), both, "and withdraws nothing");
+  assert.equal(reported(), 1, "and says so once in its log");
+
+  const tab = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Browser", relays: "none", bind: "127.0.0.1:0", background: false, kind: "browser", device: await newBrowserKey() });
+  t.after(() => tab.close());
+  await tab.enrol(await a.logs.enrolCode("browser"));
+  await tab.logs.set(trustedHostKey(b.device), true);
+  await until(async () => { await b.logs.pull(a.address(), [a.person]); return (await b.logs.me()).state.trustWrites?.[trustedHostKey(b.device)]?.length; }, count => count === 1,
+    "the second host hearing what the browser wrote");
+  assert.equal(trustsHost((await b.logs.me()).state, b.device), false, "a host only a browser trusted isn't trusted");
+  await b.sessions.own.sync();
+  assert.deepEqual(await holds(b), [["ada"], ["Work"]], "and keeps what another host gave it");
+  assert.deepEqual(await lent(b), both, "and withdraws nothing");
+  await a.logs.pull(b.address(), [ws]);
+  assert.deepEqual([await lent(a), await serves()], [both, "sk-proj-abcdefgh1234"], "so what was lent stands, and the host that gave them serves it");
+  assert.equal(reported(), 1, "it said so once");
+
+  await a.logs.set(trustedHostKey(b.device), true);
+  await b.logs.pull(a.address(), [a.person]);
+  await b.sessions.own.sync();
+  assert.deepEqual(await holds(b), [["ada"], ["Work"]], "trusted from a full device, it syncs");
+  await a.logs.set(trustedHostKey(b.device), null);
+  await b.logs.pull(a.address(), [a.person]);
+  await b.sessions.own.sync();
+  assert.deepEqual(await holds(b), [[], []], "untrusted from a full device, it forgets what another host gave it");
+  assert.deepEqual(await lent(b), both, "and withdraws nothing");
+  await a.logs.pull(b.address(), [ws]);
+  assert.deepEqual([await lent(a), await serves()], [both, "sk-proj-abcdefgh1234"], "as the host that gave them still serves what was lent");
+
+  assert.deepEqual(await a.sessions.own.forget(token.id), { removed: true, withdrawn: 1 }, "forgetting the token withdraws it");
+  assert.deepEqual(await a.sessions.own.forgetModelKey(key.id), { removed: true, withdrawn: 1 }, "and forgetting the key");
+  assert.deepEqual(await lent(a), []);
+  assert.equal(reported(), 1);
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {

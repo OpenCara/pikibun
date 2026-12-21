@@ -19,6 +19,14 @@ export function trustedHosts(user: UserLogState | undefined): string[] {
 
 export const trustsHost = (user: UserLogState | undefined, device: string): boolean => trustedHosts(user).includes(device);
 
+export function untrustsHost(user: UserLogState | undefined, device: string): boolean {
+  if (!user) return false;
+  if (user.removed[device] !== undefined) return true;
+  if (!user.devices.some(item => item.key === device && item.kind === "host")) return false;
+  const set = setByFullDevice(user, trustedHostKey(device));
+  return set !== undefined && set !== true;
+}
+
 export function servedHostKey(device: string): string {
   return `${SERVED_SETTING}${Array.from(fromBase64url(device), byte => byte.toString(16).padStart(2, "0")).join("")}`;
 }

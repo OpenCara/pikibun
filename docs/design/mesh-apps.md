@@ -593,5 +593,4 @@ the sync that repeats, a host at its sixty-four connections, and a person with t
 - **Leaving a device**: a device removes itself in its person's log (`removeDevice`), but nothing forgets its key
   and its logs afterwards, and nothing makes a removed device a new key before it is enrolled again
   ([why it should](mesh-log.md#what-it-doesnt-protect-against)).
-- **A person's private preferences**, and their backup ([not built](mesh-hosts.md#not-built)).
 - What the app's own note lists ([not checked, not built](mesh-app-screens.md#not-checked-not-built)).

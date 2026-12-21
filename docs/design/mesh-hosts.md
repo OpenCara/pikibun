@@ -220,8 +220,8 @@ starts with a single dash is taken as an ID or a name, never as an option.
 
 ## Not built
 
-- **A person's private preferences**, which go between their own devices and into no log.
 - **A person's backup kept in an account** (decision 13, part 7b of step 7). The file itself is built
-  ([A person's backup](mesh-backup.md)), without the private preferences above.
+  ([A person's backup](mesh-backup.md)), and holds the private preferences of the device that makes it
+  ([in the backup](mesh-preferences.md#in-the-backup)).
 - **A link that opens a host's command.** A code is text to paste into `pikibun mesh join`; the apps take a code
   as a link too ([in place of signing in](mesh-app-screens.md#in-place-of-signing-in)).

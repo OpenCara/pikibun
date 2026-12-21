@@ -465,7 +465,8 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   and hosts and apps read the latest write of a full device and none of a browser's (`trustedHosts`, `servesOn` and
   `servedHosts` in `packages/shared/src/mesh-trust.ts`). So trust comes from an app, a host or the recovery key
   only, a browser's write after one changes nothing, and a host only a browser trusted is sent no token and no
-  model key, which follow the same setting since #782. A key enrolled again as a full device is still a browser in
+  model key, which follow the same setting since #782. Nor is it untrusted: it keeps what other hosts gave it
+  until a full device untrusts it (#823, [why](mesh-credentials.md#the-hosts-a-person-trusts)). A key enrolled again as a full device is still a browser in
   what it wrote as one. In a browser the app's door refuses to write either (`MeshClient.trustHost` and
   `serveOn`), and the web app shows both toggles disabled, with where to set them. Once a person's log can move
   to new rules, those are to make both settings a full device's in the rules themselves.
