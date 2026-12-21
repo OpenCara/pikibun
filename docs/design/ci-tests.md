@@ -18,6 +18,10 @@ every file alike, the runner's variance rather than a test's.
   table of cases, about 35 seconds), out of the shards' way. The end-to-end suite that ran after it
   (`pnpm test:connected`, a Pikibun server and a host paired with it) went with the Pikibun server; what hosts and
   apps do together is in `tests/mesh*.test.ts`, in the shards.
+- `sandbox` also runs `tests/desktop-xvnc.test.ts`, the desktop helper against a real TigerVNC `Xvnc` (about 2
+  seconds), and the shards leave that file out. Only this part installs `tigervnc-standalone-server` and `x11-utils`
+  (about 6 seconds, without recommended packages). It sets `PIKIBUN_TEST_XVNC=required`, so the test fails there
+  rather than skip if they are missing.
 - `tests/no-comments.test.ts`, `tests/pinned-dependencies.test.ts`, `tests/no-conflict-markers.test.ts` and
   `tests/platform-tests.test.ts` run in the `checks` job only (`pnpm check:rules`): they ran in both, and `no-comments`
   alone took 19-27 seconds. The other rule tests `check:rules` runs (the boundaries, request schemas, security and the

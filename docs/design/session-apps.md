@@ -86,9 +86,13 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 8. **The host's programs.** Nothing is downloaded: `Xvnc` (TigerVNC: `tigervnc-standalone-server` on Debian and Ubuntu,
    `tigervnc-server-minimal` on Fedora, `tigervnc` on Arch) and noVNC's files (`novnc`, found under `/usr/share/novnc`
    or `/usr/share/webapps/novnc`) come from the host's packages, which the sandbox sees in its read-only `/usr`. Where
-   one is missing, the call fails before anything starts and says which package installs it. The desktop draws with the
-   CPU: `Xvnc` has no GPU acceleration, so OpenGL in it is Mesa's software renderer, while compute (CUDA, ROCm) still
-   reaches the GPU the host lends.
+   one is missing, the call fails before anything starts and says which package installs it. Debian and Ubuntu install
+   TigerVNC's server as `/usr/bin/Xtigervnc`, and `/usr/bin/Xvnc` is a link to it through `/etc/alternatives`. The Linux
+   sandbox's `/etc` holds only the files it writes for the session, so there that link leads nowhere. The helper
+   therefore looks for `Xvnc` and then for `Xtigervnc` on its `PATH`. Before this, a desktop in the Linux sandbox of a
+   Debian or Ubuntu host stopped at once, saying that the host lacked TigerVNC; the real `Xvnc`'s test (decision 11)
+   found it. The desktop draws with the CPU: `Xvnc` has no GPU acceleration, so OpenGL in it is Mesa's software
+   renderer, while compute (CUDA, ROCm) still reaches the GPU the host lends.
 9. **NVIDIA's devices with the render nodes.** A host's owner who lends the GPU lent its DRM render nodes (or WSL's
    `/dev/dxg`), which is what OpenGL, Vulkan and VA-API need, but CUDA opens NVIDIA's own character devices. Where the
    host has them, `gpuMounts` now also binds `/dev/nvidiactl`, `/dev/nvidia-uvm`, `/dev/nvidia-uvm-tools`,
@@ -162,6 +166,27 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
     - **What the cookie is for.** The path socket is in the shared `/tmp/.X11-unix`, not in the desktop's directory,
       so in a session on its host other users still reach the socket: the cookie is what keeps them off the display.
       A program of the session's own user can read the file, as it can read the session's other files.
+    - **Checked against a real `Xvnc`.** `tests/desktop-xvnc.test.ts` runs the helper on Linux with TigerVNC's own
+      `Xvnc` and with `xdpyinfo` as the desktop's program. CI's `tests (sandbox)` part installs both
+      (`tigervnc-standalone-server` and `x11-utils`, without recommended packages). Its image, Ubuntu 26.04, has
+      TigerVNC 1.15.0 (`1.15.0+dfsg-2build1`, built on X.Org 21.1.21). The test checks that:
+      - the desktop's program opens the display with the `XAUTHORITY` the helper gave it, and finds the size the
+        desktop was given;
+      - a client with no cookie (`XAUTHORITY=/dev/null`) is refused with the X server's own reason;
+      - a client with a cookie of its own gets `Invalid MIT-MAGIC-COOKIE-1 key`, and a client given the file is
+        admitted;
+      - `/proc/net/unix` lists the path socket `/tmp/.X11-unix/X<n>` and no abstract `@/tmp/.X11-unix/X<n>`;
+      - once the desktop stops, the file and its directory are gone, and nothing listens on the display.
+
+      A second case runs the helper in bubblewrap, with the Linux sandbox's namespaces, its four `/etc` files and a
+      `/tmp` that links to a writable directory with no `.X11-unix`. There `-nolisten local` leaves `Xvnc` to make that
+      directory itself, which it does, and the same probes, run by the desktop's program, pass. That case also found
+      the `/etc/alternatives` link of decision 8.
+
+      Each check was seen to fail once on CI: against a helper without `-auth`, both cases admit the client with no
+      cookie; against one without `-nolisten local`, both list the abstract socket. Where `Xvnc` (with `-rfbunixpath`)
+      or `xdpyinfo` is missing, the tests skip. CI sets `PIKIBUN_TEST_XVNC=required`, which makes them fail instead, so
+      the job can't pass by skipping them.
 
 ## Where things are
 
@@ -173,7 +198,7 @@ panel's **App** tab, what lets the web client frame the app, desktops in the san
 | `serve.desktop` | `packages/shared/src/browser.ts` (`BrowserServe`, `desktopLimits`); `apps/runner/src/browser-command.ts` (`serveRequest`); `session/tools/browser.ts` |
 | The desktop helper | `apps/runner/src/sandbox-python/desktop.py` (`DESKTOP_DRIVER`), started by `service.py` and `browser.py`; `sandbox.ts` mounts it at `/opt/pikibun/desktop/pikibun-desktop` |
 | NVIDIA's devices | `apps/runner/src/host-config.ts` (`gpuMounts`); `tests/host-config.test.ts` |
-| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc` on a Unix socket, the `Host`, `Origin` and secrets it refuses, an `Xvnc` without `-rfbunixpath`, the display's Xauthority file: `-auth`, `XAUTHORITY`, its record, mode and removal, and its number through a retry, and the service's secret), `tests/tunnel.test.ts` (the secret from the `ready` notice to the gate's cookie), `tests/browser-command.test.ts` (Chromium's cookie), `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
+| Tests | `apps/nsh/tests/panel.test.tsx` (the App tab), `tests/desktop-driver.test.ts` (the helper, with a stand-in `Xvnc` on a Unix socket, the `Host`, `Origin` and secrets it refuses, an `Xvnc` without `-rfbunixpath`, the display's Xauthority file: `-auth`, `XAUTHORITY`, its record, mode and removal, and its number through a retry, Debian's `Xtigervnc` where `Xvnc` is a broken link, and the service's secret), `tests/desktop-xvnc.test.ts` (the helper with a real TigerVNC `Xvnc`: the cookie the display takes, no abstract socket, the file's removal, and the Linux sandbox's `/tmp`), `tests/tunnel.test.ts` (the secret from the `ready` notice to the gate's cookie), `tests/browser-command.test.ts` (Chromium's cookie), `tests/static.test.ts`, `tests/sandbox-python.test.ts` |
 
 ## Later
 

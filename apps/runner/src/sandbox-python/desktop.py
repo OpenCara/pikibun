@@ -45,6 +45,7 @@ FONTS_CONF = '''<?xml version="1.0"?>
 '''
 FONT_RULES = ('30-metric-aliases.conf', '40-nonlatin.conf', '45-generic.conf', '45-latin.conf', '49-sansserif.conf',
               '60-generic.conf', '60-latin.conf', '65-nonlatin.conf')
+XVNC_NAMES = ('Xvnc', 'Xtigervnc')
 XVNC_PACKAGES = ('TigerVNC\'s Xvnc: tigervnc-standalone-server on Debian and Ubuntu, tigervnc-server-minimal on Fedora, '
                  'tigervnc on Arch')
 VIEWER_PACKAGES = 'noVNC\'s files: the novnc package (Debian, Ubuntu, Fedora, Arch)'
@@ -115,10 +116,11 @@ def viewer_directory(given: Optional[str]) -> str:
 
 
 def find_xvnc(env: Dict[str, str]) -> str:
-    found = shutil.which('Xvnc', path=env.get('PATH') or '/usr/bin:/bin')
-    if not found:
-        raise DesktopError('a desktop needs ' + XVNC_PACKAGES + ', which the host lacks: its owner installs it')
-    return found
+    for name in XVNC_NAMES:
+        found = shutil.which(name, path=env.get('PATH') or '/usr/bin:/bin')
+        if found:
+            return found
+    raise DesktopError('a desktop needs ' + XVNC_PACKAGES + ', which the host lacks: its owner installs it')
 
 
 def check_xvnc(xvnc: str, env: Dict[str, str]) -> None:

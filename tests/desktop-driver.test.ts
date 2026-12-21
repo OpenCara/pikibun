@@ -288,6 +288,16 @@ test("a desktop ends with its program, with the program's exit code, and says wh
   assert.match(exits.output(), /exited \(3\): the desktop closes/);
   assert.match(await readFile(log, "utf8"), /-geometry 1280x800 /, "1280x800 by default");
 
+  const debian = join(root, "debian");
+  await mkdir(debian);
+  await symlink("/etc/alternatives/pikibun-no-such-xvnc", join(debian, "Xvnc"));
+  await writeFile(join(debian, "Xtigervnc"), FAKE_XVNC, { mode: 0o755 });
+  await rm(log, { force: true });
+  const linked = run(driver, ["--port", String(port), "--web", web, "--", python, "-c", "import sys; sys.exit(4)"], { ...env, PATH: debian });
+  t.after(() => kill(linked.child));
+  assert.equal(await linked.closed, 4, linked.output());
+  assert.ok(existsSync(log), "Debian's Xtigervnc, where Xvnc links through an /etc/alternatives the Linux sandbox doesn't have");
+
   const noXvnc = run(driver, ["--port", String(port), "--web", web, "--", python, "-c", "pass"], { PATH: "/nonexistent", TMPDIR: root, PIKIBUN_DESKTOP_SECRET: SECRET });
   assert.equal(await noXvnc.closed, 2);
   assert.match(noXvnc.output(), /a desktop needs TigerVNC's Xvnc: tigervnc-standalone-server on Debian and Ubuntu, .*which the host lacks/);
