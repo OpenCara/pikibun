@@ -447,6 +447,9 @@ test("a browser's key trusts no host with its person's tokens and model keys: a 
   assert.deepEqual(await passed(), [0, 0], "no token or model key is sent to a host only a browser trusted");
   assert.equal((await ask("credentials-sync", { credentials: [], removed: {} })).status, 403);
   assert.equal((await ask("model-keys-sync", { keys: [], removed: {} })).status, 403);
+  const said = async (command: string) => { let text = ""; await meshMain([command, "--state-dir", laptop.directory], written => { text += written; }, 1_000); return text; };
+  assert.equal(await said("trusted"), `Laptop\n  ${laptop.device}\nTrusted only from a browser, which your hosts no longer count: confirm each with pikibun mesh trust HOST, or from the app.\nSpare\n  ${spare.device}\n`);
+  assert.equal(await said("served"), `Your credentials serve your sessions on your own hosts only.\nNamed only from a browser, which your hosts no longer count: confirm each with pikibun mesh serve HOST, or from the app.\n${spare.device}\n`);
 
   const door = createMeshDoor({ client: phone, askMs: 3_000 });
   const browserOnly = [{ connectorId: spare.device }];
