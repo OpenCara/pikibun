@@ -342,8 +342,12 @@ server.
   host that gave a lent model key still serves another member's session with it (#830). That a host with no
   trust write in its copy of its person's log, and then one only a browser trusted, keeps the token and the
   model key another host gave it, withdraws neither and says so once in its log, while forgetting them on the
-  host that was given them withdraws them (#823). Each of those tests fails on the `#sync` before #823. And the
-  endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+  host that was given them withdraws them (#823). That host holds both before it starts, as a host restarted with
+  them does: one whose trust isn't known is never given them as it runs. When the test put them in its stores
+  one after the other while it ran, a sync that a log change started between the two counted only the first,
+  said so with that count and then stayed quiet, so the line the test looks for never came (#857). Each of those
+  tests fails on the `#sync` before #823. And the endpoint's pipe: 5 MiB out and back whole, an empty answer, a
+  refusal as the head.
 - `tests/user-log.test.ts`: `untrustsHost` is true for a full device's untrust and for a host its person
   removed, and false for a host only a browser trusted, one a browser untrusted after an app trusted it, one no
   device wrote for, and a key the log doesn't list as the person's host.

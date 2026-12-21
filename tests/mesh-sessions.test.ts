@@ -1167,7 +1167,13 @@ test("a host that was off when its person stopped trusting it forgets what anoth
 
 test("a host trusted only from a browser, or whose copy of its person's log says nothing of its trust, keeps what another host gave it, withdraws nothing and says so once; untrusted from a full device it forgets them, and forgetting them still withdraws them (#823, #830)", bounded, async t => {
   const said: string[] = [];
-  const [a, b, c] = await Promise.all([host(t, "First host"), host(t, "Second host", { log: line => { said.push(line); } }), host(t, "Bo's host")]);
+  const [a, c] = await Promise.all([host(t, "First host"), host(t, "Bo's host")]);
+  const token = await a.sessions.credentials.add({ host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" }, Date.now, a.device);
+  const key = await a.sessions.modelKeys.add({ provider: "openai", key: "sk-proj-abcdefgh1234", name: "Work", models: ["gpt-5*"] }, Date.now, a.device);
+  const directory = await temporary(t);
+  await new HostCredentials(join(directory, "mesh")).merge([token], {});
+  await new HostModelKeys(join(directory, "mesh")).merge([key], {});
+  const b = await host(t, "Second host", { directory, log: line => { said.push(line); } });
   const code = decodeMeshCode(await a.logs.enrolCode());
   assert.ok(code?.kind === "enrol");
   assert.equal(await b.logs.enrolWith(code), a.person);
@@ -1175,25 +1181,22 @@ test("a host trusted only from a browser, or whose copy of its person's log says
   const ws = await a.logs.foundWorkspace("Team");
   await joins(a, ws, c, "collaborator");
   await a.logs.set(trustedHostKey(a.device), true);
-  const token = await a.sessions.credentials.add({ host: "github.com", token: `ghp_${"a".repeat(36)}`, account: "ada" }, Date.now, a.device);
-  const key = await a.sessions.modelKeys.add({ provider: "openai", key: "sk-proj-abcdefgh1234", name: "Work", models: ["gpt-5*"] }, Date.now, a.device);
   const holds = async (mesh: Host) => [(await mesh.sessions.credentials.list()).map(item => item.account), (await mesh.sessions.modelKeys.list()).map(item => item.name)];
   const both = [`credential.${token.id}`, `model-key.${key.id}`];
   const lent = async (mesh: Host) => (await mesh.logs.store.workspace(ws))?.offers.map(offer => offer.name).filter(name => both.includes(name)).sort() ?? [];
   await a.logs.lendCredential(ws, { id: token.id, provider: token.provider, host: token.host, account: token.account, writes: false }, true);
   await a.sessions.lendModelKey(ws, key.id, true);
   await until(async () => { await b.logs.pull(a.address(), [ws, a.person]); return lent(b); }, names => names.length === 2, "the second host hearing of what was lent");
-  await b.sessions.credentials.merge([token], {});
-  await b.sessions.modelKeys.merge([key], {});
   const serves = async () => (await a.sessions.authority().modelKey!({ id: sessionId(), workspace: ws, owner: c.person, title: "Work", createdAt: new Date().toISOString(), model: faux },
     `openai.key-${key.id}`, "gpt-5")).key;
-  const reported = () => said.filter(line => line.startsWith("Mesh credentials: this host keeps 1 token and 1 model key another of your hosts gave it, and passes nothing")).length;
+  const report = "Mesh credentials: this host keeps 1 token and 1 model key another of your hosts gave it, and passes nothing";
+  const reported = () => said.filter(line => line.startsWith("Mesh credentials:")).map(line => line.slice(0, report.length));
 
   await b.sessions.own.sync();
   await b.sessions.own.sync();
   assert.deepEqual(await holds(b), [["ada"], ["Work"]], "a host whose copy of its person's log has no trust write for it keeps what another host gave it");
   assert.deepEqual(await lent(b), both, "and withdraws nothing");
-  assert.equal(reported(), 1, "and says so once in its log");
+  assert.deepEqual(reported(), [report], "and says so once in its log");
 
   const tab = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Browser", relays: "none", bind: "127.0.0.1:0", background: false, kind: "browser", device: await newBrowserKey() });
   t.after(() => tab.close());
@@ -1207,7 +1210,7 @@ test("a host trusted only from a browser, or whose copy of its person's log says
   assert.deepEqual(await lent(b), both, "and withdraws nothing");
   await a.logs.pull(b.address(), [ws]);
   assert.deepEqual([await lent(a), await serves()], [both, "sk-proj-abcdefgh1234"], "so what was lent stands, and the host that gave them serves it");
-  assert.equal(reported(), 1, "it said so once");
+  assert.deepEqual(reported(), [report], "it said so once");
 
   await a.logs.set(trustedHostKey(b.device), true);
   await b.logs.pull(a.address(), [a.person]);
@@ -1224,7 +1227,7 @@ test("a host trusted only from a browser, or whose copy of its person's log says
   assert.deepEqual(await a.sessions.own.forget(token.id), { removed: true, withdrawn: 1 }, "forgetting the token withdraws it");
   assert.deepEqual(await a.sessions.own.forgetModelKey(key.id), { removed: true, withdrawn: 1 }, "and forgetting the key");
   assert.deepEqual(await lent(a), []);
-  assert.equal(reported(), 1);
+  assert.deepEqual(reported(), [report]);
 });
 
 test("pikibun mesh shares a host with a workspace, lists its sessions and sets a workspace's settings", sessions, async t => {
