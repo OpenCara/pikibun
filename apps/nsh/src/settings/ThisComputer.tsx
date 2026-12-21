@@ -515,7 +515,7 @@ function HostSection(props: { host: LocalHost }) {
             {safe => (
               <Banner tone="warning" title="Safe mode" testID="local-host-safe-mode"
                 actions={<Button small variant="outline" label="Start normally" testID="local-host-start-normally" disabled={action.busy()} onPress={startNormally} />}>
-                {`${host.name()} runs with only the extensions built into pikibun, none installed on it: ${safe().reason}. It runs this way until its sandbox, its models or pikibun's version change, or until Start normally, which starts it with its extensions again.`}
+                {`${host.name()} starts with only the extensions built into pikibun, none of those installed on it: ${safe().reason}. It does until its sandbox, its models or pikibun's version change, or until Start normally, which starts it with its extensions again.`}
               </Banner>
             )}
           </If>

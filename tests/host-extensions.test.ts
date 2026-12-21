@@ -11,7 +11,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseFact
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createRegistry, defineExtension, Harness, MemoryStorage, ToolResultEntry, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { addedPrompt, ExtensionPrompts, SessionExtensions, settleToolNames, type ExtensionHost } from "../apps/runner/src/extensions/adapter.js";
-import { HostExtensions } from "../apps/runner/src/extensions/host.js";
+import { HostExtensions, SAFE_MODE_INSTALL } from "../apps/runner/src/extensions/host.js";
 import { RunnerService } from "../apps/runner/src/server.js";
 import { sha256 } from "../packages/shared/src/crypto.js";
 import type { OperationRecord, RunnerAction, RunnerBinding } from "../packages/shared/src/types.js";
@@ -461,6 +461,35 @@ test("a host carries out the installs its owner asks for in Pikibun, unless it r
   now = 7 * 60_000;
   await cached.workspace("w", fetch);
   assert.deepEqual(cached.lastKnown("w"), { extensions: [], automaticTools: false }, "a new answer replaces it");
+});
+
+test("in safe mode a host loads only the extensions built into it: nothing installed, managed or cached, and no install until it starts normally", async t => {
+  const { store } = await storeWith(t, {
+    "pi-a": { "package.json": JSON.stringify({ name: "pi-a", version: "1.0.0", pi: { extensions: ["./index.js"] } }), "index.js": "export default function () {}" },
+    "pi-b": { "package.json": JSON.stringify({ name: "pi-b", version: "1.0.0", pi: { extensions: ["./index.js"] } }), "index.js": "export default function () {}" },
+  });
+  const normal = new HostExtensions(store, { remoteInstalls: true, pikiExtensions: [] });
+  await normal.apply([{ id: "r1", action: "install", source: "npm:pi-a@1.0.0" }]);
+  assert.deepEqual(normal.report().installed.map(item => item.source), ["npm:pi-a@1.0.0"]);
+  const cache = { sandboxed: true, prune: async () => {}, getIfCached: async () => { throw new Error("not asked"); }, ensure: async () => { throw new Error("not asked"); } };
+  const safe = new HostExtensions(store, { remoteInstalls: true, managed: true, autoCache: true, cache: cache as never, connectorVersion: "0.66.2", pikiExtensions: [], builtinOnly: true });
+  await safe.load();
+  assert.deepEqual(safe.report(), { installed: [], remoteInstalls: true });
+  assert.equal(safe.managesExtensions, false);
+  assert.equal(safe.canAutoCache(true), false);
+  assert.equal(safe.autoCacheDefault, false);
+  const wanted = { source: "npm:pi-c@1.0.0", enabled: true, tools: "automatic" as const, settings: {}, integrity: `sha512-${"D".repeat(86)}==` };
+  assert.deepEqual(await safe.ensureCached([wanted]), []);
+  assert.deepEqual(await safe.apply([{ id: "r2", action: "install", source: "npm:pi-b@1.0.0" }, { id: "r3", action: "remove", source: "npm:pi-a@1.0.0" }]),
+    [{ id: "r2", ok: false, error: SAFE_MODE_INSTALL }, { id: "r3", ok: true }], "an extension that crashed the host can still be removed");
+  await safe.refreshIfChanged();
+  assert.deepEqual(safe.report().installed, []);
+  assert.deepEqual((await store.list()).map(item => item.source), []);
+  const builtIn = new HostExtensions(store, { remoteInstalls: true, builtinOnly: true });
+  await builtIn.load();
+  const sources = builtIn.report().installed.map(item => item.source);
+  assert.ok(sources.length > 0 && sources.every(source => source.startsWith("piki:")), sources.join(", "));
+  assert.ok(builtIn.report().installed.every(item => !item.error && item.modules.every(module => !module.error)));
 });
 
 test("an extension's tool runs only where the host's owner lets it, never in a Read-only message, and asks nobody", { skip: !["linux", "darwin"].includes(process.platform) }, async t => {
