@@ -92,7 +92,8 @@ leaving them is one row in the same spot as the app's name: **Back to app**.
   closed on each visit, and mount their sections only once opened, so a tab asks its hosts for nothing it doesn't
   show. Search still finds every setting: its result carries the setting's name (`setting` in `SettingsTarget`),
   and the group that holds that name opens (`revealSetting` and `takeRevealed` in `apps/nsh/src/lib/settings-tabs.ts`),
-  on the page already shown too. The app's own pointers to a folded setting (the relays note, the compaction
+  on the page already shown too. A request no group took is dropped when Settings open anywhere else, so it can't open
+  a group of the same name on the next page. The app's own pointers to a folded setting (the relays note, the compaction
   failure) name the step through Advanced settings. The connector's messages name a setting's place without the tabs
   on the way, as they did before, and the group's row names the setting they point to.
 - **This app** (the app's version, platform and updates) moved from Profile to **Appearance**, with this device's

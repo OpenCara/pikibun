@@ -147,7 +147,7 @@ function BuildCacheEditor(props: {
             {id => <Checkbox testID={`build-cache-group-${id()}`} label={`${deletedGroup} (${id()})`} hint="Still narrows the copy to the workspace's owner until you untick it"
               checked={writers().includes(id())} disabled={action.busy()} onChange={on => toggle(id(), on)} />}
           </Each>
-          <If when={props.groups.length === 0 && deleted.length === 0}><Small>This workspace has no tool groups of its own; add them under Tool groups.</Small></If>
+          <If when={props.groups.length === 0 && deleted.length === 0}><Small>This workspace has no tool groups of its own; add them under Tools → Advanced settings → Tool groups.</Small></If>
         </View>
       </Field>
       <Feedback error={action.error()} />

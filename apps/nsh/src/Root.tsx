@@ -134,7 +134,7 @@ function Shell() {
   function openSettingsAt(wanted: SettingsTarget) {
     const target = resolveTarget(wanted);
     wantTab(target.section, target.id, target.tab);
-    if (target.setting) revealSetting(target.setting);
+    revealSetting(target.setting);
     openSettings(target.section, target.id);
   }
   function leaveSettings() {

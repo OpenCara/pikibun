@@ -818,6 +818,20 @@ describe("settings", () => {
     expect(app.shows("id:profile-person")).toBe(true);
   });
 
+  test("a search result whose page folds nothing away opens no group on the page opened next", async () => {
+    const app = await openSettings("appearance");
+    await app.waitFor("id:appearance-scheme");
+    await app.type("id:settings-search", "relays");
+    await app.press("id:settings-result-profile-setting-relays");
+    await app.waitFor("id:profile-tab-network");
+    await app.press("id:settings-search-clear");
+    await app.press("id:settings-section-workspaces");
+    await openWorkspace(app, "network");
+    await app.waitFor("id:workspace-network-advanced-toggle");
+    await app.waitFor("id:workspace-mesh-network");
+    expect(app.shows("id:workspace-relays")).toBe(false);
+  });
+
   test("the settings' sidebar lists sections, not workspaces, and a workspace's page switches to another workspace on the same tab", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
     const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } } });

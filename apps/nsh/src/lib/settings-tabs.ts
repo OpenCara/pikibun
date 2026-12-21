@@ -87,8 +87,8 @@ export function takeTab(section: string, id?: string): string | null {
 
 const revealed = signal<{ setting: string; at: number } | null>(null);
 
-export function revealSetting(setting: string): void {
-  revealed.set({ setting, at: Date.now() });
+export function revealSetting(setting: string | undefined): void {
+  revealed.set(setting ? { setting, at: Date.now() } : null);
 }
 
 export function takeRevealed(settings: readonly string[]): boolean {
