@@ -170,9 +170,9 @@ function ToolRow(props: { item: ToolItem; open: boolean; onToggle: () => void; i
   );
 }
 
-export function messageImage(image: TextViewImage, sessionId: string | undefined): JSX.Element {
+export function messageImage(image: TextViewImage, sessionId: string | undefined, entry?: () => string): JSX.Element {
   const path = worktreeMediaPath(image.src);
-  if (path) return <WorktreeMedia sessionId={sessionId} path={path} alt={image.alt || undefined} />;
+  if (path) return <WorktreeMedia sessionId={sessionId} path={path} alt={image.alt || undefined} entry={entry?.()} />;
   if (/^https:\/\//i.test(image.src)) return <RemoteImage src={image.src} alt={image.alt || undefined} />;
   return <Text style={{ fontSize: text.small, color: palette().muted }}>{`[image${image.alt ? `: ${image.alt}` : ""}]`}</Text>;
 }
@@ -315,7 +315,7 @@ export function TranscriptEntry(props: {
             <If when={attachedMedia().length > 0}>
               <View style={{ gap: 8, alignItems: "flex-end", maxWidth: "85%" }}>
                 <Each of={attachedMedia()} key={path => path}>
-                  {path => <WorktreeMedia sessionId={props.imagesOf} path={path()} />}
+                  {path => <WorktreeMedia sessionId={props.imagesOf} path={path()} entry={props.entry.id} />}
                 </Each>
               </View>
             </If>
@@ -328,7 +328,7 @@ export function TranscriptEntry(props: {
           <>
             <If when={assistant().prose.trim()}>
               <TextView markdown={assistant().prose} selectable options={{ streaming: true }} onLinkPress={event => openMessageLink(event.url)}
-                codeBlockActions={messageCodeBlockActions} renderImage={image => messageImage(image, props.imagesOf)} />
+                codeBlockActions={messageCodeBlockActions} renderImage={image => messageImage(image, props.imagesOf, () => props.entry.id)} />
             </If>
             <If when={assistant().tools.length}>
               <View style={{ gap: 8 }}>{toolRows()}</View>

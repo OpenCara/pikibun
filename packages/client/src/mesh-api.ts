@@ -25,6 +25,7 @@ import { ApiError, type Api, type RequestOptions } from "./api";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
+import { mediaStore, type MediaStore } from "./media-store";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import {
   bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
@@ -84,6 +85,7 @@ const SEEN_AFTER_MS = 1_000;
 const SEEN_CHARACTERS = 1_000_000;
 const SEEN_ANSWER = /^[A-Za-z0-9_-]{1,128} [A-Za-z0-9_-]{43}$/;
 const SEEN_DEVICE = /^[A-Za-z0-9_-]{43}$/;
+const MEDIA_ENTRY_LENGTH = 256;
 
 const answerName = (workspace: string, device: string, active: boolean) => `${workspace} ${device}${active ? "" : " all"}`;
 const MODEL_NAME = /^([A-Za-z0-9_-]{43})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/(.+)$/;
@@ -93,6 +95,7 @@ export interface MeshDoorOptions {
   askMs?: number;
   quickMs?: number;
   now?: () => number;
+  media?: MediaStore;
 }
 
 export interface MeshDoor {
@@ -335,21 +338,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const listsAll = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
-  const media = new Map<string, number>();
-  let mediaKept = 0;
+  const media = options.media ?? mediaStore();
 
-  function keepMedia(url: string, bytes: number): void {
-    media.set(url, bytes);
-    mediaKept += bytes;
-    for (const [kept, size] of media) {
-      if (mediaKept <= mediaLimits.keptBytes || kept === url) break;
-      media.delete(kept);
-      mediaKept -= size;
-      URL.revokeObjectURL(kept);
-    }
-  }
-
-  async function mediaFile(session: string, path: string, mimeType: string): Promise<string> {
+  async function mediaFile(session: string, path: string, mimeType: string): Promise<Blob> {
     const chunk = mediaLimits.chunkBytes;
     const part = async (offset: number): Promise<MediaRange> => {
       const said = await act(session, "files", { path, offset, length: chunk });
@@ -380,9 +371,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         }
       }
     }));
-    const url = URL.createObjectURL(new Blob(parts, { type: mimeType }));
-    keepMedia(url, size);
-    return url;
+    return new Blob(parts, { type: mimeType });
   }
 
   async function identity(): Promise<MeshIdentity> {
@@ -2591,8 +2580,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const path = typeof body.path === "string" ? worktreePath(body.path) : ".";
       const type = path === "." ? undefined : mediaLinkType(path);
       if (!type) throw invalid("Expected the path of an image, a video, a sound or a 3D model (or a file a model names) in the session worktree.");
-      const url = await mediaFile(params.session!, path, type.mimeType);
-      return { media: { url, path, kind: type.kind, mimeType: type.mimeType, expiresAt: now() + mediaLimits.linkSeconds * 1000 } };
+      if (body.entry !== undefined && (typeof body.entry !== "string" || !body.entry || body.entry.length > MEDIA_ENTRY_LENGTH)) throw invalid("Expected the ID of the transcript entry that shows the file.");
+      if (body.fresh !== undefined && typeof body.fresh !== "boolean") throw invalid("Expected whether to read the file again.");
+      const key = typeof body.entry === "string" ? `${params.session}\n${body.entry}\n${path}` : undefined;
+      const url = await media.take(key, body.fresh === true, () => mediaFile(params.session!, path, type.mimeType));
+      return { media: { url, path, kind: type.kind, mimeType: type.mimeType } };
+    },
+    "POST /api/sessions/:session/media/release": async ({ body }) => {
+      if (typeof body.url !== "string" || !body.url) throw invalid("Expected the URL of a file the app holds.");
+      media.release(body.url);
+      return { ok: true };
     },
     "GET /api/sessions/:session/changes": async ({ params, query }) => act(params.session!, "changes", {
       ...(query.get("directory") !== null ? { directory: query.get("directory") } : {}), ...(query.get("commit") !== null ? { commit: query.get("commit") } : {}),
