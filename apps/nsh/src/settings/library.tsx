@@ -3,6 +3,7 @@ import { session } from "../lib/auth";
 import { createAction, createResource } from "../lib/resource";
 import { Field, TextField } from "../form";
 import { Button, CardBody, confirm, Feedback, Note, ResourceState, Row, Section } from "../ui";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 interface LibraryItem {
   id: string;
@@ -13,7 +14,8 @@ interface LibraryItem {
 }
 
 export function LibrarySection() {
-  const library = createResource<{ items: LibraryItem[]; host: string | null }>(() => "/api/me/library");
+  const refused = refusal("library");
+  const library = createResource<{ items: LibraryItem[]; host: string | null }>(() => (refused ? null : "/api/me/library"));
   const action = createAction();
   const adding = signal(false);
   const text = signal("");
@@ -39,9 +41,10 @@ export function LibrarySection() {
   return (
     <Section title="Your skills" testID="profile-library"
       info="Skills and plugins of your own, kept by your hosts and passed between all of them. Every session of yours gets them, in every workspace; nobody else's does."
-      action={<Button small variant="outline" label="Add a skill" testID="library-add" disabled={adding()} onPress={() => adding.set(true)} />}>
+      action={<Button small variant="outline" label="Add a skill" testID="library-add" disabled={adding() || Boolean(refused)} onPress={() => adding.set(true)} />}>
+      <If when={refused}>{reason => <NotInBrowser testID="library-not-in-browser" reason={reason()} />}</If>
       <ResourceState inline loading={library.loading() && !library.data()} error={library.error()} retry={library.refresh}>
-        <If when={items().length} else={<CardBody><Note testID="library-empty">Your library is empty. Add a skill by pasting its SKILL.md here, or a folder of files or a plugin with pikibun mesh library add FOLDER on one of your hosts.</Note></CardBody>}>
+        <If when={items().length} else={<If when={!refused}><CardBody><Note testID="library-empty">Your library is empty. Add a skill by pasting its SKILL.md here, or a folder of files or a plugin with pikibun mesh library add FOLDER on one of your hosts.</Note></CardBody></If>}>
           <Each of={items()} key={item => item.id}>
             {item => (
               <Row testID={`library-item-${item().name}`} title={item().name}

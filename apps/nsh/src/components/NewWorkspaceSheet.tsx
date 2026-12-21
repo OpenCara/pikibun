@@ -7,6 +7,7 @@ import { session } from "../lib/auth";
 import { createAction, createResource } from "../lib/resource";
 import { Field, Select, TextField } from "../form";
 import { Button, Feedback, FormSheet } from "../ui";
+import { available } from "./NotInBrowser";
 
 const TEMPLATE = "template:";
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? "" : "s"}`;
@@ -15,7 +16,8 @@ export function NewWorkspaceSheet(props: { open: boolean; onClose: () => void; c
   const data = useAppData();
   const name = signal("");
   const start = signal<string>(defaultWorkspacePreset);
-  const templates = createResource<{ templates: TemplateSummary[] }>(() => (props.open ? "/api/me/templates" : null));
+  const templated = available("templates") === true;
+  const templates = createResource<{ templates: TemplateSummary[] }>(() => (props.open && templated ? "/api/me/templates" : null));
   const action = createAction();
   const template = () => start().startsWith(TEMPLATE) ? templates.data()?.templates.find(item => `${TEMPLATE}${item.id}` === start()) : undefined;
   const preset = () => (workspacePresets as readonly string[]).includes(start()) ? start() as WorkspacePreset : defaultWorkspacePreset;

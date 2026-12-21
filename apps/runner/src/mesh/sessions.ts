@@ -578,7 +578,9 @@ export class MeshSessions {
       admission: (session, person, requestId) => admission(session, person, requestId),
       host: async () => {
         const me = await this.logs.me();
-        return { name: plain(me.state.devices.find(device => device.key === this.logs.device)?.name, 100, "This host"), owner: me.person, sandboxed: this.host?.unsandboxed === false };
+        const described = await this.host?.hardware?.().catch(() => undefined);
+        return { name: plain(me.state.devices.find(device => device.key === this.logs.device)?.name, 100, "This host"), owner: me.person, sandboxed: this.host?.unsandboxed === false,
+          ...(described ? { hardware: described.hardware, gpu: described.gpu } : {}) };
       },
       report: (context, error) => this.#failures.report(context, error),
     };

@@ -23,7 +23,7 @@ import { documentKindNames, type DocumentKind, type SourceAccount } from "../../
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
 import { readBundleDirectory } from "./mesh/bundles.js";
-import { servedHosts, trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
+import { servedFromBrowserOnly, servedHosts, trustedFromBrowserOnly, trustedHosts } from "../../../packages/shared/src/mesh-trust.js";
 import { githubClaim, type GithubClaim } from "../../../packages/shared/src/mesh-claims.js";
 import { CredentialRefused, HostCredentials } from "./mesh/credentials.js";
 import { HostModelKeys, keyedModels, ModelKeyRefused, modelKeySummary } from "./mesh/model-keys.js";
@@ -260,13 +260,17 @@ Credentials:
                           a token kept by one is kept by all of them. With --untrust,
                           stop: a host you no longer trust forgets the ones another
                           gave it, the next time it hears of the change
-  trusted                 The hosts you trust with your credentials
+  trusted                 The hosts you trust with your credentials, and apart those
+                          only a browser trusted, which count for nothing until
+                          confirmed with trust HOST or from the app
   serve HOST              Let the credentials your hosts keep serve your own sessions
                           on HOST, another member's host, named by its device key or
                           the start of it: when your session there clones, pushes or
                           asks a forge, that host asks one of yours, which does it.
                           The tokens stay on your hosts. With --stop, no longer
-  served                  The hosts your credentials serve your sessions on
+  served                  The hosts your credentials serve your sessions on, and apart
+                          those only a browser named, which count for nothing until
+                          confirmed with serve HOST or from the app
   lend WORKSPACE CREDENTIAL
                           Offer a credential this host keeps to a workspace: once an
                           owner or admin accepts, which this does as well where you
@@ -1707,17 +1711,24 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "served" && takes(0)) {
     const { logs } = await mine(context);
-    const kept = servedHosts((await logs.me()).state);
+    const { state } = await logs.me();
+    const kept = servedHosts(state);
+    const browserOnly = servedFromBrowserOnly(state);
     if (!kept.length) write("Your credentials serve your sessions on your own hosts only.\n");
     for (const device of kept) write(`${device}\n`);
+    if (browserOnly.length) write("Named only from a browser, which your hosts no longer count: confirm each with pikibun mesh serve HOST, or from the app.\n");
+    for (const device of browserOnly) write(`${device}\n`);
     return;
   }
   if (command === "trusted" && takes(0)) {
     const { logs } = await mine(context);
     const { state } = await logs.me();
     const trusted = trustedHosts(state);
+    const browserOnly = trustedFromBrowserOnly(state);
     if (!trusted.length) write("You trust none of your hosts with your credentials: each keeps the ones it was given, and passes them on to none.\n");
     for (const device of state.devices) if (trusted.includes(device.key)) write(`${device.name}\n  ${device.key}\n`);
+    if (browserOnly.length) write("Trusted only from a browser, which your hosts no longer count: confirm each with pikibun mesh trust HOST, or from the app.\n");
+    for (const device of state.devices) if (browserOnly.includes(device.key)) write(`${device.name}\n  ${device.key}\n`);
     return;
   }
   if (command === "lend" && takes(2)) {

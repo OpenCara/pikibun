@@ -284,6 +284,11 @@ export class LocalConnector {
           extensionFileWorkspaces: true,
         };
       },
+      hardware: async () => {
+        const hardware = await probe?.report().catch(() => undefined);
+        if (!hardware) return undefined;
+        return { hardware, gpu: this.options.unsandboxed === true ? hardware.gpus.length > 0 : this.gpu() !== undefined && (await settings.config()).gpu };
+      },
       config: () => settings.config(),
       configure: async change => {
         const config = await settings.change(change);

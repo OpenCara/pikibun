@@ -26,6 +26,7 @@ import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHos
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
 import { mediaStore, type MediaStore } from "./media-store";
+import { askAvailable, ownAvailable, type OwnFeature } from "./own-availability";
 import { meshSessionName, parseMeshSessionName, shortId, type MeshDeviceRow, type MeshHost, type MeshHostState, type MeshMember, type MeshOffer, type MeshWorkspace } from "./mesh-names";
 import {
   bundleOffers, extensionOfferName, managesOffers, mcpOffers, mcpPrefix, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredSource, sourceOffers, workspaceMcp, workspaceSources,
@@ -433,7 +434,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   function checkClaims(people: readonly string[]): void {
     const due = people.filter(person => { const known = claims.get(person); return !known || now() - known.at > CLAIMS_MS; });
-    if (!due.length || claiming) return;
+    if (!due.length || claiming || ownAvailable(client.logs.kind, "githubNames") !== true) return;
     claiming = (async () => {
       const claimed = await client.claimedGithub(due);
       for (const person of due) if (!claimed.includes(person)) claims.set(person, { at: now(), login: null });
@@ -659,7 +660,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   interface KeptDocuments { provider: string; method: "secret" | "oauth"; name: string; createdAt: string }
 
+  function refusedInBrowser(feature: OwnFeature): void {
+    const available = ownAvailable(client.logs.kind, feature);
+    if (available !== true) throw new ApiError(403, "browser", available.reason);
+  }
+
   async function keptDocuments(): Promise<{ found: { host: OwnHost; account: KeptDocuments }[]; signIn: Map<string, OwnHost[]> }> {
+    refusedInBrowser("documents");
     const found: { host: OwnHost; account: KeptDocuments }[] = [];
     const signIn = new Map<string, OwnHost[]>();
     await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
@@ -680,6 +687,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   interface KeptServer { id: string; name: string; url: string }
 
   async function keptServers(): Promise<{ found: { host: OwnHost; server: KeptServer }[]; hosts: OwnHost[]; reached: string[] }> {
+    refusedInBrowser("mcp");
     const hosts = await client.ownHosts();
     const found: { host: OwnHost; server: KeptServer }[] = [];
     const reached: string[] = [];
@@ -864,6 +872,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   interface KeptAccount extends GitAccount { repositories?: string[]; username?: string; hosts: string[] }
 
   async function ownAsk(host: OwnHost, action: Parameters<MeshClient["askOwn"]>[1], body?: unknown, timeoutMs = askMs): Promise<Record<string, unknown>> {
+    const available = askAvailable(client.logs.kind, action);
+    if (available !== true) throw new ApiError(403, "browser", available.reason);
     let answer;
     try { answer = await client.askOwn(host.device, action, body, { timeoutMs }); }
     catch (error) {
@@ -1047,7 +1057,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return host;
   }
 
+  const tokenHost = (host: OwnHost, unreachable: readonly string[]) => ({
+    id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !unreachable.includes(host.name), ...(host.browserOnly ? { browserOnly: true as const } : {}),
+  });
+
   async function keptAccounts(): Promise<{ accounts: KeptAccount[]; hosts: OwnHost[]; unreachable: string[] }> {
+    refusedInBrowser("gitAccounts");
     const hosts = await client.ownHosts();
     const accounts = new Map<string, KeptAccount>();
     const unreachable: string[] = [];
@@ -1056,7 +1071,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "credentials"); }
       catch (error) {
-        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
+        if (!(error instanceof ApiError)) throw error;
         unreachable.push(host.name);
         return;
       }
@@ -1110,6 +1125,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function keptModelKeys(): Promise<{ keys: (ModelKeySummary & { hosts: string[] })[]; hosts: OwnHost[]; unreachable: string[] }> {
+    refusedInBrowser("modelKeys");
     const hosts = await client.ownHosts();
     const keys = new Map<string, ModelKeySummary & { hosts: string[] }>();
     const unreachable: string[] = [];
@@ -1118,7 +1134,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "model-keys"); }
       catch (error) {
-        if (!(error instanceof ApiError) || (client.logs.kind === "browser" && error.status === 403)) throw error;
+        if (!(error instanceof ApiError)) throw error;
         unreachable.push(host.name);
         return;
       }
@@ -1353,7 +1369,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/git/accounts": async () => {
       const kept = await keptAccounts();
-      return { accounts: kept.accounts, hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })) };
+      return { accounts: kept.accounts, hosts: kept.hosts.map(host => tokenHost(host, kept.unreachable)) };
     },
     "POST /api/git/accounts": async ({ body }) => ({ account: await keepAccount(body) }),
     "PUT /api/git/accounts/github": async ({ body }) => ({ account: await keepAccount({ ...body, provider: "github" }) }),
@@ -1384,6 +1400,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "DELETE /api/git/accounts/:account": async ({ params }) => ({ ok: true, removed: await forgetAccount(params.account!) }),
     "GET /api/me/library": async () => {
+      refusedInBrowser("library");
       const hosts = (await client.ownHosts()).filter(item => item.address);
       for (const host of hosts) {
         const said = await ownAsk(host, "library").catch(() => undefined);
@@ -1419,6 +1436,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { ok: true, removed };
     },
     "GET /api/me/templates": async () => {
+      refusedInBrowser("templates");
       const hosts = (await client.ownHosts()).filter(item => item.address);
       for (const host of hosts) {
         const said = await ownAsk(host, "templates").catch(() => undefined);
@@ -1467,7 +1485,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       });
       return {
         keys: kept.keys.map(key => ({ ...key, workspaces: lent(key.id) })), providers: Object.entries(modelKeyProviders).map(([id, name]) => ({ id, name })),
-        hosts: kept.hosts.map(host => ({ id: host.device, name: host.name, trusted: host.trusted, reached: Boolean(host.address) && !kept.unreachable.includes(host.name) })),
+        hosts: kept.hosts.map(host => tokenHost(host, kept.unreachable)),
       };
     },
     "POST /api/me/model-keys": async ({ body }) => {
@@ -1498,7 +1516,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { ok: true, removed };
     },
     "GET /api/git/accounts/:account/repositories": async ({ params, query }) => accountRepositories(params.account!, query.get("path")),
-    "GET /api/served-hosts": async () => ({ hosts: (await client.servedHosts()).map(device => ({ connectorId: device })) }),
+    "GET /api/served-hosts": async () => {
+      const browserOnly = await client.servedFromBrowserOnly();
+      return { hosts: (await client.servedHosts()).map(device => ({ connectorId: device })), ...(browserOnly.length ? { browserOnly: browserOnly.map(device => ({ connectorId: device })) } : {}) };
+    },
     "PUT /api/served-hosts/:host": async ({ params }) => {
       await client.serveOn(key(params.host, "A host"), true);
       return { ok: true };
@@ -1522,7 +1543,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       claims.clear();
       return { ok: true };
     },
-    "GET /api/trusted-hosts": async () => ({ hosts: (await client.ownHosts()).filter(host => host.trusted).map(host => ({ connectorId: host.device, trustedAt: "" })) }),
+    "GET /api/trusted-hosts": async () => {
+      const hosts = await client.ownHosts();
+      const browserOnly = hosts.filter(host => host.browserOnly).map(host => ({ connectorId: host.device }));
+      return { hosts: hosts.filter(host => host.trusted).map(host => ({ connectorId: host.device, trustedAt: "" })), ...(browserOnly.length ? { browserOnly } : {}) };
+    },
     "PUT /api/trusted-hosts/:host": async ({ params }) => {
       await client.trustHost(key(params.host, "A host"), true);
       return { ok: true };
@@ -1899,6 +1924,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "GET /api/me/backup/account": async () => {
       await identity();
+      refusedInBrowser("accountBackup");
       const hosts = (await client.ownHosts()).filter(host => host.address);
       const answers = await Promise.all(hosts.map(async host => ({ host, said: await ownAsk(host, "account", undefined, Math.max(askMs, ACCOUNT_MS)).catch(() => undefined) })));
       const signed = answers.find(answer => answer.said?.signedIn === true);
