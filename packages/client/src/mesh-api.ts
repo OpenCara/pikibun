@@ -1073,6 +1073,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   });
 
   async function keptAccounts(): Promise<{ accounts: KeptAccount[]; hosts: OwnHost[]; unreachable: string[] }> {
+    refusedInBrowser("gitAccounts");
     const hosts = await client.ownHosts();
     const accounts = new Map<string, KeptAccount>();
     const unreachable: string[] = [];
@@ -1135,6 +1136,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function keptModelKeys(): Promise<{ keys: (ModelKeySummary & { hosts: string[] })[]; hosts: OwnHost[]; unreachable: string[] }> {
+    refusedInBrowser("modelKeys");
     const hosts = await client.ownHosts();
     const keys = new Map<string, ModelKeySummary & { hosts: string[] }>();
     const unreachable: string[] = [];

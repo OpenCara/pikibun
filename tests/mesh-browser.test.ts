@@ -10,7 +10,10 @@ import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
+import { ApiError } from "../packages/client/src/api.js";
+import { createMeshDoor } from "../packages/client/src/mesh-api.js";
 import { MeshClient, type MeshClientOptions } from "../packages/client/src/mesh-client.js";
+import { askAvailable, browserRefusals, ownAvailable, type OwnFeature } from "../packages/client/src/own-availability.js";
 import { fromBase64url } from "../packages/shared/src/identity.js";
 import { browserMayAsk, browserOwnActions, decodeMeshCode, meshOwnActions, parseMeshRequest, parseMeshResponse, type MeshCode, type MeshModel, type MeshOwnAction } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
@@ -329,6 +332,21 @@ test("every own action is classified for a browser's key, and a browser is refus
     "what the web app asks its person's hosts to read and use them and their sessions");
 });
 
+test("the app says why a browser can't do what its person's hosts don't answer a browser's key, from the list the hosts refuse by", () => {
+  const named = new Set<MeshOwnAction>(Object.values(browserRefusals).flatMap(item => item.actions));
+  assert.deepEqual(meshOwnActions.filter(action => !browserMayAsk(action) && !named.has(action)), [], "every own action a browser's key is refused is named, so its refusal says what it was for");
+  assert.deepEqual([...named].filter(browserMayAsk), [], "and none a browser's key may ask for");
+  const elsewhere = ": your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.";
+  for (const feature of Object.keys(browserRefusals) as OwnFeature[]) {
+    assert.deepEqual([ownAvailable("app", feature), ownAvailable("host", feature), ownAvailable(undefined, feature)], [true, true, true], feature);
+    assert.deepEqual(ownAvailable("browser", feature), { reason: `${browserRefusals[feature].what}${elsewhere}` }, feature);
+  }
+  assert.deepEqual(meshOwnActions.filter(action => askAvailable("browser", action) === true), meshOwnActions.filter(browserMayAsk));
+  assert.deepEqual(askAvailable("browser", "credentials"), { reason: `Your Git accounts aren't shown in a browser${elsewhere}` });
+  assert.deepEqual(askAvailable("browser", "claims-check"), { reason: `Members' GitHub names aren't checked in a browser${elsewhere}` });
+  assert.equal(askAvailable("app", "credentials"), true);
+});
+
 test("a host refuses a browser's key each own action that isn't a browser's before it reads the request's body, and answers a full device of the person", async () => {
   const person = "P".repeat(43);
   const [browserKey, phoneKey, hostKey] = ["B", "C", "H"].map(letter => `${letter.repeat(42)}A`) as [string, string, string];
@@ -373,6 +391,31 @@ test("a browser's key asks its person's hosts only for the own actions a browser
   assert.deepEqual((fromPhone.body as { credentials: unknown[] }).credentials, []);
 });
 
+test("in a browser, the app's door asks a host for nothing its key isn't answered, and says why instead of listing nothing", bounded, async t => {
+  const laptop = await host(t, "Laptop");
+  const tab = await app(t, "Browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
+  await tab.enrol(await laptop.logs.enrolCode("browser"));
+  await until(async () => { await tab.sync(); return (await tab.ownHosts()).filter(item => item.address).length; }, count => count === 1, "the browser knowing where its person's host is reached");
+  const asked: string[] = [];
+  const askOwn = tab.askOwn.bind(tab);
+  tab.askOwn = (device, action, ...rest) => { asked.push(action); return askOwn(device, action, ...rest); };
+  const door = createMeshDoor({ client: tab, askMs: 3_000 });
+  const here = (what: string) => (error: unknown) => error instanceof ApiError && error.status === 403 && error.code === "browser"
+    && error.message === `${what}: your hosts answer that only to the Pikibun app and to each other. Use the app, or pikibun mesh on a host.`;
+  await assert.rejects(door.api("/api/git/accounts"), here("Your Git accounts aren't shown in a browser"));
+  await assert.rejects(door.api("/api/me/model-keys"), here("Your model keys aren't shown in a browser"));
+  await assert.rejects(door.api("/api/source-accounts"), here("Your document accounts aren't shown in a browser"), "rather than an empty list");
+  await assert.rejects(door.api("/api/mcp-connections"), here("Your MCP servers aren't shown in a browser"), "rather than an empty list");
+  await assert.rejects(door.api("/api/me/library"), here("Your library isn't shown in a browser"), "rather than none of the hosts answering");
+  await assert.rejects(door.api("/api/me/templates"), here("Your workspace templates aren't shown in a browser"));
+  await assert.rejects(door.api("/api/me/backup/account"), here("A backup isn't kept in your account from a browser"));
+  await assert.rejects(door.api(`/api/connectors/${laptop.device}/former-sessions`), here("The sessions the previous version left on a host aren't listed in a browser"));
+  await assert.rejects(door.api(`/api/connectors/${laptop.device}/models`, { method: "PATCH", body: { provider: "faux", modelId: "faux-1", enabled: false } }),
+    here("Which models a host offers isn't changed from a browser"));
+  assert.deepEqual(asked, [], "none of it reaches a host, to be refused there");
+  assert.deepEqual(await door.api("/api/trusted-hosts"), { hosts: [] }, "what a browser reads from its person's log it still reads");
+});
+
 test("a browser's key trusts no host with its person's tokens and model keys: a host only a browser trusted is sent none, and an app's trust stands over a browser's", bounded, async t => {
   const [laptop, spare] = await Promise.all([host(t, "Laptop"), host(t, "Spare")]);
   assert.equal(await spare.logs.enrolWith(enrolment(await laptop.logs.enrolCode())), laptop.person);
@@ -405,7 +448,19 @@ test("a browser's key trusts no host with its person's tokens and model keys: a 
   assert.equal((await ask("credentials-sync", { credentials: [], removed: {} })).status, 403);
   assert.equal((await ask("model-keys-sync", { keys: [], removed: {} })).status, 403);
 
-  await phone.trustHost(spare.device, true);
+  const door = createMeshDoor({ client: phone, askMs: 3_000 });
+  const browserOnly = [{ connectorId: spare.device }];
+  await until(async () => { await phone.sync(); return door.api<{ browserOnly?: unknown }>("/api/trusted-hosts"); }, said => said.browserOnly !== undefined, "the app hearing of the browser's writes");
+  assert.deepEqual(await door.api("/api/trusted-hosts"), { hosts: [{ connectorId: laptop.device, trustedAt: "" }], browserOnly }, "the app lists apart a host only a browser trusted");
+  assert.deepEqual(await door.api("/api/served-hosts"), { hosts: [], browserOnly }, "and a host only a browser let serve");
+  assert.deepEqual((await phone.ownHosts()).map(item => [item.name, item.trusted, item.browserOnly ?? false]).sort(), [["Laptop", true, false], ["Spare", false, true]]);
+  const tabDoor = createMeshDoor({ client: tab, askMs: 3_000 });
+  const listed = JSON.stringify({ hosts: [{ connectorId: laptop.device, trustedAt: "" }], browserOnly });
+  await until(async () => { await tab.sync(); return JSON.stringify(await tabDoor.api("/api/trusted-hosts")); }, said => said === listed, "so does a browser, which says to confirm it elsewhere");
+  await assert.rejects(tabDoor.api(`/api/trusted-hosts/${spare.device}`, { method: "PUT" }), (error: unknown) => error instanceof ApiError && error.status === 403);
+
+  assert.deepEqual(await door.api(`/api/trusted-hosts/${spare.device}`, { method: "PUT" }), { ok: true }, "the app confirms it, as a full device");
+  assert.deepEqual((await door.api<{ hosts: unknown[]; browserOnly?: unknown }>("/api/trusted-hosts")).browserOnly, undefined);
   await phone.sync();
   await until(async () => trustedHosts((await laptop.logs.me()).state).length, count => count === 2, "the laptop taking the app's trust");
   assert.deepEqual(await passed(), [1, 1], "an app's trust passes them");
