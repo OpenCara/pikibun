@@ -7,8 +7,8 @@ A workspace moves to newer rules, or starts again shorter, by being
 [handed to a successor](mesh-log.md#handing-a-workspace-over). A person's log can't be
 ([Left to later steps](mesh-log.md#left-to-later-steps)). So:
 
-- a fix to the rules of a person's log reaches only people founded after it ships. #716, the enrolled device's
-  countersignature, would leave everyone who exists today as they are;
+- a fix to the rules of a person's log reaches only people whose log is founded after it ships. #716, the enrolled
+  device's countersignature, would leave everyone who exists today as they are;
 - a person's log that reaches 8,192 operations can't start again;
 - a recovery code can't be changed: [an old backup works for ever](mesh-backup.md#what-it-doesnt-protect-against),
   and a code that leaked stays the person's top key.
@@ -178,8 +178,8 @@ through.
 Only the top, signing twice, names two successors: by accident, with the recovery code used on two devices at once,
 or because someone else has the code, from a backup they opened or a host's disk they read.
 
-- **Hosts follow neither.** The person's devices count in what the old log's removals kept, and in nothing signed
-  after. A thief who names a successor of their own gets nothing from it once the person names theirs, and the person
+- **Hosts follow neither.** The person's devices count in what the old log's removals kept, and in nothing else. A
+  thief who names a successor of their own gets nothing from it once the person names theirs, and the person
   keeps all they did before.
 - **Following one by a fixed rule was rejected**, for the reason a workspace's first place isn't handed over inside
   its log ([why](mesh-log.md#handing-a-workspace-over)): whoever holds the key signs as often as it takes to win any
@@ -253,9 +253,9 @@ sets the rest in the successor right after founding it.
 What changes from rules 1, and nothing else:
 
 1. **A listed key counts once it has signed (#716).** An enrolment, or a successor's founding, lists a key. The key is
-   one of the person's devices only from the first operation it signs in that log that counts, which, as for any
-   device's operation, has its listing in its past. A key with nothing else to sign signs `accept`, an operation that
-   changes nothing else. Until then the state lists the key under `awaiting`, not under `devices`: it is vouched for
+   one of the person's devices only once it has signed an operation in that log that counts, which, as for any
+   device's operation, has its listing in its past; from then on it is one for everything it signed, as an enrolled
+   device is today. A key with nothing else to sign signs `accept`, an operation that changes nothing else. Until then the state lists the key under `awaiting`, not under `devices`: it is vouched for
    nothing in any workspace, holds no key for `deviceHolder`, isn't dialled, and isn't answered as the person's
    device. It holds the place its listing gave it, so a device older than it, or the recovery key, can remove it.
 2. **A founding may name a predecessor** (`predecessor`: the old log and its open ends). Such a founding names a
@@ -291,6 +291,8 @@ the old log. So, as for workspace rules 2 (#769, then #770):
 following and changes nothing anyone sees:
 
 - person rules 2 (`KNOWN_USER_RULES = [1, 2]`), with `awaiting` and `accept`;
+- signing `accept`, or its address, when the device is enrolled into a rules-2 log or carried into a successor, so
+  that devices on release A follow a hand-over made later;
 - the hand-over in rules 1 (`reserved.successor`) and in rules 2 (`succeed`), the chain, and the answers above
   wherever a person's devices are asked about;
 - fetching a person's successor;
@@ -306,8 +308,9 @@ again once the person's log nears 8,192 operations.
 
 **Hosts and apps older than release A**, once someone has handed over:
 
-- They see all of that person's devices removed. They keep counting what those devices signed before, and refuse
-  what they sign after as `device`. Once updated, they follow the successor and judge again.
+- They see all of that person's devices removed, but for the first device of a log with no recovery key. They keep
+  counting what those devices signed before, and refuse what they sign after as `device`. Once updated, they follow
+  the successor and judge again.
 - A person founded with rules 2 is unknown to them: that person's log "follows version 2 of the rules, which this
   Pikibun doesn't know", and what they sign is refused.
 
@@ -341,8 +344,9 @@ can't reach, and says that one older than release A shows itself removed until i
 - **A hand-over cut short**: [what is signed where](#what-is-signed-where).
 - **A full log.** The hand-over signs one removal for each device and one more operation in the old log, so the old
   log needs that much room below 8,192 operations. Hosts suggest the hand-over from 8,000.
-- **More than 256 workspaces.** A removal keeps what it saw of at most 256 logs (`userLogLimits.keptLogs`), so a
-  person in more can't hand over until a later version raises that limit.
+- **More than 256 workspaces.** A removal keeps what it saw of at most 256 logs (`userLogLimits.keptLogs`). For a
+  person in more, the top signs several removals of each device, and the rules already add up what a key's removals
+  kept (`judgeUser`).
 
 ## What it doesn't protect against
 
@@ -377,8 +381,8 @@ In this order, each its own pull request, once the owner has answered:
    `packages/shared/src/mesh-log-store.ts`, and `vouching` in `user-log.ts`), used by `mesh-holders.ts`, `mesh-logs.ts`
    (`#readersOf`, `#own`, `me()`, fetching successors, and the enrolment and recovery signing `accept`),
    `mesh-preferences.ts` and `apps/runner/src/mesh/relay-vouch.ts`. Tests: random workspaces whose members hand over
-   partway, judged the same in any order of arrival of every log's operations, and the same as if those members'
-   devices had never moved; `tests/device-holders.test.ts`; `tests/mesh-logs.test.ts` with a host that was offline
+   partway, judged the same in any order of arrival of every log's operations, and, once every carried device has
+   accepted, the same as if each such member had kept one log holding the same devices and removals; `tests/device-holders.test.ts`; `tests/mesh-logs.test.ts` with a host that was offline
    during a hand-over. Then release A.
 3. **The hand-over**: `pikibun mesh renew`, the app's row and its messages (`apps/nsh/src/lib/auth.ts`), and founding
    with rules 2. Tests between hosts and an app: a hand-over, a device that waits, one left out, two successors, and
