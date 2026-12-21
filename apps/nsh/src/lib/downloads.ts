@@ -2,6 +2,7 @@ import { mkdir, readdir } from "fs/promises";
 import { homedir } from "os";
 import nshProcess from "process";
 import { Clipboard, host, platform } from "nsh";
+import { revealPath } from "nsh/desktop";
 import { downloadsFolder, freeName } from "./download-paths";
 import type { SavedFile } from "./files";
 import { emptyFolder, writeBlob } from "./media-files";
@@ -40,6 +41,10 @@ export async function saveDownload(name: string, source: DownloadSource): Promis
   const shown = share ? await share.show({ title: saved, files: [path] }).catch(() => undefined) : undefined;
   return shown?.action === "shared" ? { how: "shared", name: saved, path } : { how: "kept", name: saved, path };
 }
+
+export const revealsSaved = (): boolean => platform.desktop && !inTerminal && !pageAvailable();
+
+export const showInFolder = (path: string): Promise<void> => revealPath(path);
 
 export function downloadedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Downloaded ${saved.name}`;

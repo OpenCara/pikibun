@@ -407,9 +407,10 @@ describe("a session's panel", () => {
     expect(saved).toEqual([{ name: "beep.wav", url }]);
   });
 
-  test("on a computer, a reply's worktree media downloads into the Downloads folder, beside a file of the same name rather than over it", async () => {
+  test("on a computer, a reply's worktree media downloads into the Downloads folder, beside a file of the same name rather than over it, and shows it in its folder", async () => {
     const reply = { id: "0:m6", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
     const written = new Map<string, number[]>();
+    const revealed: string[] = [];
     const app = await open("../TestApp.tsx", {
       network: server({
         [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
@@ -426,13 +427,18 @@ describe("a session's panel", () => {
         },
         os: { homedir: "/Users/ada" },
         process: { "default.dataDir": "/data/pikibun" },
+        "nsh/desktop": { revealPath: (path: string) => { revealed.push(path); } },
       },
     });
     await app.press("id:session-row-s1");
     await app.waitFor("id:media-actions");
+    expect(app.shows("label:Show in folder")).toBe(false);
     await app.press("label:Download beep.wav");
     await app.waitFor("text:Saved to /Users/ada/Downloads/beep (1).wav");
     expect(written.get("/Users/ada/Downloads/beep (1).wav")).toEqual([82, 73, 70, 70]);
+    await app.press("label:Show in folder");
+    await app.waitUntil(() => revealed.length > 0);
+    expect(revealed).toEqual(["/Users/ada/Downloads/beep (1).wav"]);
   });
 
   const folders = (present: string[], done: string[]) => {
@@ -470,6 +476,7 @@ describe("a session's panel", () => {
     await app.waitFor("id:media-actions");
     await app.press("label:Download beep.wav");
     await app.waitFor("text:Shared beep.wav");
+    expect(app.shows("label:Show in folder")).toBe(false);
     expect(done.filter(step => step.includes("/data/pikibun/downloads/"))).toEqual([
       "removed /data/pikibun/downloads/beep.wav", "removed /data/pikibun/downloads/demo.mp4", "wrote /data/pikibun/downloads/beep.wav",
     ]);
