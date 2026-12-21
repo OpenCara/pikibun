@@ -167,7 +167,8 @@ notarized macOS `.dmg`, Linux and the signed Android `.apk` on the tag's GitHub 
 the latest (`app-v1.2.3-beta.1` makes a prerelease), and iOS to TestFlight. Its identity is `nsh.json`'s: the id
 `com.pikibun.app` (the iPhone and Android app's before it, so they update in place) and the icon `icon.png`. Signing
 and the secrets it needs are in [docs/development.md](../../docs/development.md). To package one by hand, for this
-machine's platforms: `pnpm nsh package App.tsx --target macos` (or `windows`, `linux`, `android`, `ios`).
+machine's platforms: `pnpm nsh package App.tsx --target macos --sign -` (or `windows`, `linux`, `android`, `ios`; on
+macOS `--sign -` signs it ad hoc, which Native Shell 0.10 does only when asked).
 
 ## Updates
 
@@ -385,13 +386,13 @@ as an update, as one without `host` is.
 
 Each workaround below is on the [list of upstream workarounds](../../docs/design/upstream-workarounds.md), with what tracks it upstream and when to remove it.
 
-- **The web app's realm**: NSH's web runtime (0.7.2 to 0.9.0) runs the app in a frame with no `src`, which no service
+- **The web app's realm**: NSH's web runtime (0.7.2 to 0.10.1) runs the app in a frame with no `src`, which no service
   worker controls, so its code would go past the worker that keeps the page to a signed build.
   `scripts/nsh-web-fixes.mjs` gives that frame an empty document of its own; drop the patch once NSH's realm is one.
 - **Secure storage**: the device's key and its logs are plain files in the app's data (`mesh`, or NSH's `Storage` where
   that folder can't be written), not in the Keychain or
   Keystore ([nsh#1061](https://github.com/longbridge/nsh/issues/1061)).
-- **Types**: NSH (0.4 to 0.9.0) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
+- **Types**: NSH (0.4 to 0.10.1) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
   code names.
 - **Tests**: screenshots need `--target`. Since NSH 0.5 an app imports only files inside its directory, the nearest one
   up with an `nsh.json`: the harnesses in `tests/harness` build with the app's, but the attach test's, which writes
