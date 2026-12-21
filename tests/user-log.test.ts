@@ -8,7 +8,7 @@ import {
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
-import { servedHostKey, servedHosts, servesOn, trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
+import { servedHostKey, servedHosts, servesOn, trustedHostKey, trustedHosts, untrustsHost } from "../packages/shared/src/mesh-trust.js";
 import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
 
 const [laptop, desktop, phone, tablet, browser, kiosk, stranger, phrase] = ["laptop", "desktop", "phone", "tablet", "browser", "kiosk", "stranger", "phrase"].map(padded) as [string, string, string, string, string, string, string, string];
@@ -203,6 +203,7 @@ test("a person's log keeps who wrote each trusted. and served. setting, and of t
     [trustedHostKey(studio)]: [{ value: true, by: { device: page, browser: true } }],
   });
   assert.deepEqual(trustedHosts(fay.state()), [], "a browser's trusted. trusts no host");
+  assert.deepEqual([untrustsHost(fay.state(), studio), untrustsHost(fay.state(), home)], [false, false], "and a host only a browser trusted, or none did, isn't untrusted either");
   assert.deepEqual([servesOn(fay.state(), other), servesOn(fay.state(), shared), servedHosts(fay.state())], [false, true, [shared]], "nor does its served. let a host serve");
 
   await fay.act(pocket, { type: "setting", key: trustedHostKey(studio), value: true });
@@ -210,6 +211,7 @@ test("a person's log keeps who wrote each trusted. and served. setting, and of t
   await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
   assert.equal(fay.state().settings[trustedHostKey(studio)], undefined);
   assert.deepEqual(trustedHosts(fay.state()), [studio], "a browser's write after an app's doesn't change it");
+  assert.equal(untrustsHost(fay.state(), studio), false);
   await fay.act(home, { type: "setting", key: servedHostKey(shared), value: null });
   assert.deepEqual(servedHosts(fay.state()), []);
 
@@ -217,6 +219,11 @@ test("a person's log keeps who wrote each trusted. and served. setting, and of t
   assert.deepEqual(trustedHosts(fay.state()), [studio], "what a key wrote as a browser stays a browser's once it is enrolled again as a full device");
   await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
   assert.deepEqual(trustedHosts(fay.state()), [], "and what it writes as one counts");
+  assert.equal(untrustsHost(fay.state(), studio), true, "a full device's untrust is one");
+  assert.equal(untrustsHost(fay.state(), stranger), false, "a key the log doesn't list as a host of the person is neither");
+  await fay.act(home, { type: "setting", key: trustedHostKey(studio), value: true });
+  await fay.remove(home, studio);
+  assert.deepEqual([trustedHosts(fay.state()), untrustsHost(fay.state(), studio)], [[], true], "and a host its person removed is untrusted, whatever was written last");
   assert.deepEqual(resolveUser(fay.log, [...fay.entries].reverse()), fay.state());
   assert.equal((await Person.found()).state().trustWrites, undefined, "a log with no such setting has no record of them");
 });
