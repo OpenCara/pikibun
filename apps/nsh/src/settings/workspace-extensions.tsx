@@ -19,6 +19,7 @@ import { Icon } from "../icons";
 import { monospace, palette, text } from "../theme";
 import { Checkbox, Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, EmptyState, Feedback, FormSheet, Note, ResourceState, Section, Small } from "../ui";
+import { available } from "../components/NotInBrowser";
 import { ExtensionSettingsFields } from "./extension-fields";
 import { ExtensionsManager, type ExtensionChange } from "./extensions-manager";
 
@@ -123,6 +124,7 @@ export function WorkspaceExtensions(props: { workspace: Workspace }) {
   const editing = signal<WorkspaceExtension | "new" | null>(null);
   const managing = signal(false);
   const data = () => resource.data();
+  const installs = available("hostExtensions") === true;
   const admin = () => data()?.admin === true;
   async function save(extension: WorkspaceExtension, notice = "Extension saved. Sessions pick it up from their next message."): Promise<boolean> {
     const done = await action.run(async () => { await session().api(path(), { method: "PUT", body: extension }); }, notice);
@@ -276,7 +278,7 @@ export function WorkspaceExtensions(props: { workspace: Workspace }) {
                       <Each of={controlPlane() ? [] : current().hosts} key={host => host.id}>
                         {host => {
                           const availability = () => host().availability?.[extension().source];
-                          const installable = () => !cli() && host().ownerId === user.id && host().report?.remoteInstalls === true && availability() && availability()!.status !== "installed" && availability()!.status !== "auto-cache";
+                          const installable = () => installs && !cli() && host().ownerId === user.id && host().report?.remoteInstalls === true && availability() && availability()!.status !== "installed" && availability()!.status !== "auto-cache";
                           return (
                             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                               <Icon name="server" size={16} color={palette().muted} />

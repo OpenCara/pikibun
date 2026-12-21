@@ -2,10 +2,14 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
-  crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
-  type CrossSessionMessage, type CrossSessionSummary, type SessionConnections, type SessionSearchResult, type SessionSearchSkipped, type SessionsToolRequest, type SessionsToolResult,
-  type SessionsWorkspace,
+  crossSessionHeader, crossSessionLimits, cut, matchesTerms, messageOutcome, placementRefusals, searchSnippet, searchTerms, sessionsToolActions, sessionsWriteActions,
+  type CrossSessionMessage, type CrossSessionSummary, type PlacementHostSummary, type SessionConnections, type SessionSearchResult, type SessionSearchSkipped, type SessionsToolRequest,
+  type SessionsToolResult, type SessionsWorkspace,
 } from "../../../../packages/shared/src/cross-session.js";
+import {
+  describedHardware, modelPatternMatches, parsePlacement, placementConditions, placementShortfalls, placementTarget, readDescribedHardware, type HostHardware, type PlacementCandidate,
+  type PlacementRequirements,
+} from "../../../../packages/shared/src/hardware.js";
 import type { MeshBetweenAction, MeshModel } from "../../../../packages/shared/src/mesh.js";
 import type { MeshDatabaseAction } from "../../../../packages/shared/src/workspace-database.js";
 import { hasPermission } from "../../../../packages/shared/src/policy.js";
@@ -32,6 +36,27 @@ const DEVICE = /^[A-Za-z0-9_-]{43}$/;
 const MESSAGE = /^[A-Za-z0-9_-]{1,120}$/;
 const WORKSPACE = /^[A-Za-z0-9_-]{1,64}$/;
 const AWAY_HOSTS = 16;
+
+type ListResult = Extract<SessionsToolResult, { models: unknown }>;
+type ListedModel = ListResult["models"][number];
+
+const modelMatches = (pattern: string, model: { provider: string; modelId: string }): boolean =>
+  model.modelId === pattern || modelPatternMatches(pattern, { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId });
+
+function checkedPlacement(value: unknown): PlacementRequirements {
+  const given = value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).filter(([key, item]) => !(["hosts", "models"].includes(key) && Array.isArray(item) && !item.length))) : value;
+  try { return parsePlacement(given); }
+  catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : "placement is an object of conditions"); }
+}
+
+const chooses = (placement: PlacementRequirements | undefined): boolean =>
+  placement !== undefined && !placement.hosts?.length && (placement.models !== undefined || placementConditions.some(key => placement[key] !== undefined));
+
+function candidate(host: { gpu?: unknown; hardware?: unknown }): PlacementCandidate {
+  const hardware = readDescribedHardware(host.hardware);
+  return hardware && typeof host.gpu === "boolean" ? { gpu: host.gpu, hardware } : {};
+}
 
 function fairly<T>(groups: T[][][], limit: number): T[] {
   const taken: T[] = [];
@@ -123,7 +148,7 @@ export interface BetweenHost {
   autoModels?(workspace: string, person: string): Promise<MeshModel[] | undefined>;
   name(person: string): Promise<string | undefined>;
   admission(session: string, person: string, requestId: string): string;
-  host(): Promise<{ name: string; owner: string; sandboxed: boolean }>;
+  host(): Promise<{ name: string; owner: string; sandboxed: boolean; hardware?: HostHardware; gpu?: boolean }>;
   report(context: string, error: unknown): void;
   across?: BetweenAcross;
   database?(session: HostedSession, person: string, action: MeshDatabaseAction, body: Record<string, unknown>): Promise<unknown>;
@@ -481,7 +506,7 @@ export class SessionsBetween {
     const held = await this.host.permissions(request.actorId, origin);
     const record = await this.host.kept(origin);
     if (!workspace || record.archived || !hasPermission(held, "write")) throw new RunnerError(403, "The requester can no longer write to this session.");
-    this.#checked(request);
+    request = this.#checked(request);
     const chain = await this.#chain(origin, request);
     if (sessionsWriteActions.includes(request.action) && chain.readOnly) throw new RunnerError(403, "A Read-only message changes no other session: ask in a message that may act.");
     const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin, sandboxed: await this.host.sandboxed(origin) !== false,
@@ -501,6 +526,7 @@ export class SessionsBetween {
     if (request.action === "create" && request.hostEnvironment === true) {
       if (hosts?.length !== 1) throw new RunnerError(400, "A session directly on a host names that one host in placement hosts, as list returns it.");
     }
+    if (request.action === "create" && chooses(request.placement)) return this.#placed(from, workspace, home, local, chain);
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
       if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
       if (hosts.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
@@ -520,7 +546,7 @@ export class SessionsBetween {
     if (there !== undefined && there !== workspace) await this.host.reached?.(person, there, action, workspace, session);
   }
 
-  #checked(request: SessionsToolRequest): void {
+  #checked(request: SessionsToolRequest): SessionsToolRequest {
     const { action } = request;
     const target = request.targetSessionId;
     if (["read", "ask", "send", "stop", "archive"].includes(action) && target === undefined) throw new RunnerError(400, `A ${action} names the other session.`);
@@ -538,6 +564,7 @@ export class SessionsBetween {
     if (action === "search" && (typeof request.query !== "string" || !searchTerms(request.query).length || request.query.length > crossSessionLimits.queryChars)) {
       throw new RunnerError(400, "A search takes a query: the words to look for.");
     }
+    return request.placement === undefined ? request : { ...request, placement: checkedPlacement(request.placement) };
   }
 
   async #originModel(origin: Origin): Promise<ChosenModel | undefined> {
@@ -608,7 +635,10 @@ export class SessionsBetween {
         sessions: merged,
         ...(more > 0 ? { more } : {}),
         models: [...list.models, ...others.flatMap(item => item.models ?? [])],
-        hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => ({ ...host, agentMayStart: host.agentMayStart && !reach.refusal })))],
+        hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => {
+          const { load: _load, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
+          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal };
+        }))],
         ...(unreached.length ? { unreached } : {}),
       };
     }
@@ -643,9 +673,8 @@ export class SessionsBetween {
     const self = this.host.device;
     const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: input.person === true, readOnly: input.readOnly === true };
     const fields = input.request as Record<string, unknown>;
-    const request = { sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
-      ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest;
-    this.#checked(request);
+    const request = this.#checked({ sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
+      ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest);
     if (request.targetSessionId !== undefined) {
       const target = splitSession(request.targetSessionId);
       if (target.host && target.host !== self) throw new RunnerError(404, "That session is on another host: ask that host.");
@@ -769,9 +798,7 @@ export class SessionsBetween {
   async #list(origin: Origin, workspace: string, person: string): Promise<SessionsToolResult> {
     const readable = (await this.#readable(workspace, person)).slice(0, LISTED);
     const sessions = await Promise.all(readable.map(item => this.#summary(item.session, item.permissions, origin.id)));
-    const host = await this.host.host();
-    const models = (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
-      ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
+    const models = await this.#models();
     let workspaces: SessionsWorkspace[] = [];
     if (this.#owners(origin, person)) {
       const starting = await this.host.workspaces(person);
@@ -782,9 +809,74 @@ export class SessionsBetween {
     }
     return {
       sessions, models, childModels: await this.host.childModels(origin), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
-      hosts: [{ id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true, agentMayStart: !origin.host || await this.host.takes(workspace, person),
-        sandbox: host.sandboxed ? "sandbox" : "unsandboxed", gpu: false, activeSessions: sessions.filter(item => item.status !== "archived").length, load: 0 }],
+      hosts: [await this.#hostEntry(origin, workspace, person)],
     };
+  }
+
+  async #models(): Promise<ListedModel[]> {
+    return (await this.host.models()).map(model => ({ id: `${model.provider}/${model.modelId}`, name: model.name, provider: model.provider, modelId: model.modelId,
+      ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), host: this.host.device }));
+  }
+
+  async #hostEntry(origin: Origin, workspace: string, person: string): Promise<PlacementHostSummary> {
+    const host = await this.host.host();
+    const kept = await Promise.all((await this.host.all()).map(session => this.host.kept(session)));
+    const activeSessions = kept.filter(item => !item.archived && (item.activity === "working" || item.activity === "waiting")).length;
+    return { id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true,
+      agentMayStart: !origin.host || await this.host.takes(workspace, person), sandbox: host.sandboxed ? "sandbox" : "unsandboxed", activeSessions,
+      ...(host.hardware ? { gpu: host.gpu === true, hardware: describedHardware(host.hardware) } : {}) };
+  }
+
+  async #childModelsAllowed(origin: Origin, request: SessionsToolRequest, workspace: string, home: string): Promise<void> {
+    const elsewhere = home !== workspace;
+    if ((request.modelId !== undefined || request.thinkingLevel !== undefined || request.placement?.models?.length) && !await this.host.childModels(elsewhere ? { workspace: home } : origin)) {
+      throw new RunnerError(403, placementRefusals.childModels(elsewhere));
+    }
+  }
+
+  async #placed(origin: Origin, workspace: string, home: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
+    const { hosts: _hosts, ...placement } = request.placement!;
+    await this.#childModelsAllowed(origin, request, workspace, home);
+    const self = this.host.device;
+    const here: ListResult = { sessions: [], models: await this.#models(), childModels: false, hosts: [await this.#hostEntry(origin, workspace, request.actorId)] };
+    const asked: SessionsToolRequest = { sessionId: request.sessionId, actorId: request.actorId, admissionId: request.admissionId, callId: request.callId, action: "list" };
+    const listed = (home === workspace ? await this.#everywhere("list", origin, workspace, asked, chain, here) : here) as ListResult;
+    const hosts = listed.hosts ?? [];
+    const patterns = placement.models;
+    const named = request.modelId !== undefined && request.modelId !== "auto" ? request.modelId : undefined;
+    const parent = patterns || request.modelId !== undefined ? undefined : await this.#originModel(origin);
+    const fits = (model: ListedModel) => (patterns ? patterns.some(pattern => modelMatches(pattern, model))
+      : named !== undefined ? `${model.provider}/${model.modelId}` === named || model.modelId === named
+      : !parent || (model.provider === parent.provider && model.modelId === parent.modelId));
+    const offered = (host: PlacementHostSummary) => listed.models.filter(model => model.host === host.id);
+    const wanted = patterns ? placementRefusals.hostLacks.models : named !== undefined ? placementRefusals.hostLacks.model(named)
+      : parent ? placementRefusals.hostLacks.model(`this session's model, ${parent.provider}/${parent.modelId}`) : undefined;
+    const unoffered = (host: PlacementHostSummary) => (wanted === undefined || (host.id === self && !patterns && named === undefined) || offered(host).some(fits) ? [] : [wanted]);
+    const judged = hosts.map(host => {
+      const shortfalls = placementShortfalls(candidate(host), placement);
+      const lacks = !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
+        : origin.sandboxed && host.sandbox !== "sandbox" ? [placementRefusals.hostLacks.sandbox]
+        : [...unoffered(host), ...shortfalls.map(item => item.text)];
+      return { host, shortfalls, lacks };
+    });
+    const busy = (host: PlacementHostSummary) => (Number.isFinite(host.activeSessions) ? host.activeSessions : Number.POSITIVE_INFINITY);
+    const qualified = judged.filter(item => !item.lacks.length).map(item => item.host).sort((left, right) => busy(left) - busy(right)
+      || Number(right.id === self) - Number(left.id === self) || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    const chosen = qualified[0];
+    if (!chosen) {
+      const conditions = placementTarget(placement);
+      const unreported = placementConditions.filter(key => placement[key] !== undefined && judged.every(item => item.shortfalls.some(short => short.condition === key && short.unreported)));
+      if (unreported.length) {
+        const what = [...new Set(judged.flatMap(item => item.shortfalls.filter(short => unreported.includes(short.condition)).map(short => short.unreported!)))];
+        throw new RunnerError(409, placementRefusals.unreported(what, placementTarget(Object.fromEntries(unreported.map(key => [key, placement[key]])) as PlacementRequirements)));
+      }
+      throw new RunnerError(409, placementRefusals.noHost(conditions, judged.map(item => ({ name: item.host.name, lacks: item.lacks })), listed.unreached?.length ?? 0));
+    }
+    const model = patterns?.flatMap(pattern => offered(chosen).filter(item => modelMatches(pattern, item)))[0];
+    const forwarded: SessionsToolRequest = { ...request, placement: { ...placement, ...(model ? { models: [`${model.provider}/${model.modelId}`] } : {}) } };
+    const started = chosen.id === self ? await this.#perform(origin, workspace, forwarded, chain, home) : await this.#away(chosen.id, origin, workspace, forwarded, chain);
+    return { ...started, placement: { host: { id: chosen.id, name: chosen.name }, conditions: placementTarget(placement), activeSessions: chosen.activeSessions, qualified: qualified.length,
+      considered: hosts.length } } as SessionsToolResult;
   }
 
   #shared(view: SessionView): SessionView["entries"] {
@@ -880,6 +972,11 @@ export class SessionsBetween {
       throw new RunnerError(403, "Name one host in placement hosts, as list returns it.");
     }
     if (placement?.models?.length && request.modelId !== undefined) throw new RunnerError(400, "Name a model, or models in placement, not both.");
+    if (placement && placementConditions.some(key => placement[key] !== undefined)) {
+      const host = await this.host.host();
+      const lacks = placementShortfalls(host.hardware ? { gpu: host.gpu === true, hardware: describedHardware(host.hardware) } : {}, placement).filter(item => !item.unreported);
+      if (lacks.length) throw new RunnerError(409, placementRefusals.noHost(placementTarget(placement), [{ name: host.name, lacks: lacks.map(item => item.text) }]));
+    }
     const children = (await Promise.all((await this.host.all()).map(async session => (await this.host.kept(session)).parent === origin.id))).filter(Boolean).length;
     if (children >= crossSessionLimits.children) throw new RunnerError(429, `A session starts at most ${crossSessionLimits.children} sessions.`);
     if (request.message === undefined) return this.#started(origin, workspace, request, chain, home);
@@ -899,9 +996,11 @@ export class SessionsBetween {
       auto = autoPick(request.message ?? request.title ?? origin.title, pool);
       if (!auto) throw new RunnerError(409, "None of this host's models is one Auto may choose here: name a model.");
     }
-    const named = auto ? `${auto.model.provider}/${auto.model.modelId}` : request.modelId ?? placement?.models?.find(pattern => offered.some(model => `${model.provider}/${model.modelId}` === pattern || model.modelId === pattern));
-    if ((request.modelId !== undefined || request.thinkingLevel !== undefined || placement?.models?.length) && !await this.host.childModels(elsewhere ? { workspace: home } : origin)) {
-      throw new RunnerError(403, `${elsewhere ? "That" : "This"} workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.`);
+    const matched = placement?.models?.flatMap(pattern => offered.filter(model => modelMatches(pattern, model)))[0];
+    const named = auto ? `${auto.model.provider}/${auto.model.modelId}` : request.modelId ?? (matched ? `${matched.provider}/${matched.modelId}` : undefined);
+    await this.#childModelsAllowed(origin, request, workspace, home);
+    if (placement?.models?.length && request.modelId === undefined && !matched) {
+      throw new RunnerError(409, placementRefusals.noHost(placementTarget(placement), [{ name: (await this.host.host()).name, lacks: [placementRefusals.hostLacks.models] }]));
     }
     const current = await this.#originModel(origin);
     const inherited = current && offered.find(model => model.provider === current.provider && model.modelId === current.modelId) ? { provider: current.provider, modelId: current.modelId } : origin.local?.model;

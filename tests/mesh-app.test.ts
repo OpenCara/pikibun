@@ -1574,8 +1574,9 @@ test("a person keeps tokens on their hosts from an app, trusts hosts with them, 
   const tab = await app(t, "Ana's browser", memoryStorage(), { kind: "browser", device: await newBrowserKey() });
   await tab.client.enrol(await mine.logs.enrolCode("browser"));
   await until(async () => { await tab.client.sync(); return tab.client.ownHosts(); }, hosts => hosts.length === 1 && Boolean(hosts[0]!.address), "the browser knowing where its person's host is reached");
-  await assert.rejects(tab.api("/api/git/accounts"), refused(403, "refused", /"credentials": use the app or one of your hosts$/),
+  await assert.rejects(tab.api("/api/git/accounts"), refused(403, "browser", /^Your Git accounts aren't shown in a browser: .* Use the app, or pikibun mesh on a host\.$/),
     "a browser is told that its person's tokens aren't a browser's to see, rather than that their hosts are unreachable");
+  await assert.rejects(tab.client.askOwn(mine.device, "credentials"), (error: unknown) => (error as { status?: number }).status === 403, "which its person's host refuses it too, if asked");
   await assert.rejects(post(bo.api, "/api/git/accounts", { provider: "github", token, connectorId: mine.device }), refused(409, "no_host"), "nobody keeps a token on another person's host");
 
   const real = globalThis.fetch;

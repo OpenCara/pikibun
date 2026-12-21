@@ -10,7 +10,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { loadInstalled } from "../apps/runner/src/extensions/load.js";
 import { ExtensionStore } from "../apps/runner/src/extensions/store.js";
 import { RunnerService } from "../apps/runner/src/server.js";
-import type { SessionsToolRequest, SessionsToolResult } from "../packages/shared/src/cross-session.js";
+import { placementRefusals, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
 import { sha256 } from "../packages/shared/src/crypto.js";
 import { parseWorkspaceExtensions } from "../packages/shared/src/host-extensions.js";
 import type { RunnerAction } from "../packages/shared/src/types.js";
@@ -38,8 +38,10 @@ function load(flags: Record<string, string | boolean> = {}) {
 }
 
 const created = (id: string, placement = true) => JSON.stringify({ initiatedBy: "test:a", session: { id, title: "T" }, model: { id: "m" },
-  ...(placement ? { placement: { host: { id: "h1", name: "GPU box" }, conditions: "gpu true", load: 0.4, activeSessions: 0, qualified: 2, considered: 3 } } : {}),
+  ...(placement ? { placement: { host: { id: "h1", name: "GPU box" }, conditions: "gpu true", activeSessions: 1, qualified: 2, considered: 3 } } : {}),
   message: { id: `msg-${id}` } });
+
+const noGpu = placementRefusals.noHost("gpu true", [{ name: "Laptop", lacks: ["no GPU its sessions can use (gpu true)"] }]);
 
 test("the placement setting reads key=value conditions, and leaves out what it can't use", () => {
   assert.deepEqual(parsePlacementSetting("gpu=yes, gpu_vendor=NVIDIA; min_cpus=8\nmin-memory-gb: 31.5, models=anthropic/*|openai/gpt-5, hosts=a|b|a, platform=linux, arch=arm64"), {
@@ -60,7 +62,7 @@ test("the placement setting reads key=value conditions, and leaves out what it c
   assert.deepEqual([settings.models, settings.balance, settings.notify, settings.delegate, settings.maxSubAgents], [["anthropic/*", "openai/*"], false, false, "when-asked", Number.POSITIVE_INFINITY]);
 });
 
-test("each sub-agent the agent starts gets the workspace's conditions where it set none, and a placement for the least loaded host", () => {
+test("each sub-agent the agent starts gets the workspace's conditions where it set none, and with balance an empty placement", () => {
   const { registered, call } = load({ placement: "min_free_memory_gb=4, platform=linux", models: "anthropic/*" });
   assert.deepEqual(registered, [["placement", ""], ["models", ""], ["balance", true], ["max-sub-agents", ""], ["notify", true], ["delegate", "when-useful"]]);
   assert.deepEqual(call({ action: "create", title: "A", message: "Go" }).input,
@@ -75,7 +77,7 @@ test("each sub-agent the agent starts gets the workspace's conditions where it s
   assert.deepEqual(call({ action: "create" }, "schedule").input, { action: "create" }, "only the sessions tool");
 
   const plain = load();
-  assert.deepEqual(plain.call({ action: "create", message: "Go" }).input.placement, {}, "balance: an empty placement, so Pikibun picks the least loaded host");
+  assert.deepEqual(plain.call({ action: "create", message: "Go" }).input.placement, {}, "balance: an empty placement, which chooses no host");
   const onHost = load({ placement: "gpu=true", models: "anthropic/*" });
   assert.deepEqual(onHost.call({ action: "create", message: "Go", host_environment: true, placement: { hosts: ["h1"] } }).input.placement, { hosts: ["h1"] },
     "a session directly on a host goes to the one host the call names, with no workspace conditions");
@@ -95,13 +97,13 @@ test("a message starts at most max-sub-agents, counting those that started; the 
   const refused = call({ action: "create", message: "Go" }).answer!;
   assert.equal(refused.block, true);
   assert.match(refused.reason, /already started 2 sub-agents, the most the workspace's max-sub-agents allows/);
-  result({ action: "create" }, "No host qualifies for placement (gpu true)", true);
+  result({ action: "create" }, noGpu, true);
   start();
   const first = call({ action: "create", message: "Go" });
   assert.equal(first.answer, undefined, "a new message, a new count");
   assert.equal(call({ action: "create", message: "Go" }).answer, undefined);
   assert.match(call({ action: "create", message: "Go" }).answer!.reason, /already started 0 sub-agents and is starting 2 more/, "creates under way count before their results");
-  result(first.input, "No host qualifies for placement (gpu true)", true, first.id);
+  result(first.input, noGpu, true, first.id);
   assert.equal(call({ action: "create", message: "Go" }).answer, undefined, "a create that failed gives its place back");
   const none = load({ "max-sub-agents": "0" });
   assert.match(none.call({ action: "create" }).answer!.reason, /lets no message start sub-agents/);
@@ -127,67 +129,53 @@ test("its notes say where a sub-agent runs and how to collect it, or why no host
   const { input } = call({ action: "create", message: "Render" });
   const noted = result(input, created("s1"))!;
   assert.equal(noted.content[0]!.text, created("s1"));
-  assert.equal(noted.content[1]!.text, "[sub-agents] Sub-agent s1 started on host GPU box (load 0.4, the least loaded of 2 that qualified). It reports back when it finishes; "
+  assert.equal(noted.content[1]!.text, "[sub-agents] Sub-agent s1 started on host GPU box (1 active sessions, the fewest of the 2 hosts that met its placement). It reports back when it finishes; "
     + "meanwhile carry on, and before you answer, collect its result with sessions wait {session: \"s1\", message_id: \"msg-s1\"}. 2 more may start in this message.");
   assert.match(result({ action: "create", notify: false }, created("s2", false))!.content[1]!.text,
     /^\[sub-agents\] Sub-agent s2 started\. Collect its result with sessions wait \{session: "s2", message_id: "msg-s2"\} before you answer\. 1 more/);
-  assert.match(result({ action: "create" }, "No host qualifies for placement (gpu true): of 2 hosts ...", true)!.content[1]!.text,
-    /^\[sub-agents\] No host met this sub-agent's conditions \(the workspace adds gpu=true to every sub-agent\)\. Relax/);
-  const kept = result({ action: "create" }, "No host qualifies for placement (any host): of 2 hosts offering a matching model, 1 offline; "
-    + "1 running sessions without a sandbox, where this sandboxed session's agent starts none on its own. Relax the conditions.", true)!.content[1]!.text;
-  assert.match(kept, /^\[sub-agents\] No host met this sub-agent's conditions .*Pikibun keeps the sub-agents of a sandboxed session in a sandbox, so hosts that run sessions without one are left out/);
-  assert.match(kept, /only where the message you work on asks for such a host, call create with host_environment: true and placement \{hosts: \[its id\]\}\.$/);
-  assert.match(result({ action: "create", model: "bare" }, "This session runs in a sandbox, and that model's host runs sessions without one, so its agent doesn't start a session there on its own.", true)!
-    .content[1]!.text, /^\[sub-agents\] Pikibun keeps the sub-agents of a sandboxed session in a sandbox.*Otherwise name a model on a sandboxed host, or do the work in this session\.$/);
+  const none = result({ action: "create" }, noGpu, true)!.content[1]!.text;
+  assert.match(none, /^\[sub-agents\] No host met this sub-agent's conditions \(the workspace adds gpu=true to every sub-agent\)\. Relax the conditions you set/);
+  assert.doesNotMatch(none, /without a sandbox/);
+  assert.match(result({ action: "create" }, placementRefusals.unreported(["its free disk"], "min_free_disk_gb 20"), true)!.content[1]!.text,
+    /^\[sub-agents\] No host met this sub-agent's conditions/, "a condition no host reports is one no host met");
+  const kept = result({ action: "create" }, placementRefusals.noHost("min_cpus 4", [{ name: "Laptop", lacks: ["2 CPUs (min_cpus 4)"] },
+    { name: "Workstation", lacks: [placementRefusals.hostLacks.sandbox] }], 1), true)!.content[1]!.text;
+  assert.match(kept, /^\[sub-agents\] No host met this sub-agent's conditions .*Conditions never place a sandboxed session's sub-agent on a host that runs sessions without a sandbox/);
+  assert.match(kept, /name such a host in placement hosts only where the message you work on asks for one\.$/);
   assert.equal(result({ action: "list" }, "{}"), undefined);
   assert.equal(result({ action: "create" }, "Session not found.", true), undefined);
 });
 
-test("against a server without placement, or a workspace that keeps sub-agents on the session's model, it stops adding what they refuse", () => {
-  const { call, result, start } = load({ models: "anthropic/*" });
-  start();
-  const refused = result(call({ action: "create", message: "Go" }).input, "A create takes no placement.", true)!;
-  assert.match(refused.content[1]!.text, /can't place sessions by host conditions yet, so placement is left out from now on: call create again/);
-  assert.deepEqual(call({ action: "create", message: "Go" }).input, { action: "create", message: "Go", notify: true });
-  assert.match(start(), /this Pikibun server can't place by host conditions; name a model sessions list returns/);
+test("in a workspace that keeps sub-agents on the session's model, it stops adding models once the host refuses them", () => {
+  const missing = load({ models: "anthropic/*" });
+  missing.start();
+  const unmatched = missing.result(missing.call({ action: "create", message: "Go" }).input,
+    placementRefusals.noHost("models anthropic/*", [{ name: "Laptop", lacks: [placementRefusals.hostLacks.models] }]), true)!;
+  assert.match(unmatched.content[1]!.text, /No host met this sub-agent's conditions/, "no host offering a matching model is a condition no host met");
+  assert.deepEqual(missing.call({ action: "create", message: "Go" }).input.placement, { models: ["anthropic/*"] }, "and leaves models in");
 
-  const kept = load({ models: "anthropic/*", placement: "models=openai/*, min_cpus=4" });
-  kept.start();
-  const off = kept.result(kept.call({ action: "create", message: "Go" }).input,
-    "This workspace runs the sessions agents start on their parent's model and reasoning level. Leave out model, thinking and placement models.", true)!;
-  assert.match(off.content[1]!.text, /models are left out of placement from now on/);
-  assert.deepEqual(kept.call({ action: "create", message: "Go" }).input.placement, { min_cpus: 4 });
-  assert.doesNotMatch(kept.start(), /models|anthropic|openai/);
-});
-
-test("a placement only the extension added, refused because no host offers the model, isn't added again", () => {
-  const { call, result, start } = load();
-  start();
-  const balanced = call({ action: "create", message: "Go" });
-  assert.deepEqual(balanced.input.placement, {});
-  const note = result(balanced.input, "No host offers faux/faux-1 to you. Name models in placement, or a model list returns.", true, balanced.id)!;
-  assert.match(note.content[1]!.text, /stops adding a placement of its own for this session: call create again/);
-  assert.equal(call({ action: "create", message: "Go" }).input.placement, undefined);
-  assert.deepEqual(call({ action: "create", message: "Go", placement: { gpu: true } }).input.placement, { gpu: true }, "the agent's own conditions still go");
-  assert.doesNotMatch(start(), /placement on the least loaded qualifying host/);
-
-  const own = load();
-  own.start();
-  const conditioned = own.call({ action: "create", message: "Go", placement: { min_cpus: 4 } });
-  assert.match(own.result(conditioned.input, "No host offers faux/faux-1 to you.", true, conditioned.id)!.content[1]!.text, /No host met this sub-agent's conditions/);
-  assert.deepEqual(own.call({ action: "create", message: "Go" }).input.placement, {}, "a refusal of the agent's own conditions keeps balance on");
+  for (const elsewhere of [false, true]) {
+    const kept = load({ models: "anthropic/*", placement: "models=openai/*, min_cpus=4" });
+    kept.start();
+    const off = kept.result(kept.call({ action: "create", message: "Go" }).input, placementRefusals.childModels(elsewhere), true)!;
+    assert.match(off.content[1]!.text, /models are left out of placement from now on/);
+    assert.deepEqual(kept.call({ action: "create", message: "Go" }).input.placement, { min_cpus: 4 });
+    assert.doesNotMatch(kept.start(), /models|anthropic|openai/);
+  }
 });
 
 test("each message's prompt carries the policy and the workspace's settings", () => {
   const prompt = load({ placement: "min_free_memory_gb=4", models: "anthropic/*", "max-sub-agents": "1" }).start();
   assert.match(prompt, /^Base\.\n\n## Sub-agents\n\n/);
   assert.match(prompt, /- When: split work into sub-agents where its parts are independent/);
-  assert.match(prompt, /least loaded online host you may start sessions on that meets its placement/);
-  assert.match(prompt, /yours win\): conditions min_free_memory_gb=4; models anthropic\/\* for sub-agents that name no model; placement on the least loaded qualifying host for every sub-agent\./);
+  assert.match(prompt, /- Where: a sub-agent with no placement conditions starts on this session's host, or on the one host placement hosts names/);
+  assert.match(prompt, /meet every condition, the one with the fewest active sessions/);
+  assert.doesNotMatch(prompt, /least loaded|load decides/);
+  assert.match(prompt, /yours win\): conditions min_free_memory_gb=4; models anthropic\/\* for sub-agents that name no model\./);
   assert.match(prompt, /at most 1 sub-agent per message\./);
   assert.match(prompt, /reports back to this session when it finishes \(notify\)/);
   const asked = subAgentsPrompt(readSettings(name => ({ delegate: "when-asked", notify: false, balance: false } as Record<string, unknown>)[name]),
-    { placementUnsupported: false, modelsRefused: false });
+    { modelsRefused: false });
   assert.match(asked, /- When: only when the person asks/);
   assert.doesNotMatch(asked, /defaults/);
   assert.match(asked, /wait for each with sessions wait/);
@@ -222,7 +210,7 @@ test("in a session, the connector's piki:sub-agents gives the agent's sessions c
       return { session: { id: "child-1", title: "Render", ownerId: "test:alice", status: "ready", permissions: ["read"], createdAt: "" },
         model: { id: "m", provider: "faux", modelId: "faux-1" }, message: { id: "xs-1", kind: "create", originSessionId: "s", targetSessionId: "child-1", actorId: "test:alice",
           submissionId: "sub", conversationId: "0", hops: 1, createdAt: "" },
-        placement: { host: { id: "gpu-host", name: "GPU box" }, conditions: "gpu true, min_cpus 8", load: 0.4, activeSessions: 0, qualified: 1, considered: 2 } } satisfies SessionsToolResult;
+        placement: { host: { id: "gpu-host", name: "GPU box" }, conditions: "gpu true, min_cpus 8", activeSessions: 0, qualified: 1, considered: 2 } } satisfies SessionsToolResult;
     },
     extensions: { installed: () => loaded, workspace: async () => ({ automaticTools: true,
       extensions: parseWorkspaceExtensions([{ source: "piki:sessions" }, { source: "piki:sub-agents", settings: { placement: "gpu=true, platform=linux", "max-sub-agents": "1" } }]) }) },

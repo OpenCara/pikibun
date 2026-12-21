@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 285 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 59 are new: 42 the logs', 15 asked of a host, and 2 the device's.
+The table has 286 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 60 are new: 42 the logs', 15 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -174,7 +174,7 @@ The table has 285 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/connectors/:host/directories` | Browsing the directories of one of the person's own hosts |
 | `GET, POST /api/connectors/:host/former-sessions` | The sessions the previous version, with a Pikibun server, left on one of the person's own hosts, and bringing theirs into a workspace (new) |
 | `POST /api/sessions/:session/fork` | A session started on the same host with another's conversation up to an entry |
-| `POST /api/sessions/:session/media` | Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown |
+| `POST /api/sessions/:session/media` | Playing a video or a sound, or showing an image or a 3D model, from a session's files: read from its host in parts and kept on this device while it is shown, each message's copy kept for when that message is shown again |
 | `POST /api/sessions/:session/migrate` | Moving a session to another host: its host sets it aside for the other, which makes it again and tells the first, which archives its own |
 | `GET /api/sessions/:session/migrations` | A session's moves under way: none, since a move is one step |
 | `POST /api/sessions/:session/backup` | A session's backup, made by its host and kept by a host of its owner's, in its own state or with the storage provider set on it |
@@ -197,12 +197,13 @@ The table has 285 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/notifications/handled` | Which notifications this device took from a feed, told to the hosts that keep them |
 | `GET /api/notifications/feed` | What the sessions a person owns or last sent a message to need of them, read from each host that runs them |
 
-### Kept on this device (4)
+### Kept on this device (5)
 
 | The app asks | What it is |
 |---|---|
 | `PUT /api/workspaces/order` | The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
+| `POST /api/sessions/:session/media/release` | Letting go of a file from a session's worktree that a message, the Files tab, a copy or a download held: one no message keeps is dropped at once, the others once the device keeps more than its limit (new) |
 | `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log (new) |
 
 ### Gone with the Pikibun server (48)

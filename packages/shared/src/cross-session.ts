@@ -1,5 +1,5 @@
 import type { AccessMode, EntryView, Permission, SessionActivity, SessionRecord, SessionView, ThinkingLevel } from "./types.js";
-import { type GpuVendor, type PlacementRequirements } from "./hardware.js";
+import { type DescribedHardware, type PlacementRequirements } from "./hardware.js";
 
 export const sessionsToolActions = ["list", "read", "search", "ask", "send", "wait", "create", "stop", "archive"] as const;
 export type SessionsToolAction = (typeof sessionsToolActions)[number];
@@ -56,23 +56,35 @@ export interface PlacementHostSummary {
   online: boolean;
   agentMayStart: boolean;
   sandbox: "sandbox" | "unsandboxed" | "unverified";
-  gpu: boolean;
   activeSessions: number;
-  load: number;
-  hardware?: {
-    platform: string; arch: string; wsl?: true; cpus: number; cpuModel?: string; memoryGb: number; freeMemoryGb?: number; freeDiskGb?: number; load1?: number;
-    gpus: { vendor: GpuVendor; name?: string; memoryGb?: number }[]; reportedAt: string;
-  };
+  gpu?: boolean;
+  hardware?: DescribedHardware;
 }
 
 export interface PlacementResult {
   host: { id: string; name: string };
   conditions: string;
-  load: number;
   activeSessions: number;
   qualified: number;
   considered: number;
 }
+
+export const placementRefusals = {
+  childModels: (elsewhere: boolean): string => `${elsewhere ? "That" : "This"} workspace runs the sessions agents start on their parent's model and reasoning level. `
+    + "Leave out model, thinking and placement models.",
+  noHost: (conditions: string, hosts: { name: string; lacks: string[] }[], unreached = 0): string => `No host qualifies for placement (${conditions}): `
+    + hosts.map(host => `${host.name}: ${host.lacks.join(", ")}`).join("; ")
+    + (unreached ? `; ${unreached} more ${unreached === 1 ? "host" : "hosts"} didn't answer (list names them under unreached)` : "")
+    + ". Relax the conditions, name a host in placement hosts (list shows each host's hardware and active sessions), or do the work in this session.",
+  unreported: (what: string[], conditions: string): string => `No host reports ${what.join(" or ")}, so none can be chosen for ${conditions}: `
+    + "name a host in placement hosts, as list returns it, to start the session there without that check, or leave the condition out.",
+  hostLacks: {
+    sessions: "takes no session of yours in this workspace",
+    sandbox: "runs sessions without a sandbox (name it in placement hosts to start one there)",
+    models: "offers no model matching placement models",
+    model: (model: string): string => `doesn't offer ${model}`,
+  },
+} as const;
 
 export interface CrossSessionMessage {
   id: string;
