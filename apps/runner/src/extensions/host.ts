@@ -5,7 +5,7 @@ import { compareVersions, connectorRelease, connectorRunsPin, inManagedScope, is
 import { extensionCacheKey, type ExtensionCache } from "./cache.js";
 import { connectorPikiExtensions, managedSource, type PikiExtension } from "./piki/index.js";
 import type { Describe } from "./describe.js";
-import { loadInstalled, loadManaged, type LoadedSource, type LoadOptions } from "./load.js";
+import { loadBuiltin, loadInstalled, loadManaged, type LoadedSource, type LoadOptions } from "./load.js";
 import { newestLoaded, sameManaged, type ExtensionSource, type ExtensionStore } from "./store.js";
 
 const WORKSPACE_TTL_MS = 30_000;
@@ -15,6 +15,7 @@ export const MANAGED_RETRY_MS = 10 * 60_000;
 const none: WorkspaceExtensionsAnswer = Object.freeze({ extensions: [], automaticTools: false });
 const loadFailure = (loaded: LoadedSource) => loaded.summary.error ?? loaded.summary.modules.find(module => module.error)?.error;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, extensionLimits.text);
+export const SAFE_MODE_INSTALL = "This host runs in safe mode, with only the extensions built into pikibun: install extensions once it starts normally again.";
 
 export interface HostExtensionsOptions {
   remoteInstalls: boolean;
@@ -27,6 +28,7 @@ export interface HostExtensionsOptions {
   connectorVersion?: string;
   log?: (line: string) => void;
   describe?: Describe;
+  builtinOnly?: boolean;
 }
 
 export class HostExtensions {
@@ -53,10 +55,14 @@ export class HostExtensions {
   }
 
   get managesExtensions(): boolean {
-    return this.options.managed === true && this.options.remoteInstalls && connectorRelease(this.options.connectorVersion);
+    return this.options.builtinOnly !== true && this.options.managed === true && this.options.remoteInstalls && connectorRelease(this.options.connectorVersion);
   }
 
   async load(): Promise<void> {
+    if (this.options.builtinOnly) {
+      this.#loaded = await loadBuiltin(this.options.pikiExtensions);
+      return;
+    }
     if (!this.#chosen && this.managesExtensions) {
       this.#chosen = true;
       this.#managed = await this.choose(undefined);
@@ -70,6 +76,7 @@ export class HostExtensions {
   }
 
   async refreshIfChanged(): Promise<void> {
+    if (this.options.builtinOnly) return;
     const installed = (await this.store.list().catch(() => [])).map(item => item.source);
     const loaded = this.#loaded.filter(item => !item.factories && !item.managed && !isPikiExtensionSource(item.summary.source)).map(item => item.installed.source);
     if (installed.length !== loaded.length || installed.some((source, index) => source !== loaded[index])) await this.load();
@@ -203,6 +210,7 @@ export class HostExtensions {
     for (const request of requests) {
       try {
         if (isPikiExtensionSource(request.source)) throw new Error(`${request.source} is built into the connector: update the connector instead (npx pikibun@latest connect).`);
+        if (request.action === "install" && this.options.builtinOnly) throw new Error(SAFE_MODE_INSTALL);
         if (request.action === "install") await this.store.add(parseExtensionSourceSpec(request.source) as ExtensionSource);
         else if ((await this.store.list()).some(item => item.source === request.source)) await this.store.remove(request.source);
         results.push({ id: request.id, ok: true });
@@ -237,11 +245,11 @@ export class HostExtensions {
   }
 
   get autoCacheDefault(): boolean {
-    return this.options.remoteInstalls && this.options.autoCache === true && this.options.autoCacheRefused !== true && this.options.cache?.sandboxed === true;
+    return this.options.builtinOnly !== true && this.options.remoteInstalls && this.options.autoCache === true && this.options.autoCacheRefused !== true && this.options.cache?.sandboxed === true;
   }
 
   canAutoCache(answerAutoCache?: boolean): boolean {
-    return this.options.remoteInstalls && this.options.autoCacheRefused !== true && this.options.cache?.sandboxed === true
+    return this.options.builtinOnly !== true && this.options.remoteInstalls && this.options.autoCacheRefused !== true && this.options.cache?.sandboxed === true
       && (answerAutoCache ?? this.options.autoCache === true);
   }
 

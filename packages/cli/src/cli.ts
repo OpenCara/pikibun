@@ -49,7 +49,7 @@ if (run) {
       : "The command failed. Check --help, this host's private state, local Pi configuration and sandbox prerequisites.\n");
     process.exitCode = 1;
   }).finally(() => {
-    if (command === "connect" || command === "mesh") setTimeout(() => process.exit(), ENDPOINT_EXIT_GRACE_MS).unref();
+    if (command === "connect" || command === "mesh" || (command === "host" && args.includes("--check"))) setTimeout(() => process.exit(), ENDPOINT_EXIT_GRACE_MS).unref();
   });
 } else if (command === "--version" || command === "-v") {
   process.stdout.write(`${packageJson.version}\n`);
