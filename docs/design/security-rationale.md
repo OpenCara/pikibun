@@ -787,7 +787,9 @@ on:
   every action is on, said to be a browser's or not: the host's models and directories, its sessions' backups,
   notifications and private preferences. Credentials, GitHub sign-ins, MCP servers, document accounts, claims,
   bundles, the host's settings, accounts and former sessions are refused before the request's body is read, with
-  the action's name and where to go instead.
+  the action's name and where to go instead. The web app doesn't ask for them at all: it reads the same list
+  through `ownAvailable` and `askAvailable` (`packages/client/src/own-availability.ts`, #774) and shows why
+  instead. That is for the person, not a defence: a script in the page could still ask, and the host still refuses.
 - **A browser sets all of its person's private preferences** (the owner's decision on #794,
   [design](mesh-preferences.md#how-they-travel)), the session environment, the person's instructions and the host
   defaults included, though those outlast its key on every host. A host takes from a browser only the entries
@@ -803,7 +805,11 @@ on:
   recovery key untrusts it, or its person removes it (#823). The cost is that those copies stay where they were;
   the other way, a change to how trust is read, or a copy of the log read short, made hosts forget for their
   person. Forgetting a copy withdraws no lend, since the lend names the credential and the host that was given it
-  still serves it (#830).
+  still serves it (#830). The app lists such a host apart, as trusted only from a browser, and confirms it in
+  one press, without the dialog that turning trust on shows (#835): the person chose it before, from a browser
+  that showed them the same dialog, and the row names the host and what confirming does. A script in a page
+  could have written that setting instead; then the person is shown a host of theirs, or another member's, as
+  trusted by them, and only a press in the app or a command on a host makes it count, as it would for any host.
 - **Not covered:** the founder's key is the workspace, and the oldest device's key is the person where there is no
   recovery key; someone who stepped down can act at their old role by signing as if before, until someone above
   confirms it; a removed key that is enrolled again is trusted in all it ever signed, and a browser's key enrolled

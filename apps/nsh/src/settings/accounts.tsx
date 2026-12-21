@@ -4,7 +4,8 @@ import {
   gitProviderHosts, gitProviderNames, gitProviders, type GitAccount, type TokenGitProvider,
 } from "../../../../packages/shared/src/repositories";
 import { documentKindNames, documentKinds, secretKinds, type DocumentKind, type FeishuDomain, type SourceAccountList } from "../../../../packages/shared/src/sources";
-import { ApiError, errorMessage, segment } from "../shared";
+import { ApiError, errorMessage, segment, type MeshDevices } from "../shared";
+import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
 import { session } from "../lib/auth";
 import { createAction, createResource, type Resource } from "../lib/resource";
 import { Icon } from "../icons";
@@ -14,6 +15,7 @@ import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedba
 import { McpConnectionsGroup } from "./mcp-connections";
 import { ModelKeysGroup } from "./model-keys";
 import { TokenHostsGroup, type TokenHost } from "./token-trust";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 const tokenProviders = gitProviders.filter((provider): provider is TokenGitProvider => provider !== "github");
 
@@ -546,8 +548,25 @@ export function ConnectDocumentSheet(props: {
   );
 }
 
+function BrowserTokenHosts() {
+  const devices = createResource<MeshDevices>(() => "/api/me/devices");
+  const trusted = createResource<TrustedHostsResponse>(() => "/api/trusted-hosts");
+  const listed = (list: { connectorId: string }[] | undefined, id: string) => (list ?? []).some(item => item.connectorId === id);
+  const hosts = (): TokenHost[] => (devices.data()?.devices ?? []).filter(device => device.kind === "host").map(device => ({
+    id: device.id, name: device.name, trusted: listed(trusted.data()?.hosts, device.id), reached: device.reached,
+    ...(listed(trusted.data()?.browserOnly, device.id) ? { browserOnly: true } : {}),
+  }));
+  return (
+    <ResourceState inline loading={(devices.loading() && !devices.data()) || (trusted.loading() && !trusted.data())} error={devices.error() || trusted.error()}
+      retry={() => { void devices.refresh(); void trusted.refresh(); }}>
+      <TokenHostsGroup hosts={hosts()} changed={trusted.refresh} />
+    </ResourceState>
+  );
+}
+
 export function ConnectedAccountsSection() {
-  const gitAccounts = createResource<GitAccountList>(() => "/api/git/accounts");
+  const refused = refusal("accounts");
+  const gitAccounts = createResource<GitAccountList>(() => (refused ? null : "/api/git/accounts"));
   return (
     <Section bare title="Connected accounts" testID="connected-accounts"
       info={<View style={{ gap: 8 }}>
@@ -559,13 +578,20 @@ export function ConnectedAccountsSection() {
         <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is kept encrypted on your host and never sent to other people's hosts or to any other address.</Note>
         <Note>Connecting an account doesn't change how you sign in; viewing a session, sharing a host or publishing an agent never grants access to your accounts.</Note>
       </View>}>
-      <View style={{ gap: 24 }}>
-        <ModelKeysGroup />
-        <GitAccountsGroup accounts={gitAccounts} />
-        <If when={gitAccounts.data()?.hosts}>{hosts => <TokenHostsGroup hosts={hosts()} changed={gitAccounts.refresh} />}</If>
-        <DocumentAccountsGroup />
-        <McpConnectionsGroup />
-      </View>
+      <If when={!refused} else={
+        <View style={{ gap: 24 }}>
+          <Card><NotInBrowser testID="accounts-not-in-browser" title="Accounts, tokens and keys" reason={refused!} /></Card>
+          <BrowserTokenHosts />
+        </View>
+      }>
+        <View style={{ gap: 24 }}>
+          <ModelKeysGroup />
+          <GitAccountsGroup accounts={gitAccounts} />
+          <If when={gitAccounts.data()?.hosts}>{hosts => <TokenHostsGroup hosts={hosts()} changed={gitAccounts.refresh} />}</If>
+          <DocumentAccountsGroup />
+          <McpConnectionsGroup />
+        </View>
+      </If>
     </Section>
   );
 }

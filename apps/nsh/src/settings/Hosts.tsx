@@ -18,7 +18,7 @@ import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
 import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
-import { BROWSER_TRUST, HostTokenTrustSection } from "./token-trust";
+import { BROWSER_ONLY, BROWSER_TRUST, BrowserOnlyNote, confirmWhere, HostTokenTrustSection } from "./token-trust";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
 import { createTab, TabbedPage } from "./tabs";
@@ -82,7 +82,18 @@ const sharedInfo = <View style={{ gap: 8 }}>
   <Note>A host you trust receives your token. Its owner can read it while it is valid and act as you anywhere your account reaches, not only in the workspace's repositories. Pikibun resets a GitHub sign-in's token after each push, but tokens for gh writes, and other providers' tokens, stay valid. Trust only hosts whose owners you trust.</Note>
 </View>;
 
-type Trust = { trusted: (connectorId: string) => boolean; busy: () => boolean; browser: boolean; change: (connector: ConnectorInfo, on: boolean) => void };
+type Trust = {
+  trusted: (connectorId: string) => boolean; browserOnly: (connectorId: string) => boolean; busy: () => boolean; browser: boolean;
+  change: (connector: ConnectorInfo, on: boolean, asked?: boolean) => void;
+};
+
+const BROWSER_ONLY_SERVED = "Since the connector 0.66.0, your hosts no longer count a browser's choice of the hosts you trust with your account: only the app or one of your hosts makes it. Until you confirm it, your sessions on a host that only a browser trusted with your account push and write with no account of yours.";
+
+function servedHint(trust: Trust, connector: ConnectorInfo): string {
+  if (trust.trusted(connector.id)) return `Your sessions here push and write with your account${trust.browser ? ` · ${BROWSER_TRUST}` : ""}`;
+  if (trust.browserOnly(connector.id)) return `${BROWSER_ONLY}: ${confirmWhere()}, and your sessions here push and write with your account`;
+  return `Off: your account's tokens never reach this host${trust.browser ? ` · ${BROWSER_TRUST}` : ""}`;
+}
 
 function SharedWithYou() {
   const data = useAppData();
@@ -91,11 +102,12 @@ function SharedWithYou() {
   const browser = untracked(session).mesh.kind === "browser";
   const trust: Trust = {
     trusted: connectorId => (trusted.data()?.hosts ?? []).some(host => host.connectorId === connectorId),
+    browserOnly: connectorId => (trusted.data()?.browserOnly ?? []).some(host => host.connectorId === connectorId),
     busy: () => action.busy() || !trusted.data() || browser,
     browser,
-    async change(connector, on) {
+    async change(connector, on, asked = true) {
       if (action.busy() || on === trust.trusted(connector.id)) return;
-      if (on && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
+      if (on && asked && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
         message: `Your sessions on ${connector.ownerName}'s host will push and write with your own account, so the host receives your token. ${connector.ownerName} can read it while it is valid and act as you anywhere your account reaches. Agents working on your messages there will also reach your sessions on the workspace's other hosts, as you.${connector.capabilities.unsandboxed ? " This host runs without a sandbox." : ""}` })) return;
       await action.run(async () => {
         await session().api(`/api/served-hosts/${segment(connector.id)}`, { method: on ? "PUT" : "DELETE" });
@@ -108,6 +120,7 @@ function SharedWithYou() {
       <If when={data.workspaces().some(workspace => !workspace.personal)} else={<Row title="Nothing shared with you" hint="Hosts members share into your workspaces appear here" />}>
         <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>{workspace => <WorkspaceSharedHosts workspace={workspace()} trust={trust} />}</Each>
       </If>
+      <If when={(trusted.data()?.browserOnly ?? []).length > 0}><BrowserOnlyNote testID="hosts-shared-browser-only" text={BROWSER_ONLY_SERVED} /></If>
       <If when={trusted.error() || action.error() || action.notice()}><CardBody><Feedback error={trusted.error() || action.error()} notice={action.notice()} /></CardBody></If>
     </Section>
   );
@@ -128,10 +141,13 @@ function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
             trailing={<ConnectionStatus connector={connector()} />}>
             <HostCapabilities connector={connector()} />
             <Small>{connector().models.length ? connector().models.map(model => model.name).join(", ") : "No models offered"}</Small>
-            <Row title="Trust with my account" testID={`host-trust-${connector().id}`}
-              hint={`${props.trust.trusted(connector().id) ? "Your sessions here push and write with your account" : "Off: your account's tokens never reach this host"}${props.trust.browser ? ` · ${BROWSER_TRUST}` : ""}`}
-              trailing={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={props.trust.trusted(connector().id)}
-                disabled={props.trust.busy()} onChange={value => props.trust.change(connector(), value)} />} />
+            <Row title="Trust with my account" testID={`host-trust-${connector().id}`} hint={servedHint(props.trust, connector())}
+              trailing={<If when={!props.trust.browser && !props.trust.trusted(connector().id) && props.trust.browserOnly(connector().id)}
+                else={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={props.trust.trusted(connector().id)}
+                  disabled={props.trust.busy()} onChange={value => props.trust.change(connector(), value)} />}>
+                <Button small variant="primary" icon="check" label="Confirm" testID={`host-trust-confirm-${connector().id}`} disabled={props.trust.busy()}
+                  onPress={() => props.trust.change(connector(), true, false)} />
+              </If>} />
           </CollapsibleRow>
         )}
       </Each>

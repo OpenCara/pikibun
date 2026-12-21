@@ -19,6 +19,7 @@ import { HostDefaultsSection } from "./host-defaults";
 import { TemplatesSection } from "./templates";
 import { AdvancedSettings, SettingsActions, type SectionProps } from "./parts";
 import { QrCode } from "../components/QrCode";
+import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
 const POLL_MS = 2_000;
 const kinds: Record<MeshDeviceRow["kind"], string> = { host: "Host", app: "App", browser: "Browser" };
@@ -189,7 +190,8 @@ function savedText(saved: SavedFile): string {
 
 function BackupSection() {
   const state = createResource<BackupState>(() => "/api/me/backup");
-  const account = createResource<AccountState>(() => "/api/me/backup/account");
+  const accountRefused = refusal("accountBackup");
+  const account = createResource<AccountState>(() => (accountRefused ? null : "/api/me/backup/account"));
   const action = createAction();
   const passphrase = signal("");
   const again = signal("");
@@ -273,16 +275,18 @@ function BackupSection() {
             </View>
           </CardBody>
         </If>
-        <If when={account.data()?.account}
-          else={<Row testID="backup-account" title="Keep it in your account"
-            hint={account.loading() && !account.data() ? "Asking your hosts whether one is signed in to an account"
-              : `None of your hosts${account.data()?.unreachable.length ? ` that answered (${account.data()!.unreachable.join(", ")} didn't)` : ""} is signed in to an account service. On one, "pikibun mesh account sign-in URL" signs it in, and this device can then keep a backup there through it.`} />}>
-          {kept => (
-            <Row testID="backup-account" title={`In your account at ${kept().origin}`}
-              hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}), so this device keeps none there until it can.` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
-              trailing={<Button testID="backup-keep" small variant="outline" label={kept().backup ? "Replace it with a new one" : "Keep one there"}
-                disabled={action.busy() || !ready() || !!kept().backupError} onPress={keep} />} />
-          )}
+        <If when={!accountRefused} else={<NotInBrowser testID="backup-account" title="Keep it in your account" reason={accountRefused!} />}>
+          <If when={account.data()?.account}
+            else={<Row testID="backup-account" title="Keep it in your account"
+              hint={account.loading() && !account.data() ? "Asking your hosts whether one is signed in to an account"
+                : `None of your hosts${account.data()?.unreachable.length ? ` that answered (${account.data()!.unreachable.join(", ")} didn't)` : ""} is signed in to an account service. On one, "pikibun mesh account sign-in URL" signs it in, and this device can then keep a backup there through it.`} />}>
+            {kept => (
+              <Row testID="backup-account" title={`In your account at ${kept().origin}`}
+                hint={`Through ${kept().hostName}, signed in as ${accountName(kept())}. ${kept().backupError ? `Whether it keeps a backup couldn't be read (${kept().backupError}), so this device keeps none there until it can.` : kept().backup ? `It keeps a backup saved on ${timestamp(kept().backup!.savedAt)}.` : "It keeps no backup yet."} The service never sees the passphrase: don't make it your account's password.`}
+                trailing={<Button testID="backup-keep" small variant="outline" label={kept().backup ? "Replace it with a new one" : "Keep one there"}
+                  disabled={action.busy() || !ready() || !!kept().backupError} onPress={keep} />} />
+            )}
+          </If>
         </If>
       </ResourceState>
       <If when={made()}>

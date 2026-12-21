@@ -447,10 +447,19 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), and the backup keys that open
   the session backups a host saved in a folder or a bucket (`backup-keys`): a script in the page that had one would
   read those backups straight from the folder or the bucket, with no host asked again ([why they go into a person's
-  backup](mesh-e2ee.md#where-it-isnt-worst-first)); a backup of the person made in a browser holds none. The web app still shows
-  those screens and says what the host answered: Git accounts show the refusal rather than call the hosts
-  unreachable; other lists come out empty, such as no verified GitHub names among a workspace's members, since
-  `claims-check` is refused too. The decision lets the person allow a
+  backup](mesh-e2ee.md#where-it-isnt-worst-first)); a backup of the person made in a browser holds none. The web app
+  leaves out the screens and controls that need a refused action, or shows them disabled, with the reason and
+  **Get the app** (#774, `NotInBrowser` in `apps/nsh/src/components/NotInBrowser.tsx`): the person's accounts,
+  tokens, model keys, MCP servers and document accounts, their library and templates, a backup kept in their
+  account, a host's configuration, models, host command access and extensions, adding repositories or documents
+  with their own accounts, and former sessions. Each screen asks one check, `ownAvailable(kind, feature)` in
+  `packages/client/src/own-availability.ts`, which answers `true` or `{ reason }` from `browserRefusals`, a list
+  of features each naming the actions it needs, read against `browserOwnActions`. The app's door asks the same
+  list before it asks a host (`askAvailable` in `ownAsk`, in `packages/client/src/mesh-api.ts`), so what a browser
+  isn't answered isn't asked, and a list that needs it, such as the MCP servers or the document accounts, fails
+  with that reason rather than coming out empty; members' GitHub names aren't checked (`claims-check`). A test
+  fails when an action a browser is refused isn't named by a feature. Before, the web app showed those screens
+  and said what the host answered, and some lists came out empty with no reason. The decision lets the person allow a
   browser more by a setting of their log, and leaves it for later where there is none: there is none yet. It would
   be a reserved key of the person's log (`reserved.`), which only a full device signs, read by the host beside the
   list. In a session a browser still does whatever its person may.
@@ -468,7 +477,12 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   model key, which follow the same setting since #782. Nor is it untrusted: it keeps what other hosts gave it
   until a full device untrusts it (#823, [why](mesh-credentials.md#the-hosts-a-person-trusts)). A key enrolled again as a full device is still a browser in
   what it wrote as one. In a browser the app's door refuses to write either (`MeshClient.trustHost` and
-  `serveOn`), and the web app shows both toggles disabled, with where to set them. Once a person's log can move
+  `serveOn`), and the web app shows both toggles disabled, with where to set them. A setting a browser wrote
+  before #773, whose latest value is `true` but which no full device's write confirms, is listed apart
+  (`trustedFromBrowserOnly` and `servedFromBrowserOnly`, `browserOnly` in `/api/trusted-hosts`,
+  `/api/served-hosts` and the hosts of `/api/git/accounts` and `/api/me/model-keys`): the app shows such a host as
+  trusted only from a browser, with **Confirm**, which writes the setting again as the app, and a browser says to
+  confirm it from the app or a host (#835, [why one press](security-rationale.md#the-logs-of-the-mesh)). Once a person's log can move
   to new rules, those are to make both settings a full device's in the rules themselves.
 
 A workspace's judgement learns what a device is from its person's log: an enrolled key is what its enrolment says,
@@ -658,7 +672,14 @@ the rules are the code a page runs:
   write, even once its key is enrolled again as a full device; the app's door refuses both in a browser. A browser
   sets every private preference, the three hosts act on included, while a host leaves out what it sends in
   another device's name and what is dated far ahead. In the web app (`apps/nsh/tests/settings.test.tsx`), a
-  browser is shown both toggles disabled, with where to set them.
+  browser is shown both toggles disabled, with where to set them. A setting only a browser wrote is listed apart
+  by the log's state and the app's door, the app confirms it in one press under Accounts, a host's Access tab and
+  Shared with you, and a browser says to confirm it elsewhere, with what to do after cli-v0.66.0.
+- **What a browser isn't answered** (`tests/mesh-browser.test.ts`, `apps/nsh/tests/settings.test.tsx`): every
+  action a browser's key is refused is named by a feature of `browserRefusals`, whose reason each screen and the
+  door give; the door asks a host for none of them and fails each list that needs one with its reason; and the
+  web app shows Accounts, the library, templates, a backup kept in an account, a host's models, configuration and
+  extensions disabled or left out, with **Get the app**, asking the hosts for none of it.
 - **A browser's time**: a host removes one whose time is up, once, keeping what it had seen, and the browser
   learns of it when it next syncs; of two hosts of one person the second leaves the first an hour, and removes
   the browser itself an hour on where the first is away, by clocks the test moves.
