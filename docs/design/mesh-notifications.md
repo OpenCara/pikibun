@@ -61,7 +61,13 @@ was made with (VAPID, [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)) and en
   subscribed, and a host pushes to it only while its person's log lists that device: a removed browser gets nothing
   more. A browser subscribes again each time it opens, and keeps the ID it had, so the one it saved stays good: the
   app turns notifications off on a browser whose saved ID its host no longer lists, taking that as the subscription
-  removed from another device. A host keeps at most 20, and forgets one its push service says is gone (404 or 410).
+  removed from another device. The app does this when it opens, in the same step that starts reading the feeds
+  (`createNotificationDelivery`, which `Shell` in `apps/nsh/src/Root.tsx` calls); the cut-over ([#593](https://github.com/OpenCara/pikibun/pull/593))
+  dropped that call, so until [#778](https://github.com/OpenCara/pikibun/issues/778) no app read a feed or subscribed
+  again on opening. A host keeps at most 20, and forgets one its
+  push service says is gone (404 or 410). For an address on a push gateway for the phone apps, only the gateway's
+  410 and its 404 `no_subscription` say that: any other answer there is a push that failed, and the subscription is
+  kept ([the push gateway](mesh-hub.md#the-push-gateway-for-the-phone-apps)).
 - **Only to the four push services**, over HTTPS on port 443, as the server sent; never to another address a
   browser gives (`allowedPushEndpoint`).
 - **Your own hosts push to your browsers, never another person's.** A session often runs on another member's host.
@@ -189,6 +195,10 @@ for the push services that keeps what was sent:
   `push` is refused, as is one about a workspace the two don't share, and a host's 31st in ten minutes. The newest
   preferences win, and a host that missed them is given them.
 - `tests/mesh-app-map.test.ts` and `tests/mesh-app.test.ts`: the seven names are the host's, and none waits.
+- `apps/nsh/tests/push.test.tsx`: a browser with notifications on subscribes again with its host each time the app
+  opens, with the same subscription, and keeps its ID; one whose saved ID its host no longer lists turns them off.
+- `tests/push-gateway.test.ts`: which answers make a host forget a subscription, for a push gateway's address and for
+  a browser's push service ([the push gateway](mesh-hub.md#built)).
 
 ## Not checked
 
