@@ -34,7 +34,7 @@ export interface MeshPageEvents {
   shown(frame: { id: number; view: FollowedView["view"]; revision: string }): void;
 }
 
-export type MeshPage = Record<"open" | "identity" | "enrol" | "found" | "recover" | "api" | "follow" | "unfollow", (args: Record<string, unknown>) => Promise<Answer>>;
+export type MeshPage = Record<"open" | "identity" | "enrol" | "found" | "recover" | "api" | "follow" | "unfollow" | "forget", (args: Record<string, unknown>) => Promise<Answer>>;
 
 export interface MeshPagePeer { client: MeshClient; keep: MeshKeep }
 
@@ -84,6 +84,10 @@ export function openMeshPage(events: MeshPageEvents, open: MeshPageOpener): Mesh
     }),
     unfollow: answered(async args => {
       follows.get(Number(args.id))?.abort();
+      return null;
+    }),
+    forget: answered(async () => {
+      await (await running()).door.forget();
       return null;
     }),
   };

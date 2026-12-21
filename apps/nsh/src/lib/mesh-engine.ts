@@ -414,6 +414,7 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     addHost: (address, token) => client.addHost(address, token),
     relays: () => client.relays(),
     networkChanged: () => door.networkChanged(),
+    forget: () => door.forget(),
     async follow(session, shown, options) {
       const end = await door.follow(session, shown, { signal: options.signal, ...(options.from ? { from: options.from } : {}) });
       return { status: end.status, reason: end.reason };
