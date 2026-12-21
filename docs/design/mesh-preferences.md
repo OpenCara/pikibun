@@ -153,7 +153,7 @@ starts with them on the person's other devices as well.
 ### Host defaults in the profile
 
 Some of a host's settings, set once for every host of the person: a private preference, `hostDefaults`, set under
-Settings › Profile › Your hosts' defaults (`PUT /api/me/preferences`).
+Settings › Profile › Advanced settings › Your hosts' defaults (`PUT /api/me/preferences`).
 
 - **Which settings**: the command time limit (`commandTimeoutSeconds`, `commandTimeoutUnlimited`), the service
   lifetime, the preview size limit, prompt cache warming and the built-in tools (tool search, code mode), with the

@@ -54,7 +54,7 @@ export function RelaySections() {
                 + (named().unnamed?.length ? ` ${named().unnamed!.join(", ")} ${named().unnamed!.length === 1 ? "names" : "name"} no relay: ${named().unnamed!.length === 1 ? "its" : "their"} members reach this device through these relays, where those let them through, or directly.` : "")} />
           )}
         </If>
-        <Note testID="relays-where">A workspace's owners and admins choose the relays every device of its members uses: Settings → Workspaces → the workspace → Network → Relays.</Note>
+        <Note testID="relays-where">A workspace's owners and admins choose the relays every device of its members uses: Settings → Workspaces → the workspace → Network → Advanced settings → Relays.</Note>
       </Section>
       <Section title="Your hosts through a relay" testID="relays-hosts"
         info="Each connected host this device reaches through a relay, and which. Hosts reached directly aren't listed.">

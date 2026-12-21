@@ -84,3 +84,18 @@ export function takeTab(section: string, id?: string): string | null {
   wanted.set(null);
   return fresh ? request.tab : null;
 }
+
+const revealed = signal<{ setting: string; at: number } | null>(null);
+
+export function revealSetting(setting: string | undefined): void {
+  revealed.set(setting ? { setting, at: Date.now() } : null);
+}
+
+export function takeRevealed(settings: readonly string[]): boolean {
+  const request = revealed();
+  if (!request) return false;
+  const fresh = Date.now() - request.at <= WANTED_FOR_MS;
+  if (fresh && !settings.includes(request.setting)) return false;
+  revealed.set(null);
+  return fresh;
+}

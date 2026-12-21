@@ -6,6 +6,7 @@ export interface SettingsTarget {
   section: string;
   id?: string;
   tab?: SettingsTab;
+  setting?: string;
 }
 
 export interface SearchableSection {
@@ -60,6 +61,7 @@ export const workspaceSettings: readonly { title: string; tab: WorkspaceTab }[] 
 ];
 
 export const profileSettings: readonly { title: string; tab: ProfileTab }[] = [
+  { title: "Your hosts' defaults", tab: "profile" },
   { title: "Connected accounts", tab: "accounts" },
   { title: "Git accounts", tab: "accounts" },
   { title: "Document accounts", tab: "accounts" },
@@ -102,14 +104,14 @@ export function searchSettings(
     ...workspaces.map((workspace): Entry => ({ key: `workspace-${workspace.id}`, title: workspace.name, hint: "Workspace", icon: "users",
       target: { section: "workspaces", id: workspace.id }, workspace, text: workspace.name })),
     ...sections.flatMap(section => (section.keywords ?? []).map((keyword): Entry => ({ key: `setting-${section.id}-${slug(keyword)}`, title: keyword, hint: section.label,
-      icon: section.icon, target: { section: section.id }, text: keyword }))),
+      icon: section.icon, target: { section: section.id, setting: keyword }, text: keyword }))),
     ...sections.filter(section => section.id === "profile").flatMap(section => profileSettings.map((setting): Entry => ({
       key: `profile-setting-${slug(setting.title)}`, title: setting.title, hint: `${section.label} · ${profileTabLabel(setting.tab)}`, icon: section.icon,
-      target: { section: section.id, tab: setting.tab }, text: setting.title,
+      target: { section: section.id, tab: setting.tab, setting: setting.title }, text: setting.title,
     }))),
     ...workspaceSettings.flatMap(setting => workspaces.map((workspace): Entry => ({
       key: `workspace-setting-${workspace.id}-${slug(setting.title)}`, title: setting.title, hint: `${workspace.name} · ${tabLabel(setting.tab)}`, icon: "users",
-      target: { section: "workspaces", id: workspace.id, tab: setting.tab }, workspace, text: `${setting.title} ${workspace.name}`,
+      target: { section: "workspaces", id: workspace.id, tab: setting.tab, setting: setting.title }, workspace, text: `${setting.title} ${workspace.name}`,
     }))),
   ];
   const named = entries.filter(entry => words.some(word => entry.title.toLowerCase().includes(word)));

@@ -178,7 +178,7 @@ export function DocumentSources(props: {
       </Card>
       <If when={props.admin && accounts.data() && !connected().length}>
         <Banner tone="info" title="Connect an account to add documents" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
-          Pikibun checks each item you add with your own connection to its provider, in Settings → Profile → Accounts, or with the workspace's connection under Connections.
+          Pikibun checks each item you add with your own connection to its provider, in Settings → Profile → Accounts, or with the workspace's connection under Advanced settings → Connections.
         </Banner>
       </If>
       <If when={props.admin && full()}><Banner tone="info" title="Document source limit reached">{`A workspace has at most ${sourceLimits.documents} document sources. Remove one to add another.`}</Banner></If>

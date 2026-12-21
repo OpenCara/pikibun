@@ -15,5 +15,5 @@ export function compactionFailureText(failure: CompactionFailure, options: { adv
   if (failure === "aborted") return `${cause} Send the message again to retry.`;
   return `${cause} Retrying at the same reasoning level will fail the same way: send the next message with a lower reasoning level, `
     + "or continue in a new session. The host's owner or an admin can also raise this model's reserve tokens under Settings → Hosts → "
-    + "the host → Compaction (Pi's compaction.reserveTokens).";
+    + "the host → Setup → Advanced settings → Compaction (Pi's compaction.reserveTokens).";
 }
