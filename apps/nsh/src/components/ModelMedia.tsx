@@ -4,7 +4,7 @@ import viewerUrl from "../assets/model-viewer.js?url";
 import { modelResourcePaths } from "../../../../packages/shared/src/media";
 import { modelViewerLimits, modelViewerPage, viewerMessage, type HostMessage, type ModelViewerPage } from "../../../../packages/shared/src/model-viewer";
 import { encodeBase64 } from "../lib/attachments";
-import { mediaLink, type MediaLink } from "../lib/media-links";
+import { withMediaLink, type MediaLink } from "../lib/media-links";
 import { pageOrigin } from "../lib/page";
 import { errorMessage } from "../shared";
 import { Icon } from "../icons";
@@ -36,8 +36,8 @@ export async function download(url: string, budget: number = modelViewerLimits.m
 }
 
 const downloading = new Map<string, Promise<Uint8Array>>();
-export function modelBytes(link: MediaLink, sessionId: string): Promise<Uint8Array> {
-  const key = `${sessionId}\n${link.path}`;
+export function modelBytes(link: MediaLink): Promise<Uint8Array> {
+  const key = link.url;
   const known = downloading.get(key);
   if (known) return known;
   const value = download(link.url);
@@ -47,11 +47,11 @@ export function modelBytes(link: MediaLink, sessionId: string): Promise<Uint8Arr
   return value;
 }
 
-async function companion(sessionId: string, modelPath: string, uri: string, budget: number): Promise<Uint8Array> {
+async function companion(sessionId: string, modelPath: string, uri: string, budget: number, entry: string | undefined): Promise<Uint8Array> {
   let last = `${uri} isn't beside the model in the worktree.`;
   for (const path of modelResourcePaths(modelPath, uri)) {
     try {
-      return await download((await mediaLink(sessionId, path)).url, budget);
+      return await withMediaLink(sessionId, path, link => download(link.url, budget), { entry });
     } catch (reason) {
       last = errorMessage(reason);
     }
@@ -77,7 +77,7 @@ export function modelSummary(path: string, stats: { triangles: number; points: n
 
 type Phase = { state: "loading" } | { state: "shown"; triangles: number; points: number; animations: number } | { state: "failed"; message: string } | { state: "lost" };
 
-function ModelView(props: { link: MediaLink; sessionId: string; label: string; testID?: string; onPhase?: (phase: Phase) => void; onUnavailable: (message: string) => void }) {
+function ModelView(props: { link: MediaLink; sessionId: string; entry?: string; label: string; testID?: string; onPhase?: (phase: Phase) => void; onUnavailable: (message: string) => void }) {
   const script = signal<ModelViewerPage["script"] | null>(null);
   const phase = signal<Phase>({ state: "loading" });
   const generation = signal(0);
@@ -133,9 +133,9 @@ function ModelView(props: { link: MediaLink; sessionId: string; label: string; t
       const page = ++epoch;
       spent = 0;
       queue = Promise.resolve();
-      deliver(page, 0, () => modelBytes(props.link, props.sessionId));
+      deliver(page, 0, () => modelBytes(props.link));
     } else if (message.t === "need") {
-      deliver(epoch, message.id, budget => budget > 0 ? companion(props.sessionId, props.link.path, message.uri, budget)
+      deliver(epoch, message.id, budget => budget > 0 ? companion(props.sessionId, props.link.path, message.uri, budget, props.entry)
         : Promise.reject(new Error(`The model's files pass the ${modelViewerLimits.maxBytes / 1024 / 1024} MB the chat shows.`)));
     } else if (message.t === "loaded") phase.set({ state: "shown", triangles: message.triangles, points: message.points, animations: message.animations });
     else if (message.t === "error") phase.set({ state: "failed", message: message.message });
@@ -179,7 +179,7 @@ function Placeholder(props: { text: string }) {
   );
 }
 
-export function ModelMedia(props: { link: MediaLink; sessionId: string; alt?: string; onError: (message: string) => void }) {
+export function ModelMedia(props: { link: MediaLink; sessionId: string; entry?: string; alt?: string; onError: (message: string) => void }) {
   const open = signal(false);
   const phase = signal<Phase>({ state: "loading" });
   const name = () => props.link.path.split("/").at(-1) ?? props.link.path;
@@ -192,7 +192,7 @@ export function ModelMedia(props: { link: MediaLink; sessionId: string; alt?: st
     <View style={{ gap: 4, width: 480, maxWidth: "100%", alignSelf: "flex-start" }}>
       <View style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: radius.medium, overflow: "hidden", borderWidth: 1, borderColor: palette().border,
         backgroundColor: palette().surfaceRaised }}>
-        <ModelView testID="media-model" link={props.link} sessionId={props.sessionId} label={label()} onPhase={value => phase.set(value)} onUnavailable={props.onError} />
+        <ModelView testID="media-model" link={props.link} sessionId={props.sessionId} entry={props.entry} label={label()} onPhase={value => phase.set(value)} onUnavailable={props.onError} />
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text style={{ flexShrink: 1, fontSize: text.caption, color: palette().muted, numberOfLines: 1 }}>{label()}</Text>
@@ -207,7 +207,7 @@ export function ModelMedia(props: { link: MediaLink; sessionId: string; alt?: st
       <FormSheet open={open()} wide title={label()} onClose={() => open.set(false)}>
         <If when={open()}>
           <View style={{ width: "100%", aspectRatio: 4 / 3, maxHeight: 640, borderRadius: radius.medium, overflow: "hidden", backgroundColor: palette().surfaceRaised }}>
-            <ModelView testID="media-model-large" link={props.link} sessionId={props.sessionId} label={label()} onUnavailable={props.onError} />
+            <ModelView testID="media-model-large" link={props.link} sessionId={props.sessionId} entry={props.entry} label={label()} onUnavailable={props.onError} />
           </View>
         </If>
       </FormSheet>

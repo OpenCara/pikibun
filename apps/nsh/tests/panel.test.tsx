@@ -7,6 +7,17 @@ import { emptyFolder } from "../src/lib/media-files";
 import { host, ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
 import { sharesOf } from "./harness/share";
 
+let copies = 0;
+const held = (bytes: number[], type: string) => `data:${type};copy=${++copies};base64,${btoa(String.fromCharCode(...bytes))}`;
+
+const writes = (written: Map<string, number[]>, files: string[] = []) => ({
+  mkdir: () => undefined,
+  readdir: () => files,
+  unlink: () => undefined,
+  writeFile: (path: string, data: string | Record<string, number>) => { written.set(path, typeof data === "string" ? [...new TextEncoder().encode(data)] : Object.values(data)); },
+  stat: (path: string) => ({ size: written.get(path)?.length ?? 0 }),
+});
+
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
   return request?.body ? JSON.parse(request.body) : undefined;
@@ -174,7 +185,7 @@ describe("a session's panel", () => {
     await app.waitFor("id:file-src");
   });
 
-  test("Files shows an image over 2 MB in parts, plays a video, and says why the host refused one", async () => {
+  test("Files shows an image over 2 MB in parts, reads it again on Refresh, plays a video, and says why the host refused one", async () => {
     const big = 12 * 1024 * 1024;
     const listing = { type: "directory", path: ".", entries: [{ name: "photo.png", type: "file", size: big }, { name: "clip.mp4", type: "file", size: 4096 },
       { name: "data.bin", type: "file", size: big }], total: 3, truncated: false };
@@ -184,10 +195,12 @@ describe("a session's panel", () => {
       [`GET ${ORIGIN}/api/sessions/s1/files?path=clip.mp4`]: { body: { files: { type: "file", path: "clip.mp4", size: 4096, truncated: false, binary: true } } },
       [`GET ${ORIGIN}/api/sessions/s1/files?path=data.bin`]: { body: { files: { type: "file", path: "data.bin", size: big, truncated: false, binary: true } } },
     };
-    const media = (app: Awaited<ReturnType<typeof openPanel>>) => app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}").path);
+    const media = (app: Awaited<ReturnType<typeof openPanel>>) => app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}"));
+    const released = (app: Awaited<ReturnType<typeof openPanel>>) => app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media/release`).length;
+    const pixel = [...atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")].map(char => char.charCodeAt(0));
 
     const shown = await openPanel({ ...files,
-      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", path: "photo.png", kind: "image", mimeType: "image/png", expiresAt: Date.now() + 3600000 } } } });
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: () => ({ body: { media: { url: held(pixel, "image/png"), path: "photo.png", kind: "image", mimeType: "image/png" } } }) });
     await shown.press("text:Files");
     await shown.waitFor("id:file-photo.png");
     await shown.press("id:file-photo.png");
@@ -198,11 +211,15 @@ describe("a session's panel", () => {
     expect(shown.shows("label:photo.png")).toBe(true);
     await shown.press("label:Fit image to panel");
     await shown.waitFor("label:Show image at actual size");
+    await shown.press("label:Refresh file");
+    await shown.waitUntil(() => media(shown).length === 2 && released(shown) === 1);
+    await shown.waitFor("label:Show image at actual size");
     await shown.press("id:file-back");
     await shown.waitFor("id:file-data.bin");
     await shown.press("id:file-data.bin");
     await shown.waitFor("text:No preview");
-    expect(media(shown)).toEqual(["photo.png"]);
+    expect(media(shown)).toEqual([{ path: "photo.png" }, { path: "photo.png" }]);
+    await shown.waitUntil(() => released(shown) === 2);
     shown.dispose();
 
     const refused = await openPanel({ ...files,
@@ -224,14 +241,18 @@ describe("a session's panel", () => {
     expect(small.texts().join(" ")).toContain("this host previews files up to 1 MB");
     small.dispose();
 
+    const clip = [0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50];
+    const written = new Map<string, number[]>();
     const played = await openPanel({ ...files,
-      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-clip", path: "clip.mp4", kind: "video", mimeType: "video/mp4", expiresAt: Date.now() + 3600000 } } } });
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: held(clip, "video/mp4"), path: "clip.mp4", kind: "video", mimeType: "video/mp4" } } } },
+      { modules: { "fs/promises": writes(written), process: { "default.dataDir": "/data/pikibun" } } });
     await played.press("text:Files");
     await played.waitFor("id:file-clip.mp4");
     await played.press("id:file-clip.mp4");
     await played.waitFor("text:This app isn't allowed to load this video.");
     expect(played.shows("text:No preview")).toBe(false);
-    expect(media(played)).toEqual(["clip.mp4"]);
+    expect(media(played)).toEqual([{ path: "clip.mp4" }]);
+    expect([...written].filter(([path]) => path.startsWith("/data/pikibun/media/")).map(([, bytes]) => bytes)).toEqual([clip]);
   });
 
   test("Browser says when the agent hasn't used it", async () => {
@@ -326,18 +347,18 @@ describe("a session's panel", () => {
     await read.waitFor("label:Image 1 (image/png): show it whole");
   });
 
-  test("a reply's 3D model of the worktree shows in a web view of its own, through a signed link, and larger on a press", async () => {
+  test("a reply's 3D model of the worktree shows in a web view of its own, from the copy the app holds, and larger on a press", async () => {
     const reply = { id: "0:m3", kind: "message", role: "assistant", conversationId: "0", text: "Here is the robot:\n\n![Robot](out/robot.glb)" };
     const app = await open("../TestApp.tsx", { network: server({
       [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
-      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "/api/media/token-model", path: "out/robot.glb", kind: "model", mimeType: "model/gltf-binary", expiresAt: Date.now() + 3600000 } } },
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: held([103, 108, 84, 70], "model/gltf-binary"), path: "out/robot.glb", kind: "model", mimeType: "model/gltf-binary" } } },
     }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:media-model");
     expect(app.shows("text:Robot")).toBe(true);
     expect(app.shows("text:GLB")).toBe(true);
-    const asked = app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}").path);
-    expect(asked).toEqual(["out/robot.glb"]);
+    const asked = app.requests().filter(item => item.method === "POST" && item.url === `${ORIGIN}/api/sessions/s1/media`).map(item => JSON.parse(item.body ?? "{}"));
+    expect(asked).toEqual([{ path: "out/robot.glb", entry: "0:m3" }]);
     await app.press("label:Robot: show it larger");
     await app.waitFor("id:media-model-large");
   });
@@ -356,7 +377,7 @@ describe("a session's panel", () => {
         [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) => {
           const path = JSON.parse(request.body ?? "{}").path as string;
           const file = held[path]!;
-          return { body: { media: { url: file.url, path, kind: file.kind, mimeType: file.mimeType, expiresAt: Date.now() + 3600000 } } };
+          return { body: { media: { url: file.url, path, kind: file.kind, mimeType: file.mimeType } } };
         },
       }),
       storage: signedIn, platform: "macos", width: 1280, height: 820,
@@ -392,7 +413,7 @@ describe("a session's panel", () => {
     const app = await open("../TestApp.tsx", {
       network: server({
         [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
-        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url, path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url, path: "out/beep.wav", kind: "audio", mimeType: "audio/wav" } } },
       }),
       storage: signedIn, platform: "web", width: 1280, height: 820,
       host: { handlers: { "page.saveFile": (file: unknown) => { saved.push(file as Record<string, unknown>); return true; } } },
@@ -414,7 +435,7 @@ describe("a session's panel", () => {
     const app = await open("../TestApp.tsx", {
       network: server({
         [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
-        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav" } } },
       }),
       storage: signedIn, platform: "macos", width: 1280, height: 820,
       modules: {
@@ -441,6 +462,78 @@ describe("a session's panel", () => {
     expect(revealed).toEqual(["/Users/ada/Downloads/beep (1).wav"]);
   });
 
+  test("a file the agent writes again shows as it is now in a later reply, and Copy and Download take it as it is now", async () => {
+    const reply = (id: string, text: string) => ({ id, kind: "message", role: "assistant", conversationId: "0", text });
+    let entries = [reply("0:p1", "![Plot](out/plot.png)")];
+    let onDisk = [137, 80, 78, 71, 1];
+    const answered: { body: Record<string, unknown>; url: string; bytes: number[] }[] = [];
+    const released: string[] = [];
+    const written = new Map<string, number[]>();
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: () => ({ body: { view: { ...view, entries, approvals: [], busy: false, queue: [] }, revision: `r${entries.length}` } }),
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) => {
+          const body = JSON.parse(request.body ?? "{}") as Record<string, unknown>;
+          const url = held(onDisk, "image/png");
+          answered.push({ body, url, bytes: onDisk });
+          return { body: { media: { url, path: body.path, kind: "image", mimeType: "image/png" } } };
+        },
+        [`POST ${ORIGIN}/api/sessions/s1/media/release`]: (request: { body?: string | null }) => {
+          released.push(JSON.parse(request.body ?? "{}").url);
+          return { body: { ok: true } };
+        },
+      }),
+      storage: signedIn, platform: "macos", width: 1280, height: 820,
+      modules: { "fs/promises": writes(written), os: { homedir: "/Users/ada" }, process: { "default.dataDir": "/data/pikibun" } },
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("label:Plot: show it whole");
+    onDisk = [137, 80, 78, 71, 2];
+    entries = [...entries, reply("0:p2", "![Plot, redrawn](out/plot.png)")];
+    await app.waitFor("label:Plot, redrawn: show it whole");
+    const shownBy = (entry: string) => answered.filter(item => item.body.entry === entry);
+    expect(answered.every(item => item.body.path === "out/plot.png" && item.body.fresh === undefined)).toBe(true);
+    expect(shownBy("0:p1").length).toBeGreaterThan(0);
+    expect(shownBy("0:p1").length + shownBy("0:p2").length).toBe(answered.length);
+    expect(shownBy("0:p2").map(item => item.bytes)).toEqual([[137, 80, 78, 71, 2]]);
+
+    const asked = answered.length;
+    const unkept = () => answered.slice(asked).filter(item => item.body.entry === undefined);
+    await app.press("label:Download plot.png >> nth=0");
+    await app.waitFor("text:Saved to /Users/ada/Downloads/plot.png");
+    expect(unkept().map(item => item.body)).toEqual([{ path: "out/plot.png" }]);
+    expect(written.get("/Users/ada/Downloads/plot.png")).toEqual([137, 80, 78, 71, 2]);
+    await app.waitUntil(() => released.includes(unkept()[0]!.url));
+
+    onDisk = [137, 80, 78, 71, 3];
+    await app.press("label:Copy plot.png >> nth=0");
+    await app.waitFor("text:Image copied");
+    await app.waitUntil(() => unkept().length === 2 && released.includes(unkept()[1]!.url));
+    expect(unkept().map(item => [item.body, item.bytes])).toEqual([[{ path: "out/plot.png" }, [137, 80, 78, 71, 2]], [{ path: "out/plot.png" }, [137, 80, 78, 71, 3]]]);
+    expect(released.filter(url => shownBy("0:p2")[0]!.url === url)).toEqual([]);
+  });
+
+  test("Retry reads the file again for the reply that shows it", async () => {
+    const reply = { id: "0:r1", kind: "message", role: "assistant", conversationId: "0", text: "![Plot](out/plot.png)" };
+    const asked: Record<string, unknown>[] = [];
+    const app = await open("../TestApp.tsx", {
+      network: server({
+        [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+        [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) => {
+          asked.push(JSON.parse(request.body ?? "{}"));
+          return asked.length === 1 ? { status: 409, body: { error: "The file changed while it was read: try again." } }
+            : { body: { media: { url: held([137, 80, 78, 71], "image/png"), path: "out/plot.png", kind: "image", mimeType: "image/png" } } };
+        },
+      }),
+      storage: signedIn, platform: "macos", width: 1280, height: 820,
+    });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:The file changed while it was read: try again.");
+    await app.press("label:Try showing plot.png again");
+    await app.waitFor("label:Plot: show it whole");
+    expect(asked).toEqual([{ path: "out/plot.png", entry: "0:r1" }, { path: "out/plot.png", entry: "0:r1", fresh: true }]);
+  });
+
   const folders = (present: string[], done: string[]) => {
     const files = new Set(present);
     const written = new Map<string, number[]>();
@@ -459,7 +552,7 @@ describe("a session's panel", () => {
   const beep = { id: "0:m7", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
   const beepRoutes = {
     [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [beep], approvals: [], busy: false, queue: [] }, revision: "r1" } },
-    [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav", expiresAt: Date.now() + 3600000 } } },
+    [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: "data:audio/wav;base64,UklGRg==", path: "out/beep.wav", kind: "audio", mimeType: "audio/wav" } } },
   };
 
   test("on a phone, a reply's worktree media downloads into the app's own folder, emptied of the files shared before, and goes to the share sheet", async () => {
