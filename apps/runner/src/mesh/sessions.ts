@@ -1909,8 +1909,7 @@ export class MeshSessions {
       const writer = followedHere && await this.#credentialFor(session, followedHere.state, repository, true);
       const forge = writer && forgeApi(repository, forgeAuthorization(repository, writer));
       if (!forge) throw new RunnerError(409, "This host no longer holds a credential that writes to that repository; the pull request was not opened");
-      const base = pull.base ?? await forge.defaultBranch();
-      const opened = await forge.openPullRequest({ head: operation.branch, base, title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+      const opened = await forge.openPullRequest({ head: operation.branch, ...(pull.base === undefined ? {} : { base: pull.base }), title: pull.title, body: pull.body, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
       await this.#keepPull(session, repository.fullName, opened, opened.created);
       return { pullRequest: { url: opened.url, number: opened.number, created: opened.created, ...(opened.draft === undefined ? {} : { draft: opened.draft }) } };
     }
