@@ -6,7 +6,7 @@ import { segment } from "../shared";
 import { openExternal } from "../lib/links";
 import { createAction } from "../lib/resource";
 import {
-  checkCommandUpdates, commandAutoCheck, commandAutoChecking, commandAutoUpdate, commandAutoUpdateLoaded, setCommandAutoUpdate,
+  checkCommandUpdates, commandAutoCheck, commandAutoChecking, commandAutoUpdate, commandAutoUpdateLoaded, currentSupervision, duration, journalOf, rolledBack, setCommandAutoUpdate,
   computerName, computerTitle, defaultHostName, INSTALL_COMMAND, localHosts, nativeEnvironment, NVM_INSTALL, sandboxChoices, sandboxNames, setAppIdentity, setUnsandboxedConsent,
   relistWsl, wslDistributions, wslName, type LaunchProblem, type LocalEnvironment, type LocalHost, type LocalSandbox, type LogLine,
 } from "../lib/this-computer";
@@ -171,15 +171,29 @@ function CommandSection(props: { environment: LocalEnvironment; refresh: () => P
 }
 
 function UpdatingSection(props: { environment: LocalEnvironment }) {
+  const env = props.environment;
+  const place = () => `${env.wsl ? "in" : "on"} ${env.where()}`;
+  const title = () => {
+    const trial = env.trial();
+    if (trial?.phase === "checking") return `Checking pikibun ${trial.version} ${place()}`;
+    if (trial?.phase === "watching") return `Watching the hosts on pikibun ${trial.version}`;
+    if (trial?.phase === "rolling back") return `Going back to pikibun ${trial.previous} ${place()}`;
+    return `Updating Pikibun's command ${place()}`;
+  };
+  const text = () => {
+    const trial = env.trial();
+    if (trial?.phase === "checking") return `npm has pikibun ${trial.version}: Pikibun installs it in a folder of its own and runs it once, while the hosts keep running ${trial.previous}. They stop for it only if it passes. Its output is under Recent activity below.`;
+    if (trial?.phase === "watching") return `If a host doesn't come online within ${duration(currentSupervision().startMs)}, or stops within ${duration(currentSupervision().stayMs)} of it, Pikibun goes back to pikibun ${trial.previous}.`;
+    if (trial?.phase === "rolling back") return `pikibun ${trial.version} didn't hold, so npm is installing ${trial.previous} again, and the hosts there start on it once it is done. Its output is under Recent activity below.`;
+    return env.updatingTo()
+      ? `npm has pikibun ${env.updatingTo()}, so npm is updating the command to it: this takes a minute, and the hosts there start again once it is done. Its output is under Recent activity below.`
+      : `Pikibun was updated, so npm is updating its pikibun command to match: this takes a minute, and the hosts there start once it is done. Its output is under Recent activity below.`;
+  };
   return (
-    <If when={props.environment.updating()}>
+    <If when={env.updating() || env.trial()}>
       <Section title="Pikibun's command" testID="this-computer-updating">
         <CardBody>
-          <Banner tone="info" title={`Updating Pikibun's command ${props.environment.wsl ? "in" : "on"} ${props.environment.where()}`}>
-            {props.environment.updatingTo()
-              ? `npm has pikibun ${props.environment.updatingTo()}, so npm is updating the command to it: this takes a minute, and the hosts there start again once it is done. Its output is under Recent activity below.`
-              : `Pikibun was updated, so npm is updating its pikibun command to match: this takes a minute, and the hosts there start once it is done. Its output is under Recent activity below.`}
-          </Banner>
+          <Banner tone={env.trial()?.phase === "rolling back" ? "warning" : "info"} title={title()}>{text()}</Banner>
         </CardBody>
       </Section>
     </If>
@@ -197,11 +211,13 @@ function AutoUpdateSection() {
     if (commandAutoChecking()) return "Asking npm for pikibun's latest version…";
     if (!last) return "";
     const at = new Date(last.at).toLocaleTimeString();
-    return last.error ? `${at}: ${last.error}` : last.latest ? `Checked at ${at}: npm's latest pikibun is ${last.latest}.` : `Checked at ${at}: npm named no version.`;
+    const back = last.latest && Object.values(rolledBack()).includes(last.latest)
+      ? ` It was refused or rolled back here, so Pikibun leaves it: Check now tries it again.` : "";
+    return last.error ? `${at}: ${last.error}` : last.latest ? `Checked at ${at}: npm's latest pikibun is ${last.latest}.${back}` : `Checked at ${at}: npm named no version.`;
   };
   return (
     <Section title="Updates" testID="this-computer-auto-update"
-      info={`Pikibun's command on ${computerName} is the version this app was released with. With this on, the app asks npm for a newer pikibun when it opens and every few hours, and installs it into its own copy (and the copies it installed in WSL), stopping the hosts that run it for the minute npm takes and starting them again after, as stopping and starting them here does.`}>
+      info={`Pikibun's command on ${computerName} is the version this app was released with. With this on, the app asks npm for a newer pikibun when it opens and every few hours. It checks a newer one first in a folder of its own, then installs it into its own copy (and the copies it installed in WSL), stopping the hosts that run it for the minute npm takes and starting them again after. A host that doesn't come online on it, or stops within a minute, makes the app go back to the version before.`}>
       <CardBody>
         <Checkbox testID="this-computer-auto-update-toggle" label="Update Pikibun's command automatically" hint="Install a newer pikibun from npm as soon as it is released"
           checked={commandAutoUpdate()} disabled={!loaded() || action.busy()} onChange={toggle} />
@@ -238,7 +254,7 @@ function HostsSection(props: { open: (id?: string) => void; ready: boolean }) {
         <If when={!empty()} else={<Row title={props.ready ? "No hosts yet" : `Checking ${computerName}…`} hint={props.ready ? `Add one below to run sessions on ${computerName}.` : undefined} />}>
           <Each of={hosts.list()} key={host => host.id}>
             {host => (
-              <Row title={host().name()} testID={`local-host-${host().id}`} hint={isolation(host())}
+              <Row title={host().name()} testID={`local-host-${host().id}`} hint={`${isolation(host())}${host().safeMode() ? " · Safe mode" : ""}`}
                 trailing={
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     {stateBadge(host(), `local-host-state-${host().id}`)}
@@ -419,6 +435,7 @@ function HostPage(props: { id: string; back: () => void; go?: SectionProps["go"]
               <SignInSection host={current()} />
               <PrerequisitesSection host={current()} />
             </If>
+            <JournalSection host={current()} />
             <HostActivitySection host={current()} removed={props.back} />
           </>
         )}
@@ -466,6 +483,10 @@ function HostSection(props: { host: LocalHost }) {
     const outcome = await host.stop();
     if (!outcome.ok) throw new Error(outcome.error ?? "The host didn't stop.");
   });
+  const startNormally = () => void action.run(async () => {
+    const outcome = await host.startNormally();
+    if (!outcome.ok) throw new Error(outcome.error ?? "The host didn't start.");
+  });
   return (
     <Section title={host.name()} testID="this-computer-server"
       info={`This host runs sessions on ${computerName}, as pikibun connect does, while Pikibun is open. It starts again at the next launch if it was running when the app quit.`}>
@@ -490,6 +511,14 @@ function HostSection(props: { host: LocalHost }) {
         <CardBody>
           <If when={!renaming() && renameAction.notice()}><Feedback notice={renameAction.notice()} /></If>
           <If when={host.error() && host.state() === "stopped"}><Banner tone="danger" title="The host stopped">{host.error()}</Banner></If>
+          <If when={host.safeMode()}>
+            {safe => (
+              <Banner tone="warning" title="Safe mode" testID="local-host-safe-mode"
+                actions={<Button small variant="outline" label="Start normally" testID="local-host-start-normally" disabled={action.busy()} onPress={startNormally} />}>
+                {`${host.name()} runs with only the extensions built into pikibun, none installed on it: ${safe().reason}. It runs this way until its sandbox, its models or pikibun's version change, or until Start normally, which starts it with its extensions again.`}
+              </Banner>
+            )}
+          </If>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <If when={host.state() === "stopped"}
               else={<Button variant="outline" testID="this-computer-stop" label="Stop host" disabled={action.busy() || host.state() === "stopping"} onPress={stop} />}>
@@ -724,6 +753,22 @@ function PrerequisitesSection(props: { host: LocalHost }) {
         )}
       </Each>
     </Section>
+  );
+}
+
+function JournalSection(props: { host: LocalHost }) {
+  const entries = () => journalOf(props.host);
+  return (
+    <If when={entries().length > 0}>
+      <Section title="Updates and recoveries" testID="local-host-journal"
+        info={`What Pikibun did to keep this host running: each update of pikibun ${props.host.environment.wsl ? "in" : "on"} ${props.host.where()}, each version it refused or went back from, and each start in safe mode, newest first.`}>
+        <CardBody>
+          <Each of={entries()} key="index">
+            {entry => <Note>{`${new Date(entry().at).toLocaleString()}: ${entry().message}`}</Note>}
+          </Each>
+        </CardBody>
+      </Section>
+    </If>
   );
 }
 

@@ -1,10 +1,10 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { HostEvent, HostRequest } from "../../../packages/shared/src/app-host-protocol";
 import { agentSocketImport } from "../src/lib/agent-socket";
-import { CommandChannel, pikibunCommand, reportedVersion } from "../src/lib/pikibun-command";
+import { checkedCommand, checkInstallCommand, CommandChannel, pikibunCommand, reportedVersion } from "../src/lib/pikibun-command";
 import {
-  appCliFolder, COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_UPDATED_KEY, hostArgs, hostCommand, installCommand, installFailure, launchProblem, ownCopyManifest, parseWslList, updateFailure,
-  validHostConfigs, wslInstallCommand, wslPikibunCommand,
+  appCliFolder, COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_ROLLED_BACK_KEY, COMMAND_UPDATED_KEY, HOST_JOURNAL_KEY, hostArgs, hostCommand, installCommand, installFailure, launchProblem,
+  ownCopyManifest, parseWslList, updateFailure, validHostConfigs, validJournal, wslInstallCommand, wslPikibunCommand,
 } from "../src/lib/this-computer";
 import { server, signedIn } from "./fixtures";
 
@@ -101,6 +101,25 @@ describe("starting Pikibun's command", () => {
     expect(reportedVersion(["0.41.0-rc.1"])).toBe("0.41.0-rc.1");
     expect(reportedVersion(["Unknown command: --version"])).toBe(null);
     expect(reportedVersion([])).toBe(null);
+  });
+
+  test("checks a new version in a folder of its own, beside the one the hosts run, running that copy and no other", () => {
+    const mac = "/Users/ada/Library/Application Support/com.pikibun.app";
+    const line = "npm install --prefix '/Users/ada/Library/Application Support/com.pikibun.app/cli-check' --no-audit --no-fund pikibun@0.42.0";
+    expect(checkInstallCommand("macos", "/bin/zsh", mac, "0.42.0")).toEqual({ command: "zsh", args: ["-ilc", line], line });
+    expect(checkedCommand("macos", "/bin/zsh", mac, ["--version"])).toEqual({ command: "zsh",
+      args: ["-ilc", "exec '/Users/ada/Library/Application Support/com.pikibun.app/cli-check/node_modules/.bin/pikibun' --version"] });
+    expect(checkedCommand("linux", "/usr/bin/bash", "/home/ada/.local/share/pikibun", ["host", "--check", "--state-dir", "~/.local/share/pikibun/hosts/a1b2c3d4"])?.args[1])
+      .toBe("exec '/home/ada/.local/share/pikibun/cli-check/node_modules/.bin/pikibun' host --check --state-dir '~/.local/share/pikibun/hosts/a1b2c3d4'");
+    expect(checkInstallCommand("windows", undefined, "C:\\data", "0.42.0")?.line).toBe("npm install --prefix cli-check --no-audit --no-fund pikibun@0.42.0");
+    expect(checkedCommand("windows", undefined, "C:\\data", ["--version"]))
+      .toEqual({ command: "cmd", args: ["/d", "/c", "chcp", "65001", ">nul", "2>nul", "&", "cli-check\\node_modules\\.bin\\pikibun.cmd", "--version"] });
+    const wsl = `npm install --prefix "$HOME/.local/share/pikibun/app-cli-check" --no-audit --no-fund pikibun@0.42.0`;
+    expect(checkInstallCommand("windows", undefined, "C:\\data", "0.42.0", { wsl: { distro: "Ubuntu" } }))
+      .toEqual({ command: "wsl", args: ["--distribution", "Ubuntu", "--cd", "~", "--exec", "bash", "-ilc", wsl], line: wsl });
+    expect(checkedCommand("windows", undefined, "C:\\data", ["--version"], { wsl: {} }))
+      .toEqual({ command: "wsl", args: ["--cd", "~", "--exec", "bash", "-ilc", `exec "$HOME/.local/share/pikibun/app-cli-check/node_modules/.bin/pikibun" --version`] });
+    expect(checkInstallCommand("macos", "/bin/zsh", null, "0.42.0")).toBe(null);
   });
 
   test("tells a missing command from an old one, and shows anything else as it said", () => {
@@ -206,6 +225,23 @@ describe("saved hosts", () => {
     expect(validHostConfigs([valid, { ...valid, id: "b2c3d4e5", stateDir: undefined }, { ...valid, id: "c3d4e5f6", stateDir: undefined }], "macos").map(config => config.id))
       .toEqual(["a1b2c3d4", "b2c3d4e5"]);
     expect(validHostConfigs([{ ...valid, sandbox: "wsl", stateDir: undefined }, { ...valid, id: "b2c3d4e5", sandbox: "windows", stateDir: undefined }], "windows").length).toBe(2);
+  });
+});
+
+describe("a host's safe mode and the journal", () => {
+  test("are kept only as they were made", () => {
+    const valid = { id: "a1b2c3d4", name: "My Mac", sandbox: "none", stateDir: "~/.local/share/pikibun/hosts/a1b2c3d4" };
+    const safeMode = { since: 1, reason: "it exited 3 times within 10 minutes, last with code 1", version: "0.42.0" };
+    expect(validHostConfigs([{ ...valid, safeMode }], "macos")[0]?.safeMode).toEqual(safeMode);
+    expect(validHostConfigs([{ ...valid, safeMode: { since: "now", reason: "r" } }], "macos")[0]).toEqual(valid);
+    expect(validHostConfigs([{ ...valid, safeMode: { since: 1, reason: "r", version: "$(touch owned)" } }], "macos")[0]?.safeMode).toEqual({ since: 1, reason: "r" });
+    expect(validJournal([
+      { at: 1, environment: "native", kind: "rollback", message: "Went back" },
+      { at: 2, environment: "native", kind: "party", message: "x" },
+      { at: 3, environment: "wsl:Ubuntu", host: "../x", kind: "safe-mode", message: "y" },
+      { at: "4", environment: "native", kind: "update", message: "z" },
+    ])).toEqual([{ at: 1, environment: "native", kind: "rollback", message: "Went back" }, { at: 3, environment: "wsl:Ubuntu", kind: "safe-mode", message: "y" }]);
+    expect(validJournal("not a list")).toEqual([]);
   });
 });
 
@@ -450,6 +486,32 @@ describe("automatic updates of the command", () => {
     expect(sent().some(line => line.startsWith("install"))).toBe(false);
   });
 
+  test("a newer pikibun that fails its check before the hosts stop is refused: nothing stops or is installed, and only Check now tries it again", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", check: "broken" }, updated);
+    const checks = () => sent().filter(line => line.startsWith("check ")).length;
+    await app.press("id:fake-resume");
+    await app.waitFor("id:local-host-stop-default");
+    await app.press("id:this-computer-auto-update-toggle");
+    await app.waitUntil(() => showsText("pikibun 0.42.0 failed its check (pikibun --version failed (SyntaxError: Unexpected token 'export')), so it wasn't installed."));
+    expect(sent()).toContain("check pikibun@0.42.0 <default>");
+    expect(sent().indexOf("npm provenance 0.42.0")).toBeLessThan(sent().indexOf("check pikibun@0.42.0 <default>"));
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+    expect(sent()).not.toContain(JSON.stringify({ type: "stop" }));
+    expect(app.shows("id:local-host-stop-default")).toBe(true);
+    expect(JSON.parse(app.storage()[COMMAND_ROLLED_BACK_KEY]!)).toEqual({ native: "0.42.0" });
+    expect(app.storage()[COMMAND_AUTO_VERSION_KEY]).toBeUndefined();
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => sent().filter(line => line === "npm latest").length === 2);
+    await app.waitUntil(() => !app.shows("text:Asking npm for pikibun's latest version…"));
+    expect(checks()).toBe(1);
+    await app.waitUntil(() => showsText("It was refused or rolled back here, so Pikibun leaves it: Check now tries it again."));
+    await app.press("id:this-computer-auto-update-check");
+    await app.waitUntil(() => checks() === 2);
+    expect(sent().some(line => line.startsWith("install"))).toBe(false);
+    await app.press("text:Recent activity");
+    await app.waitUntil(() => showsText("warning: Didn't update pikibun to 0.42.0: pikibun --version failed (SyntaxError: Unexpected token 'export'). This Mac stays at 0.40.0, and nothing was stopped."));
+  });
+
   test("the app's own update keeps the newer pikibun installed automatically, unless they were turned off", async () => {
     const kept = await openPanel({ ...current }, { [COMMAND_UPDATED_KEY]: "0.35.0", [COMMAND_AUTO_UPDATE_KEY]: "on", [COMMAND_AUTO_VERSION_KEY]: "0.42.0" });
     await kept.app.waitUntil(() => kept.app.storage()[COMMAND_UPDATED_KEY] === "0.36.0");
@@ -458,6 +520,96 @@ describe("automatic updates of the command", () => {
     await off.app.waitUntil(() => off.app.storage()[COMMAND_UPDATED_KEY] === "0.36.0");
     expect(off.sent()).toContain("install");
     expect(off.sent()).not.toContain("install pikibun@0.42.0");
+  });
+});
+
+describe("supervising the hosts it starts", () => {
+  const host = { id: "default", name: "My Mac", sandbox: "none", resume: { unsandboxedConsent: true } };
+  const current = { enrolled: MINE, appVersion: "0.36.0", cliVersion: "0.40.0", reports: "0.40.0", ownCopy: "0.40.0", id: "default" };
+  const saved = (extra: Record<string, unknown> = {}) => ({ [COMMAND_UPDATED_KEY]: "0.36.0", [HOSTS_KEY]: JSON.stringify([{ ...host, ...extra }]) });
+  const auto = { ...saved(), [COMMAND_AUTO_UPDATE_KEY]: "on" };
+  const starts = (sent: () => string[]) => sent().filter(line => line.startsWith("{\"type\":\"start\""));
+  const plain = JSON.stringify({ type: "start", name: "My Mac", unsandboxedConsent: true });
+  const safe = JSON.stringify({ type: "start", name: "My Mac", unsandboxedConsent: true, safeMode: true });
+
+  test("an update whose host exits within a minute of coming online is rolled back to the version before, remembered, and journalled on the host's page", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", crashVersion: "0.42.0", stayMs: 2000 }, auto);
+    await app.press("id:fake-resume");
+    await app.waitFor("id:this-computer-stop");
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => showsText("Went back from pikibun 0.42.0 to 0.40.0: My Mac exited (code 1) less than a second after it came online."));
+    await app.waitUntil(() => starts(sent).length === 3 && showsText(`hosts: ${MINE}=connected`));
+    const at = (line: string) => sent().indexOf(line);
+    expect(at("check pikibun@0.42.0 <default>")).toBeLessThan(at(JSON.stringify({ type: "stop" })));
+    expect(at(JSON.stringify({ type: "stop" }))).toBeLessThan(at("install pikibun@0.42.0"));
+    expect(at("install pikibun@0.42.0")).toBeLessThan(at("install pikibun@0.40.0"));
+    expect(showsText("Updated pikibun from 0.40.0 to 0.42.0, npm's latest, after it passed its check.")).toBe(true);
+    expect(JSON.parse(app.storage()[COMMAND_ROLLED_BACK_KEY]!)).toEqual({ native: "0.42.0" });
+    expect(app.storage()[COMMAND_AUTO_VERSION_KEY]).toBeUndefined();
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].resume).toEqual({ unsandboxedConsent: true });
+    expect((JSON.parse(app.storage()[HOST_JOURNAL_KEY]!) as { kind: string }[]).map(entry => entry.kind)).toEqual(["update", "rollback"]);
+    await app.waitUntil(() => app.texts().includes("checking npm: no"));
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => sent().filter(line => line === "npm latest").length === 2);
+    await app.waitUntil(() => app.texts().includes("checking npm: no"));
+    expect(sent().filter(line => line.startsWith("check ")).length).toBe(1);
+    expect(sent().filter(line => line === "install pikibun@0.42.0").length).toBe(1);
+    await app.press("text:Recent activity");
+    await app.waitUntil(() => showsText("My Mac exited (code 1) less than a second after it came online, so Pikibun goes back to pikibun 0.40.0 on this Mac."));
+  });
+
+  test("an update whose command fails before its host is ready is rolled back too, with what it said", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, latest: "0.42.0", brokenVersion: "0.42.0" }, auto);
+    await app.press("id:fake-resume");
+    await app.waitFor("id:this-computer-stop");
+    await app.press("id:fake-auto-check");
+    await app.waitUntil(() => showsText("Went back from pikibun 0.42.0 to 0.40.0: My Mac didn't start on it (The host could not start: SyntaxError: Unexpected token 'export')."));
+    await app.waitUntil(() => showsText(`hosts: ${MINE}=connected`));
+    expect(sent()).toContain("install pikibun@0.40.0");
+    expect(JSON.parse(app.storage()[COMMAND_ROLLED_BACK_KEY]!)).toEqual({ native: "0.42.0" });
+  });
+
+  test("a host that exits is started again, and after three exits within ten minutes it starts in safe mode, until Start normally", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, crashStarts: 3 }, saved());
+    await app.press("id:fake-resume");
+    await app.waitUntil(() => starts(sent).length === 4 && showsText(`hosts: ${MINE}=connected`));
+    expect(starts(sent)).toEqual([plain, plain, plain, safe]);
+    await app.waitFor("id:local-host-safe-mode");
+    await app.waitUntil(() => showsText("Started My Mac in safe mode, with only the extensions built into pikibun 0.40.0: it exited 3 times within 10 minutes, last with code 1."));
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].safeMode).toMatchObject({ reason: "it exited 3 times within 10 minutes, last with code 1", version: "0.40.0" });
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].resume).toEqual({ unsandboxedConsent: true });
+    await app.press("id:local-host-start-normally");
+    await app.waitUntil(() => starts(sent).length === 5 && showsText(`hosts: ${MINE}=connected`));
+    expect(starts(sent)[4]).toBe(plain);
+    await app.waitUntil(() => !app.shows("id:local-host-safe-mode"));
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].safeMode).toBeUndefined();
+    expect(showsText("My Mac left safe mode: you chose Start normally. It starts with its extensions again.")).toBe(true);
+    expect((JSON.parse(app.storage()[HOST_JOURNAL_KEY]!) as { kind: string; host?: string }[]).map(entry => [entry.kind, entry.host])).toEqual([["safe-mode", "default"], ["normal", "default"]]);
+    await app.press("text:Recent activity");
+    await app.waitUntil(() => showsText("The host process exited unexpectedly (code 1); Pikibun starts it again in less than a second."));
+  });
+
+  test("safe mode holds through a restart of the app and ends with another version of pikibun; a host that exits in it isn't started again", async () => {
+    const kept = { since: 1, reason: "it exited 3 times within 10 minutes, last with code 1", version: "0.40.0" };
+    const same = await openPanel({ ...current, crashSafe: true }, saved({ safeMode: kept }));
+    await same.app.press("id:fake-resume");
+    await same.app.waitUntil(() => same.showsText("The host process exited unexpectedly (code 1) in safe mode, so Pikibun doesn't start it again by itself."));
+    expect(starts(same.sent)).toEqual([safe]);
+    expect(JSON.parse(same.app.storage()[HOSTS_KEY]!)[0].resume).toBeUndefined();
+    const newer = await openPanel({ ...current }, saved({ safeMode: { ...kept, version: "0.39.0" } }));
+    await newer.app.press("id:fake-resume");
+    await newer.app.waitUntil(() => newer.showsText(`hosts: ${MINE}=connected`));
+    expect(starts(newer.sent)).toEqual([plain]);
+    await newer.app.waitUntil(() => newer.showsText("My Mac left safe mode: it runs pikibun 0.40.0 now, not 0.39.0. It starts with its extensions again."));
+    expect(newer.app.shows("id:local-host-safe-mode")).toBe(false);
+  });
+
+  test("a command without safe mode isn't started again after its third exit", async () => {
+    const { app, sent, showsText } = await openPanel({ ...current, crashStarts: 5, noSafeMode: true }, saved());
+    await app.press("id:fake-resume");
+    await app.waitUntil(() => showsText("pikibun 0.40.0 can't start in safe mode, so Pikibun doesn't start it again by itself."));
+    expect(starts(sent).length).toBe(3);
+    expect(JSON.parse(app.storage()[HOSTS_KEY]!)[0].safeMode).toBeUndefined();
   });
 });
 

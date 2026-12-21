@@ -2,9 +2,10 @@ import { readFile } from "fs/promises";
 import { platform, signal, Storage, untracked, type Signal } from "nsh";
 import nshProcess from "process";
 import { APP_VERSION, CLI_VERSION } from "../app-version";
-import type {
-  HostEvent, HostIdentity, HostInspection, HostRequest, HostState, LoginEvent, LoginMethodType, LoginPrompt, LoginProvider,
+import {
+  SAFE_MODE_FEATURE, type HostEvent, type HostIdentity, type HostInspection, type HostRequest, type HostState, type LoginEvent, type LoginMethodType, type LoginPrompt, type LoginProvider,
 } from "../../../../packages/shared/src/app-host-protocol";
+import { checkNewCommand } from "./command-check";
 import {
   appCliFolder, CommandChannel, commandDirectory, commandProblem, commandVersion, installCommand, NVM_INSTALL, parseWslList, pikibunCommand, plainOutput, spawnPikibun, WSL, WSL_DISTRO,
   wslInstallCommand, type CommandLink, type CommandTarget, type LaunchProblem, type LogLine,
@@ -142,6 +143,7 @@ export interface CommandUpdate {
   commandVersion?(target: HostTarget): Promise<string | null>;
   latest?(): Promise<string | null>;
   provenance?(version: string): Promise<string | null>;
+  check?(target: HostTarget, version: string, stateDirs: readonly (string | undefined)[], say: (line: string) => void): Promise<string | null>;
 }
 
 export const NPM_LATEST = "https://registry.npmjs.org/pikibun/latest";
@@ -153,7 +155,9 @@ export async function npmLatest(): Promise<string | null> {
   return typeof body.version === "string" && isVersion(body.version) ? body.version : null;
 }
 
-const defaultUpdate: CommandUpdate = { appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest, provenance: version => npmProvenance(version) };
+const defaultUpdate: CommandUpdate = {
+  appVersion: APP_VERSION, ownCopy: ownCopyVersion, cliVersion: CLI_VERSION, commandVersion, latest: npmLatest, provenance: version => npmProvenance(version), check: checkNewCommand,
+};
 let commandUpdate: CommandUpdate = defaultUpdate;
 export function setCommandUpdate(next: CommandUpdate): void { commandUpdate = next; }
 
@@ -167,6 +171,75 @@ const AUTO_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 export const commandAutoUpdate = signal(false);
 export const commandAutoCheck = signal<{ at: number; latest?: string; error?: string } | null>(null);
 export const commandAutoChecking = signal(false);
+
+export const COMMAND_ROLLED_BACK_KEY = "pikibun.commandRolledBack";
+export const HOST_JOURNAL_KEY = "pikibun.hostJournal";
+const JOURNAL_LIMIT = 40;
+
+export interface Supervision { startMs: number; stayMs: number; crashes: number; crashWindowMs: number; restartMs: number }
+const SUPERVISION: Supervision = { startMs: 2 * 60_000, stayMs: 60_000, crashes: 3, crashWindowMs: 10 * 60_000, restartMs: 5_000 };
+let supervision = SUPERVISION;
+export function setSupervision(next: Partial<Supervision>): void { supervision = { ...SUPERVISION, ...next }; }
+export function currentSupervision(): Supervision { return supervision; }
+
+export function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 1) return "less than a second";
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = Math.round(seconds / 60);
+  return `${minutes === 1 ? "a" : minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export interface Watch { done: Promise<string | undefined>; cancel(): void }
+
+function firstFailure(watches: Promise<string | undefined>[]): Promise<string | undefined> {
+  return new Promise(resolve => {
+    let left = watches.length;
+    if (!left) { resolve(undefined); return; }
+    for (const watch of watches) void watch.then(failed => { if (failed) resolve(failed); else if (--left === 0) resolve(undefined); });
+  });
+}
+
+export type JournalKind = "update" | "refused" | "rollback" | "safe-mode" | "normal";
+export interface JournalEntry { at: number; environment: string; host?: string; kind: JournalKind; message: string }
+const journalKinds: ReadonlySet<string> = new Set(["update", "refused", "rollback", "safe-mode", "normal"]);
+
+export function validJournal(value: unknown): JournalEntry[] {
+  if (!Array.isArray(value)) return [];
+  return (value as Record<string, unknown>[]).flatMap(item => {
+    if (!item || typeof item !== "object" || typeof item.at !== "number" || !Number.isFinite(item.at) || typeof item.environment !== "string"
+      || typeof item.kind !== "string" || !journalKinds.has(item.kind) || typeof item.message !== "string") return [];
+    const host = typeof item.host === "string" && HOST_ID.test(item.host) ? item.host : undefined;
+    return [{ at: item.at, environment: item.environment.slice(0, 100), ...(host ? { host } : {}), kind: item.kind as JournalKind, message: item.message.slice(0, 1000) }];
+  }).slice(-JOURNAL_LIMIT);
+}
+
+export const hostJournal = signal<JournalEntry[]>([]);
+let journalLoading: Promise<void> | undefined;
+
+function loadJournal(): Promise<void> {
+  journalLoading ??= Storage.getItem(HOST_JOURNAL_KEY).catch(() => null).then(raw => {
+    const kept = validJournal(parse(raw));
+    hostJournal.update(list => [...kept, ...list].slice(-JOURNAL_LIMIT));
+  });
+  return journalLoading;
+}
+
+async function record(entry: Omit<JournalEntry, "at">): Promise<void> {
+  await loadJournal();
+  hostJournal.update(list => [...list, { at: Date.now(), ...entry }].slice(-JOURNAL_LIMIT));
+  await Storage.setItem(HOST_JOURNAL_KEY, JSON.stringify(untracked(hostJournal))).catch(() => undefined);
+}
+
+export function journalOf(host: LocalHost): JournalEntry[] {
+  void loadJournal();
+  return hostJournal().filter(entry => entry.environment === host.environment.key && (entry.host === undefined || entry.host === host.id)).slice(-10).reverse();
+}
+
+export const rolledBack = signal<Record<string, string>>({});
+
 const provenanceChecks = new Map<string, Promise<string | null>>();
 const refusedProvenance = new Set<string>();
 
@@ -191,10 +264,14 @@ const autoVersion = signal<string | null>(null);
 let autoLoading: Promise<void> | undefined;
 
 function loadAutoUpdate(): Promise<void> {
-  autoLoading ??= Promise.all([Storage.getItem(COMMAND_AUTO_UPDATE_KEY).catch(() => null), Storage.getItem(COMMAND_AUTO_VERSION_KEY).catch(() => null)])
-    .then(([on, version]) => {
+  autoLoading ??= Promise.all([COMMAND_AUTO_UPDATE_KEY, COMMAND_AUTO_VERSION_KEY, COMMAND_ROLLED_BACK_KEY].map(key => Storage.getItem(key).catch(() => null)))
+    .then(([on, version, back]) => {
       commandAutoUpdate.set(on === "on");
       autoVersion.set(version && isVersion(version) ? version : null);
+      const kept = parse(back ?? null);
+      rolledBack.set(kept && typeof kept === "object" && !Array.isArray(kept)
+        ? Object.fromEntries(Object.entries(kept as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && isVersion(entry[1])))
+        : {});
     });
   return autoLoading;
 }
@@ -267,9 +344,11 @@ export class LocalEnvironment {
   readonly logs = signal<LogLine[]>([]);
   readonly stale = signal<StaleCommand | null>(null);
   readonly updatingTo = signal<string | null>(null);
+  readonly trial = signal<{ version: string; previous: string; phase: "checking" | "watching" | "rolling back" } | null>(null);
   private updated?: Promise<void>;
   private autoRun?: Promise<void>;
   private autoFailed?: string;
+  private busy = false;
   private installDone: Promise<void> = Promise.resolve();
   private readonly users = new Set<CommandUser>();
   private readonly versions = new Map<CommandUser, string>();
@@ -381,35 +460,130 @@ export class LocalEnvironment {
   }
 
   async autoUpdate(latest: string, options: { retry?: boolean } = {}): Promise<void> {
-    if (!hostsHere || !isVersion(latest) || this.autoRun) return;
+    if (!hostsHere || !isVersion(latest) || this.autoRun || this.busy) return;
     await this.commandUpdated();
     while (untracked(this.installing)) { await this.installDone; await this.commandUpdated(); }
-    if (this.autoRun) return;
-    if (this.autoFailed === latest && !options.retry) return;
+    if (this.autoRun || this.busy) return;
+    if ((this.autoFailed === latest || untracked(rolledBack)[this.key] === latest) && !options.retry) return;
     const has = await this.installedVersion();
-    if (!has || !isVersion(has) || compareVersions(latest, has) !== 1 || this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
+    if (!has || !isVersion(has) || compareVersions(latest, has) !== 1 || this.autoRun || this.busy || untracked(this.installing) || untracked(this.updating)) return;
     const problem = await provenanceProblem(latest);
     if (problem) {
       commandAutoCheck.set({ at: Date.now(), latest, error: `${problem}, so it wasn't installed.` });
       this.log("warning", `${problem}, so the pikibun ${this.wsl ? "in" : "on"} ${this.where()} stays at ${has}. Pikibun checks again at its next check.`);
       return;
     }
-    if (this.autoRun || untracked(this.installing) || untracked(this.updating)) return;
-    const running = localHosts().all().filter(host => host.environment === this && untracked(host.state) !== "stopped");
-    const install = this.runAutoInstall(latest, has, running);
+    if (this.autoRun || this.busy || untracked(this.installing) || untracked(this.updating)) return;
+    this.busy = true;
+    try { await this.update(latest, has); }
+    finally { this.busy = false; }
+  }
+
+  private async update(latest: string, has: string): Promise<void> {
+    const running = () => localHosts().all().filter(host => host.environment === this && untracked(host.state) !== "stopped");
+    if (await this.refused(latest, has, running().map(host => host.stateDir))) return;
+    if (untracked(this.installing) || untracked(this.updating)) return;
+    const before = untracked(autoVersion);
+    const install = this.runAutoInstall(latest, has, running());
     const run = install.then(() => undefined, () => undefined);
     this.autoRun = run;
-    let stopped: LocalHost[] = [];
-    try { stopped = await install; }
+    let outcome: { stopped: LocalHost[]; installed: boolean } = { stopped: [], installed: false };
+    try { outcome = await install; }
     finally { if (this.autoRun === run) this.autoRun = undefined; }
-    for (const host of stopped) {
+    if (!outcome.installed) { await this.startAgain(outcome.stopped, "after the update"); return; }
+    await record({ environment: this.key, kind: "update", message: `Updated pikibun from ${has} to ${latest}, npm's latest, after it passed its check.` });
+    const failed = await this.onTrial(outcome.stopped, latest, has);
+    if (failed) await this.rollBack(latest, has, outcome.stopped, failed, before);
+    else if (outcome.stopped.length) this.log("info", `${outcome.stopped.map(host => host.name()).join(", ")} came online on pikibun ${latest} and stayed up: the update holds.`);
+  }
+
+  private async refused(latest: string, has: string, stateDirs: (string | undefined)[]): Promise<boolean> {
+    const check = commandUpdate.check;
+    if (!check) return false;
+    this.trial.set({ version: latest, previous: has, phase: "checking" });
+    let problem: string | null;
+    try { problem = await check(this.target, latest, [...new Set(stateDirs)], line => this.log("info", line)); }
+    catch (error) { problem = `the check couldn't run (${failure(error)})`; }
+    finally { this.trial.set(null); }
+    if (!problem) { this.log("info", `pikibun ${latest} passed its check ${this.wsl ? "in" : "on"} ${this.where()}.`); return false; }
+    await this.remember(latest);
+    const message = `Didn't update pikibun to ${latest}: ${problem}. ${this.title()} stays at ${has}, and nothing was stopped.`;
+    commandAutoCheck.set({ at: Date.now(), latest, error: `pikibun ${latest} failed its check (${problem}), so it wasn't installed.` });
+    this.log("warning", `${message} Pikibun doesn't install ${latest} by itself again: Check now under Updates tries it again.`);
+    await record({ environment: this.key, kind: "refused", message });
+    return true;
+  }
+
+  private async remember(version: string): Promise<void> {
+    rolledBack.update(versions => ({ ...versions, [this.key]: version }));
+    await Storage.setItem(COMMAND_ROLLED_BACK_KEY, JSON.stringify(untracked(rolledBack))).catch(() => undefined);
+  }
+
+  private async startAgain(hosts: LocalHost[], when: string): Promise<void> {
+    for (const host of hosts) {
       const resume = untracked(host.config).resume;
-      const outcome = await host.start(resume ? { resume } : {}).catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : String(error) }));
-      if (!outcome.ok) this.log("warning", `${host.name()} didn't start again after the update${outcome.error ? `: ${outcome.error}` : ""}. Start it under Local hosts, or it starts again the next time Pikibun opens.`);
+      const outcome = await host.start(resume ? { resume } : {}).catch((error: unknown) => ({ ok: false, error: failure(error) }));
+      if (!outcome.ok) this.log("warning", `${host.name()} didn't start again ${when}${outcome.error ? `: ${outcome.error}` : ""}. Start it under Local hosts, or it starts again the next time Pikibun opens.`);
     }
   }
 
-  private async runAutoInstall(latest: string, has: string, running: LocalHost[]): Promise<LocalHost[]> {
+  private async onTrial(hosts: LocalHost[], latest: string, has: string): Promise<string | undefined> {
+    if (!hosts.length) return undefined;
+    this.trial.set({ version: latest, previous: has, phase: "watching" });
+    const watches: Watch[] = [];
+    try {
+      for (const host of hosts) {
+        const watch = host.watch(supervision.startMs, supervision.stayMs);
+        watches.push(watch);
+        const resume = untracked(host.config).resume;
+        const outcome = await host.start(resume ? { resume } : {}).catch((error: unknown) => ({ ok: false, error: failure(error) }));
+        if (!outcome.ok) {
+          const problem = untracked(this.problem);
+          const why = outcome.error ?? (problem?.kind === "failed" ? problem.message : undefined);
+          return `${host.name()} didn't start on it${why ? ` (${why})` : ""}`;
+        }
+      }
+      return await firstFailure(watches.map(watch => watch.done));
+    } finally {
+      for (const watch of watches) watch.cancel();
+      this.trial.set(null);
+    }
+  }
+
+  private async rollBack(latest: string, has: string, hosts: LocalHost[], reason: string, before: string | null): Promise<void> {
+    this.updating.set(true);
+    this.trial.set({ version: latest, previous: has, phase: "rolling back" });
+    try {
+      this.log("warning", `${reason}, so Pikibun goes back to pikibun ${has} ${this.wsl ? "in" : "on"} ${this.where()}.`);
+      for (const host of hosts) await host.stop({ keepResume: true }).catch(() => undefined);
+      await this.remember(latest);
+      if (untracked(autoVersion) === latest) {
+        autoVersion.set(before);
+        await (before ? Storage.setItem(COMMAND_AUTO_VERSION_KEY, before) : Storage.removeItem(COMMAND_AUTO_VERSION_KEY)).catch(() => undefined);
+      }
+      const reinstall = this.runInstall(has);
+      const run = reinstall.then(() => undefined, () => undefined);
+      this.autoRun = run;
+      let installed: Awaited<typeof reinstall>;
+      try { installed = await reinstall; }
+      finally { if (this.autoRun === run) this.autoRun = undefined; }
+      const { lines, result } = installed;
+      const npm = result.code !== 0 ? (result.error || lastLines(lines) || `exit code ${result.code ?? "unknown"}`) : undefined;
+      const message = npm
+        ? `Tried to go back from pikibun ${latest} to ${has}: ${reason}. npm couldn't install ${has} (${npm}), so the hosts start with what is installed.`
+        : `Went back from pikibun ${latest} to ${has}: ${reason}.`;
+      commandAutoCheck.set({ at: Date.now(), latest, error: `pikibun ${latest} was rolled back ${this.wsl ? "in" : "on"} ${this.where()} (${reason}).` });
+      this.log(npm ? "error" : "warning", `${message} Pikibun doesn't install ${latest} by itself again: Check now under Updates tries it again.`);
+      await record({ environment: this.key, kind: "rollback", message });
+      await this.restartAll();
+    } finally {
+      this.trial.set(null);
+      this.updating.set(false);
+    }
+    await this.startAgain(hosts, `on pikibun ${has}`);
+  }
+
+  private async runAutoInstall(latest: string, has: string, running: LocalHost[]): Promise<{ stopped: LocalHost[]; installed: boolean }> {
     this.updating.set(true);
     this.updatingTo.set(latest);
     const stopped: LocalHost[] = [];
@@ -419,7 +593,7 @@ export class LocalEnvironment {
         const outcome = await host.stop({ keepResume: true });
         if (!outcome.ok) {
           this.log("warning", `${host.name()} didn't stop${outcome.error ? ` (${outcome.error})` : ""}, so Pikibun's command wasn't updated to ${latest}. Pikibun tries again at its next check.`);
-          return stopped;
+          return { stopped, installed: false };
         }
         stopped.push(host);
       }
@@ -428,14 +602,14 @@ export class LocalEnvironment {
         this.autoFailed = latest;
         const last = lastLines(lines);
         this.log("warning", `npm couldn't update Pikibun's command to ${latest} (${result.error || last || `exit code ${result.code ?? "unknown"}`}). ${this.title()} keeps the ${has} it has. Pikibun tries again once npm has a newer pikibun, or on Check now under Updates.`);
-        return stopped;
+        return { stopped, installed: false };
       }
       this.autoFailed = undefined;
       autoVersion.set(latest);
       await Storage.setItem(COMMAND_AUTO_VERSION_KEY, latest).catch(() => undefined);
       this.log("info", `npm updated pikibun to ${latest} ${this.wsl ? "in" : "on"} ${this.where()}.`);
       await this.restartAll();
-      return stopped;
+      return { stopped, installed: true };
     } finally {
       this.updatingTo.set(null);
       this.updating.set(false);
@@ -555,7 +729,12 @@ export interface LocalHostConfig {
   stateDir?: string;
   models?: ModelChoice[];
   resume?: { unsandboxedConsent: boolean };
+  safeMode?: SafeMode;
 }
+
+export interface SafeMode { since: number; reason: string; version?: string }
+
+type WatchEvent = { kind: "online" } | { kind: "down"; reason: string } | { kind: "stopped" };
 
 const HOSTS_KEY = "pikibun.thisComputer.hosts";
 
@@ -593,6 +772,11 @@ export class LocalHost {
   readonly signIn = signal<(SignInView & { login?: number }) | null>(null);
   private inspectError = false;
   private readonly channel: CommandChannel<HostEvent, HostRequest>;
+  private version?: string;
+  private features = new Set<string>();
+  private crashes: number[] = [];
+  private restartTimer?: ReturnType<typeof setTimeout>;
+  private readonly watchers = new Set<(event: WatchEvent) => void>();
 
   constructor(config: LocalHostConfig, private readonly owner?: HostOwner) {
     this.config = signal(config);
@@ -601,7 +785,11 @@ export class LocalHost {
     this.channel = new CommandChannel<HostEvent, HostRequest>({
       launch: () => launcher(hostArgs(untracked(this.config).stateDir), target), before: () => this.environment.commandUpdated(), eventTypes: hostEventTypes,
       problem: (lines, code) => launchProblem(lines, code, target), subject: "The host",
-      onReady: version => this.environment.started(this.user, version),
+      onReady: (version, features) => {
+        this.version = version;
+        this.features = new Set(features);
+        this.environment.started(this.user, version);
+      },
       failure: (id, message, notReady) => ({ type: "result", id, ok: false, error: { code: notReady ? "unsupported" : "failed", message } }),
       onEvent: event => this.handleEvent(event),
       onOutput: line => this.log("info", line),
@@ -615,6 +803,7 @@ export class LocalHost {
   name(): string { return this.config().name; }
   sandbox(): LocalSandbox { return this.config().sandbox; }
   models(): ModelChoice[] | null { return this.config().models ?? null; }
+  safeMode(): SafeMode | undefined { return this.config().safeMode; }
   problem(): LaunchProblem | null { return this.environment.problem(); }
   where(): string { return this.environment.where(); }
 
@@ -650,7 +839,12 @@ export class LocalHost {
 
   private handleEvent(event: Exclude<HostEvent, HostResult | { type: "ready" }>): void {
     if (event.type === "log") { this.log(event.level, event.message); return; }
-    if (event.type === "failed") { this.fail(event.error.message); return; }
+    if (event.type === "failed") {
+      const watched = this.watchers.size > 0;
+      this.fail(event.error.message, watched);
+      this.notify({ kind: "down", reason: `couldn't start (${event.error.message})` });
+      return;
+    }
     if (event.type === "login") { this.handleLogin(event.login, event.event); return; }
     const previous = untracked(this.state);
     this.state.set(event.state);
@@ -663,13 +857,38 @@ export class LocalHost {
     }
     if (event.state === "connected") this.error.set("");
     if (event.state === "connected" && previous !== "connected") void this.refresh();
+    if (event.state === "connected") this.notify({ kind: "online" });
   }
 
-  private fail(message: string): void {
-    if (untracked(this.config).resume) this.setResume(undefined);
+  private fail(message: string, keepResume = false): void {
+    if (!keepResume && untracked(this.config).resume) this.setResume(undefined);
     this.inspectError = false;
     this.error.set(message);
     this.log("error", message);
+  }
+
+  private notify(event: WatchEvent): void {
+    for (const watcher of [...this.watchers]) watcher(event);
+  }
+
+  watch(startMs: number, stayMs: number): Watch {
+    let finish: (failed?: string) => void = () => undefined;
+    const done = new Promise<string | undefined>(resolve => {
+      let online = 0;
+      let timer = setTimeout(() => finish(`${this.name()} didn't come online within ${duration(startMs)}`), startMs);
+      const watcher = (event: WatchEvent) => {
+        if (event.kind === "stopped") finish();
+        else if (event.kind === "down") finish(`${this.name()} ${event.reason}${online ? ` ${duration(Date.now() - online)} after it came online` : ""}`);
+        else if (!online) {
+          online = Date.now();
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(), stayMs);
+        }
+      };
+      finish = failed => { clearTimeout(timer); this.watchers.delete(watcher); resolve(failed); };
+      this.watchers.add(watcher);
+    });
+    return { done, cancel: () => finish() };
   }
 
   private handleExit(code: number | null | undefined, expected: boolean): void {
@@ -678,7 +897,67 @@ export class LocalHost {
     const wasRunning = untracked(this.state) !== "stopped";
     this.state.set("stopped");
     this.running.set(null);
-    if (!expected) this.fail(`The host process exited unexpectedly (code ${code ?? "unknown"})${wasRunning ? "; the host is offline" : ""}. Start it again when ready.`);
+    if (expected) return;
+    const exited = `The host process exited unexpectedly (code ${code ?? "unknown"})`;
+    if (this.watchers.size) {
+      this.fail(`${exited}.`, true);
+      this.notify({ kind: "down", reason: `exited (code ${code ?? "unknown"})` });
+      return;
+    }
+    const resume = untracked(this.config).resume;
+    if (!wasRunning || !resume) { this.fail(`${exited}${wasRunning ? "; the host is offline" : ""}. Start it again when ready.`); return; }
+    this.crashed(code, exited, resume);
+  }
+
+  private crashed(code: number | null | undefined, exited: string, resume: NonNullable<LocalHostConfig["resume"]>): void {
+    const now = Date.now();
+    const window = supervision.crashWindowMs;
+    this.crashes = [...this.crashes.filter(at => now - at < window), now];
+    const count = this.crashes.length;
+    const version = this.version ? `pikibun ${this.version}` : "its pikibun";
+    if (untracked(this.config).safeMode) {
+      this.fail(`${exited} in safe mode, so Pikibun doesn't start it again by itself. Its Recent activity may say why; start it once that is fixed.`);
+      return;
+    }
+    if (count >= supervision.crashes) {
+      if (!this.features.has(SAFE_MODE_FEATURE)) {
+        this.fail(`${exited}, ${count} times within ${duration(window)}. ${version} can't start in safe mode, so Pikibun doesn't start it again by itself.`);
+        return;
+      }
+      this.crashes = [];
+      this.change({ safeMode: { since: now, reason: `it exited ${count} times within ${duration(window)}, last with code ${code ?? "unknown"}`, ...(this.version ? { version: this.version } : {}) } });
+      this.fail(`${exited}, ${count} times within ${duration(window)}: Pikibun starts it in safe mode, with only the extensions built into ${version}.`, true);
+    } else {
+      this.fail(`${exited}; Pikibun starts it again in ${duration(supervision.restartMs)}.`, true);
+    }
+    clearTimeout(this.restartTimer);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = undefined;
+      void this.start({ resume }).then(outcome => {
+        if (outcome.ok) return;
+        if (untracked(this.config).resume) this.setResume(undefined);
+        this.log("warning", `${untracked(this.config).name} didn't start again after it exited${outcome.error ? `: ${outcome.error}` : ""}.`);
+      });
+    }, supervision.restartMs);
+  }
+
+  private leaveSafeMode(why: string): void {
+    if (!untracked(this.config).safeMode) return;
+    this.change({ safeMode: undefined });
+    const message = `${untracked(this.config).name} left safe mode: ${why}. It starts with its extensions again.`;
+    this.log("info", message);
+    void record({ environment: this.environment.key, host: this.id, kind: "normal", message });
+  }
+
+  async startNormally(): Promise<Outcome> {
+    const resume = untracked(this.config).resume;
+    this.leaveSafeMode("you chose Start normally");
+    this.crashes = [];
+    if (untracked(this.state) !== "stopped") {
+      const stopped = await this.stop({ keepResume: true });
+      if (!stopped.ok) return stopped;
+    }
+    return this.start(resume ? { resume } : {});
   }
 
   private isolation(): { experimentalSandbox?: true } {
@@ -709,9 +988,16 @@ export class LocalHost {
   async start(options: { resume?: { unsandboxedConsent: boolean } } = {}): Promise<Outcome> {
     const { resume } = options;
     if (untracked(this.state) !== "stopped") return { ok: false, error: "The host is already running." };
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
     this.inspectError = false;
     const inspection = await this.refresh();
     if (!inspection) return this.refuse(untracked(this.environment.problem) ? "" : untracked(this.error) || `${this.environment.title()} could not be inspected.`);
+    const kept = untracked(this.config).safeMode;
+    if (kept?.version && this.version && this.version !== kept.version) this.leaveSafeMode(`it runs pikibun ${this.version} now, not ${kept.version}`);
+    const safe = untracked(this.config).safeMode;
+    const safeMode = Boolean(safe) && this.features.has(SAFE_MODE_FEATURE);
+    if (safe && !safeMode) this.log("warning", `${this.version ? `pikibun ${this.version}` : "Its pikibun"} can't start in safe mode, so ${untracked(this.config).name} starts with its extensions.`);
     const offered = this.offeredModels(inspection);
     const name = untracked(this.config).name;
     const mine = await appIdentity.person().catch(() => undefined);
@@ -741,9 +1027,15 @@ export class LocalHost {
       ...(unsandboxedConsent ? { unsandboxedConsent: true } : {}),
       ...(models ? { models: offered.map(model => ({ ...model })) } : {}),
       ...this.isolation(),
+      ...(safeMode ? { safeMode: true } : {}),
     });
     if (!result.ok) return this.refuse(result.error.message);
     this.setResume({ unsandboxedConsent });
+    if (safeMode && safe) {
+      const message = `Started ${name} in safe mode, with only the extensions built into ${this.version ? `pikibun ${this.version}` : "pikibun"}: ${safe.reason}. It starts this way until its sandbox, its models or pikibun's version change, or Start normally.`;
+      this.log("warning", message);
+      void record({ environment: this.environment.key, host: this.id, kind: "safe-mode", message });
+    }
     return { ok: true };
   }
 
@@ -753,6 +1045,9 @@ export class LocalHost {
   }
 
   async stop(options: { keepResume?: boolean } = {}): Promise<Outcome> {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    this.notify({ kind: "stopped" });
     if (!options.keepResume && untracked(this.config).resume) this.setResume(undefined);
     if (!this.channel.running || untracked(this.state) === "stopped") return { ok: true };
     const result = await this.channel.request({ type: "stop" });
@@ -775,6 +1070,7 @@ export class LocalHost {
     if (untracked(this.state) !== "stopped") return { ok: false, error: "Stop the host first: its sandbox changes from its next start." };
     if (untracked(this.signIn)?.state === "running") return { ok: false, error: "Finish or cancel the sign-in first." };
     this.change({ sandbox: choice, resume: undefined });
+    this.leaveSafeMode("its sandbox changed");
     this.inspection.set(null);
     this.error.set("");
     this.log("info", choice === "seatbelt" ? "Sessions run in macOS's own sandbox (experimental) from the host's next start, or without one, after your consent, while it isn't ready."
@@ -786,6 +1082,7 @@ export class LocalHost {
   setModels(models: ModelChoice[] | null): Outcome {
     if (models && !models.length) return { ok: false, error: "Check at least one model, or let Pi choose." };
     this.change({ models: models ?? undefined });
+    this.leaveSafeMode("the models it offers changed");
     if (untracked(this.state) !== "stopped") this.log("info", "The model choice applies from the host's next start.");
     return { ok: true };
   }
@@ -870,7 +1167,11 @@ export class LocalHost {
     return result.ok ? { ok: true } : { ok: false, error: result.error.message };
   }
 
-  shutdown(): Promise<void> { return this.channel.shutdown(); }
+  shutdown(): Promise<void> {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    return this.channel.shutdown();
+  }
 }
 
 const validModels = (value: unknown): ModelChoice[] | undefined => {
@@ -879,6 +1180,13 @@ const validModels = (value: unknown): ModelChoice[] | undefined => {
     : [];
   return models.length ? models : undefined;
 };
+
+function validSafeMode(value: unknown): SafeMode | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { since, reason, version } = value as Record<string, unknown>;
+  if (typeof since !== "number" || !Number.isFinite(since) || typeof reason !== "string") return undefined;
+  return { since, reason: reason.slice(0, 500), ...(typeof version === "string" && isVersion(version) ? { version } : {}) };
+}
 
 export const defaultHostName = (sandbox?: LocalSandbox) => `${platform.os === "macos" ? "My Mac" : "My computer"}${sandbox === "wsl" ? " (WSL)" : ""}`;
 
@@ -904,9 +1212,10 @@ export function validHostConfigs(value: unknown, os: string = platform.os): Loca
     const name = typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 120) : computerTitle;
     const models = validModels(item.models);
     const resume = item.resume && typeof item.resume === "object" ? { unsandboxedConsent: (item.resume as { unsandboxedConsent?: unknown }).unsandboxedConsent === true } : undefined;
+    const safeMode = validSafeMode(item.safeMode);
     configs.push({
       id, name, sandbox, ...(distro ? { distro } : {}), ...(stateDir !== undefined ? { stateDir: stateDir as string } : {}),
-      ...(models ? { models } : {}), ...(resume ? { resume } : {}),
+      ...(models ? { models } : {}), ...(resume ? { resume } : {}), ...(safeMode ? { safeMode } : {}),
     });
   }
   return configs;
