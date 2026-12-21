@@ -44,7 +44,10 @@ the played files (`apps/nsh/src/lib/media-files.ts`). None told the others.
    `POST /api/sessions/:session/media/release`: a message or the Files tab when the view showing it goes or asks again,
    Copy and Download when they are done, a model's companion once the viewer has its bytes. On the web, **Download**
    hands the URL to the page (`page.saveFile`), which clicks a link that the browser follows after the call returns, so
-   the app lets go of it a minute later, as `host.js` does with a URL it made itself.
+   the app lets go of it a minute later, as `host.js` does with a URL it made itself. A release goes to the device's
+   own door, never over the network: in the app's own process, or on the web to the page around the app
+   (`mesh.api`). It fails only when that door, and its store with it, are gone, so the app neither retries it nor
+   waits for it, and the store puts no age limit on a hold.
 5. **The store revokes only what nothing holds, and forgets the key with it.** A snapshot asked with no key goes as
    soon as it is let go, since nothing can ask for it again. A message's snapshot stays for when the message is shown
    again, until the store keeps more than `mediaLimits.keptBytes` (512 MiB): then those that nothing holds go, least
