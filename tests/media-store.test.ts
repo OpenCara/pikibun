@@ -101,6 +101,81 @@ test("a failed read keeps nothing and leaves a message's earlier copy as it was"
   assert.deepEqual(made.revoked, []);
 });
 
+function gated(reads: string[], name: string, body: string) {
+  let open!: () => void;
+  let fail!: (error: Error) => void;
+  const gate = new Promise<void>((resolve, reject) => { open = resolve; fail = reject; });
+  return {
+    open: () => open(),
+    fail: (error: Error) => fail(error),
+    read: async () => {
+      reads.push(name);
+      await gate;
+      return new Blob([body]);
+    },
+  };
+}
+
+test("asks under one key while its read is under way share that read and its copy (#858)", async () => {
+  const made = urls();
+  const store = mediaStore({ urls: made });
+  const reads: string[] = [];
+  const video = gated(reads, "first", "a 200 MB video");
+  const key = "s1\n0:1\nout/demo.mp4";
+  const asks = [store.take(key, false, video.read), store.take(key, false, video.read), store.take(key, false, video.read)];
+  assert.deepEqual(reads, ["first"], "a row asked for again while its file is on its way reads it once");
+  video.open();
+  const [first, second, third] = await Promise.all(asks);
+  assert.equal(second, first);
+  assert.equal(third, first);
+  assert.deepEqual(store.kept(), { urls: 1, bytes: "a 200 MB video".length }, "one copy, not one for each ask");
+  store.release(first);
+  store.release(first);
+  assert.ok(made.live.has(first), "each ask holds the copy until it lets go");
+  store.release(first);
+  assert.deepEqual(made.revoked, [], "the message still keeps it, under the limit");
+  assert.equal(await store.take(key, false, async () => { throw new Error("not read again"); }), first);
+});
+
+test("a retry while a read is under way reads again, takes the message's place, and the asks after it share its read (#858)", async () => {
+  const made = urls();
+  const store = mediaStore({ urls: made });
+  const reads: string[] = [];
+  const old = gated(reads, "old", "before");
+  const retry = gated(reads, "retry", "after");
+  const key = "s1\n0:1\nout/plot.png";
+  const shown = store.take(key, false, old.read);
+  const retried = store.take(key, true, retry.read);
+  const again = store.take(key, false, old.read);
+  assert.deepEqual(reads, ["old", "retry"], "the ask after the retry shares the retry's read");
+  retry.open();
+  const fresh = await retried;
+  assert.equal(await again, fresh);
+  old.open();
+  const stale = await shown;
+  assert.notEqual(stale, fresh);
+  assert.equal(await text(made, stale), "before", "the ask from before the retry gets what it asked for");
+  assert.equal(await store.take(key, false, async () => { throw new Error("not read again"); }), fresh, "the older read, finishing last, doesn't take the message's place");
+  store.release(stale);
+  assert.deepEqual(made.revoked, [stale], "no message keeps the older copy, so it goes when its ask lets go");
+});
+
+test("a read under way that fails fails each ask that shared it, and the next ask reads again (#858)", async () => {
+  const made = urls();
+  const store = mediaStore({ urls: made });
+  const reads: string[] = [];
+  const broken = gated(reads, "broken", "");
+  const key = "s1\n0:1\nclip.mp4";
+  const asks = [store.take(key, false, broken.read), store.take(key, false, broken.read)];
+  broken.fail(new Error("the host went away"));
+  for (const ask of asks) await assert.rejects(ask, /went away/);
+  assert.deepEqual(reads, ["broken"]);
+  const url = await store.take(key, false, async () => new Blob(["clip"]));
+  assert.equal(await text(made, url), "clip", "a failed read leaves nothing under way");
+  await assert.rejects(store.take("s1\n0:2\nclip.mp4", false, () => { throw new Error("refused at once"); }), /refused at once/);
+  assert.equal(await text(made, await store.take("s1\n0:2\nclip.mp4", false, async () => new Blob(["late"]))), "late", "nor does a read that throws before it starts");
+});
+
 test("the URL the page makes is the one it revokes", async () => {
   const store = mediaStore();
   const url = await store.take(undefined, false, async () => new Blob(["RIFF"], { type: "audio/wav" }));
