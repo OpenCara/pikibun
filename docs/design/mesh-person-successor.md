@@ -125,7 +125,8 @@ named, and writing `null` takes none back.
 **Why the removals.** For two reasons:
 
 - A carried device may not sign in the successor at once ([what each device does](#what-each-device-does)). Its
-  removal from the old log keeps what it signed before standing in every workspace meanwhile.
+  removal from the old log keeps standing meanwhile what it signed that the device handing over had seen; once it
+  signs in the successor, everything it signed counts again.
 - A host that doesn't know successors still knows removals. It sees a person with no devices and refuses what they
   sign later, rather than go on counting a device the person has since removed from the successor.
 
@@ -159,8 +160,10 @@ actor's devices ([devices in a workspace](mesh-log.md#devices-in-a-workspace)). 
 - **The answers add up.** A key counts in whatever any log of the chain lets it count in. Whether it is a browser is
   what the newest log that lists or removed it says.
 
-So the past stands: what a device signed before the hand-over counts through its removal from the old log, whether or
-not it ever signs in the successor. And nothing new counts through the old log: a device enrolled there after the
+So the past stands: what a device signed that the hand-over had seen counts through its removal from the old log,
+whether or not it ever signs in the successor, and a carried device that signs there counts for everything it signed.
+What the hand-over hadn't seen of a device left out is dropped, as with any removal
+([failure modes](#failure-modes)). And nothing new counts through the old log: a device enrolled there after the
 hand-over gets nothing, and a removed one that signs as if before gets only what its removal kept.
 
 The answer depends only on the operations of the person's logs. Hosts that hold the same operations of a workspace
@@ -215,7 +218,7 @@ person's, since everyone they share a workspace with must read the same answer f
 | What | Where it was | After the hand-over |
 |---|---|---|
 | Hosts, apps and browsers carried over | The old log | Listed in the successor's founding, in their order, each counting once it signs there; removed from the old log |
-| Devices the person leaves out | The old log | Removed from the old log, with what they signed before standing. A code enrols one again |
+| Devices the person leaves out | The old log | Removed from the old log; what the hand-over had seen of them stands. A code enrols one again |
 | The recovery key | The old log's founding | A new one. The old code can do nothing but name a second successor ([failure modes](#failure-modes)) |
 | `name`, `claim.github` and the other settings | The old log | The successor's founding settings |
 | `trusted.<device>`, `served.<device>` | The old log | The value hosts honour: the latest a full device wrote, never a browser's. A `trusted.` key of a device left out is dropped |
@@ -239,7 +242,8 @@ sets the rest in the successor right after founding it.
 - **A carried app or browser** signs `accept` when it next opens or syncs.
 - **A carried device that is offline, or runs software older than release A,** stays listed in the successor at its
   place, waiting, and counts for nothing new until it signs there, which it does as soon as it hears, once updated.
-  What it signed before stands, through its removal from the old log.
+  Meanwhile, what it signed that the device handing over had seen stands, through its removal from the old log; the
+  rest, which never reached that device, counts again once it signs in the successor.
 - **A device left out** learns that its person's current log doesn't list it. The app says so and asks for a code, and
   `pikibun mesh devices` on a host says so. A code from one of the person's devices enrols it in the successor, as a
   new device.
@@ -336,8 +340,13 @@ can't reach, and says that one older than release A shows itself removed until i
   enrolment it signs in the old log counts for nothing. It can still name a second successor, which freezes the
   identity. So the device that hands over forgets it, the app offers a new backup at once, and the old file and the
   account's copy are to be replaced.
+- **Work the hand-over hadn't seen.** A removal keeps only what its signer had seen, so what a device signed that
+  never reached the device handing over (an offline laptop's change to a workspace, say) stops counting: for a
+  carried device until it signs in the successor, and for a device left out for good, as with any removal today.
+  The device handing over first fetches every workspace from the person's hosts, and names the devices it hasn't
+  heard from, so that the person can bring them online, or wait, before handing over.
 - **A device that never follows.** Listed in the successor, it waits at its place and counts for nothing new, and
-  what it signed before stands. If it is lost, the person removes it from the successor. A device that runs old
+  what the hand-over had seen of it stands. If it is lost, the person removes it from the successor. A device that runs old
   software for ever keeps signing in the old log, which every host that knows successors ignores, and which older
   hosts refuse as a removed device's.
 - **A host offline during the hand-over**: [how hosts and apps learn of it](#how-hosts-and-apps-learn-of-it).
@@ -352,7 +361,8 @@ can't reach, and says that one older than release A shows itself removed until i
 
 - **The top key is still the person**, and can now hand the person over. Someone who suspects their code leaked hands
   over first, to a new code: against a leaked code, that is what a successor adds.
-- **Whoever holds an old code can freeze the identity**, by naming a second successor, until every copy is gone.
+- **Whoever holds an old code can freeze the identity for good**, by naming a second successor at any later time,
+  until every copy is gone.
 - **A host older than release A** shows the person with no devices after a hand-over, until it is updated.
 - **A device left waiting keeps a senior place** until the person removes it, as a lost device does today.
 
@@ -361,7 +371,11 @@ can't reach, and says that one older than release A shows itself removed until i
 1. **The ID stays.** Does a person keep the ID of their first log for good, with nothing signed in any workspace's
    log, rather than every workspace following them to a new ID, which would need each workspace handed over?
 2. **Two successors freeze the person.** Or should hosts follow both, or a workspace's owners choose for their
-   workspace? Freezing is proposed, as the only answer that gives a thief nothing.
+   workspace? Freezing is proposed, as the only answer that gives a thief nothing. Its cost: whoever holds the old
+   recovery code, from a backup made before the hand-over say, can freeze the person for good at any later time. The
+   person then starts again as a new identity, invited again, and loses their places: an owner is appointed again
+   below whoever appoints them, and a workspace whose first owner they were carries on below an empty first place,
+   as for a founder whose key is lost. Following both would instead let that holder act as the person everywhere.
 3. **A lost recovery code means no hand-over.** Should the oldest device be able to hand over a log whose recovery
    code is lost? Proposed: no, since a stolen oldest device could then take the identity from the code.
 4. **#716 as an `accept` operation**, rather than a countersignature field in `enrol`, for the reasons in
