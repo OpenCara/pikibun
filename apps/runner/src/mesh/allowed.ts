@@ -11,13 +11,17 @@ export const allowedLimits = {
   keptMs: 7 * 24 * 3_600_000,
   listedMs: 90 * 24 * 3_600_000,
   clocksApartMs: 5 * 60_000,
+  titleChars: 100,
 } as const;
 
-export type HostEnvironment = "asked" | "inherited";
+export const hostEnvironments = ["asked", "inherited", "unsandboxed"] as const;
+export type HostEnvironment = (typeof hostEnvironments)[number];
 
 export interface AllowedMarks {
   hostEnvironment?: HostEnvironment;
   fromWorkspace?: string;
+  fromSession?: string;
+  fromTitle?: string;
 }
 
 export interface Allowed extends AllowedMarks {
@@ -64,8 +68,15 @@ export type Verdict = "allowed" | "gone" | { reason: RefusedReason; change?: Ref
 
 const text = (value: unknown, most = 200): value is string => typeof value === "string" && value.length > 0 && value.length <= most;
 const optional = (value: unknown): boolean => value === undefined || text(value);
-const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefined || item.hostEnvironment === "asked" || item.hostEnvironment === "inherited") && optional(item.fromWorkspace);
-const marks = (item: AllowedMarks): AllowedMarks => ({ ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}), ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace } : {}) });
+const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefined || (hostEnvironments as readonly unknown[]).includes(item.hostEnvironment))
+  && optional(item.fromWorkspace) && optional(item.fromSession) && (item.fromTitle === undefined || text(item.fromTitle, allowedLimits.titleChars));
+const marks = (item: AllowedMarks): AllowedMarks => ({ ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}), ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace } : {}),
+  ...(item.fromSession ? { fromSession: item.fromSession } : {}), ...(item.fromTitle ? { fromTitle: item.fromTitle } : {}) });
+
+export function askingTitle(title: string): string {
+  const line = title.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  return line.length <= allowedLimits.titleChars ? line : `${line.slice(0, allowedLimits.titleChars - 1).trimEnd()}…`;
+}
 
 function allowance(value: unknown): Allowance | undefined {
   const item = value as Partial<Allowance> | null;
@@ -82,9 +93,9 @@ function refused(value: unknown): Refused | undefined {
 }
 
 const allowanceKey = (item: Allowed, hour: string): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.grant ?? "",
-  item.hostEnvironment ?? "", item.fromWorkspace ?? "", hour]);
+  item.hostEnvironment ?? "", item.fromWorkspace ?? "", item.fromSession ?? "", hour]);
 const refusedKey = (item: Refused): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.hostEnvironment ?? "", item.fromWorkspace ?? "",
-  item.reason, item.change?.id ?? ""]);
+  item.fromSession ?? "", item.reason, item.change?.id ?? ""]);
 
 export class AllowedLedger {
   readonly #entries = new Map<string, Allowance>();
@@ -142,6 +153,7 @@ export class AllowedLedger {
     if (held) {
       held.last = at;
       if (counted) held.count++;
+      if (item.fromTitle) held.fromTitle = item.fromTitle;
     } else {
       this.#entries.set(key, { ...item, hour, first: at, last: at, count: counted ? 1 : 0 });
       if (this.#entries.size > allowedLimits.entries) this.#prune();
@@ -151,6 +163,12 @@ export class AllowedLedger {
 
   entries(): Allowance[] {
     return [...this.#entries.values()].map(item => ({ ...item }));
+  }
+
+  async kept(): Promise<Allowance[]> {
+    await this.load();
+    this.#prune();
+    return this.entries().sort((left, right) => (left.last < right.last ? 1 : left.last > right.last ? -1 : 0));
   }
 
   async review(judge: (item: Allowance) => Promise<Verdict>): Promise<number> {
