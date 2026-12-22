@@ -255,6 +255,59 @@ describe("a session's panel", () => {
     expect([...written].filter(([path]) => path.startsWith("/data/pikibun/media/")).map(([, bytes]) => bytes)).toEqual([clip]);
   });
 
+  test("Files downloads a text file and one without a preview, and says why the host refused one", async () => {
+    const listing = { type: "directory", path: ".", entries: [{ name: "notes.txt", type: "file", size: 5 }, { name: "data.bin", type: "file", size: 3 }, { name: "clip.mp4", type: "file", size: 4096 }], total: 3, truncated: false };
+    const onDisk: Record<string, number[]> = { "notes.txt": [104, 101, 108, 108, 111], "data.bin": [0, 1, 2] };
+    const written = new Map<string, number[]>();
+    const asked: Record<string, unknown>[] = [];
+    const answered: string[] = [];
+    const released: string[] = [];
+    const app = await openPanel({
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=.`]: { body: { files: listing } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=notes.txt`]: { body: { files: { type: "file", path: "notes.txt", size: 5, text: "[redacted]", truncated: false, redacted: true } } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=data.bin`]: { body: { files: { type: "file", path: "data.bin", size: 3, truncated: false, binary: true } } },
+      [`GET ${ORIGIN}/api/sessions/s1/files?path=clip.mp4`]: { body: { files: { type: "file", path: "clip.mp4", size: 4096, truncated: false, binary: true } } },
+      [`POST ${ORIGIN}/api/sessions/s1/media`]: (request: { body?: string | null }) => {
+        const body = JSON.parse(request.body ?? "{}") as { path: string };
+        asked.push(body);
+        const bytes = onDisk[body.path];
+        if (!bytes) return { status: 413, body: { error: "This file is too large for this host." } };
+        const url = held(bytes, "application/octet-stream");
+        answered.push(url);
+        return { body: { media: { url, path: body.path, kind: "file", mimeType: "application/octet-stream" } } };
+      },
+      [`POST ${ORIGIN}/api/sessions/s1/media/release`]: (request: { body?: string | null }) => { released.push(JSON.parse(request.body ?? "{}").url); return { body: { ok: true } }; },
+    }, { modules: { "fs/promises": writes(written, ["data.bin"]), os: { homedir: "/Users/ada" }, process: { "default.dataDir": "/data/pikibun" } } });
+    await app.press("text:Files");
+    await app.waitFor("id:file-notes.txt");
+    await app.press("id:file-notes.txt");
+    await app.waitFor("id:file-actions");
+    expect(app.texts().join(" ")).toContain("A download holds the file as it is, the secret included.");
+    await app.press("label:Download notes.txt");
+    await app.waitFor("text:Saved to /Users/ada/Downloads/notes.txt");
+    expect(written.get("/Users/ada/Downloads/notes.txt")).toEqual(onDisk["notes.txt"]);
+    expect(app.shows("label:Show in folder")).toBe(true);
+    await app.press("label:Copy the path of notes.txt");
+    await app.waitFor("text:Path copied");
+    expect(app.clipboard()).toBe("notes.txt");
+    await app.press("id:file-back");
+    await app.waitFor("id:file-data.bin");
+    await app.press("id:file-data.bin");
+    await app.waitFor("text:No preview");
+    await app.press("label:Download data.bin");
+    await app.waitFor("text:Saved to /Users/ada/Downloads/data (1).bin");
+    expect(written.get("/Users/ada/Downloads/data (1).bin")).toEqual(onDisk["data.bin"]);
+    expect(asked).toEqual([{ path: "notes.txt", download: true }, { path: "data.bin", download: true }]);
+    await app.waitUntil(() => released.length === 2);
+    expect(released).toEqual(answered);
+    await app.press("id:file-back");
+    await app.waitFor("id:file-clip.mp4");
+    await app.press("id:file-clip.mp4");
+    await app.waitFor("text:This file is too large for this host.");
+    await app.press("label:Download clip.mp4");
+    await app.waitUntil(() => asked.some(body => body.path === "clip.mp4" && body.download === true));
+  });
+
   test("Browser says when the agent hasn't used it", async () => {
     const app = await openPanel();
     await app.press("text:Browser");

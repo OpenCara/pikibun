@@ -243,6 +243,14 @@ The app deletes every file of a folder in two places (`emptyFolder` in `apps/nsh
 
 A download kept on a computer offers **Show in folder** (`AssetActions`), which hands the path the app just wrote to Native Shell 0.10's `revealPath` (`nsh/desktop`): the file manager selects it, and nothing is opened or run, unlike `openPath`, which the app doesn't use. The path is the one `saveDownload` returned, inside `~/Downloads`, which `nsh.json`'s `fs.read` already grants; a terminal, a phone and a page offer none.
 
+## Downloads from the Files tab
+
+**Download** in the session panel's Files tab saves any file of the worktree, not only media (`download` in `POST /api/sessions/:session/media`).
+
+- **No new reach.** The host reads it as it reads media (`RunnerSession.readRange`): with the session's `write` permission, through the sandbox, confined to the worktree, and up to `previewMiB`. That action never looked at a file's type; only the app did.
+- **Secrets are not hidden in it.** The preview redacts what looks like a secret, and a download is the file's exact bytes, since a changed file would be a broken one. A collaborator can already have the agent read or send any of these files, so the redaction guards against showing a secret by accident, not against them. The preview's **Secret hidden** notice says that the download holds it.
+- **Never a page.** A file that isn't media gets the type `application/octet-stream`, so an HTML or SVG file's `blob:` URL, which has the app's origin on the web, doesn't open as a document there.
+
 ## The pull request reviewer
 
 The session panel's **Review** tab shows the session's pull request: its description, commits, checks, reviews and each changed file's diff (`GET /api/sessions/:id/pull-request`, `sessionPullRequestReview` in `apps/server/src/authority/pull-request-review.ts`). The Pikibun server reads it from GitHub with the session owner's stored sign-in, for whoever opened the tab, so the route is held to what the agent's `github_read` already gives the same people:

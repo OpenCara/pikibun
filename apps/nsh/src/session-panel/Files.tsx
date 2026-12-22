@@ -4,7 +4,11 @@ import { fileBrowserLimits, type FileEntry, type SessionFiles, type SessionRecor
 import { mediaType } from "../../../../packages/shared/src/media";
 import { errorMessage, REDACTED, segment } from "../shared";
 import { createResource } from "../lib/resource";
-import { showMediaLink, type MediaLink } from "../lib/media-links";
+import { writeClipboard } from "../lib/clipboard";
+import { downloadName } from "../lib/download-paths";
+import { pageReadsDownloadFor, saveDownload } from "../lib/downloads";
+import { showMediaLink, withMediaLink, type MediaLink } from "../lib/media-links";
+import { AssetActions } from "../components/AssetActions";
 import { WorktreeMedia } from "../components/Media";
 import { Icon, type IconName } from "../icons";
 import { monospace, palette, radius, text } from "../theme";
@@ -148,6 +152,15 @@ function LargeImage(props: { sessionId: string; path: string; revision: number }
   );
 }
 
+function FileActions(props: { sessionId: string; path: string }) {
+  const name = () => props.path.slice(props.path.lastIndexOf("/") + 1);
+  return (
+    <AssetActions testID="file-actions" name={name()} copyLabel={`Copy the path of ${name()}`} copiedNotice="Path copied"
+      copy={() => writeClipboard(props.path)}
+      download={() => withMediaLink(props.sessionId, props.path, link => saveDownload(downloadName(props.path), { url: link.url }), { download: true, releaseAfterMs: pageReadsDownloadFor() })} />
+  );
+}
+
 function FilePreview(props: { sessionId: string; path: string; onBack: () => void; onDirectory: (path: string) => void }) {
   const preview = createResource<{ files: SessionFiles }>(() => filesHref(props.sessionId, props.path));
   const refreshed = signal(0);
@@ -170,7 +183,8 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
           {current => (
             <View style={{ gap: 12 }}>
               <Small>{`${formatBytes(current().size)}${current().text !== undefined && current().truncated ? ` · showing the first ${formatBytes(fileBrowserLimits.textBytes)}` : ""}`}</Small>
-              <If when={current().redacted}><Banner title="Secret hidden">{`Something that looks like a secret is shown as ${REDACTED}, as in the conversation.`}</Banner></If>
+              <FileActions sessionId={props.sessionId} path={props.path} />
+              <If when={current().redacted}><Banner title="Secret hidden">{`Something that looks like a secret is shown as ${REDACTED}, as in the conversation. A download holds the file as it is, the secret included.`}</Banner></If>
               <If when={current().text !== undefined}>
                 <If when={current().text} else={<EmptyState title="Empty file" />}>
                   <If when={/\.svg$/i.test(props.path) && !current().truncated} else={<CodeView text={current().text ?? ""} path={props.path} />}>
@@ -188,7 +202,7 @@ function FilePreview(props: { sessionId: string; path: string; onBack: () => voi
                   </If>
                 }>
                 {kind => (
-                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} revision={refreshed()} />}>
+                  <If when={kind() === "image"} else={<WorktreeMedia sessionId={props.sessionId} path={props.path} revision={refreshed()} withoutActions />}>
                     <LargeImage sessionId={props.sessionId} path={props.path} revision={refreshed()} />
                   </If>
                 )}
