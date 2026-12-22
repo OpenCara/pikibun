@@ -27,7 +27,7 @@ import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import { trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
-import { openSudoPassword, sealSudoPassword } from "../packages/shared/src/sudo-seal.js";
+import { sealSudoPassword } from "../packages/shared/src/sudo-seal.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
 import type { ModelDefinition, Schedule, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
@@ -475,7 +475,7 @@ test("sudo's prompt reaches the host's own person in their own session, who answ
   const solo = await mine.logs.foundWorkspace("Solo");
   await until(async () => { await ana.client.sync(); return (await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces; }, found => found.some(item => item.id === solo && item.members === 1), "the app knowing the workspace its person is alone in");
   const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${solo}/models`), found => found.models.length > 0, "the host offering its models there");
-  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: solo, modelId: offered.models[0]!.id, title: "As root", hostEnvironment: true })).session;
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: solo, modelId: offered.models[0]!.id, title: "As root" })).session;
   const path = `/api/sessions/${made.id}`;
   const followed = live(ana, made.id);
   t.after(() => followed.live.stop());

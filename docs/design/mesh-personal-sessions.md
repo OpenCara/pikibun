@@ -53,7 +53,10 @@ network are the session's, as for any session the host's person runs on the host
 **sudo takes the person's password.** The runner takes a sudo password only where the workspace answer says
 `ownerPrivate`, and until now no mesh host said it. A host now says it for any workspace whose only member is its own
 person, which includes personal sessions. That is the rule the host's own sudo check already applied
-([what a host keeps of a session](mesh-sessions.md#what-a-host-keeps-of-a-session)).
+([what a host keeps of a session](mesh-sessions.md#what-a-host-keeps-of-a-session)). The app's password box follows the
+same rule: it shows in **Personal** and in a workspace with one member. A browser, which only reads personal sessions,
+says there to answer in the app. The copy of a session the app keeps on its device leaves the prompt out, and the
+view's revision with it, so that reopening the session asks the host for the whole view, with a prompt that still waits.
 
 ## A browser only reads
 

@@ -186,6 +186,17 @@ describe("a session the device kept", () => {
     expect(kept.session.title).toBe(sessionRecord.title);
   });
 
+  test("is kept without sudo's prompt, and without the revision that would call the copy current", async () => {
+    const sudo = { id: "prompt1", prompt: "Password:", command: "sudo -A true", requestedAt: "2026-11-06T09:10:00.000Z", expiresAt: "2099-01-01T00:00:00.000Z" };
+    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 820,
+      network: server({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, sudo }, revision: "r1" } } }) });
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:sudo-prompt");
+    await app.waitUntil(() => Boolean(app.storage()["pikibun.keptSession.s1"]), { timeout: 15_000 });
+    const kept = JSON.parse(app.storage()["pikibun.keptSession.s1"]!) as { view: { sudo?: unknown }; revision?: string };
+    expect([kept.view.sudo, kept.revision]).toEqual([undefined, undefined]);
+  });
+
   test("is kept in a file under the app's data folder where it has one, shown from there, and nothing else is kept there", async () => {
     const disk = files({ [`${FOLDER}/left-over.json`]: copy, [`${FOLDER}/s9.json.abc.tmp`]: "partial" });
     const online = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 820, network: server(), modules: disk.modules });

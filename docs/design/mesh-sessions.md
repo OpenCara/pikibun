@@ -180,8 +180,9 @@ the workspace's log:
 The Pikibun server shaped what a host answered before any app saw it. The host does that now, before anything
 leaves it, with the same functions, so a reader's device is never sent what a reader may not see:
 
-- **A view** (`apps/runner/src/mesh/views.ts`): secrets redacted, for the session's owner too; approvals and a sudo
-  prompt left out; and a tunnel's link only for people who may write, the others getting its bare address
+- **A view** (`apps/runner/src/mesh/views.ts`): secrets redacted, for the session's owner too; approvals left
+  out; a sudo prompt only for the host's own person in their own session, who alone may answer it, with secrets in its
+  command redacted (everyone else sees that the session waits); and a tunnel's link only for people who may write, the others getting its bare address
   (`packages/shared/src/redaction.ts` and `tunnel.ts`).
 - **The latest 50 entries of each conversation**, and earlier ones by the `entries` action, as the host already does
   for [the app on its own computer](local-views.md). An asker may ask for tool output in brief.
@@ -374,8 +375,9 @@ host's own decision. The relay, its tickets, the callback and the runner's HTTP 
   ([What a host keeps of a session](#what-a-host-keeps-of-a-session)). Checked between hosts on one computer: who may
   rename and archive, and that a session's `admin` role may not; that an archived session is read and takes no
   message; that brief output is what everyone is sent; and, in the Linux sandbox (`tests/mesh-git.test.ts`), that
-  a packed session's files aren't read until it is unarchived, after which they are. Not checked: a sudo prompt
-  answered (no test raises one), and a tunnel that was online when it was stopped.
+  a packed session's files aren't read until it is unarchived, after which they are. A sudo prompt shown to
+  the host's person alone, answered, declined, and refused a password once someone else is in the workspace is checked
+  too (`tests/mesh-app.test.ts`). Not checked: a tunnel that was online when it was stopped.
 - **A workspace's settings for its sessions**
   ([What a workspace's log sets for its sessions](#what-a-workspaces-log-sets-for-its-sessions)). Checked: each
   default and each unreadable value; that a collaborator's change changes nothing; a session started brief; a file
