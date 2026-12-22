@@ -331,7 +331,7 @@ Under rules 1 any member with a role, a viewer too, can sign counted operations 
   only operations that count when it gets them, and the ones those name ([What a host keeps](mesh-hosts.md#what-a-host-keeps)).
   Under rules 1, a member with a role can still fill a workspace's log, and then its founder hands it to a
   successor; under [rules 2](#rules-2-a-limit-per-member) one member fills at most a sixteenth of it. A person's
-  log has no successor (#757).
+  log has no successor yet: one is [proposed](mesh-person-successor.md) (#757).
 
 ## Left to later steps
 
@@ -342,5 +342,7 @@ Under rules 1 any member with a role, a viewer too, can sign counted operations 
 - **A person's claims** were left to later here and are built since: a GitHub login is a setting of the person's
   log that a public gist of that account confirms ([claims](mesh-claims.md)).
 - **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
-  start again shorter or move to newer rules.
+  start again shorter or move to newer rules. [Proposed](mesh-person-successor.md), with the owner's decisions on
+  its questions: the person keeps their ID, their log's top key hands it to a successor, and the rules 2 of a person's log carry #716's
+  countersignature.
 - **The hosts' side** is in [How a host keeps and syncs the logs](mesh-hosts.md).

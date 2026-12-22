@@ -249,7 +249,9 @@ someone's device that their own devices didn't approve would hand over the ident
   enrolled, so this is mostly an app, a browser, or a host with no address yet. The refusal names both members and
   where the key has signed, so the owner or admin removes the right one, and removing that member releases the key
   at once, since a removed member's listing counts for nothing. Having the enrolled device countersign its
-  enrolment, in a later rules version of a person's log, would close it for logs founded then (#716).
+  enrolment, in a later rules version of a person's log, would close it for logs founded then (#716), and for
+  people who move to that version by a successor of their log
+  ([proposed](mesh-person-successor.md#rules-2-of-a-persons-log), #757).
 
 ## Not built
 
