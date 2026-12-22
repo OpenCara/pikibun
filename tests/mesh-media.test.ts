@@ -149,6 +149,27 @@ test("the app asks a session's host for a video in parts and plays it from a blo
   await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV", fresh: "yes" } }), declined(400, "invalid_input"));
   await assert.rejects(cy.api(`/api/sessions/${name}/media/release`, { method: "POST", body: {} }), declined(400, "invalid_input"));
 
+  const download = async (path: string) => (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path, download: true } })).media;
+  await writeFile(join(worktree, "out", "data.zip"), clip);
+  await writeFile(join(worktree, "out", "empty"), "");
+  await writeFile(join(worktree, "out", "page.html"), "<p>API_KEY=sk-ant-REDACTED</p>");
+  const zip = await download("out/data.zip");
+  assert.deepEqual({ ...zip, url: "" }, { url: "", path: "out/data.zip", kind: "file", mimeType: "application/octet-stream" });
+  assert.ok(Buffer.from(await (await fetch(zip.url)).arrayBuffer()).equals(clip), "a download takes a file of any type, whole");
+  const empty = await download("out/empty");
+  assert.equal(await (await fetch(empty.url)).text(), "", "an empty file downloads");
+  const page = await download("out/page.html");
+  const paged = await fetch(page.url);
+  assert.equal(paged.headers.get("content-type"), "application/octet-stream", "a page downloads as bytes, not as a document");
+  assert.equal(await paged.text(), "<p>API_KEY=sk-ant-REDACTED</p>", "a download is the file as it is");
+  for (const { url } of [zip, empty, page]) await cy.api(`/api/sessions/${name}/media/release`, { method: "POST", body: { url } });
+  await assert.rejects(fetch(zip.url), "a download goes once it is let go");
+  await assert.rejects(download("out/huge.webm"), declined(413, "refused", /up to 10 MB/));
+  await assert.rejects(download("out"), (error: unknown) => error instanceof ApiError && error.code === "refused", "a directory isn't downloaded");
+  for (const body of [{ path: ".", download: true }, { path: "../outside", download: true }, { path: "notes.txt", download: "yes" }, { path: "notes.txt", download: true, entry: "0:4" }]) {
+    await assert.rejects(cy.api(`/api/sessions/${name}/media`, { method: "POST", body }), declined(400, "invalid_input"), JSON.stringify(body));
+  }
+
   const shown = async (body: Record<string, unknown>) => (await cy.api<{ media: Media }>(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/beep.WAV", ...body } })).media.url;
   const release = (url: string) => cy.api(`/api/sessions/${name}/media/release`, { method: "POST", body: { url } });
   const bytes = async (url: string) => (await fetch(url)).text();
@@ -182,4 +203,5 @@ test("the app asks a session's host for a video in parts and plays it from a blo
 
   const vi = await phone(t, "Vi's phone", c, ws, a);
   await assert.rejects(vi.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "out/clip.mp4" } }), declined(403, "refused"), "a viewer sees the file's path, as the Files tab is a collaborator's");
+  await assert.rejects(vi.api(`/api/sessions/${name}/media`, { method: "POST", body: { path: "notes.txt", download: true } }), declined(403, "refused"), "nor does a viewer download");
 });

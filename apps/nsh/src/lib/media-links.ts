@@ -17,12 +17,13 @@ export interface HeldMediaLink extends MediaLink {
 export interface MediaLinkOptions {
   entry?: string;
   fresh?: boolean;
+  download?: boolean;
 }
 
 export async function mediaLink(sessionId: string, path: string, options: MediaLinkOptions = {}): Promise<HeldMediaLink> {
   const { api } = untracked(session);
   const route = `/api/sessions/${segment(sessionId)}/media`;
-  const body = { path, ...(options.entry !== undefined ? { entry: options.entry } : {}), ...(options.fresh ? { fresh: true } : {}) };
+  const body = { path, ...(options.entry !== undefined ? { entry: options.entry } : {}), ...(options.fresh ? { fresh: true } : {}), ...(options.download ? { download: true } : {}) };
   const { media } = await api<{ media: MediaLink }>(route, { method: "POST", body });
   let held = true;
   return {

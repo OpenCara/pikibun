@@ -6,7 +6,7 @@ export interface MediaType {
 }
 
 export interface MediaLinkType {
-  kind: MediaKind | "companion";
+  kind: MediaKind | "companion" | "file";
   mimeType: string;
 }
 
@@ -74,6 +74,10 @@ export function mediaType(path: string): MediaType | undefined {
 export function mediaLinkType(path: string): MediaLinkType | undefined {
   const extension = extensionOf(path);
   return extension === undefined ? undefined : mediaTypes[extension] ?? companionTypes[extension];
+}
+
+export function downloadLinkType(path: string): MediaLinkType {
+  return mediaLinkType(path) ?? { kind: "file", mimeType: "application/octet-stream" };
 }
 
 export function modelResourcePaths(modelPath: string, uri: string): string[] {

@@ -54,7 +54,7 @@ function MediaChip(props: { kind: MediaKind; path: string; note?: string; onRetr
   );
 }
 
-export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: string; entry?: string; revision?: number }) {
+export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: string; entry?: string; revision?: number; withoutActions?: boolean }) {
   const type = () => mediaType(props.path);
   const link = signal<MediaLink | null>(null);
   const error = signal("");
@@ -90,7 +90,7 @@ export function WorktreeMedia(props: { sessionId?: string; path: string; alt?: s
                     <If when={current().kind === "model" ? props.sessionId : undefined}>
                       {sessionId => <ModelMedia link={current()} sessionId={sessionId()} entry={props.entry} alt={props.alt} onError={failed} />}
                     </If>
-                    <If when={props.sessionId}>
+                    <If when={props.withoutActions ? undefined : props.sessionId}>
                       {sessionId => <MediaActions sessionId={sessionId()} path={props.path} kind={current().kind} mimeType={current().mimeType} />}
                     </If>
                   </View>

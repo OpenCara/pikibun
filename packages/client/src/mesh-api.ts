@@ -44,7 +44,7 @@ import type { LocalModelSummary } from "../../shared/src/connector";
 import { gpuKinds, parseHostProfileSettings, type GpuKind, type HostConfig } from "../../shared/src/host-config";
 import { extensionAvailability, hostRunsExtension, parseHostExtensionsReport, personalInstructionsLimit, type ExtensionAvailability, type HostExtensionsReport } from "../../shared/src/host-extensions";
 import { checkArtifact, checkArtifactList } from "../../shared/src/artifacts";
-import { checkMediaRange, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
+import { checkMediaRange, downloadLinkType, mediaLimits, mediaLinkType, type MediaRange } from "../../shared/src/media";
 import type { CrossSessionSummary, SessionConnections } from "../../shared/src/cross-session";
 import type { HostHardware } from "../../shared/src/hardware";
 import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-directory";
@@ -2663,7 +2663,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/sessions/:session/files": async ({ params, query }) => act(params.session!, "files", { path: worktreePath(query.get("path")) }),
     "POST /api/sessions/:session/media": async ({ params, body }) => {
       const path = typeof body.path === "string" ? worktreePath(body.path) : ".";
-      const type = path === "." ? undefined : mediaLinkType(path);
+      if (body.download !== undefined && typeof body.download !== "boolean") throw invalid("Expected whether to read the file for a download.");
+      if (body.download === true && path === ".") throw invalid("Expected the path of a file in the session worktree.");
+      if (body.download === true && body.entry !== undefined) throw invalid("A download reads the file as it is now, not as a transcript entry showed it.");
+      const type = path === "." ? undefined : body.download === true ? downloadLinkType(path) : mediaLinkType(path);
       if (!type) throw invalid("Expected the path of an image, a video, a sound or a 3D model (or a file a model names) in the session worktree.");
       if (body.entry !== undefined && (typeof body.entry !== "string" || !body.entry || body.entry.length > MEDIA_ENTRY_LENGTH)) throw invalid("Expected the ID of the transcript entry that shows the file.");
       if (body.fresh !== undefined && typeof body.fresh !== "boolean") throw invalid("Expected whether to read the file again.");

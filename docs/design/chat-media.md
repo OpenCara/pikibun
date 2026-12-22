@@ -45,7 +45,8 @@ the played files (`apps/nsh/src/lib/media-files.ts`). None told the others.
 3. **Everything else reads the file as it is now.** A view that isn't a message asks with no key, which always reads
    the file: the Files tab, each time it opens a file and at **Refresh file** (its media takes a `revision` that the
    button raises), and **Copy** and **Download**, which take the file as it is at the press, not as an older reply
-   showed it. **Retry** asks with the entry and `fresh`, which reads the file again and gives the entry the new
+   showed it. The Files tab's **Download** asks with `download`, which takes a file of any type (as
+   `application/octet-stream` where it isn't media) and no `entry`. **Retry** asks with the entry and `fresh`, which reads the file again and gives the entry the new
    snapshot. A 3D model's companion files (textures, buffers) are asked under the model's entry, as the model is.
 4. **Each answer is held until its caller lets go.** An answer is one hold on its URL, which its caller releases with
    `POST /api/sessions/:session/media/release`: a message or the Files tab when the view showing it goes or asks again,
