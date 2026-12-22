@@ -1,7 +1,7 @@
 # A successor for a person's log
 
-Status: proposed (#757), with the owner's [decisions](#decisions) on its questions. Nothing here is built. #716 waits
-for it: its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log).
+Status: proposed (#757), with the owner's [decisions](#decisions) on its questions, one of which is back with them.
+Nothing here is built. #716 waits for it: its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log).
 
 A workspace moves to newer rules, or starts again shorter, by being
 [handed to a successor](mesh-log.md#handing-a-workspace-over). A person's log can't be
@@ -31,10 +31,10 @@ person's log, the first rules a successor moves to, change.
 5. **A listed key is one of the person's devices only once it has signed in that log.** That is #716's
    countersignature, as an operation: a carried device signs `accept` (a host signs its address), and so does every
    device enrolled under rules 2, by a code or by the recovery code.
-6. **Two successors freeze the person.** Only the top key used twice makes them, as when someone else has a copy of
-   the recovery code. Hosts then follow neither: what the person did before stands, and nothing signed as them
-   afterwards counts, from their devices or anyone's. The person starts again as a new identity, and a thief gets
-   nothing from the code.
+6. **Two successors freeze the person** (to be decided again: [decision 2](#decisions)). Only the top key used twice
+   makes them, as when someone else has a copy of the recovery code. Hosts then follow neither: what the person
+   signed up to the hand-over stands, what they signed after it through either successor is dropped, and nothing
+   new counts. A thief gets no way to act as them, and the person starts again as a new identity.
 7. **Two releases, as workspace rules 2 had** (#769, then #770): the first teaches hosts and apps person rules 2 and
    how to follow a successor; the second, once the first has reached the hosts in use, founds people with rules 2 and
    offers the hand-over.
@@ -191,19 +191,31 @@ any rule that picks one.
 
 The person is then **frozen**:
 
-- **Hosts follow neither successor.** What the person signed before stands, through the old log's removals: their
-  memberships, their roles and the changes they made. Nothing signed as them afterwards counts, from their devices
-  or the thief's. A host that holds both names refuses their new operations, and doesn't answer their devices as
-  theirs, so they change nothing in a workspace and start no session on another member's host.
-- **It is where a stolen code ends today, reached at once.** Today, whoever holds a person's code removes every device
-  and enrols their own, the person removes those with the same code, and neither is left with an identity they can
-  use. Freezing gives the thief nothing in between.
+- **Hosts follow neither successor.** What the person signed up to the hand-over stands, through the old log's
+  removals. What they signed after it, through either successor, is dropped, with whatever stood on it: in the
+  example, every change Alice made in her months on log A, such as a member she added or an admin she appointed, and
+  what that admin did since. Nothing signed as her from then on counts, from her devices or the thief's. A host that
+  holds both names refuses her new operations and doesn't answer her devices as hers, so she changes nothing in a
+  workspace and starts no session on another member's host.
+- **No rule keeps that work and still gives the thief nothing.** Both names are signed by the same key, and the thief
+  signs as if before Alice's hand-over, so nothing in the logs says which successor came first, nor which work in
+  either was done before the second appeared. With that key the thief can also enrol devices of their own in the old
+  log, signed as if long ago so that they rank above the person's later devices, so asking which successor the old
+  log's devices went to can't tell them apart either.
+- **A current code can do more today.** Whoever holds a person's recovery code removes every device with a removal
+  that keeps nothing, which drops everything those devices ever signed in every workspace, until the person enrols
+  them again with the same code, and so on. After a hand-over to a new code, the old code drops only what came after
+  the hand-over, and gives no way to act as the person.
 - **Following one by a fixed rule was rejected**, for the reason a workspace's first place isn't handed over inside
   its log ([why](mesh-log.md#handing-a-workspace-over)): whoever holds the key signs as often as it takes to win any
-  fixed rule. **Following both** would let a thief act as the person in every workspace.
-- **Letting a workspace choose was declined.** Those who outrank the person in a workspace could have said, by a
-  setting there, which successor the person continues as in that workspace. That would give back their places below
-  the first owner, never a first owner's, and add a second way of deciding whose devices count.
+  fixed rule.
+- **Following both** keeps the person's work, and lets whoever holds an old code act as the person in every workspace
+  for good. Owners and admins then remove the identity, as they would a compromised one today, and changing the code
+  at a hand-over retires nothing.
+- **Letting each workspace choose**, where those who outrank the person there say which successor they continue as,
+  would keep the person's work and place in each workspace where someone does, never as its first owner. It changes
+  which operations count, so it would be a rule of new workspace rules, not a setting hosts read after judging as they
+  read `peers.`, and only workspaces founded or handed over with those rules would have it.
 - **The person starts again**, as when every device and the code are lost: a new identity, invited again to each
   workspace, whose owners and admins remove the old one. The person's devices say why: the identity was handed over
   twice, so someone else has its recovery code.
@@ -356,8 +368,8 @@ can't reach, and says that one older than release A shows itself removed until i
   nothing new from either counts.
 - **The old recovery code, and backups made before.** After the hand-over, the old code makes nobody the person: an
   enrolment it signs in the old log counts for nothing. It can still name a second successor, which freezes the
-  identity. So the device that hands over forgets it, the app offers a new backup at once, and the old file and the
-  account's copy are to be replaced.
+  identity and drops what the person signed since the hand-over. So the device that hands over forgets it, the app
+  offers a new backup at once, and the old file and the account's copy are to be replaced.
 - **Work the hand-over hadn't seen.** A removal keeps only what its signer had seen, so what a device signed that
   never reached the device handing over (an offline laptop's change to a workspace, say) stops counting: for a
   carried device until it signs in the successor, and for a device left out for good, as with any removal today.
@@ -380,21 +392,26 @@ can't reach, and says that one older than release A shows itself removed until i
 - **The top key is still the person**, and can now hand the person over. Someone who suspects their code leaked hands
   over first, to a new code: against a leaked code, that is what a successor adds.
 - **Whoever holds an old code can freeze the identity for good**, by naming a second successor at any later time,
-  until every copy is gone.
+  and so drop what the person signed since that hand-over, until every copy is gone.
 - **A host older than release A** shows the person with no devices after a hand-over, until it is updated.
 - **A device left waiting keeps a senior place** until the person removes it, as a lost device does today.
 
 ## Decisions
 
-The owner decided the note's five questions on 2026-12-22, each as it proposed:
+The owner decided the note's five questions on 2026-12-22, each as it proposed. The second is back with them, since it
+was decided on an explanation that left out its main cost:
 
 1. **The person's ID stays** the ID of their first log, for good, and nothing is signed in any workspace's log. No
    workspace follows a person to a new ID, which would need each workspace handed over.
-2. **Two successors freeze the person** ([two successors](#two-successors)), at this cost: whoever holds an old
-   recovery code, from a backup made before the hand-over say, can freeze the person for good at any later time. The
-   person then starts again as a new identity, invited again, and loses their places: an owner is appointed again
-   below whoever appoints them, and a workspace whose first owner they were carries on below an empty first place,
-   as for a founder whose key is lost. Following both successors, and letting each workspace choose, were declined.
+2. **Reopened: two successors freeze the person** ([two successors](#two-successors)). The owner chose freezing on an
+   explanation that said the person's past stands. That holds only for what they signed up to the hand-over: what
+   they signed after it, through their successor, is dropped with whatever stood on it (found in review on #854).
+   So whoever holds an old recovery code, from a backup made before the hand-over say, can at any later time drop
+   what the person did since and freeze them for good. The person then starts again as a new identity, invited
+   again, and loses their places: an owner is appointed again below whoever appoints them, and a workspace whose
+   first owner they were carries on below an empty first place, as for a founder whose key is lost. Against it:
+   following both keeps that work, but lets whoever holds an old code act as the person for good; letting each
+   workspace choose needs new workspace rules.
 3. **A lost recovery code means no hand-over.** The oldest device hands over only a log that names no recovery key:
    otherwise a stolen oldest device could take the identity from the code.
 4. **#716 is an `accept` operation** ([rules 2](#rules-2-of-a-persons-log)), not a countersignature field in `enrol`.
