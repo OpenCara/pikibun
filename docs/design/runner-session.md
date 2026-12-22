@@ -48,6 +48,14 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
 
 ## Why some seams are where they are
 
+- **A session outlives its model.** A session's binding names the model it started on for good, while a host's models
+  change with Pi's settings. `resolveModels` is asked with a `use`: `open` (a new session, a restore, a session given
+  to the mesh) and `choose` (a message's model) refuse a model the host doesn't offer, and `reopen` answers it as
+  `unavailable` with the host's catalog, so the conversation opens to read. The catalog may still know such a model,
+  so opening is not leave to run it: `modelRefusal` is asked when a message is sent, again before a queued one starts
+  (refused there, as an error while its options are applied would leave it `admitting`), and before a title, a
+  compaction, and work that was under way when the host stopped, which ends (`modelGone`) before the harness resumes
+  it. It looks at the model the conversation uses now, so a session switched to another model goes on.
 - **The queue drains through the session.** `RunQueue` starts every drain it causes (a settled run, a screened message, a
   drain asked for while one ran) through `RunnerSession.drainQueue()`, which delegates back to it. That keeps the one
   entry point the session always had, so anything that replaces it, as tests do to pause the queue, still holds.
