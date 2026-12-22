@@ -322,10 +322,10 @@ test("a browser starts a session and follows its view across a proof that ran ou
   await assert.rejects(proving.ask(to, { type: "log-ids", log: ws }, "log-ids"), refused(404));
 });
 
-test("every own action is classified for a browser's key, and a browser is refused credentials, claims, bundles, settings, accounts and former sessions", () => {
+test("every own action is classified for a browser's key, and a browser is refused credentials, claims, bundles, settings, accounts, former sessions and what agents did", () => {
   assert.deepEqual(Object.keys(browserOwnActions).sort(), [...meshOwnActions].sort(), "a new own action is said to be a browser's or not, here and nowhere else");
   assert.ok(Object.values(browserOwnActions).every(value => typeof value === "boolean"));
-  const refusedActions = meshOwnActions.filter(action => /^(credential|github-device|claim|bundle|library|template|account|former|mcp|source|model-key|host-(config|model|grant|extension|storage))/.test(action));
+  const refusedActions = meshOwnActions.filter(action => /^(credential|github-device|claim|bundle|library|template|account|former|agent-activity|mcp|source|model-key|host-(config|model|grant|extension|storage))/.test(action));
   assert.deepEqual(refusedActions.filter(browserMayAsk), [], "none of these is a browser's");
   assert.deepEqual(meshOwnActions.filter(browserMayAsk).sort(),
     ["backup-hand", "backup-remove", "backup-take", "backups", "host", "host-directories", "notify-config", "notify-preferences", "notify-subscribe", "notify-test", "notify-unsubscribe", "preferences"],

@@ -87,6 +87,7 @@ export interface ConnectorOptions {
   autoCacheExtensions?: boolean;
   extensionModels?: boolean;
   extensionModelCalls?: boolean;
+  builtinExtensionsOnly?: boolean;
   hardware?: { report(): Promise<HostHardware> } | null;
   mesh?: HostMeshOptions;
   onMeshAddress?: (address: MeshAddress) => void;
@@ -181,6 +182,7 @@ export class LocalConnector {
         autoCache: this.options.autoCacheExtensions ?? (linuxSandboxed || seatbeltSandboxed),
         autoCacheRefused: this.options.autoCacheExtensions === false,
         connectorVersion,
+        ...(this.options.builtinExtensionsOnly ? { builtinOnly: true } : {}),
         ...(linuxSandboxed
           ? {
             describe: sandboxDescribe(this.directory),

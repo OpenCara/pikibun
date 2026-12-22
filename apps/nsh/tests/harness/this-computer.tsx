@@ -1,7 +1,7 @@
 import { host as embedder, mount, signal, Text, View } from "nsh";
 import type { HostInspection, LoginProvider } from "../../../../packages/shared/src/app-host-protocol";
 import {
-  appCliFolder, checkCommandUpdates, installCommand, localHosts, nativeEnvironment, resumeThisComputer, setAppIdentity, setCommandUpdate, setHostLauncher, setInstaller, setWslLister, thisComputerDevices,
+  appCliFolder, checkCommandUpdates, commandAutoChecking, installCommand, localHosts, nativeEnvironment, resumeThisComputer, setAppIdentity, setCommandUpdate, setHostLauncher, setInstaller, setSupervision, setWslLister, thisComputerDevices,
   wslInstallCommand, type HostLink, type HostTarget, type InstallRun,
 } from "../../src/lib/this-computer";
 import { Button } from "../../src/ui";
@@ -12,8 +12,11 @@ import { HomeCommandUpdate } from "../../src/components/CommandUpdate";
 const params = embedder.params as {
   command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
   ownCopy?: unknown; enrolledDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown; unreadable?: unknown;
-  routes?: unknown; provenance?: unknown;
+  routes?: unknown; provenance?: unknown; check?: unknown; crashVersion?: unknown; brokenVersion?: unknown; crashStarts?: unknown; crashSafe?: unknown; noSafeMode?: unknown; stayMs?: unknown;
 };
+const number = (value: unknown, fallback: number) => (typeof value === "number" ? value : fallback);
+setSupervision({ startMs: 3000, stayMs: number(params.stayMs, 50), restartMs: 20 });
+let crashesLeft = number(params.crashStarts, 0);
 const MINE = "person-ada";
 const mine = params.person === null ? undefined : typeof params.person === "string" ? params.person : MINE;
 let command = String(params.command ?? "ok");
@@ -42,6 +45,9 @@ if (typeof params.appVersion === "string" || cliVersion || latest) {
     sent.update(list => [...list, `npm provenance ${version}`]);
     if (params.provenance === "offline") throw new Error("fetch failed");
     return typeof params.provenance === "string" ? params.provenance : null;
+  }, check: async (target: HostTarget, version: string, stateDirs: readonly (string | undefined)[]) => {
+    sent.update(list => [...list, `check ${wslPlace(target) ? `${wslPlace(target)} ` : ""}pikibun@${version} ${stateDirs.map(dir => dir ?? "<default>").join(",") || "<none>"}`]);
+    return params.check === "broken" ? "pikibun --version failed (SyntaxError: Unexpected token 'export')" : null;
   } } : {}) });
 }
 const DEFAULT_DIR = "/Users/ada/.local/share/pikibun/connector";
@@ -93,7 +99,8 @@ function fakeHost(args: string[], target: HostTarget): HostLink {
     if (state === "missing") { for (const listener of output) listener(place ? "bash: line 1: exec: pikibun: not found" : "zsh:1: command not found: pikibun"); exit(127); return; }
     if (state === "outdated") { for (const listener of output) listener("Unknown command: host"); exit(2); return; }
     if (state === "no-wsl") { for (const listener of output) listener("Windows Subsystem for Linux has no installed distributions."); exit(1); return; }
-    emit({ type: "ready", ...(reports ? { version: reports } : {}) });
+    if (reports && reports === params.brokenVersion) { for (const listener of output) listener("SyntaxError: Unexpected token 'export'"); exit(1); return; }
+    emit({ type: "ready", ...(reports ? { version: reports } : {}), ...(params.noSafeMode ? {} : { features: ["safe-mode"] }) });
   }, 1);
   return {
     send: message => {
@@ -117,6 +124,12 @@ function fakeHost(args: string[], target: HostTarget): HostLink {
         if (!people.has(dir)) people.set(dir, request.enrol ? MINE : `person-of-${devices.get(dir)}`);
         emit({ type: "status", state: "connected", unsandboxed, ...(unsandboxed ? {} : { sandbox: "bubblewrap" }), identity: { device: devices.get(dir), person: people.get(dir) } });
         emit({ type: "log", level: "info", message: `It is a device of person ${people.get(dir)}, and keeps 0 workspaces you are in.` });
+        const safe = request.safeMode === true;
+        const crashes = (reports !== undefined && reports === params.crashVersion) || (safe ? params.crashSafe === true : crashesLeft > 0);
+        if (crashes) {
+          if (!safe && crashesLeft > 0) crashesLeft--;
+          setTimeout(() => exit(1), 30);
+        }
       } else if (request.type === "stop") {
         emit({ type: "status", state: "stopping" });
         emit({ type: "status", state: "stopped" });
@@ -191,6 +204,7 @@ mount(() => (
     <Button testID="fake-wsl-installed" label="Set up WSL" onPress={() => { distros = ["Ubuntu-24.04"]; }} />
     <Text>{`install error: ${nativeEnvironment().installError()}`}</Text>
     <Text>{`launches: ${launches()}`}</Text>
+    <Text>{`checking npm: ${commandAutoChecking() ? "yes" : "no"}`}</Text>
     <Text>{`this computer's hosts: ${thisComputerDevices().join(",") || "none"}`}</Text>
     <Text>{`hosts: ${localHosts().all().map(item => `${item.person() ?? "nobody"}=${item.state()}`).join(" ")}`}</Text>
     <Button testID="fake-resume" label="Resume hosting" onPress={() => resumeThisComputer()} />

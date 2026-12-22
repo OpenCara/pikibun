@@ -277,6 +277,11 @@ them by their `piki:` source with the package's `version`. `--no-remote-installs
   (`{ kind, extension, tool, arguments, digest }`) unless its tools run automatically. Its intent is committed before it
   runs; one interrupted mid-way isn't replayed. It stops at the host's command time limit.
 - A hook that throws or times out is skipped and logged on the host, except `tool_call`, where it blocks the call.
+- **Safe mode** (`HostExtensions` with `builtinOnly`, from the app's `safeMode` start after a host crashed three times:
+  [hosts survive a bad update](host-supervision.md)) loads only Pikibun's own extensions at the version the connector
+  bundles, beside Pi's built-ins: no installed source, managed copy or cached package, so workspaces' extensions are
+  missing on that host, and one its owner requires keeps its sessions from taking messages until it starts normally. Installs are
+  refused until it starts normally; removals are carried out.
 
 ## Status
 

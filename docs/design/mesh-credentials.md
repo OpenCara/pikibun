@@ -290,10 +290,15 @@ server.
   than the open one's is refused, naming it, and so is a missing base when several are open. With none open, one is
   opened against the base asked for, or the repository's default branch. A push that asks for none is told of the
   open one for its branch.
+- **On GitLab, Gitea and Forgejo, Bitbucket, Azure DevOps and GitHub Enterprise** the host finds and opens the pull
+  request by the same rules, with the credential that pushed (`apps/runner/src/mesh/forges.ts`): found by the branch
+  alone, another base refused, naming it. It doesn't check the pushed tip there, reports an open draft as it is
+  rather than make it ready, and tells a push that asks for no pull request nothing.
 - **A push is completed once**, by the tool call that asked for its credential. What a host remembers of a push
   between the two is in memory: a host that restarts in between opens no pull request for it, and the tool says
   that completion wasn't confirmed.
-- **Other forges**: the branch is pushed, and a pull request is refused before the push, in words.
+- **A Git server without a forge's API**: the branch is pushed, and a pull request is refused before the push, in
+  words.
 
 ## What it doesn't protect against
 
@@ -337,8 +342,12 @@ server.
   host that gave a lent model key still serves another member's session with it (#830). That a host with no
   trust write in its copy of its person's log, and then one only a browser trusted, keeps the token and the
   model key another host gave it, withdraws neither and says so once in its log, while forgetting them on the
-  host that was given them withdraws them (#823). Each of those tests fails on the `#sync` before #823. And the
-  endpoint's pipe: 5 MiB out and back whole, an empty answer, a refusal as the head.
+  host that was given them withdraws them (#823). That host holds both before it starts, as a host restarted with
+  them does: one whose trust isn't known is never given them as it runs. When the test put them in its stores
+  one after the other while it ran, a sync that a log change started between the two counted only the first,
+  said so with that count and then stayed quiet, so the line the test looks for never came (#857). Each of those
+  tests fails on the `#sync` before #823. And the endpoint's pipe: 5 MiB out and back whole, an empty answer, a
+  refusal as the head.
 - `tests/user-log.test.ts`: `untrustsHost` is true for a full device's untrust and for a host its person
   removed, and false for a host only a browser trusted, one a browser untrusted after an app trusted it, one no
   device wrote for, and a key the log doesn't list as the person's host.

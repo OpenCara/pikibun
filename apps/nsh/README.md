@@ -165,7 +165,9 @@ browser and has APIs its web runtime lacks, so only this catches the web's own f
 Pushing an `app-v1.2.3` tag on `main` packages the app for every platform (`.github/workflows/release-app.yml`): the
 Windows installer ([`windows/installer.iss`](windows/installer.iss), Inno Setup, per user, signed through SignPath), the signed and
 notarized macOS `.dmg`, Linux and the signed Android `.apk` on the tag's GitHub release, "Pikibun 1.2.3", which becomes
-the latest (`app-v1.2.3-beta.1` makes a prerelease), and iOS to TestFlight. Its identity is `nsh.json`'s: the id
+the latest (`app-v1.2.3-beta.1` makes a prerelease), and iOS to TestFlight, built on GitHub's Xcode 27 image with a
+pinned Xcode (`XCODE_VERSION`), since App Store Connect takes only the iOS 27 SDK from April 2027. Its identity is
+`nsh.json`'s: the id
 `com.pikibun.app` (the iPhone and Android app's before it, so they update in place) and the icon `icon.png`. Signing
 and the secrets it needs are in [docs/development.md](../../docs/development.md). To package one by hand, for this
 machine's platforms: `pnpm nsh package App.tsx --target macos --sign -` (or `windows`, `linux`, `android`, `ios`; on
@@ -196,10 +198,18 @@ turned on and on **Check now**, and where
 npm has a newer `pikibun` than the app's own copy (or a copy it installed in WSL) it first checks where npm says that
 version came from (`src/lib/npm-provenance.ts`): npm's provenance for it must name this repository, its
 `release.yml` and the tag `cli-v<version>`, for the package digest npm serves. A version without it isn't installed,
-nothing is stopped, and **Check now** and **Recent activity** say why. Otherwise it stops the hosts that run that copy,
-installs the new version with npm, and starts them again with the consent they ran with. It never touches a global install it didn't make. The version it installed
-is kept (`pikibun.commandAutoUpdatedTo`), so the app's own update after it, and installs from the page, keep the newer
-one rather than going back to `CLI_VERSION`.
+nothing is stopped, and **Check now** and **Recent activity** say why. Otherwise it checks the version before it stops
+anything ([hosts survive a bad update](../../docs/design/host-supervision.md)): it installs it into a folder of its own
+(`cli-check` beside `cli`; `~/.local/share/pikibun/app-cli-check` in WSL), runs it there, `pikibun --version` and
+`pikibun host --check` for each host it would restart, and removes the folder (`src/lib/command-check.ts`). A version that fails is refused,
+and nothing is stopped or replaced. One that passes is installed where the hosts run: the app stops them, installs it
+with npm, and starts them again with the consent they ran with, then watches them. A host that doesn't come online
+within two minutes, or exits within a minute of it, makes the app go back: it installs the version they ran before
+and starts them on it. A version refused or rolled back is remembered per copy (`pikibun.commandRolledBack`), so no
+later check installs it by itself; **Check now** tries it again. It never touches a global install it didn't make. The version it installed
+is kept (`pikibun.commandAutoUpdatedTo`, put back on a rollback), so the app's own update after it, and installs from the page, keep the newer
+one rather than going back to `CLI_VERSION`. Each update, refusal and rollback is in the journal on each host's page
+(below).
 
 The download goes through the proxy the computer's own tools use (`src/lib/update-proxy.ts`). NSH's `fetch` is
 `NSURLSession` on macOS, which follows the system's proxy settings but not a shell's variables, and ureq on Windows and
@@ -343,6 +353,14 @@ makes this computer one or more of your hosts:
 - **A session is read from its host**, over the mesh, wherever that host runs: the channel that read a session from
   this computer's host while a Pikibun server couldn't be reached is gone. The app keeps the view of a session it
   showed for the next time it is opened (`src/lib/kept-sessions.ts`).
+- **Supervision** ([the design](../../docs/design/host-supervision.md)): a host whose process exits while it runs,
+  without the app asking, is started again five seconds later with the consent it ran with. The third such exit
+  within ten minutes starts it in **safe mode** (`safeMode` in the `start` request, where its `ready` event lists the
+  `safe-mode` feature): only the extensions built into the command run, none installed on the host. Safe mode is saved
+  with the host's entry and ends when its sandbox, its models or the version of `pikibun` it runs change, or on
+  **Start normally** on its page. A host that exits in safe mode, or whose command can't start in it, isn't started
+  again. **Updates and recoveries** on the host's page lists each update, refused version, rollback and start in safe
+  mode, with the versions and why (`pikibun.hostJournal`, the newest 40), and **Recent activity** has a line for each.
 - **A host's page**: start and stop, its name and whose device it is, its sandbox, **Models offered** (Pi's
   choice, or the ones checked), **Sign Pi in to a provider** (Pi's own `/login`, run where the host runs: its page opens
   in the browser, a device code or API key is asked here, and the credential stays in Pi's configuration there),

@@ -907,6 +907,76 @@ test("an app that restarts lists the sessions and shows the connection of the ho
   assert.deepEqual((await another.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "and what another person's device kept isn't shown");
 });
 
+test("what the door keeps is its person's alone: a change of person, or the app's word, forgets it in memory and on the device, and a file kept for another person or by an earlier app is dropped", bounded, async t => {
+  const shared = await host(t, "Shared host");
+  const phone = await app(t, "Ana's phone");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await phone.client.sync(); return phone.client.hosts(ws); }, found => found.some(item => item.device === shared.device && item.address), "the phone knowing the host");
+  const ana = (await phone.client.identity())!;
+  const bea = { ...ana, person: "b".repeat(43) };
+  const summary = (owner: string, title: string) => ({ id: `s-${owner.slice(0, 4)}`, workspace: ws, owner, title, createdAt: new Date().toISOString(), model: faux });
+
+  const endpoint = phone.client.endpoint;
+  const ask = endpoint.ask.bind(endpoint);
+  let listed = [summary(ana.person, "Ana's session")];
+  const gates: (() => void)[] = [];
+  let answering = Promise.resolve();
+  const hold = () => { answering = new Promise<void>(done => { gates.push(() => done()); }); };
+  const answer = () => { gates.at(-1)?.(); answering = Promise.resolve(); };
+  t.after(() => { for (const open of gates) open(); });
+  t.mock.method(endpoint, "ask", (async (to, request, expected, options) => {
+    if (to.device !== shared.device || request.type !== "sessions") return ask(to, request, expected, options);
+    await answering;
+    return { type: "sessions", workspace: request.workspace, sessions: request.workspace === ws ? listed : [], creates: false, models: [fauxModel] };
+  }) as typeof endpoint.ask);
+  let path: { kind: "direct"; address: string; rttMs: number } | undefined = { kind: "direct", address: "192.168.1.20:4433", rttMs: 3 };
+  t.mock.method(endpoint, "path", async () => path);
+  let who: typeof ana | undefined = ana;
+  t.mock.method(phone.client, "identity", async () => who);
+
+  const seen = () => phone.storage.keep.read("seen-hosts.json");
+  const door = createMeshDoor({ client: phone.client, askMs: 60_000, quickMs: 500 });
+  const titles = async (of: MeshDoor) => (await of.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.map(item => item.title);
+  const row = async (of: MeshDoor) => (await of.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === shared.device);
+  assert.deepEqual(await titles(door), ["Ana's session"]);
+  assert.equal((await row(door))?.mesh.link?.address, "192.168.1.20:4433");
+  const anas = await until(seen, text => Boolean(text?.includes("Ana's session") && text.includes("192.168.1.20:4433")), "the door keeping what Ana's hosts answered");
+  assert.deepEqual([JSON.parse(anas!).version, JSON.parse(anas!).person], [2, ana.person], "what is kept names its person, in a version an earlier app didn't write");
+
+  hold();
+  path = undefined;
+  const restarted = createMeshDoor({ client: phone.client, askMs: 60_000, quickMs: 500 });
+  assert.deepEqual(await titles(restarted), ["Ana's session"], "the same person keeps it across a restart, while the host hasn't answered");
+  assert.deepEqual([(await row(restarted))?.mesh.link?.address], ["192.168.1.20:4433"]);
+
+  hold();
+  who = bea;
+  assert.deepEqual(await titles(door), [], "once the device is another person's, the door shows none of what it held for the last one, while the host hasn't answered");
+  assert.equal(await seen(), undefined, "and the file kept for the last person is removed");
+  listed = [summary(bea.person, "Bea's session")];
+  answer();
+  await until(() => titles(door), found => found.length === 1 && found[0] === "Bea's session", "the host's answer for the new person");
+  const beas = (await row(door))!;
+  assert.deepEqual([beas.online, beas.mesh.link], [true, undefined], "nor the path the last person's host was reached by");
+  const kept = await until(seen, text => Boolean(text?.includes("Bea's session")), "the door keeping what the new person's hosts answered");
+  assert.equal(JSON.parse(kept!).person, bea.person);
+  assert.ok(!kept!.includes("Ana's session") && !kept!.includes("192.168.1.20:4433"), "what the door writes for the new person holds nothing it had settled for the last one");
+
+  await door.forget();
+  assert.equal(await seen(), undefined, "the app tells the door to forget, as it does when the device's person changes or signs out, and the file is removed");
+  hold();
+  assert.deepEqual(await titles(door), [], "and nothing is held in memory either");
+
+  for (const [left, what] of [[anas!, "another person's"], [anas!.replace(ana.person, bea.person).replace('"version":2', '"version":1'), "an earlier app's, for this person"]] as const) {
+    await phone.storage.keep.write("seen-hosts.json", left);
+    hold();
+    const opened = createMeshDoor({ client: phone.client, askMs: 60_000, quickMs: 500 });
+    assert.deepEqual(await titles(opened), [], `a file that is ${what} isn't shown`);
+    assert.equal(await seen(), undefined, `and a file that is ${what} is dropped`);
+  }
+});
+
 test("after a change of network, the session list keeps what a host last listed while its paths are found again, and asks it again at once", bounded, async t => {
   const shared = await host(t, "Shared host");
   const phone = await app(t, "Ana's phone");

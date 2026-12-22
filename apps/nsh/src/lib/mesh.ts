@@ -3,6 +3,7 @@ import type { FollowedView, MeshIdentity, NearbyListing } from "../../../../pack
 import { decodeMeshCode, type MeshAddress } from "../../../../packages/shared/src/mesh";
 import type { MeshRelays } from "../../../../packages/shared/src/mesh-transport";
 import { ApiError, type Api } from "../shared";
+import { onClearDrafts } from "./drafts";
 import { engineMesh } from "./mesh-engine";
 import { forgetRetiredRelays } from "./relays";
 import { inTerminal } from "./terminal";
@@ -24,6 +25,7 @@ export interface AppMesh {
   addHost?(address: MeshAddress, token: string): Promise<string>;
   relays?(): MeshRelays;
   networkChanged?(): Promise<void>;
+  forget?(): Promise<void>;
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
   onSessions?(listener: () => void): () => void;
@@ -60,6 +62,7 @@ async function pageMesh(name: string): Promise<AppMesh> {
     enrol: code => call("mesh.enrol", { code }),
     found: () => call("mesh.found"),
     recover: (code, person, from) => call("mesh.recover", { code, person, from }),
+    forget: async () => { await call("mesh.forget"); },
     relays: () => relays,
     async follow(session, shown, options) {
       const id = ++follows;
@@ -95,6 +98,8 @@ export function provideMesh(open: MeshOpener | undefined): void {
   opening = undefined;
   opened = undefined;
 }
+
+onClearDrafts(() => { void opening?.then(mesh => mesh.forget?.()).catch(() => undefined); });
 
 export function openMesh(): Promise<AppMesh> {
   if (!opening) {

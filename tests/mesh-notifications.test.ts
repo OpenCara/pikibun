@@ -89,7 +89,7 @@ function pushService(gone: RegExp = /^$/): { send: PushSend; pushed: Pushed[] } 
     pushed,
     send: async (endpoint, request) => {
       pushed.push({ endpoint, headers: request.headers, body: request.body });
-      return gone.test(endpoint) ? 410 : 201;
+      return { status: gone.test(endpoint) ? 410 : 201 };
     },
   };
 }
