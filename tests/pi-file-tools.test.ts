@@ -289,8 +289,8 @@ test("read and ls: Pi's selection, notices and details from the whole text", () 
 
 test("edit stays off the host: Pi's own edit runs over the worktree, and no path the model gives makes it read, write or probe a path of the host", async () => {
   assert.ok(isAbsolute(EDIT_ROOT) && !existsSync(EDIT_ROOT), "the edit's working directory is made up, absolute, and isn't there");
-  const hostile = ["/etc/passwd", "~", "~/.bashrc", "~\\x", "@~/.bashrc", "@/etc/passwd", "@~", "../outside.txt", "a/../../outside.txt", "..", ".", "", "@", "@..", "@../x",
-    "file:///etc/passwd", "@file:///etc/passwd", "C:\\Windows\\win.ini", "c:x", "\\\\server\\share\\x", "\\x", "/", "a\0b"];
+  const hostile = ["/etc/passwd", "~", "~/.bashrc", "~\\x", "../outside.txt", "a/../../outside.txt", "..", ".", "",
+    "file:///etc/passwd", "C:\\Windows\\win.ini", "c:x", "\\\\server\\share\\x", "\\x", "/", "a\0b"];
   for (const path of hostile) {
     const touched: string[] = [];
     assert.throws(() => editTarget(path), /is not a worktree path/, JSON.stringify(path));
@@ -298,7 +298,8 @@ test("edit stays off the host: Pi's own edit runs over the worktree, and no path
       /is not a worktree path/, JSON.stringify(path));
     assert.deepEqual(touched, [], `${JSON.stringify(path)} reached nothing`);
   }
-  for (const [path, inside] of [["a.txt", "a.txt"], ["@a.txt", "a.txt"], ["dir/../a.txt", "a.txt"], ["x\u00A0y.txt", "x y.txt"], ["@@x", "@x"], ["~x", "~x"]] as const) {
+  for (const [path, inside] of [["a.txt", "a.txt"], ["@a.txt", "@a.txt"], ["@types/global.d.ts", "@types/global.d.ts"], ["dir/../a.txt", "a.txt"], ["x\u00A0y.txt", "x\u00A0y.txt"],
+    ["会議\u3000メモ.md", "会議\u3000メモ.md"], ["@~/.bashrc", "@~/.bashrc"], ["@/etc/passwd", "@/etc/passwd"], ["@../x", "@../x"], ["~x", "~x"]] as const) {
     assert.equal(relative(EDIT_ROOT, editTarget(path)), inside.split("/").join(sep), path);
     const written: string[] = [];
     const result = await runPiEdit({ path, edits: [{ oldText: "a", newText: "b" }] }, { read: async () => "a\n", write: async content => { written.push(content); } });
@@ -376,7 +377,7 @@ test("edit through the tool: a refused path reaches neither the sandbox nor Pi, 
   const sandbox = { readFile: async (path: string) => { touched.push(`read ${path}`); return "a\n"; }, writeFile: async (path: string) => { touched.push(`write ${path}`); } } as unknown as SessionWorkspace;
   const metadata = state();
   const tool = pikibunTools(sandbox, metadata)("edit");
-  for (const path of ["/etc/passwd", "~/.bashrc", "@~/x", "../x"]) {
+  for (const path of ["/etc/passwd", "~/.bashrc", "../x"]) {
     await assert.rejects(tool.execute({ path, edits: [{ oldText: "a", newText: "b" }] } as never, api(metadata), {} as never),
       (error: unknown) => error instanceof RunnerError && error.status === 400 && /is not a worktree path/.test(error.message));
   }

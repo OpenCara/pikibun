@@ -1,11 +1,10 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { copyJson } from "@earendil-works/chord/json";
 import {
   CACHE_WARMING_MAX_AGE_MS, CACHE_WARMING_MAX_IDLE_AGE_MS, evaluateCacheWarming, getCacheWarmingDelayMs, getCacheWarmingRequestOptions,
   getPromptCacheTtlMs, isCacheWarmingReplayable, type Api, type AssistantMessage, type CacheWarmingPhase, type Context, type Message, type Model, type Usage,
 } from "@earendil-works/pi-ai";
 import type { Models, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai/models";
-import { GenerationTask, hook, LiveDoc, UsageDoc, type ConversationId, type Harness, type HookRegistration } from "@earendil-works/pi-durable";
+import { GenerationTask, hook, LiveDoc, recordUsage, type ConversationId, type Harness, type HookRegistration } from "@earendil-works/pi-durable";
 import type { CacheWarmingMode, SessionCacheWarming } from "../../../../packages/shared/src/cache-warming.js";
 import type { Metadata } from "./state.js";
 
@@ -184,17 +183,6 @@ export function startsWith(messages: readonly Message[], sent: readonly Message[
   return sent.length <= messages.length && sent.every((message, index) => sameMessage(message, messages[index]));
 }
 
-export function addUsage(totals: Record<string, Usage>, key: string, usage: Usage): void {
-  const total = Object.hasOwn(totals, key) ? totals[key] : undefined;
-  if (!total) {
-    totals[key] = copyJson(usage, { omitUndefinedProperties: true }) as unknown as Usage;
-    return;
-  }
-  for (const field of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) total[field] += usage[field];
-  for (const field of ["cacheWrite1h", "reasoning", "imageOutput"] as const) if (usage[field] !== undefined) total[field] = (total[field] ?? 0) + usage[field];
-  for (const field of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) total.cost[field] += usage.cost[field];
-}
-
 const SETTINGS_TTL_MS = 30_000;
 const SETTINGS_STALE_MS = 5 * 60_000;
 
@@ -249,7 +237,7 @@ export function sessionWarming(source: SessionWarmingSource): WarmingSession {
     record: async (id, refresh) => {
       const conversation = await source.harness()?.conversation(id as ConversationId, context);
       await conversation?.commit(async tx => {
-        addUsage((await tx.doc(UsageDoc, conversation.id)).models as Record<string, Usage>, `${refresh.provider}/${refresh.model}`, refresh.usage);
+        await recordUsage(tx, conversation.id, "models", `${refresh.provider}/${refresh.model}`, refresh.usage);
       }, context);
     },
     report: error => source.report(error),

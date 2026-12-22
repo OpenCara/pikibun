@@ -96,14 +96,14 @@ async function readsImagesAsTheModelSeesThem(t: TestContext, unsandboxed: boolea
 
   const pixels = await read(session, "pixels.dat");
   assert.equal(pixels.model.length, 2);
-  assert.equal(pixels.model[0], "Read image file [image/png]", "as Pi's read says it");
+  assert.equal(pixels.model[0], "Read image file pixels.dat [image/png]", "as Pi's read says it");
   assert.equal(pixels.model[1], `image image/png sha256:${createHash("sha256").update(small).digest("hex")}`);
   assert.equal(pixels.transcript, `${pixels.model[0]}\n[image image/png]`);
   assert.equal(pixels.view.includes(small.toString("base64")), false, "image data must not reach the web view");
 
   const wide = await read(session, "wide.png");
   assert.equal(wide.model.length, 2);
-  assert.equal(wide.model[0], "Read image file [image/png]");
+  assert.equal(wide.model[0], "Read image file wide.png [image/png]");
   assert.match(wide.model[1]!, /^image image\/png sha256:[0-9a-f]{64}$/);
   assert.notEqual(wide.model[1], `image image/png sha256:${createHash("sha256").update(png(2400, 30)).digest("hex")}`, "scaled to fit");
 
@@ -117,10 +117,10 @@ async function readsImagesAsTheModelSeesThem(t: TestContext, unsandboxed: boolea
   assert.equal(broken.transcript.includes("[image"), false);
 
   const moving = await read(session, "moving.gif");
-  assert.equal(moving.model[0], "Read image file [image/png]", "an animated GIF goes to the model as its first frame, a PNG");
+  assert.equal(moving.model[0], "Read image file moving.gif [image/png]", "an animated GIF goes to the model as its first frame, a PNG");
 
   const animated = await read(session, "moving.webp");
-  assert.equal(animated.model[0], "Read image file [image/png]", "so does an animated WebP");
+  assert.equal(animated.model[0], "Read image file moving.webp [image/png]", "so does an animated WebP");
   assert.match(animated.model[1]!, /^image image\/png sha256:[0-9a-f]{64}$/);
 }
 

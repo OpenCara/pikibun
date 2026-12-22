@@ -74,7 +74,8 @@ test("a file tool's result in Pi's words: its summary reads Pi's text and notice
   assert.equal(summary("read_file", "a\n\n[Showing lines 7-9 of 90 (50.0KB limit). Use offset=10 to continue.]"), "Lines 7–9 of 90");
   assert.equal(summary("read_file", "two\nthree\n\n[5 more lines in file. Use offset=4 to continue.]"), "Lines 2–3 of 8");
   assert.equal(summary("read_file", "[Line 3 is 60.0KB, exceeds 50.0KB limit. A code mode script's read gets whole lines.]"), "Line 3 is 60.0KB, too long to show");
-  assert.equal(summary("read_file", "Read image file [image/png]\n[image image/png]"), "image/png");
+  assert.equal(summary("read_file", "Read image file [image/png]\n[image image/png]"), "image/png", "as hosts before Pi 1.11 say it");
+  assert.equal(summary("read", "Read image file shots/a [1].png [image/png]\n[image image/png]"), "image/png");
   assert.equal(summary("write_file", "Successfully wrote to a.ts"), "Written");
   assert.equal(summary("edit_file", "Successfully replaced 2 block(s) in a.ts."), "Edited (2 edits)");
   assert.equal(summary("list_files", "a/\nb\n.c"), "3 entries");

@@ -39,15 +39,11 @@ export function worktreePath(path: string, hint = ""): string {
   return path;
 }
 
-const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
-
 export function editTarget(path: string): string {
-  let normalized = path.replace(UNICODE_SPACES, " ");
-  if (normalized.startsWith("@")) normalized = normalized.slice(1);
   const refused = () => new PathRefusal(`${path} is not a worktree path: give it from the worktree's top, without a leading / or ~, a drive or ..`);
-  if (!normalized || normalized.includes("\0") || normalized === "~" || /^~[\\/]/.test(normalized) || /^file:/i.test(normalized)
-    || /^[\\/]/.test(normalized) || /^[A-Za-z]:/.test(normalized) || isAbsolute(normalized)) throw refused();
-  const target = resolve(EDIT_ROOT, normalized);
+  if (!path || path.includes("\0") || path === "~" || /^~[\\/]/.test(path) || /^file:/i.test(path)
+    || /^[\\/]/.test(path) || /^[A-Za-z]:/.test(path) || isAbsolute(path)) throw refused();
+  const target = resolve(EDIT_ROOT, path);
   const inside = relative(EDIT_ROOT, target);
   if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw refused();
   return target;
@@ -106,8 +102,8 @@ export function readText(text: string, offset: number | undefined, limit: number
   return { text: truncation.content };
 }
 
-export function imageText(mimeType: string): string {
-  return `Read image file [${mimeType}]`;
+export function imageText(path: string, mimeType: string): string {
+  return `Read image file ${path} [${mimeType}]`;
 }
 
 export function lsText(entries: readonly string[], limit: number | undefined): { text: string; details?: { entryLimitReached?: number; truncation?: TruncationResult } } {

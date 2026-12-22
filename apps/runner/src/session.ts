@@ -5,7 +5,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { getSupportedThinkingLevels, type Message, type Models } from "@earendil-works/pi-ai";
-import { ConversationIdle, createRegistry, defineExtension, Harness, InboxDoc, UsageDoc, type AgentChange, type CompactionSettings, type Cursor, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Extension, type Registry, type Storage, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
+import { ConversationIdle, createRegistry, defineExtension, Harness, InboxDoc, recordUsage, type AgentChange, type CompactionSettings, type Cursor, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Extension, type Registry, type Storage, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { ImageLimits } from "@earendil-works/pi-durable/tools";
 import type { AuthorizationRequest, AuthorizationResult, ChatOptions, GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, HostPushCredential, ModelDefinition, Operation, Permission, PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, RunnerBinding, RunnerTicket, ScheduleToolRequest, ScheduleToolResult, SessionActivity, SessionBranch, SessionFiles, SessionView, SubmitInput, SubmitResult, ThinkingLevel, WithdrawResult } from "../../../packages/shared/src/types.js";
@@ -84,7 +84,7 @@ import { piText } from "./session/pi-text.js";
 import { SessionSkills, type Skill } from "./session/skills.js";
 import { EXTENSION_SKILL_COPIES, EXTENSION_SKILLS_DIRECTORY, ExtensionSkillFiles } from "./session/extension-skills.js";
 import { autoModelRequest, chooseAutoModel, messageText } from "./session/auto-model.js";
-import { addTitleUsage, titleRequestInput, titleTimeoutMs, writeTitle } from "./session/titles.js";
+import { titleRequestInput, titleTimeoutMs, writeTitle } from "./session/titles.js";
 import type { AutoRunChoice } from "../../../packages/shared/src/auto-dispatch.js";
 import type { AutoModelRequest } from "../../../packages/shared/src/types.js";
 import {
@@ -447,7 +447,7 @@ export class RunnerSession {
       },
       recordModelUsage: async (model, usage) => {
         const shared = this.#shared;
-        await shared.commit(async tx => { addTitleUsage((await tx.doc(UsageDoc, shared.id)).models, model, usage); }, context);
+        await shared.commit(async tx => { await recordUsage(tx, shared.id, "models", model, usage); }, context);
       },
     });
     this.#repositories = new SessionRepositories({
@@ -1255,7 +1255,7 @@ export class RunnerSession {
     try {
       const reply = await writeTitle(this.models, model, request, AbortSignal.any([controller.signal, AbortSignal.timeout(titleTimeoutMs)]));
       const used = reply.usage;
-      if (used && !controller.signal.aborted) await shared.commit(async tx => { addTitleUsage((await tx.doc(UsageDoc, shared.id)).models, used.key, used.usage); }, context);
+      if (used && !controller.signal.aborted) await shared.commit(async tx => { await recordUsage(tx, shared.id, "models", used.key, used.usage); }, context);
       return { text: controller.signal.aborted ? "" : reply.text };
     } finally {
       this.#titles.delete(controller);

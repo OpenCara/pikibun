@@ -80,7 +80,7 @@ would then run on data it misreads, which is worse than not running.
    | Tool | `content` | `details` |
    |---|---|---|
    | `read`, text | The selected lines. Cut at 2000 lines or 50 KB with `[Showing lines A-B of N. Use offset=X to continue.]`; a `limit` that stops before the end adds `[K more lines in file. Use offset=X to continue.]`; an offset past the end is the error `Offset N is beyond end of file (M lines total)` | `{ truncation }` when cut |
-   | `read`, image | `Read image file [<mime type>]`, then the image | none |
+   | `read`, image | `Read image file <path> [<mime type>]`, then the image (no path before Pi 1.11.0) | none |
    | `write` | `Successfully wrote to <path>` | none |
    | `edit` | `Successfully replaced N block(s) in <path>.` | `{ diff, patch, firstChangedLine? }` |
    | `ls` | One entry a line, sorted without regard to case, `/` after a directory, dotfiles included; `(empty directory)`; 500 entries unless `limit`, with Pi's notice when more remain | `{ entryLimitReached?, truncation? }` |
@@ -251,11 +251,11 @@ Phase 1 landed as decisions 1 to 5 describe, with these differences and details.
   schemas for them as it does for an extension's tools, and a result's `details` is stored with it
   (`tests/runner-files.test.ts` reads them back from the harness).
 - **`edit` and the made-up `cwd`.** It is `/pikibun-edit-<random>` (on Windows, at the root of the connector's current
-  drive), which doesn't exist. Before Pi runs, `editTarget` resolves the path as Pi will (Unicode spaces, a leading
-  `@`) and refuses any path that leaves that directory: absolute, `~` and `@~`, `file:`, a drive, or `..` above it.
+  drive), which doesn't exist. Before Pi runs, `editTarget` resolves the path as Pi will (since 1.11.0 as
+  written, a leading `@` and Unicode spaces kept) and refuses any path that leaves that directory: absolute, `~`,
+  `file:`, a drive, or `..` above it.
   Pi's operations then check that Pi asked for that same file, and read and write the model's own path through the
-  sandbox, so the file changed is the one `read_file` and `write_file` would name by that path (Pi alone would drop a
-  leading `@`). `access` checks nothing: the read after it fails for a missing file. The only host call left in Pi's
+  sandbox, so the file changed is the one `read_file` and `write_file` would name by that path. `access` checks nothing: the read after it fails for a missing file. The only host call left in Pi's
   code is the mutation queue's `realpath` of a path under the made-up directory. The guard and Pi resolve with the
   same platform's path rules, so this holds on Windows too; `tests/pi-file-tools.test.ts` runs in the `platforms` job
   on macOS and Windows. Pi's `prepareArguments` repairs `edit`'s arguments, on a copy, since pi-durable requires it
