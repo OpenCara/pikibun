@@ -73,6 +73,7 @@ export interface RunQueueOptions {
   mutate(change: (state: Metadata) => void): Promise<void>;
   authorize(actorId: string, permission: "ask" | "write"): Promise<unknown>;
   requiredRefusal(open: boolean): Promise<string | undefined>;
+  modelRefusal?(run: Run, conversation: Conversation): Promise<string | undefined>;
   extensionChoice(): Promise<{ chosen: ChosenExtension[] }>;
   applyOptions(conversation: Conversation, run: Run, content: RunContent): Promise<RunContent>;
   imageLimits?(run: Run): Promise<ImageLimits>;
@@ -164,13 +165,19 @@ export class RunQueue {
       await this.options.mutate(meta => { meta.runs[run.key]!.status = "interrupted"; });
       return false;
     }
-    const refusal = await this.options.requiredRefusal(true).catch(() => INPUT_FAILED);
+    const refusal = await this.options.requiredRefusal(true).catch(() => INPUT_FAILED) ?? await this.#modelRefusal(run);
     if (refusal) {
       if (run.images) await this.options.inputs.discard([run.key]);
       await this.options.mutate(meta => { Object.assign(meta.runs[run.key]!, { status: "interrupted", refused: { by: "", notice: refusal } }); });
       return false;
     }
     return true;
+  }
+
+  async #modelRefusal(run: Run): Promise<string | undefined> {
+    if (!this.options.modelRefusal) return undefined;
+    const conversation = await this.options.harness().conversation(run.conversationId as ConversationId, context);
+    return conversation && this.options.modelRefusal(run, conversation);
   }
 
   async #steer(run: Run, root: string): Promise<boolean> {

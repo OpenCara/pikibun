@@ -24,7 +24,7 @@ import { RunnerError } from "../protocol.js";
 import { runsSandboxed } from "../sandbox-record.js";
 import { actOnSession, RunnerService, type SessionAction } from "../server.js";
 import type { RunnerConfig } from "../session.js";
-import type { Models } from "@earendil-works/pi-ai/models";
+import { createModels, type Models } from "@earendil-works/pi-ai/models";
 import { parseKeyedProvider } from "../../../../packages/shared/src/model-keys.js";
 import type { ModelDefinition } from "../../../../packages/shared/src/types.js";
 import { keyedModel, keyedThinkingLevel, withModelKeys, type HostModelKey } from "./model-keys.js";
@@ -280,12 +280,18 @@ export class RunnerRuntime implements SessionRuntime {
   async #resolve(model: ModelDefinition, authority: SessionAuthority, session?: Parameters<NonNullable<RunnerConfig["resolveModels"]>>[1]): ReturnType<NonNullable<RunnerConfig["resolveModels"]>> {
     const hosted = session ? hostedSession(session.binding, session.binding.session.id) : undefined;
     const access = hosted && authority.modelKey ? (provider: string, modelId: string) => authority.modelKey!(hosted, provider, modelId) : undefined;
+    const reopens = session?.use === "reopen";
     if (!parseKeyedProvider(model.provider)) {
-      const resolved = await this.options.models.resolve(model);
+      const offered = !reopens || (await this.options.models.manifest()).some(item => item.provider === model.provider && item.modelId === model.modelId);
+      const resolved = offered ? await this.options.models.resolve(model)
+        : { models: this.options.models.catalog ?? createModels(), provider: model.provider, modelId: model.modelId, unavailable: true as const };
       return access ? { ...resolved, models: withModelKeys(resolved.models, access) } : resolved;
     }
     if (!access) throw new RunnerError(404, "This host runs no model on a person's key for this session");
-    if (!keyedModel(model.provider, model.modelId)) throw new RunnerError(404, "That key's provider has no such model");
+    if (!keyedModel(model.provider, model.modelId)) {
+      if (!reopens) throw new RunnerError(404, "That key's provider has no such model");
+      return { models: withModelKeys(this.options.models.catalog, access), provider: model.provider, modelId: model.modelId, unavailable: true };
+    }
     if (session?.use === "choose") await access(model.provider, model.modelId);
     const thinkingLevel = keyedThinkingLevel(model.provider, model.modelId);
     return { models: withModelKeys(this.options.models.catalog, access), provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}) };

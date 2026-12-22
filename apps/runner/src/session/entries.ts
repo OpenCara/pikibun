@@ -56,6 +56,7 @@ export function endView(run: Run, branch: number): SessionView["entries"][number
   if (run.failure) return failureView(run, branch);
   if (run.stopped) return { id: `${branch}:stopped:${run.key}`, kind: "workspace.run-stopped", role: "system", text: "Stopped", actorId: run.stopped.by, conversationId: String(branch) };
   if (run.crashed) return { id: `${branch}:crashed:${run.key}`, kind: "workspace.run-crashed", role: "system", text: CRASHED_TEXT, conversationId: String(branch) };
+  if (run.modelGone) return { id: `${branch}:crashed:${run.key}`, kind: "workspace.run-crashed", role: "system", text: `Stopped: ${run.modelGone}`, conversationId: String(branch) };
   return undefined;
 }
 

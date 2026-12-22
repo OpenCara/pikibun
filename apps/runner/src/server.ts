@@ -268,6 +268,7 @@ export class RunnerService {
     await session.authorize(ticket.actorId, "write", ticket.policyVersion);
     await mkdir(directory, { recursive: true, mode: 0o700 });
     if (await realpath(directory) !== directory) throw new RunnerError(403, "Invalid session storage");
+    if (!await exists(join(directory, "binding.json"))) await this.config.resolveModels?.(binding.model, { binding, use: "open" });
     const temporary = join(directory, `binding-${randomUUID()}.tmp`);
     const handle = await open(temporary, "wx", 0o600);
     try {

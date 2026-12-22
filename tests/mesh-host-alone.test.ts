@@ -61,12 +61,12 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { directory?: string; serves?: boolean; sandboxed?: boolean } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { directory?: string; serves?: boolean; sandboxed?: boolean; offers?: typeof models } = {}): Promise<Host> {
   const directory = options.directory ?? await temporary(t);
   const mesh = await HostMesh.start(directory, {
     ...loopback, name,
     ...(options.serves ? {
-      sessions: (authority, device) => new RunnerRuntime({ directory: join(directory, "mesh", "runner"), device, models, runner: { allowFaux: true, ...(options.sandboxed ? {} : { unsandboxed: true }) } }, authority),
+      sessions: (authority, device) => new RunnerRuntime({ directory: join(directory, "mesh", "runner"), device, models: options.offers ?? models, runner: { allowFaux: true, ...(options.sandboxed ? {} : { unsandboxed: true }) } }, authority),
     } : {}),
   });
   t.after(() => mesh.close());
@@ -228,6 +228,30 @@ test("a host starts with no pairing and no Pikibun server, and serves the mesh's
   await again.start();
   assert.equal(again.mesh!.person, mesh.person, "it is the same person's device when it starts again");
   assert.deepEqual((await again.mesh!.sessions.hosted(ws)).map(session => session.id), [id]);
+});
+
+test("a host that no longer offers a session's model still opens the session, and starts no new one on that model", sessions, async t => {
+  const directory = await temporary(t);
+  const first = await host(t, "Before", { directory, serves: true });
+  const peer = await host(t, "Peer");
+  const ws = await first.logs.foundWorkspace("Team");
+  await joins(peer, await run(directory, "invite", "Team", "--role", "collaborator"));
+  await first.sessions.share(ws, true);
+  const id = `s${randomBytes(16).toString("hex")}`;
+  await peer.sessions.startAt(first.address(), { workspace: ws, session: id, title: "On a model that goes", model: faux });
+  assert.equal((await peer.sessions.actAt(first.address(), id, "submit", { content: "TEST_IDENTITY", requestId: "one" })).status, 200);
+  const read = async (from: Host) => ((await peer.sessions.actAt(from.address(), id, "view", {})).body as { view: SessionView }).view;
+  const before = await until(() => read(first), view => !view.busy && /Deterministic test provider result/.test(texts(view)), "the session's answer");
+  await first.close();
+
+  const other: MeshModel = { ...fauxModel, modelId: "faux-2" };
+  const offers = { manifest: () => Promise.resolve([other]), resolve: (model: { provider: string; modelId: string }) => (model.modelId === other.modelId ? models.resolve(model) : Promise.reject(new Error("Requested local Pi model is unavailable"))) };
+  const again = await host(t, "After", { directory, serves: true, offers });
+  assert.equal(texts(await read(again)), texts(before));
+  const sent = await peer.sessions.actAt(again.address(), id, "submit", { content: "TEST_IDENTITY", requestId: "two" });
+  assert.equal(sent.status, 422);
+  assert.match(JSON.stringify(sent.body), /no longer offers faux-1\. Choose another model/);
+  await assert.rejects(peer.sessions.startAt(again.address(), { workspace: ws, session: `s${randomBytes(16).toString("hex")}`, title: "New", model: faux }));
 });
 
 test("pikibun mesh host shows and changes a host's own settings, whether it is running or not", sessions, async t => {

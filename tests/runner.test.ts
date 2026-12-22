@@ -1018,6 +1018,87 @@ function faultyStorage(fault: { calls?: boolean; close?: boolean }) {
   };
 }
 
+function withdrawable(...ids: string[]) {
+  const faux = fauxProvider({ models: ids.map(id => ({ id })) });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const offered = new Set(ids);
+  const resolveModels: RunnerService["config"]["resolveModels"] = async (model, session) => {
+    const known = { models, provider: model.provider, modelId: model.modelId };
+    if (offered.has(model.modelId)) return known;
+    if (session?.use !== "reopen") throw new Error("Requested local Pi model is unavailable");
+    return { ...known, unavailable: true };
+  };
+  return { faux, offered, resolveModels };
+}
+const modelGone = (status: number) => (error: unknown) => error instanceof RunnerError && error.status === status && /no longer offers faux-1\. Choose another model\./.test(error.message);
+
+test("a session whose model its host no longer offers opens with its conversation, and goes on once another model is chosen", hostMode, async t => {
+  const { faux, offered, resolveModels } = withdrawable("faux-1", "faux-2");
+  faux.setResponses([fauxAssistantMessage("from the first model"), fauxAssistantMessage("from the second model"), fauxAssistantMessage("still the second")]);
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "model-gone-session";
+  const made = await service.provision(binding(id), await ticket(id, "create"));
+  await made.submit(await ticket(id, "submit"), { content: "hello", requestId: "before" }, "write");
+  await idle(made);
+  const before = (await made.view()).entries;
+  await service.close();
+
+  offered.delete("faux-1");
+  const again = new RunnerService(service.config);
+  await again.initialize();
+  t.after(() => again.close());
+  const session = await again.get(id);
+  assert.deepEqual((await session.view()).entries, before, "its conversation reads as it did");
+  assert.equal((await session.view()).agent?.modelId, "faux-1", "the app is told which model is gone");
+  await assert.rejects(session.submit(await ticket(id, "submit"), { content: "go on", requestId: "same-model" }, "write"), modelGone(422));
+  await assert.rejects(session.submit(await ticket(id, "ask"), { content: "an aside", requestId: "ask" }, "ask"), modelGone(422));
+  await assert.rejects(session.title(await ticket(id, "title"), sessionTitleRequest("name this session")), modelGone(422));
+  assert.equal(faux.state.callCount, 1, "the model the host withdrew is never asked");
+
+  await session.submit(await ticket(id, "submit"), { content: "go on", requestId: "other-model", options: { model: { provider: "faux", modelId: "faux-2" } } }, "write");
+  await idle(session);
+  await session.submit(await ticket(id, "submit"), { content: "and on", requestId: "kept-model" }, "write");
+  await idle(session);
+  const view = await session.view();
+  assert.equal(view.agent?.modelId, "faux-2");
+  assert.deepEqual(view.entries.filter(entry => entry.role === "assistant").map(entry => entry.text), ["from the first model", "from the second model", "still the second"]);
+
+  await assert.rejects(again.provision(binding("new-on-gone-model"), await ticket("new-on-gone-model", "create")), /model is unavailable/, "no new session starts on it");
+  await assert.rejects(again.get("new-on-gone-model"), (error: unknown) => error instanceof RunnerError && error.status === 404, "and the refused one leaves no session behind");
+});
+
+test("work under way when the host stopped ends with the reason once its model is gone, and a queued message is refused with it", hostMode, async t => {
+  const { faux, offered, resolveModels } = withdrawable("faux-1");
+  let asked = () => {};
+  const asking = new Promise<void>(resolve => { asked = resolve; });
+  faux.setResponses([async (_context, options) => {
+    asked();
+    await new Promise<void>(resolve => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
+    return fauxAssistantMessage("", { stopReason: "aborted" });
+  }, fauxAssistantMessage("must not run")]);
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "model-gone-working";
+  const made = await service.provision(binding(id), await ticket(id, "create"));
+  await made.submit(await ticket(id, "submit"), { content: "a long task", requestId: "working" }, "write");
+  await asking;
+  await made.submit(await ticket(id, "submit"), { content: "then this", requestId: "queued", options: { access: "read" } }, "write");
+  await service.close();
+
+  offered.delete("faux-1");
+  const again = new RunnerService(service.config);
+  await again.initialize();
+  t.after(() => again.close());
+  const session = await again.get(id);
+  await idle(session);
+  const view = await session.view();
+  assert.deepEqual(view.queue?.map(run => run.status), ["interrupted", "refused"]);
+  const notice = "This session's host no longer offers faux-1. Choose another model.";
+  assert.equal(view.entries.find(entry => entry.kind === "workspace.run-crashed")?.text, `Stopped: ${notice}`);
+  assert.equal(view.entries.find(entry => entry.kind === "workspace.run-refused")?.text, notice);
+  assert.equal(faux.state.callCount, 1, "nothing ran on it after the restart");
+});
+
 test("a session whose storage failed is reopened from its SQLite file by the next request", hostMode, async t => {
   const fault = { calls: false };
   const { service } = await hostFixture(t, { openStorage: faultyStorage(fault) });
