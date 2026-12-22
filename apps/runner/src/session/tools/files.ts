@@ -101,7 +101,7 @@ export function fileTools(context: ToolContext): ToolRegistration[] {
         const prepared = await prepareImage(file.image, await conversationImageLimits(api));
         if ("error" in prepared) return { output: [], isError: true, diagnostics: [{ severity: "error" as const, code: "image", message: prepared.error }] };
         const { image } = prepared;
-        return { output: [{ type: "text" as const, text: imageText(image.mimeType) }, { type: "image" as const, data: image.data, mimeType: image.mimeType }], details: { pikibun: attribution } };
+        return { output: [{ type: "text" as const, text: imageText(args.path, image.mimeType) }, { type: "image" as const, data: image.data, mimeType: image.mimeType }], details: { pikibun: attribution } };
       } }),
     defineTool({ name: "ls", parameters: piParameters.ls, outputLimits: PI_OUTPUT_LIMITS,
       description: `List a worktree directory, the worktree's top by default: one entry a line, sorted without regard to case, with / after a directory, dotfiles included. Links are listed as they are, never followed. At most ${LS_DEFAULT_ENTRIES} entries unless limit says otherwise.`,

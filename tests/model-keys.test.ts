@@ -109,13 +109,13 @@ test("a host keeps its person's model keys sealed in files only its user reads, 
   assert.deepEqual(await other.merge([work], {}), { added: [], removed: [] }, "and doesn't come back from one that still had it");
   assert.deepEqual((await store.removed(() => at + (modelKeyLimits.removedDays + 1) * 86_400_000)), {}, "a forgotten key is remembered for a year");
 
-  const raced = await store.add({ provider: "openai", key: "sk-proj-raceraceRACE", models: ["gpt-5"] }, () => at);
+  const raced = await store.add({ provider: "openai", key: "sk-proj-raceraceRACE", models: ["gpt-5.5"] }, () => at);
   const copy = (await store.get(raced.id))!;
   assert.deepEqual(await Promise.all([store.remove(raced.id, () => at + 30), store.merge([copy], {}, () => at + 30), store.merge([copy], {}, () => at + 30)]),
     [true, { added: [], removed: [] }, { added: [], removed: [] }]);
   assert.equal(await store.get(raced.id), undefined, "a key another host passes back while it is being forgotten doesn't come back");
 
-  const given = await other.add({ provider: "openai", key: "sk-proj-zzzzzzzz9999", models: ["gpt-5"] }, () => at, device("b"));
+  const given = await other.add({ provider: "openai", key: "sk-proj-zzzzzzzz9999", models: ["gpt-5.5"] }, () => at, device("b"));
   assert.deepEqual(await other.keepOnly(device("b")), [], "a key from no other host stays");
   await store.merge(await other.list(), {});
   assert.deepEqual(await store.keepOnly(device("a")), [given.id], "a host that is no longer trusted forgets the keys another gave it");
@@ -150,13 +150,13 @@ test("a session's models run on a person's key, given to each request below what
   }, () => keyed);
 
   const provider = keyedProvider("openai", ID);
-  const model = models.getModel(provider, "gpt-5")!;
+  const model = models.getModel(provider, "gpt-5.5")!;
   assert.equal(model.provider, provider, "a keyed model keeps the provider that names its key");
   assert.ok(models.getModels(provider).every(item => item.provider === provider));
   const answer = await models.completeSimple(model, { messages: [] });
   assert.equal(answer.stopReason, "stop");
   assert.deepEqual(seen, [{ provider: "openai", apiKey: "sk-proj-abcdefgh1234" }], "the provider is called as itself, with the key");
-  assert.deepEqual(asked, [`${provider}/gpt-5`]);
+  assert.deepEqual(asked, [`${provider}/gpt-5.5`]);
 
   await models.completeSimple({ ...model, provider: "faux" }, { messages: [] });
   assert.deepEqual(seen.at(-1), { provider: "faux" }, "a model of the host's own is called as the host would, with no key of a person's");

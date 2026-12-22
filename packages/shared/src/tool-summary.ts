@@ -271,7 +271,7 @@ function piSummary(contract: "read" | "write" | "edit" | "ls" | "grep" | "find",
   const said = notice?.[1] ?? "";
   switch (contract) {
     case "read": {
-      const image = /^Read image file \[([^\]\n]+)\]/.exec(text);
+      const image = /^Read image file (?:[^\n]* )?\[([^\]\n]+)\]/.exec(text);
       if (image) return image[1]!;
       const long = /^\[Line (\d+) is ([^,\]]+), exceeds /.exec(text);
       if (long) return `Line ${long[1]} is ${long[2]}, too long to show`;
