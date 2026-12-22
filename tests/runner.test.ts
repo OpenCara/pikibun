@@ -1068,6 +1068,23 @@ test("a session whose model its host no longer offers opens with its conversatio
   await assert.rejects(again.get("new-on-gone-model"), (error: unknown) => error instanceof RunnerError && error.status === 404, "and the refused one leaves no session behind");
 });
 
+test("Auto never runs a message on a model the host withdrew, though its catalog still knows it", hostMode, async t => {
+  const { faux, offered, resolveModels } = withdrawable("faux-1", "claude-opus-5-5", "claude-opus-5-6");
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "auto-gone-session";
+  const session = await service.provision(binding(id), await ticket(id, "create"));
+  offered.delete("faux-1");
+  offered.delete("claude-opus-5-5");
+  const candidate = (modelId: string, name: string) => ({ provider: "faux", modelId, name, thinkingLevels: ["off" as const] });
+  const gone = candidate("claude-opus-5-5", "Claude Opus 5.5");
+  await assert.rejects(session.submit(await ticket(id, "submit"), { content: "Debug the failing deploy", requestId: "none", options: { auto: { candidates: [gone] } } }, "write"), modelGone(422));
+  assert.equal(faux.state.callCount, 0);
+  faux.setResponses([fauxAssistantMessage('{"kind": "everyday-engineering", "harder": false, "reason": "a deploy"}'), fauxAssistantMessage("done"), fauxAssistantMessage("done")]);
+  await session.submit(await ticket(id, "submit"), { content: "Debug the failing deploy", requestId: "one", options: { auto: { candidates: [gone, candidate("claude-opus-5-6", "Claude Opus 5.6")] } } }, "write");
+  await idle(session);
+  assert.equal((await session.view()).agent?.modelId, "claude-opus-5-6");
+});
+
 test("work under way when the host stopped ends with the reason once its model is gone, and a queued message is refused with it", hostMode, async t => {
   const { faux, offered, resolveModels } = withdrawable("faux-1");
   let asked = () => {};
