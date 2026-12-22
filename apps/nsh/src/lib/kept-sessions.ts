@@ -122,7 +122,8 @@ async function emptied(kept: KeptShelf): Promise<void> {
 }
 
 function packed(value: CachedView): string | undefined {
-  try { return JSON.stringify({ view: value.view, ...(value.revision ? { revision: value.revision } : {}), ...(value.session ? { session: value.session } : {}) }); } catch { return undefined; }
+  const { sudo, ...view } = value.view;
+  try { return JSON.stringify({ view, ...(value.revision && !sudo ? { revision: value.revision } : {}), ...(value.session ? { session: value.session } : {}) }); } catch { return undefined; }
 }
 
 async function flushNow(): Promise<void> {

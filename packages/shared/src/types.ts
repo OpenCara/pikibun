@@ -87,6 +87,7 @@ export interface Workspace {
   ownerId: string;
   role?: WorkspaceRole;
   personal?: boolean;
+  members?: number;
   hidden?: boolean;
 }
 export interface ModelDefinition {

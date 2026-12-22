@@ -27,6 +27,7 @@ import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import { trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
+import { sealSudoPassword } from "../packages/shared/src/sudo-seal.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
 import type { ModelDefinition, Schedule, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
@@ -464,6 +465,44 @@ test("a person's personal sessions are in no workspace: they run on their own ho
   }
   const moved = await ana.client.act(mine.address(), id, "handover", { to: theirs.device });
   assert.deepEqual([moved.status, /isn't moved to another host/.test(String((moved.body as { error?: string }).error))], [409, true], "a personal session stays on its host");
+});
+
+test("sudo's prompt reaches the host's own person in their own session, who answers it where they are alone, and nobody else is shown it", sessions, async t => {
+  const mine = await host(t, "My host", { serves: true });
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await mine.logs.enrolCode());
+  await bo.client.found();
+  const solo = await mine.logs.foundWorkspace("Solo");
+  await until(async () => { await ana.client.sync(); return (await ana.api<{ workspaces: MeshWorkspace[] }>("/api/workspaces")).workspaces; }, found => found.some(item => item.id === solo && item.members === 1), "the app knowing the workspace its person is alone in");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${solo}/models`), found => found.models.length > 0, "the host offering its models there");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: solo, modelId: offered.models[0]!.id, title: "As root" })).session;
+  const path = `/api/sessions/${made.id}`;
+  const followed = live(ana, made.id);
+  t.after(() => followed.live.stop());
+  const asks = (requestId: string) => post(ana.api, `${path}/submit`, { content: "TEST_BASH GITHUB_TOKEN=hunter2hunter2 \"$SUDO_ASKPASS\" 'Password:'", requestId });
+
+  await asks("first");
+  const waiting = await until(async () => followed.view(), view => Boolean(view?.sudo), "the followed view showing sudo's prompt");
+  const prompt = waiting!.sudo!;
+  assert.deepEqual([waiting!.activity, prompt.prompt], ["waiting", "Password:"]);
+  assert.match(prompt.command ?? "", /SUDO_ASKPASS/);
+  assert.doesNotMatch(prompt.command ?? "", /hunter2hunter2/, "a secret in the command is hidden, as in the transcript");
+  assert.equal((await ana.api<{ view: SessionView }>(`${path}/view`)).view.sudo?.id, prompt.id);
+  assert.deepEqual(await post(ana.api, `${path}/sudo`, { id: prompt.id, sealed: await sealSudoPassword(prompt.key!, prompt.id, "s3cret pass") }), { answered: true });
+  const answered = await until(async () => followed.view(), view => Boolean(view && !view.busy && !view.sudo), "the prompt going once it is answered");
+  assert.match(answered!.entries.map(entry => entry.text).join("\n"), /\[sudo password\]/, "the command got the password, and its output doesn't show it");
+
+  await asks("second");
+  const again = await until(async () => followed.view(), view => Boolean(view?.sudo), "sudo asking again");
+  await bo.client.join(await mine.logs.inviteCode(solo, "admin"));
+  await until(async () => { await bo.client.sync(); return bo.api<{ view: SessionView }>(`${path}/view`).catch(() => undefined); }, found => found?.view.activity === "waiting" && found.view.sudo === undefined,
+    "another member seeing that the session waits, and not sudo's prompt");
+  const theirs = live(bo, made.id);
+  t.after(() => theirs.live.stop());
+  assert.equal((await until(async () => theirs.view(), view => Boolean(view), "another member following the session"))!.sudo, undefined);
+  await assert.rejects(post(ana.api, `${path}/sudo`, { id: again!.sudo!.id, sealed: await sealSudoPassword(again!.sudo!.key!, again!.sudo!.id, "s3cret pass") }), refused(403, "refused", /a workspace you are alone in/), "no password is taken once someone else is in the workspace");
+  assert.deepEqual(await post(ana.api, `${path}/sudo`, { id: again!.sudo!.id, decline: true }), { answered: true });
+  await until(async () => followed.view(), view => Boolean(view && !view.busy && !view.sudo), "the declined prompt going");
 });
 
 test("a host keeps its own settings, and changes them and its models for its person's devices alone", sessions, async t => {

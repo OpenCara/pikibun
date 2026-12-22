@@ -815,6 +815,25 @@ describe("sudo's password box", () => {
     expect(await openSudoPassword(host.privateKey, "prompt1", sent.sealed)).toBe("hunter2");
   });
 
+  test("takes the password in a workspace the host's owner is alone in, and none in one with others", async () => {
+    const alone = await open_({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, members: 1 }] } } });
+    await alone.press("id:session-row-s1");
+    await alone.waitFor("id:sudo-password");
+    alone.dispose();
+    const shared = await open_({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, members: 2 }] } } });
+    await shared.press("id:session-row-s1");
+    await shared.waitFor("id:sudo-decline");
+    expect(shared.shows("id:sudo-password")).toBe(false);
+  });
+
+  test("in a browser, which only reads personal sessions, says where to answer it and offers nothing the host would refuse", async () => {
+    const app = await open_({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, personal: true, members: 1, role: "viewer" }] } } });
+    await app.press("id:session-row-s1");
+    await app.waitFor("text:A browser only reads your personal sessions. Answer it in Pikibun's app instead.");
+    expect(app.shows("id:sudo-password")).toBe(false);
+    expect(app.shows("id:sudo-decline")).toBe(false);
+  });
+
   test("outside the private workspace, the host's owner can only decline, and anyone else only sees that sudo waits", async () => {
     const app = await open_({});
     await app.press("id:session-row-s1");

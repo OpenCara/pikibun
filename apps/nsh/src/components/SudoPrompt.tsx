@@ -9,11 +9,12 @@ import { Icon } from "../icons";
 import { monospace, palette, radius, text, weight } from "../theme";
 import { Button, Feedback, Small } from "../ui";
 
-export function SudoPrompt(props: { sessionId: string; prompt: SudoPromptView; hostName?: string; canAnswer: boolean; privateWorkspace: boolean }) {
+export function SudoPrompt(props: { sessionId: string; prompt: SudoPromptView; hostName?: string; canAnswer: boolean; privateWorkspace: boolean; readsOnly?: boolean }) {
   const password = signal("");
   const action = createAction();
   const tone = () => palette().tones.warning;
-  const answers = () => props.canAnswer && props.privateWorkspace;
+  const declines = () => props.canAnswer && !props.readsOnly;
+  const answers = () => declines() && props.privateWorkspace;
   function answer(decline: boolean) {
     const typed = password();
     if (action.busy() || (!decline && !typed)) return;
@@ -42,13 +43,14 @@ export function SudoPrompt(props: { sessionId: string; prompt: SudoPromptView; h
         )}
       </If>
       <If when={answers()}
-        else={<Small>{props.canAnswer ? "sudo takes a password only in your personal sessions. Decline it here, and run the command in a terminal instead."
+        else={<Small>{props.canAnswer ? (props.readsOnly ? "A browser only reads your personal sessions. Answer it in Pikibun's app instead."
+          : "sudo takes a password only in your personal sessions and in a workspace you are alone in. Decline it here, and run the command in a terminal instead.")
           : "Waiting for the host's owner to answer it. Only they can, and only in their own sessions."}</Small>}>
         <TextField testID="sudo-password" masked autoFocus value={password()} onChange={value => password.set(value)} onSubmit={() => answer(false)}
           placeholder="Your password" accessibilityLabel="Your password for sudo" autoCapitalize="none" autoCorrect={false} maxLength={1024} disabled={action.busy()} />
         <Small>It goes to this one sudo command on the host and nowhere else: not into the chat, the transcript or the agent's context, and nothing keeps it. The agent can ask through sudo too, so answer only for a command you expect.</Small>
       </If>
-      <If when={props.canAnswer}>
+      <If when={declines()}>
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <Button small variant="ghost" label="Decline" testID="sudo-decline" disabled={action.busy()} onPress={() => answer(true)} />
           <If when={answers()}>

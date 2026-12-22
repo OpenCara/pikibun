@@ -1,7 +1,7 @@
-import { redactEntry } from "../../../../packages/shared/src/redaction.js";
+import { redactEntry, redactSecrets } from "../../../../packages/shared/src/redaction.js";
 import { briefEntry, entriesBefore, latestEntries } from "../../../../packages/shared/src/transcript-display.js";
 import { tunnelAddress, withoutTunnelSecrets } from "../../../../packages/shared/src/tunnel.js";
-import type { EntryView, SessionView } from "../../../../packages/shared/src/types.js";
+import type { EntryView, SessionView, SudoPromptView } from "../../../../packages/shared/src/types.js";
 import { ViewRevisions, type SessionViewPatch } from "../../../../packages/shared/src/view-patch.js";
 
 const KEPT_REVISIONS = 8;
@@ -10,6 +10,11 @@ const IDLE_FEED_MS = 10 * 60_000;
 export interface Shown {
   brief: boolean;
   writes: boolean;
+  sudo?: boolean;
+}
+
+function shownPrompt(prompt: SudoPromptView): SudoPromptView {
+  return prompt.command === undefined ? prompt : { ...prompt, command: redactSecrets(prompt.command, { command: true }) };
 }
 
 export type ShapedView = { view: SessionView; revision: string } | { patch: SessionViewPatch };
@@ -21,7 +26,7 @@ export class MeshViews {
   readonly #linkless = new WeakMap<object, EntryView>();
 
   view(session: string, raw: SessionView, since: string | undefined, shown: Shown, now = Date.now()): ShapedView {
-    const key = `${session}\0${shown.brief ? 1 : 0}${shown.writes ? 1 : 0}`;
+    const key = `${session}\0${shown.brief ? 1 : 0}${shown.writes ? 1 : 0}${shown.sudo ? 1 : 0}`;
     let feed = this.#feeds.get(key);
     if (!feed) this.#feeds.set(key, feed = { used: now, revisions: new ViewRevisions(KEPT_REVISIONS) });
     feed.used = now;
@@ -40,7 +45,8 @@ export class MeshViews {
   }
 
   #shape(raw: SessionView, shown: Shown): SessionView {
-    const { olderApprovals: _older, approvals: _approvals, sudo: _sudo, entries, ...rest } = raw;
+    const { olderApprovals: _older, approvals: _approvals, sudo, entries, ...others } = raw;
+    const rest = shown.sudo && sudo ? { ...others, sudo: shownPrompt(sudo) } : others;
     let listed = entries.map(entry => this.#cached(this.#redacted, entry, redactEntry));
     if (shown.brief) listed = listed.map(entry => this.#cached(this.#briefed, entry, briefEntry));
     if (shown.writes) return { ...rest, entries: listed, approvals: [] };

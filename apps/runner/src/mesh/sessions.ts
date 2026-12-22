@@ -2386,7 +2386,7 @@ export class MeshSessions {
     if (kept.archivedAt && archivedSessionRefuses.includes(action)) throw new RunnerError(409, ARCHIVED);
     if (action === "view") {
       if (!input || !only("since", "brief") || (input.since !== undefined && !isRevision(input.since)) || (input.brief !== undefined && typeof input.brief !== "boolean")) throw new RunnerError(400, "Invalid view request");
-      return this.#views.view(hosted.id, await this.#rawView(hosted.id), input.since as string | undefined, { brief: input.brief === true || kept.brief === true, writes }, this.#now());
+      return this.#views.view(hosted.id, await this.#rawView(hosted.id), input.since as string | undefined, { brief: input.brief === true || kept.brief === true, writes, sudo: this.#answersSudo(asker, hosted, (await this.logs.me()).person) }, this.#now());
     }
     if (action === "entries") {
       if (!input || !only("conversation", "before", "limit", "brief") || typeof input.conversation !== "string" || input.conversation.length > 128 || typeof input.before !== "string" || input.before.length > 128
@@ -2823,6 +2823,10 @@ export class MeshSessions {
     return done(this.#noted({ ...kept, packedAt: new Date(this.#now()).toISOString() }, asker.person, "session.packed", counted));
   }
 
+  #answersSudo(asker: Asker, hosted: HostedSession, hostPerson: string): boolean {
+    return asker.person === hostPerson && hosted.owner === hostPerson;
+  }
+
   async #sudo(asker: Asker, hosted: HostedSession, judged: Judged, body: unknown): Promise<unknown> {
     if (asker.person !== (await this.logs.me()).person) throw new RunnerError(403, "Only the host's own person answers sudo on it, in their own sessions");
     let answer;
@@ -2847,6 +2851,7 @@ export class MeshSessions {
     let revision = request.since;
     let sent = 0;
     const proven = asked.proven();
+    const hostPerson = (await this.logs.me()).person;
     for (let round = 0; !gone.aborted; round++) {
       if (proven && !asked.proven()) return end(401, PROVE_AGAIN);
       const hosted = await this.#serving().session(request.session);
@@ -2861,7 +2866,7 @@ export class MeshSessions {
         return end(error instanceof RunnerError ? error.status : 500, error instanceof RunnerError ? plain(error.message, 300, "The session couldn't be read") : "The session couldn't be read");
       }
       const brief = request.brief === true || (await this.#record(hosted.id)).brief === true;
-      const shaped = this.#views.view(hosted.id, raw, revision, { brief, writes: hasPermission(judged.decision.permissions, "write") }, this.#now());
+      const shaped = this.#views.view(hosted.id, raw, revision, { brief, writes: hasPermission(judged.decision.permissions, "write"), sudo: this.#answersSudo(asker, hosted, hostPerson) }, this.#now());
       let frame: MeshFrame | undefined;
       if ("view" in shaped) frame = { type: "view", revision: shaped.revision, view: shaped.view as unknown as Record<string, unknown> };
       else if (shaped.patch.revision !== revision) frame = { type: "patch", patch: shaped.patch as unknown as Record<string, unknown> };

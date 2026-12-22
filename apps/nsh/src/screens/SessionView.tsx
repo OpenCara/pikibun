@@ -285,7 +285,8 @@ export function SessionView(props: {
           <View style={{ width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <Each of={[prompt()]} key={item => item.id}>
               {item => <SudoPrompt sessionId={props.id} prompt={item()} hostName={host()?.name}
-                canAnswer={live.session()?.ownerId === user.id && live.session()?.connectorOwnerId === user.id} privateWorkspace={workspace()?.personal === true} />}
+                canAnswer={live.session()?.ownerId === user.id && live.session()?.connectorOwnerId === user.id} privateWorkspace={workspace()?.personal === true || workspace()?.members === 1}
+                readsOnly={workspace()?.personal === true && workspace()?.role === "viewer"} />}
             </Each>
           </View>
         </View>
