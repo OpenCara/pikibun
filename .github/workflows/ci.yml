@@ -270,6 +270,8 @@ jobs:
     # The variable MAC_RUNNER names the label of a Mac of ours that runs the macOS part; delete it to go back to GitHub's
     # (when that Mac is off or asleep, its jobs only wait). The repository is public, so forks' pull requests stay on
     # GitHub's runners, as do Dependabot's and the CI a release calls (github.workflow is then the release's name).
+    # A release still waits up to 75 minutes for main's own run on its commit (release-ci.yml): with that Mac off, wake
+    # it, or delete the variable and cancel that run.
     runs-on: >-
       ${{ matrix.os == 'macos-latest' && vars.MAC_RUNNER != '' && github.workflow == 'CI'
       && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository
@@ -285,10 +287,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The account our Mac's runner has never signs in, so macOS made it no login keychain, which tests/host-secrets.test.ts
-      # keeps a key in: one for this job, in the temporary directory the runner empties between jobs.
+      # keeps a key in: one for this job, in the temporary directory the runner empties between jobs. An account that has
+      # a login keychain is someone's, and keeps its own.
       - name: A keychain for the runner's account
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         run: |
+          if [ -e "$HOME/Library/Keychains/login.keychain-db" ]; then
+            echo "This account has a login keychain: it is left as it is."
+            exit 0
+          fi
           mkdir -p "$HOME/Library/Preferences"
           keychain="$RUNNER_TEMP/ci.keychain-db"
           keychain_password=$(uuidgen)
