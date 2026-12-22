@@ -356,8 +356,9 @@ answered with a reason and not copied; and what the app or the Pikibun server sh
   (`~/.local/share/pikibun/server`), and portable sessions. `adopt` reads the host's own state directory only, and
   [nothing else reads them](mesh.md#what-went-with-the-pikibun-server).
 - **Session roles and schedules**, which need the Pikibun server's export to carry them.
-- **A session whose model its host no longer offers** stays, as it couldn't be opened before either. Nothing
-  gives it another model.
+- **A session whose model its host no longer offers** stays. A session the host already has opens
+  without its model ([A session outlives its model](runner-session.md#why-some-seams-are-where-they-are)), but giving
+  one still asks for it, and nothing gives it another model.
 - **A session's owner** can't be changed, for these or for any session of the mesh.
 - **A workspace with many records can't be handed over**: a successor's founding operation carries at most 256
   settings ([the logs' rules](mesh-log.md#settings)), and each record is one. Taking records away once their

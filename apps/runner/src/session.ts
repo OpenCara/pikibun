@@ -164,7 +164,7 @@ export type RunnerConfig = {
   pushCredential?: (request: PushCredentialRequest) => Promise<PushCredential | HostPushCredential>;
   pushComplete?: (request: PushCompleteRequest) => Promise<PushCompletionResult>;
   hostGitCredential?: (remote: string, signal?: AbortSignal) => Promise<string>;
-  resolveModels?: (model: ModelDefinition, session?: { binding: RunnerBinding; use: "open" | "choose" }) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }>;
+  resolveModels?: (model: ModelDefinition, session?: { binding: RunnerBinding; use: "open" | "reopen" | "choose" }) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel; unavailable?: true }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
   repositoryCache?: RepositoryCache;
@@ -430,6 +430,7 @@ export class RunnerSession {
       preparation: () => this.#repositories.status, harness: () => this.harness, hostExtensions: () => this.#hostExtensions,
       exclusive: operation => this.exclusive(operation), metadata: () => this.metadata(), mutate: change => this.mutate(change),
       authorize: (actorId, permission) => this.authorize(actorId, permission), requiredRefusal: open => this.requiredRefusal(open),
+      modelRefusal: (run, conversation) => this.modelRefusal(run.options, conversation, run.auto),
       extensionChoice: () => this.extensionChoice(), applyOptions: (conversation, run, content) => this.applyOptions(conversation, run, content),
       imageLimits: run => this.uploadImageLimits(run.options),
       drain: () => this.drainQueue(),
@@ -806,7 +807,7 @@ export class RunnerSession {
       const own = new Set(this.tools.map(tool => tool.name));
       this.#extensionTools = (await this.chosenExtensions().catch(() => [])).flatMap(extension => extension.tools).filter(tool => !own.has(tool.name));
     }
-    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model, { binding: this.binding, use: "open" })
+    const resolved = this.config.resolveModels ? await this.config.resolveModels(this.binding.model, { binding: this.binding, use: "reopen" })
       : { models: runnerModels(this.binding.model, this.config.allowFaux), provider: this.binding.model.provider, modelId: this.binding.model.modelId };
     this.modelRef = { provider: resolved.provider, modelId: resolved.modelId };
     this.models = rememberRequests(resolved.models);
@@ -907,6 +908,12 @@ export class RunnerSession {
       }
       const conversation = await this.harness.conversation(run.conversationId as ConversationId, context);
       if (!conversation) throw new Error("Persisted branch is missing");
+      const modelGone = await (run.submissionId === undefined ? this.modelRefusal(run.options, conversation, run.auto) : this.modelRefusal(undefined, conversation));
+      if (modelGone) {
+        await conversation.abort(context);
+        await this.mutate(meta => { Object.assign(meta.runs[run.key]!, { status: "interrupted", modelGone }); });
+        continue;
+      }
       let submission;
       if (run.submissionId === undefined) {
         const content = await this.#queue.runInput(run);
@@ -1021,6 +1028,24 @@ export class RunnerSession {
     this.#queue.drain();
   }
 
+  private async offers(model: { provider: string; modelId: string }): Promise<boolean> {
+    if (!this.config.resolveModels) return true;
+    return !(await this.config.resolveModels({ ...this.binding.model, provider: model.provider, modelId: model.modelId }, { binding: this.binding, use: "reopen" })).unavailable;
+  }
+
+  private async offeredCandidates(request: AutoModelRequest): Promise<AutoModelRequest> {
+    const offered = await Promise.all(request.candidates.map(model => this.offers(model)));
+    return { ...request, candidates: request.candidates.filter((_model, index) => offered[index]) };
+  }
+
+  private async modelRefusal(options: ChatOptions | undefined, conversation: Conversation, chosen?: AutoRunChoice): Promise<string | undefined> {
+    const auto = options?.auto;
+    if (auto && auto !== true && !chosen
+      && (await this.offeredCandidates(auto)).candidates.some(model => this.models.getModel(model.provider, model.modelId))) return undefined;
+    const target = chosen ?? options?.model ?? (await conversation.agent(context)).model ?? this.modelRef;
+    return !await this.offers(target) ? `This session's host no longer offers ${target.modelId}. Choose another model.` : undefined;
+  }
+
   private async applyOptions(conversation: Conversation, run: Run, content: RunContent): Promise<RunContent> {
     await this.configureRun(conversation, run, content);
     if (typeof content === "string") return content;
@@ -1088,7 +1113,7 @@ export class RunnerSession {
     const level = agent?.thinkingLevel && thinkingLevels.includes(agent.thinkingLevel as ThinkingLevel) ? agent.thinkingLevel as ThinkingLevel : undefined;
     const current = agent?.model ? { provider: agent.model.provider, modelId: agent.model.modelId, ...(named ? { name: named.name } : {}), ...(level ? { thinkingLevel: level } : {}) } : undefined;
     const task = typeof content === "string" ? content : (content ?? []).flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
-    const chosen = await chooseAutoModel(this.models, request, { task, ...(previous ? { previous: messageText(previous.content) } : {}), ...(current ? { current } : {}) })
+    const chosen = await chooseAutoModel(this.models, await this.offeredCandidates(request), { task, ...(previous ? { previous: messageText(previous.content) } : {}), ...(current ? { current } : {}) })
       .catch(() => undefined);
     await this.mutate(meta => {
       const saved = meta.runs[run.key];
@@ -1249,6 +1274,8 @@ export class RunnerSession {
     await this.authorize(ticket.actorId, "write", ticket.policyVersion);
     if (this.closing) throw new RunnerError(503, "Session is closing");
     const shared = this.#shared;
+    const refusal = await this.modelRefusal(undefined, shared);
+    if (refusal) throw new RunnerError(422, refusal);
     const model = (await shared.agent(context).catch(() => undefined))?.model ?? this.modelRef;
     const controller = new AbortController();
     this.#titles.add(controller);
@@ -1433,6 +1460,8 @@ export class RunnerSession {
         if (stableJson(comparableOptions(existing.options)) !== stableJson(comparableOptions(options))) throw new RunnerError(409, "requestId reused with different chat options");
         return { submissionId: key, conversationId: String(existing.conversationId), status: existing.status };
       }
+      const refusal = await this.modelRefusal(options, this.#shared);
+      if (refusal) throw new RunnerError(422, refusal);
       if (Object.values(state.runs).filter(run => ["queued", "running", "admitting"].includes(run.status)).length >= 64)
         throw new RunnerError(429, "Session queue is full");
       const queuedBytes = Object.values(state.runs).filter(run => ["queued", "running", "admitting"].includes(run.status))
@@ -1697,6 +1726,8 @@ export class RunnerSession {
       await this.authorize(run.initiatedBy, "write");
       const conversation = await this.harness.conversation(run.conversationId as ConversationId, context);
       if (!conversation) throw new RunnerError(409, "That conversation is no longer the session's; reload it and send /compact again.");
+      const refusal = await this.modelRefusal(undefined, conversation);
+      if (refusal) throw new RunnerError(409, refusal);
       return conversation.compact(instructions, context);
     });
     const generation = this.generation;

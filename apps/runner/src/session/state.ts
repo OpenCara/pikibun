@@ -19,6 +19,7 @@ export type Run = {
     cause?: ModelFailureCause; compacting?: true };
   stopped?: { by: string; pending?: true };
   crashed?: true;
+  modelGone?: string;
   screening?: true;
   refused?: { by: string; notice: string };
   command?: { name: string; notice: string };
