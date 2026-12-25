@@ -27,7 +27,35 @@ jobs:
     outputs:
       code: ${{ steps.paths.outputs.code }}
       image: ${{ steps.paths.outputs.image }}
+      mac: ${{ steps.mac.outputs.label }}
     steps:
+      # Picks who runs the macOS part: the Mac whose runner label the variable MAC_RUNNER names while it is online and
+      # idle, GitHub's otherwise. Listing runners takes a token with read access to the repository's administration,
+      # RUNNERS_TOKEN; without it, or on any error, GitHub's. Forks', Dependabot's and a release's runs never ask. This only
+      # routes: what keeps forks' code off the Mac is that their runs wait for approval (Settings, Actions).
+      - name: Is our Mac free
+        id: mac
+        if: >-
+          vars.MAC_RUNNER != '' && github.workflow == 'CI'
+          && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.user.login != 'dependabot[bot]'))
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+          LABEL: ${{ vars.MAC_RUNNER }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::No RUNNERS_TOKEN secret: the macOS part runs on GitHub's runners."
+          elif ! free=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+            --jq '[.runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == env.LABEL))] | length'); then
+            echo "::warning::Couldn't list the runners (has RUNNERS_TOKEN expired?): the macOS part runs on GitHub's runners."
+          elif [ "$free" -gt 0 ]; then
+            echo "$LABEL is online and idle."
+            echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+          else
+            echo "$LABEL is busy or offline: the macOS part runs on GitHub's runners."
+          fi
       # A pull request's run checks out its merge into the base branch, whose first parent is the base it changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
@@ -267,16 +295,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-    # The variable MAC_RUNNER names the label of a Mac of ours that runs the macOS part; delete it to go back to GitHub's
-    # (when that Mac is off or asleep, its jobs only wait). The repository is public, so forks' pull requests stay on
-    # GitHub's runners, as do Dependabot's and the CI a release calls (github.workflow is then the release's name).
-    # A release still waits up to 75 minutes for main's own run on its commit (release-ci.yml): with that Mac off, wake
-    # it, or delete the variable and cancel that run.
-    runs-on: >-
-      ${{ matrix.os == 'macos-latest' && vars.MAC_RUNNER != '' && github.workflow == 'CI'
-      && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.pull_request.user.login != 'dependabot[bot]'))
-      && vars.MAC_RUNNER || matrix.os }}
+    # The macOS part runs on our own Mac when the changes job found it free, on GitHub's otherwise. A Mac that goes to
+    # sleep just after leaves its job waiting: wake it, or cancel the run and run it again.
+    runs-on: ${{ matrix.os == 'macos-latest' && needs.changes.outputs.mac || matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
