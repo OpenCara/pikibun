@@ -296,7 +296,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     # The macOS part runs on our own Mac when the changes job found it free, on GitHub's otherwise. A Mac that goes to
-    # sleep just after leaves its job waiting: wake it, or cancel the run and run it again.
+    # sleep just after leaves its job waiting: wake it, or cancel the run and choose "Re-run all jobs" (re-running only
+    # the failed ones keeps the choice of the Mac).
     runs-on: ${{ matrix.os == 'macos-latest' && needs.changes.outputs.mac || matrix.os }}
     timeout-minutes: 20
     steps:
