@@ -11,7 +11,7 @@ const page = (json: string) => `<link rel="modulepreload" href="./nsh.a68e9a58ad
   + `<script type="application/json" id="nsh-app">${json}</script>\n`
   + `<script type="module" src="nsh-start.40ff64d01a.js"></script>`;
 
-const RUNTIME = `async run(){try{b=document.createElement(\`iframe\`),b.hidden=!0,b.setAttribute(\`aria-hidden\`,\`true\`),${REALM_FRAME},m;}catch{}}`;
+const RUNTIME = `async run(){try{x=document.createElement(\`iframe\`),x.hidden=!0,x.setAttribute(\`aria-hidden\`,\`true\`),${REALM_FRAME},h;}catch{}}`;
 
 async function site(t: test.TestContext, { json = app(), runtime = RUNTIME } = {}) {
   const root = await mkdtemp(join(tmpdir(), "nsh-site-"));
@@ -37,7 +37,7 @@ test("a page Native Shell left unlinked fails the build, before anything is patc
 
 test("the app's realm is a frame of its own document, which a service worker controls, and the runtime waits for it", async t => {
   const patched = controlledRealm(RUNTIME);
-  assert.match(patched, /b\.srcdoc=`<!doctype html><title><\/title>`,\(document\.body\?\?document\.documentElement\)\.append\(b\);await new Promise\(e=>b\.addEventListener\(`load`,e,\{once:!0\}\)\);let d=b\.contentWindow/);
+  assert.match(patched, /x\.srcdoc=`<!doctype html><title><\/title>`,\(document\.body\?\?document\.documentElement\)\.append\(x\);await new Promise\(e=>x\.addEventListener\(`load`,e,\{once:!0\}\)\);let f=x\.contentWindow/);
   assert.throws(() => controlledRealm(patched), /no single realm frame/, "patched once");
   const root = await site(t, { runtime: "runtime" });
   assert.throws(() => fixWebSite(root), /no single realm frame/, "a runtime without the frame it patches fails the build");

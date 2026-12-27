@@ -11,24 +11,24 @@ import { releasePublicKey } from "./sign-update.mjs";
 import { validVersion, WEB_POLICY, WEB_WORKER, webPolicyText } from "./web-build.mjs";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-export const NSH_VERSION = "v0.10.1";
-export const NSH_COMMIT = "b799cb02bf7b01ffec81b2d2df6b42fee56f9b74";
+export const NSH_VERSION = "v0.11.1";
+export const NSH_COMMIT = "9b9260cd8ce04e797729e424c6188f79715bce85";
 export const NSH_ASSET_SHA256 = Object.freeze({
-  "nsh-linux-x86_64.tar.gz": "2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6",
-  "nsh-linux-arm64.tar.gz": "5930aa77a4ad1d809f06dabf4dafd65f474e6ac0e751d51923c14e68a4e3acbf",
-  "nsh-macos-arm64.tar.gz": "cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678",
-  "nsh-macos-x86_64.tar.gz": "c30785be36c32b79ab788fd0aa60a2b316a4bb188a43daf3311490b36f7835e3",
-  "nsh-windows-x86_64.zip": "85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896",
-  "nsh-windows-arm64.zip": "925eee18999207fdc5fec95db7b54af9003e67ba26c4bd89baf33cb0905fac76",
-  "nsh-web.tar.gz": "e116f1238110b28cc9418fbd09a467998222819ac1ed259925b755b9c8b9c79f",
-  "nsh-android.tar.gz": "8e7db98cfb1d75a935d58d217caa8c65e40b36fcc2cd178bb3b30bca4ae2bfad",
-  "nsh-ios-macos-arm64.tar.gz": "4299fef6afd49663d8fb208059f7bd06a13f896cb1b38e68aa25b02684dde668",
-  "nsh-tui-linux-x86_64.tar.gz": "91c385fdeafe8d05b4f8aa9e17ac4650b1f0328eb4390e812d84f35bc869a46c",
-  "nsh-tui-linux-arm64.tar.gz": "f8758c9c3ed5ce128d4b34bd0fab4c825674b0e463f8f611388e2550ff90b37a",
-  "nsh-tui-macos-arm64.tar.gz": "bbb601f8e73d9f0ec5024b7503c729c49c931aff6ee450ca44f184df9ce5c95e",
-  "nsh-tui-macos-x86_64.tar.gz": "5a8b5c2e69f74d8c7d030111d65d35cf2e680e7f0e6135d3ad55497157fc4718",
-  "nsh-tui-windows-x86_64.tar.gz": "62c988df0da36adf163382a09b48edfa78f29bc76fa7a141356751e86f66e64c",
-  "nsh-tui-windows-arm64.tar.gz": "a3d35c3fe16c7505164f27b1dec85b622a2b77e14920ad370c532bd6fbbfc6d8",
+  "nsh-linux-x86_64.tar.gz": "2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5",
+  "nsh-linux-arm64.tar.gz": "e5e0d2682134d42f060d3e081e18db92f96632b795269995d5ddeb85867a2e23",
+  "nsh-macos-arm64.tar.gz": "d9256eac09a4ace10a65efadf1b0251a7bd8da655676c7fa828d42bcad7ecbbd",
+  "nsh-macos-x86_64.tar.gz": "e55aea7dc651340f83a15d0a3e35955ccd40bd8e31e25bb5a3bed71bae8aa607",
+  "nsh-windows-x86_64.zip": "1fd76c6694523373cdcc0e7fdc9c9c18d3e8d4e8bd88e7c925d0a51134435be6",
+  "nsh-windows-arm64.zip": "b78a87133f4de4ce191f59957b5bffda5e6de70e1ff722b3b099801c599d24d2",
+  "nsh-web.tar.gz": "ff93fe790e0443219fe157598dee6bf35bc5cd7c7b6cfbd9a352f2ad72d613f3",
+  "nsh-android.tar.gz": "551749d79b656a8e786e6e30d475a055b6c01798676589b17dfd4e08494f8f89",
+  "nsh-ios-macos-arm64.tar.gz": "f831c0ef7d4abc1e9619432a9b701cb08bd5f7d8763855e6d8228b1c2fc07784",
+  "nsh-tui-linux-x86_64.tar.gz": "5da0da737282608a38e81f6d7162939106625d81b8b5511d0a2549a561b8a813",
+  "nsh-tui-linux-arm64.tar.gz": "4f5a44ecf080ffe9bfb01585f97e2d5513e7ee1da2d41f85b617e5b777219971",
+  "nsh-tui-macos-arm64.tar.gz": "350665eb1539e8753733a0ca23972d3a6a6b9fe0b893b51d39cc23c420556c8f",
+  "nsh-tui-macos-x86_64.tar.gz": "8e3ccccb262537c19918e69e3da8325a850a72205aa76950a2e80fc70fb4af38",
+  "nsh-tui-windows-x86_64.tar.gz": "6021f10c92cb3bea0382e6b510656faf82042d964517a07157220b90313110c8",
+  "nsh-tui-windows-arm64.tar.gz": "a076e9586157ee45a7a0c37e1c97d897d3d519dcaecdf060ecfa0ac62424fe14",
 });
 
 export const NSH_TUI_HOSTS = Object.freeze({
@@ -52,7 +52,7 @@ export const NSH_COMPONENTS = Object.freeze({
 const TARGET_COMPONENTS = { web: "web", android: "android", ios: "ios", catalyst: "ios", tui: "tui" };
 
 const NSH_EXTRA = Object.freeze({
-  "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push", "share"]), sha256: "da4511a2b28a8759770fe6597698dd51d4cbff5a889c4f39363a50dd31b8c14e" }),
+  "nsh-extra": Object.freeze({ version: NSH_VERSION.slice(1), features: Object.freeze(["push", "share"]), sha256: "78432060202d5ba4550e82b8ba8d3aa49426f0127b4e47877ad4d79166eca066" }),
 });
 
 export const NSH_TARGET_MODULES = Object.freeze({ ios: NSH_EXTRA, macos: NSH_EXTRA, android: NSH_EXTRA });
