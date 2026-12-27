@@ -1080,11 +1080,12 @@ host asked has to decide whether it may speak for them at all. What keeps that s
 - **The asking host is a member's.** The asking key must be a host of a member of the workspace, and not turned off
   in it.
 - **Chains stay bounded across hosts.** The hop count and the sessions a message came through travel with the request,
-  named by session and host, so three hops and no message back to where it came from hold across hosts too. A
-  Read-only message changes nothing on any host.
+  named by session and host, so three hops and no message back to where it came from hold across hosts too. The
+  one exception, a message to the session that started the sender (up to 12 hops), travels as `toParent`, and only
+  climbs from child to parent. A Read-only message changes nothing on any host.
 - **A notification is taken only for a message sent.** A host takes the end of a message from the host it sent it
   to, for that message, once, and puts it in the session that sent it.
-- **Not covered:** the asking host carries the chain and the Read-only mark, so a modified host can lie about them
+- **Not covered:** the asking host carries the chain, `toParent` and the Read-only mark, so a modified host can lie about them
   (it can do no more than the person it acts for, who let it); and the host that ran the message learns the titles
   and contents it read.
 

@@ -1161,7 +1161,10 @@ test("a session's agent works with its host's other sessions: it lists them, sta
   const through = (session: string, message: string | undefined, request: Record<string, unknown>) => authority.crossSessions(hosted(session),
     { sessionId: session, actorId: person, admissionId: message ? admission(session, person, `xs:${message}`) : "a person's message", callId: `c${++asked}`, ...request } as never);
   const refusal = (status: number, said: RegExp) => (error: unknown) => (error as { status?: number }).status === status && said.test((error as Error).message);
-  await assert.rejects(through(child.id, sent.id, { action: "send", targetSessionId: origin, message: "back to where it came from" }), refusal(409, /came from that session/));
+  const reported = await through(child.id, sent.id, { action: "send", targetSessionId: origin, message: "A question before I go on" }) as { message: { id: string; hops: number } };
+  assert.equal(reported.message.hops, 2, "a session messages the one that started it while it works on its opening message");
+  await shown(ana, made.id, found => !found.busy && found.entries.some(entry => entry.role === "user" && entry.text.includes(`xs:${reported.message.id} `)));
+  await assert.rejects(through(origin, reported.message.id, { action: "send", targetSessionId: child.id, message: "back to where it came from" }), refusal(409, /came from that session/));
   await assert.rejects(through(child.id, (again.message as { id: string }).id, { action: "create", title: "From a Read-only message" }), refusal(403, /Read-only message changes no other session/));
   const second = await through(child.id, sent.id, { action: "create", title: "Third", message: "onward" }) as { session: { id: string }; message: { id: string; hops: number } };
   const third = await through(second.session.id, second.message.id, { action: "create", title: "Fourth", message: "onward" }) as { session: { id: string }; message: { id: string; hops: number } };

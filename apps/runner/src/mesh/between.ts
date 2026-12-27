@@ -104,7 +104,7 @@ interface Origin {
   admission?: string;
 }
 
-interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean }
+interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean; toParent?: true }
 
 export interface AwayHost { device: string; name: string }
 
@@ -509,7 +509,9 @@ export class SessionsBetween {
     const record = await this.host.kept(origin);
     if (!workspace || record.archived || !hasPermission(held, "write")) throw new RunnerError(403, "The requester can no longer write to this session.");
     request = this.#checked(request);
-    const chain = await this.#chain(origin, request);
+    const toParent = (request.action === "ask" || request.action === "send") && record.parent !== undefined
+      && localId(request.targetSessionId!, this.host.device) === localId(record.parent, this.host.device);
+    const chain: Chain = { ...await this.#chain(origin, request), ...(toParent ? { toParent } : {}) };
     if (sessionsWriteActions.includes(request.action) && chain.readOnly) throw new RunnerError(403, "A Read-only message changes no other session: ask in a message that may act.");
     const from: Origin = { id: origin.id, title: record.title, workspace: origin.workspace, local: origin, sandboxed: await this.host.sandboxed(origin) !== false,
       ...(ADMISSION.test(request.admissionId) ? { admission: request.admissionId } : {}) };
@@ -608,7 +610,8 @@ export class SessionsBetween {
     const fields = Object.fromEntries(carried.flatMap(name => (request[name] === undefined ? [] : [[name, request[name]]])));
     return {
       origin: { session: origin.id, title: origin.title, ...(model ? { model } : {}) }, hops: chain.hops, chain: chain.sessions.map(id => globalId(id, self)),
-      ...(chain.readOnly ? { readOnly: true } : {}), sandboxed: origin.sandboxed, ...(chain.person ? { person: true } : {}), call: request.callId, request: fields,
+      ...(chain.readOnly ? { readOnly: true } : {}), sandboxed: origin.sandboxed, ...(chain.person ? { person: true } : {}),
+      ...(chain.toParent ? { toParent: true } : {}), call: request.callId, request: fields,
     };
   }
 
@@ -665,7 +668,8 @@ export class SessionsBetween {
     if (typeof said.session !== "string" || !BARE_SESSION.test(said.session) || typeof said.title !== "string" || !said.title.trim() || said.title.length > 200
       || !Number.isSafeInteger(input.hops) || (input.hops as number) < 0 || (input.hops as number) > 16 || chainOf.length > 16 || chainOf.some(item => typeof item !== "string" || !SESSION.test(item))
       || (input.call !== undefined && (typeof input.call !== "string" || input.call.length > 200)) || !input.request || typeof input.request !== "object" || Array.isArray(input.request)
-      || (input.sandboxed !== undefined && typeof input.sandboxed !== "boolean") || (input.person !== undefined && input.person !== true)) {
+      || (input.sandboxed !== undefined && typeof input.sandboxed !== "boolean") || (input.person !== undefined && input.person !== true)
+      || (input.toParent !== undefined && input.toParent !== true)) {
       throw new RunnerError(400, "That request from another host isn't one this host takes");
     }
     const sentModel = said.model as Record<string, unknown> | undefined;
@@ -673,7 +677,8 @@ export class SessionsBetween {
       ? { provider: sentModel.provider, modelId: sentModel.modelId, ...(thinkingLevels.includes(sentModel.thinkingLevel as ThinkingLevel) ? { thinkingLevel: sentModel.thinkingLevel as ThinkingLevel } : {}) } : undefined;
     const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, sandboxed: input.sandboxed !== false, ...(model ? { model } : {}) };
     const self = this.host.device;
-    const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: input.person === true, readOnly: input.readOnly === true };
+    const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: input.person === true, readOnly: input.readOnly === true,
+      ...(input.toParent === true && (action === "ask" || action === "send") ? { toParent: true as const } : {}) };
     const fields = input.request as Record<string, unknown>;
     const request = this.#checked({ sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
       ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest);
@@ -937,16 +942,17 @@ export class SessionsBetween {
     return { query, searched: candidates.length, results: listed, ...(skipped.length ? { skipped } : {}), ...(more > 0 ? { more } : {}) };
   }
 
-  #sendable(origin: Origin, chain: { hops: number; sessions: string[] }, target: string | null): void {
-    if (chain.hops >= crossSessionLimits.maxHops) {
+  #sendable(origin: Origin, chain: Pick<Chain, "hops" | "sessions" | "toParent">, target: string | null): void {
+    if (chain.hops >= (chain.toParent ? crossSessionLimits.maxParentHops : crossSessionLimits.maxHops)) {
       throw new RunnerError(403, `This message came through ${chain.hops} sessions already, so it sends nothing further. Reply in this session, or ask a person to continue.`);
     }
-    if (target !== null && (target === origin.id || chain.sessions.includes(target))) {
-      throw new RunnerError(409, "This message came from that session, directly or through others: answer it with a notification or a read instead.");
+    if (target !== null && (target === origin.id || (!chain.toParent && chain.sessions.includes(target)))) {
+      throw new RunnerError(409, "This message came from that session, directly or through others, so nothing is sent back to it: give your answer as your reply in this session, "
+        + "which that session reads, or is notified of where it asked to be.");
     }
   }
 
-  async #deliver(origin: Origin, workspace: string, request: SessionsToolRequest, chain: { hops: number; sessions: string[] }, target: HostedSession, kind: "ask" | "send" | "create",
+  async #deliver(origin: Origin, workspace: string, request: SessionsToolRequest, chain: Pick<Chain, "hops" | "sessions" | "toParent">, target: HostedSession, kind: "ask" | "send" | "create",
     message: string, chosen: AccessMode | undefined, notify: boolean, thinkingLevel?: ThinkingLevel): Promise<CrossSessionMessage> {
     this.#sendable(origin, chain, target.id);
     if ((await this.host.kept(target)).archived) throw new RunnerError(409, "That session is archived: its owner or an admin unarchives it first.");
