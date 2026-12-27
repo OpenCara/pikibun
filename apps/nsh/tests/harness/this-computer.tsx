@@ -10,7 +10,7 @@ import type { PageRoute } from "../../src/lib/page";
 import { HomeCommandUpdate } from "../../src/components/CommandUpdate";
 
 const params = embedder.params as {
-  command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
+  command?: unknown; wslCommand?: unknown; enrolled?: unknown; piSignedIn?: unknown; deviceCode?: unknown; npm?: unknown; npmMs?: unknown; appVersion?: unknown; person?: unknown;
   ownCopy?: unknown; enrolledDirs?: unknown; distros?: unknown; id?: unknown; wslSandbox?: unknown; cliVersion?: unknown; reports?: unknown; probes?: unknown; latest?: unknown; unreadable?: unknown;
   routes?: unknown; provenance?: unknown; check?: unknown; crashVersion?: unknown; brokenVersion?: unknown; crashStarts?: unknown; crashSafe?: unknown; noSafeMode?: unknown; stayMs?: unknown;
 };
@@ -136,7 +136,8 @@ function fakeHost(args: string[], target: HostTarget): HostLink {
         reply();
       } else if (request.type === "login") {
         login = request.id;
-        emit({ type: "login", login, event: { kind: "prompt", prompt: 1, detail: { type: "secret", message: "Anthropic API key", placeholder: "sk-ant-…" } } });
+        if (params.deviceCode) emit({ type: "login", login, event: params.deviceCode });
+        else emit({ type: "login", login, event: { kind: "prompt", prompt: 1, detail: { type: "secret", message: "Anthropic API key", placeholder: "sk-ant-…" } } });
       } else if (request.type === "login-answer") {
         signedIn = true;
         reply();

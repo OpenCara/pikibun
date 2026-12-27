@@ -99,7 +99,7 @@ import type { ResourceConfig } from "./resources.js";
 import type { RestoreManifest } from "./restore.js";
 import { backupRefusal, boundedBackup } from "./backup.js";
 import { isPacked, packBytes, packRefusal } from "./pack.js";
-import { configuredCompaction, hostCompaction } from "./compaction.js";
+import { configuredCompaction } from "./compaction.js";
 import { ActivityReporter, sessionActivity } from "./activity.js";
 import type { StoredOperation } from "./operation-record.js";
 import { EgressProxy, egressEnvironment, egressSocketPath, hostForgeApiEnvironment, hostForgeEnvironment, parseEgressGrant, type EgressEndpoint, relayGitRequest, relayPath, repositoryForRemote, type MirrorProgress, type RelayRequest } from "./egress.js";
@@ -813,11 +813,10 @@ export class RunnerSession {
     this.models = rememberRequests(resolved.models);
     const models = this.models;
     if ((await this.hostConfig()).builtinExtensions.includes(TOOL_SEARCH)) this.deferTools();
-    const catalog = models.getModels();
     let current: { from: HostCompaction | undefined; settings: { compaction: CompactionSettings } | undefined } | undefined;
     const settings = () => {
       if (!current || current.from !== this.#configuredCompaction) {
-        const compaction = hostCompaction(configuredCompaction(this.config.compaction, this.#configuredCompaction), catalog);
+        const compaction = configuredCompaction(this.config.compaction, this.#configuredCompaction);
         current = { from: this.#configuredCompaction, settings: compaction ? { compaction } : undefined };
       }
       return current.settings;

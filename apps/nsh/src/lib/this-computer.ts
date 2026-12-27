@@ -1144,7 +1144,7 @@ export class LocalHost {
     else if (event.kind === "prompt-closed") { if (current.prompt?.id === event.prompt) current.prompt = undefined; }
     else {
       current.notices = [...current.notices, event].slice(-NOTICES);
-      const page = event.kind === "auth-url" ? event.url : event.kind === "device-code" ? event.verificationUri : undefined;
+      const page = event.kind === "auth-url" ? event.url : event.kind === "device-code" ? event.verificationUriComplete ?? event.verificationUri : undefined;
       if (page && isHttps(page)) current.openBrowser?.(page);
     }
     this.signIn.set({ ...current, notices: [...current.notices] });

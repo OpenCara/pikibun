@@ -15,27 +15,6 @@ export function compactionFailure(detail: unknown): CompactionFailure | undefine
 
 export const PI_RESERVE_TOKENS = DEFAULT_COMPACTION_POLICY.reserveTokens;
 export const PI_BACKGROUND_TOKENS = DEFAULT_COMPACTION_POLICY.backgroundTokens;
-export const REASONING_RESERVE_TOKENS = 65_536;
-
-export function reasoningReserveTokens(model: { reasoning?: boolean; contextWindow?: number }): number | undefined {
-  if (!model.reasoning || !Number.isSafeInteger(model.contextWindow) || model.contextWindow! <= 0) return undefined;
-  const reserve = Math.min(REASONING_RESERVE_TOKENS, Math.floor(model.contextWindow! / 10));
-  return reserve > PI_RESERVE_TOKENS ? reserve : undefined;
-}
-
-export function hostCompaction(host: CompactionSettings | undefined, models: Iterable<{ provider: string; id: string; reasoning?: boolean; contextWindow?: number }>): CompactionSettings | undefined {
-  if (host?.reserveTokens !== undefined) return host;
-  const overrides: Record<string, Partial<Omit<CompactionSettings, "modelOverrides">>> = {};
-  for (const model of models) {
-    const key = `${model.provider}/${model.id}`;
-    const reserveTokens = reasoningReserveTokens(model);
-    if (reserveTokens !== undefined && host?.modelOverrides?.[key]?.reserveTokens === undefined) overrides[key] = { reserveTokens };
-  }
-  if (!Object.keys(overrides).length) return host;
-  const modelOverrides: Record<string, Partial<Omit<CompactionSettings, "modelOverrides">>> = { ...overrides };
-  for (const [key, override] of Object.entries(host?.modelOverrides ?? {})) modelOverrides[key] = { ...overrides[key], ...override };
-  return { ...host, modelOverrides };
-}
 
 export function compactionThreshold(settings: CompactionSettings | undefined, model: { provider: string; modelId: string }, contextWindow: number | undefined): number | undefined {
   if (!Number.isSafeInteger(contextWindow) || contextWindow! <= 0) return undefined;
@@ -44,12 +23,6 @@ export function compactionThreshold(settings: CompactionSettings | undefined, mo
   const reserve = override?.reserveTokens ?? settings?.reserveTokens ?? PI_RESERVE_TOKENS;
   const background = override?.backgroundTokens ?? settings?.backgroundTokens ?? PI_BACKGROUND_TOKENS;
   return Math.max(0, contextWindow! - reserve - Math.max(0, background));
-}
-
-export function modelCompactsAt(settings: CompactionSettings | undefined, model: { provider: string; modelId: string; contextWindow?: number }, reasoning: boolean | undefined): number | undefined {
-  if (model.contextWindow === undefined) return undefined;
-  const effective = hostCompaction(settings, [{ provider: model.provider, id: model.modelId, reasoning, contextWindow: model.contextWindow }]);
-  return compactionThreshold(effective, model, model.contextWindow);
 }
 
 export function configuredCompaction(pi: CompactionSettings | undefined, configured: HostCompaction | undefined): CompactionSettings | undefined {

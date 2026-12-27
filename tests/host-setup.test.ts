@@ -67,6 +67,10 @@ test("a cancelled sign-in ends its questions, and a provider's errors and links 
   assert.equal(loginEvent({ type: "auth_url", url: "file:///etc/passwd" }), undefined);
   assert.deepEqual(loginEvent({ type: "auth_url", url: "http://localhost:1455/cb" }), { kind: "auth-url", url: "http://localhost:1455/cb" });
   assert.equal(loginEvent({ type: "device_code", userCode: "ABCD-1234", verificationUri: "http://evil.example/" }), undefined);
+  const device = { userCode: "ABCD-1234", verificationUri: "https://radius.example/device" };
+  const filled = "https://radius.example/device?user_code=ABCD-1234";
+  assert.deepEqual(loginEvent({ type: "device_code", ...device, verificationUriComplete: filled }), { kind: "device-code", ...device, verificationUriComplete: filled });
+  assert.deepEqual(loginEvent({ type: "device_code", ...device, verificationUriComplete: "javascript:alert(1)" }), { kind: "device-code", ...device }, "only a link the app may open");
   assert.deepEqual(loginEvent({ type: "info", message: "See\u0000", links: [{ url: "https://a.example/", label: "A" }, { url: "ftp://b" }] }),
     { kind: "info", message: "See", links: [{ url: "https://a.example/", label: "A" }] });
 

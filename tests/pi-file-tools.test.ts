@@ -41,7 +41,7 @@ function state(): Metadata {
 function api(metadata: Metadata, script = false): ToolExecutionApi {
   return { taskId: 1, callId: "call-1", conversationId: 1,
     snapshot: async () => ({ json: JSON.stringify(metadata) }),
-    getTask: async () => ({ input: script ? { kind: "nested" } : { kind: "call" } }),
+    caller: script ? "tools" : "model",
     retainedOutput: () => ({ text: "", truncated: false }),
     commit: async (change: (tx: { doc(): Promise<{ json: string }> }) => Promise<void>) => {
       const doc = { json: JSON.stringify(metadata) };

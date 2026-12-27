@@ -52,7 +52,8 @@ export function loginEvent(event: AuthEvent): LoginEvent | undefined {
     case "device_code": {
       const userCode = text(event.userCode, 64);
       const verificationUri = link(event.verificationUri);
-      return userCode && verificationUri ? { kind: "device-code", userCode, verificationUri } : undefined;
+      const verificationUriComplete = link(event.verificationUriComplete);
+      return userCode && verificationUri ? { kind: "device-code", userCode, verificationUri, ...(verificationUriComplete ? { verificationUriComplete } : {}) } : undefined;
     }
     case "info": {
       const message = text(event.message, 1000);

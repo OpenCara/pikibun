@@ -951,6 +951,24 @@ describe("Local hosts", () => {
     await app.waitFor("id:local-host-stop-default");
   });
 
+  test("a provider's sign-in by code opens the page with the code filled in, where the provider gives one, and still shows the code", async () => {
+    const plain = { kind: "device-code", userCode: "WDJB-MJHT", verificationUri: "https://radius.example/device" };
+    for (const [deviceCode, page, says] of [
+      [{ ...plain, verificationUriComplete: "https://radius.example/device?user_code=WDJB-MJHT" }, "https://radius.example/device?user_code=WDJB-MJHT", "Check that the page that opened in your browser shows this code"],
+      [plain, "https://radius.example/device", "Enter this code on the page that opened in your browser:"],
+    ] as const) {
+      const { app, showsText } = await openPanel({ enrolled: MINE, piSignedIn: false, deviceCode });
+      await app.waitFor("id:local-host-open-default");
+      await app.press("id:local-host-open-default");
+      await app.waitFor("id:this-computer-sign-in-start");
+      await app.press("id:this-computer-sign-in-start");
+      await app.waitFor("id:this-computer-device-code");
+      expect(showsText("WDJB-MJHT")).toBe(true);
+      expect(showsText(says)).toBe(true);
+      expect(app.openedUrls()).toEqual([page]);
+    }
+  });
+
   test("a local host is started with no relays of its own: it takes those its workspaces name, and a choice saved before is dropped", async () => {
     const { app, sent } = await openPanel({ enrolled: MINE }, {
       [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "This Mac", sandbox: "none", relays: { iroh: false, named: ["https://relay.pikibun.com/"] } }]),

@@ -19,15 +19,6 @@ export function inScriptCall(): boolean {
   return scriptCalls.getStore() === true;
 }
 
-export async function calledByScript(api: ToolExecutionApi, context: Context): Promise<boolean> {
-  try {
-    const input = (await api.getTask(api.taskId, context))?.input;
-    return !!input && typeof input === "object" && !Array.isArray(input) && (input as { kind?: unknown }).kind === "nested";
-  } catch {
-    return false;
-  }
-}
-
 function withText(output: Content, keep: Content[number] | undefined, text: string): Content {
   const content: Content[number][] = [];
   for (const item of output) {
@@ -77,7 +68,7 @@ export function wholeForScripts(tool: ToolRegistration): ToolRegistration {
     ...tool,
     outputLimits: { maxBytes: Math.max(limits.maxBytes, SCRIPT_OUTPUT_LIMITS.maxBytes), maxLines: Math.max(limits.maxLines, SCRIPT_OUTPUT_LIMITS.maxLines), retain: limits.retain },
     execute: async (args: never, api: ToolExecutionApi, context: Context) => {
-      const script = await calledByScript(api, context);
+      const script = api.caller === "tools";
       const returned = await scriptCalls.run(script, () => tool.execute(args, api, context));
       if (isToolPark(returned)) return returned;
       const result = withRetained(returned, api);

@@ -679,14 +679,14 @@ function SignInSection(props: { host: LocalHost }) {
             <Each of={host.signIn()?.notices ?? []} key="index">
               {notice => (
                 <View style={{ gap: 6 }}>
-                  <If when={notice().kind === "device-code" ? notice() as { userCode: string; verificationUri: string } : null}
+                  <If when={notice().kind === "device-code" ? notice() as { userCode: string; verificationUriComplete?: string } : null}
                     else={<Small>{notice().kind === "auth-url" ? (notice() as { instructions?: string }).instructions ?? "Sign in on the page that opened in your browser." : (notice() as { message: string }).message}</Small>}>
                     {device => <>
-                      <Small>Enter this code on the page that opened in your browser:</Small>
+                      <Small>{device().verificationUriComplete ? "Check that the page that opened in your browser shows this code, or enter it there:" : "Enter this code on the page that opened in your browser:"}</Small>
                       <Value monospace testID="this-computer-device-code">{device().userCode}</Value>
                     </>}
                   </If>
-                  <If when={notice().kind === "auth-url" ? (notice() as { url: string }).url : notice().kind === "device-code" ? (notice() as { verificationUri: string }).verificationUri : null}>
+                  <If when={notice().kind === "auth-url" ? (notice() as { url: string }).url : notice().kind === "device-code" ? (notice() as { verificationUriComplete?: string }).verificationUriComplete ?? (notice() as { verificationUri: string }).verificationUri : null}>
                     {url => <View style={{ flexDirection: "row" }}><Button small variant="ghost" icon="external-link" label="Open the page again" onPress={() => openExternal(url())} /></View>}
                   </If>
                 </View>
