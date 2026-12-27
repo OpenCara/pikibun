@@ -7,7 +7,7 @@ import type { SandboxBackendConfig } from "./sandbox-backend.js";
 import { exactMode, hostServicesSupported } from "./platform.js";
 import type { LocalModels } from "./local-pi.js";
 import { modelSummary } from "./local-pi.js";
-import { configuredCompaction, modelCompactsAt } from "./compaction.js";
+import { compactionThreshold, configuredCompaction } from "./compaction.js";
 import { ConnectorSetupError, RunnerError } from "./protocol.js";
 import { recoverResourceOrphans } from "./resources.js";
 import type { RunnerConfig } from "./session.js";
@@ -42,14 +42,10 @@ async function privateDirectory(directory: string): Promise<string> {
   return path;
 }
 
-export function withCompaction(localModels: Pick<LocalModels, "compaction" | "catalog">, config: Pick<HostConfig, "compaction">, models: LocalModelSummary[]): LocalModelSummary[] {
+export function withCompaction(localModels: Pick<LocalModels, "compaction">, config: Pick<HostConfig, "compaction">, models: LocalModelSummary[]): LocalModelSummary[] {
   const settings = configuredCompaction(localModels.compaction, config.compaction);
   return models.map(model => {
-    if (model.contextWindow === undefined) return model;
-    let reasoning: boolean | undefined;
-    try { reasoning = localModels.catalog?.getModel(model.provider, model.modelId)?.reasoning; }
-    catch { reasoning = undefined; }
-    const compactsAt = modelCompactsAt(settings, model, reasoning);
+    const compactsAt = compactionThreshold(settings, model, model.contextWindow);
     return compactsAt === undefined ? model : { ...model, compactsAt };
   });
 }

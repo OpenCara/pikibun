@@ -47,7 +47,7 @@ If Pi has no model yet, the form says so and shows **Sign Pi in to a provider** 
 
 On a host's page (the arrow at the end of its row), under **Sign Pi in to a provider**, choose the **Provider**, and **How** where it offers a choice (a subscription or an API key), then **Sign in**. Pi's own sign-in runs where the host runs:
 
-- for a subscription, its page opens in your browser, or the app shows a code to enter on that page;
+- for a subscription, its page opens in your browser, or the app shows a code to enter on that page (some providers fill it in: check that it is the same);
 - for an API key, the app asks for it.
 
 When it's done, the page says *Pi is signed in to …* and the provider's models are listed under **Models offered**. If you already use Pi in a terminal, it's signed in already, and its models are listed without this step.

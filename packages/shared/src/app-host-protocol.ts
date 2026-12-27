@@ -89,7 +89,7 @@ export type LoginEvent =
   | { kind: "prompt"; prompt: number; detail: LoginPrompt }
   | { kind: "prompt-closed"; prompt: number }
   | { kind: "auth-url"; url: string; instructions?: string }
-  | { kind: "device-code"; userCode: string; verificationUri: string }
+  | { kind: "device-code"; userCode: string; verificationUri: string; verificationUriComplete?: string }
   | { kind: "info"; message: string; links?: { url: string; label?: string }[] }
   | { kind: "progress"; message: string };
 

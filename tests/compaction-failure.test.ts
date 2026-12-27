@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compactionFailure, compactionThreshold, configuredCompaction, hostCompaction, modelCompactsAt, reasoningReserveTokens } from "../apps/runner/src/compaction.js";
+import { compactionFailure, compactionThreshold, configuredCompaction } from "../apps/runner/src/compaction.js";
 import { withCompaction } from "../apps/runner/src/connector.js";
 import { modelSummary } from "../apps/runner/src/local-pi.js";
 import { contextTokens } from "../apps/runner/src/model-failure.js";
@@ -30,48 +30,18 @@ test("a compaction failure says what happened and that retrying as before won't 
   assert.doesNotMatch(compactionFailureText("token_limit", { advice: false }), /reasoning level/);
 });
 
-test("a reasoning model keeps a tenth of its window for compaction, between Pi's 16K and 64K", () => {
-  assert.equal(reasoningReserveTokens({ reasoning: true, contextWindow: 1_000_000 }), 65_536);
-  assert.equal(reasoningReserveTokens({ reasoning: true, contextWindow: 400_000 }), 40_000);
-  assert.equal(reasoningReserveTokens({ reasoning: true, contextWindow: 200_000 }), 20_000);
-  assert.equal(reasoningReserveTokens({ reasoning: true, contextWindow: 128_000 }), undefined, "Pi's own default is already more");
-  assert.equal(reasoningReserveTokens({ reasoning: false, contextWindow: 1_000_000 }), undefined);
-  assert.equal(reasoningReserveTokens({ reasoning: true, contextWindow: 0 }), undefined);
-});
-
-test("the host's own compaction settings win over the reasoning default", () => {
-  const models = [
-    { provider: "anthropic", id: "opus", reasoning: true, contextWindow: 1_000_000 },
-    { provider: "anthropic", id: "sonnet", reasoning: true, contextWindow: 200_000 },
-    { provider: "openai", id: "plain", reasoning: false, contextWindow: 1_000_000 },
-  ];
-  assert.deepEqual(hostCompaction(undefined, models), { modelOverrides: { "anthropic/opus": { reserveTokens: 65_536 }, "anthropic/sonnet": { reserveTokens: 20_000 } } });
-  assert.equal(hostCompaction(undefined, [models[2]!]), undefined, "nothing to change for a host without reasoning models");
-  const overall = { reserveTokens: 16_384 };
-  assert.equal(hostCompaction(overall, models), overall);
-  assert.deepEqual(hostCompaction({ enabled: true, modelOverrides: { "anthropic/opus": { reserveTokens: 16_384 }, "anthropic/sonnet": { keepRecentTokens: 1000 } } }, models), {
-    enabled: true,
-    modelOverrides: { "anthropic/opus": { reserveTokens: 16_384 }, "anthropic/sonnet": { reserveTokens: 20_000, keepRecentTokens: 1000 } },
-  });
-});
-
 test("a host tells each model's context window, and where Pi compacts it by the host's settings, as a session there would", () => {
   const background = 32_768;
   const sonnet = { provider: "anthropic", modelId: "sonnet", name: "Sonnet", contextWindow: 200_000 };
   const small = { provider: "local", modelId: "small", name: "Small", contextWindow: 32_000 };
   const unknown = { provider: "local", modelId: "unknown", name: "Unknown" };
-  const catalog = { getModel: (provider: string, modelId: string) => (provider === "anthropic" && modelId === "sonnet" ? { reasoning: true } : { reasoning: false }) } as never;
-  assert.equal(modelCompactsAt(undefined, sonnet, true), 200_000 - 20_000 - background, "a reasoning model keeps a tenth of its window");
-  assert.equal(modelCompactsAt(undefined, sonnet, false), 200_000 - 16_384 - background);
-  assert.equal(modelCompactsAt(undefined, unknown, true), undefined);
-  assert.deepEqual(withCompaction({ catalog }, { compaction: {} }, [sonnet, small, unknown]), [
-    { ...sonnet, compactsAt: 200_000 - 20_000 - background }, { ...small, compactsAt: 0 }, unknown,
+  assert.deepEqual(withCompaction({}, { compaction: {} }, [sonnet, small, unknown]), [
+    { ...sonnet, compactsAt: 200_000 - 16_384 - background }, { ...small, compactsAt: 0 }, unknown,
   ]);
-  assert.deepEqual(withCompaction({ catalog, compaction: { enabled: false } }, { compaction: { reserveTokens: 1000 } }, [sonnet]), [sonnet], "no point where compaction is off");
-  assert.deepEqual(withCompaction({ catalog }, { compaction: { reserveTokens: 1000, modelOverrides: { "local/small": { reserveTokens: 2000 } } } }, [sonnet, small]), [
+  assert.deepEqual(withCompaction({ compaction: { enabled: false } }, { compaction: { reserveTokens: 1000 } }, [sonnet]), [sonnet], "no point where compaction is off");
+  assert.deepEqual(withCompaction({}, { compaction: { reserveTokens: 1000, modelOverrides: { "local/small": { reserveTokens: 2000 } } } }, [sonnet, small]), [
     { ...sonnet, compactsAt: 200_000 - 1000 - background }, { ...small, compactsAt: 0 },
   ]);
-  assert.deepEqual(withCompaction({}, { compaction: {} }, [{ ...small, contextWindow: 64_000 }]), [{ ...small, contextWindow: 64_000, compactsAt: 64_000 - 16_384 - background }], "without a catalog");
 });
 
 test("a host model's summary keeps a sound context window and compaction point, and drops any other", () => {
@@ -86,8 +56,7 @@ test("the panel's context compacts where Pi does: the window less the reserve th
   const background = 32_768;
   assert.equal(compactionThreshold(undefined, sonnet, 200_000), 200_000 - 16_384 - background, "Pi's own reserve, and its background compaction before it");
   assert.equal(compactionThreshold({ reserveTokens: 32_768 }, sonnet, 200_000), 200_000 - 32_768 - background);
-  const models = [{ provider: "anthropic", id: "sonnet", reasoning: true, contextWindow: 200_000 }];
-  assert.equal(compactionThreshold(hostCompaction({ keepRecentTokens: 4000 }, models), sonnet, 200_000), 180_000 - background);
+  assert.equal(compactionThreshold({ keepRecentTokens: 4000 }, sonnet, 200_000), 200_000 - 16_384 - background);
   assert.equal(compactionThreshold({ reserveTokens: 32_768, modelOverrides: { "anthropic/sonnet": { reserveTokens: 50_000 } } }, sonnet, 200_000), 150_000 - background);
   assert.equal(compactionThreshold({ backgroundTokens: 0 }, sonnet, 200_000), 200_000 - 16_384, "without background compaction, only the blocking one");
   assert.equal(compactionThreshold({ backgroundTokens: 0, modelOverrides: { "anthropic/sonnet": { backgroundTokens: 10_000 } } }, sonnet, 200_000), 200_000 - 16_384 - 10_000);
@@ -121,10 +90,4 @@ test("token counts set in Pikibun replace the host's Pi settings, count by count
     modelOverrides: { "anthropic/opus": { reserveTokens: 65_536, keepRecentTokens: 5000 }, "openai/gpt-5": { keepRecentTokens: 1000 } },
   });
   assert.deepEqual(configuredCompaction(undefined, { keepRecentTokens: 0 }), { keepRecentTokens: 0 });
-  const models = [{ provider: "anthropic", id: "sonnet", reasoning: true, contextWindow: 200_000 }];
-  assert.deepEqual(hostCompaction(configuredCompaction(undefined, { reserveTokens: 16_384 }), models), { reserveTokens: 16_384 });
-  assert.deepEqual(hostCompaction(configuredCompaction(undefined, { modelOverrides: { "anthropic/sonnet": { reserveTokens: 50_000 } } }), models),
-    { modelOverrides: { "anthropic/sonnet": { reserveTokens: 50_000 } } });
-  assert.deepEqual(hostCompaction(configuredCompaction(undefined, { keepRecentTokens: 4000 }), models),
-    { keepRecentTokens: 4000, modelOverrides: { "anthropic/sonnet": { reserveTokens: 20_000 } } });
 });
