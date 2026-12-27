@@ -389,7 +389,8 @@ command needs: a small program that describes the module (for the TypeScript dec
   and a desktop's host are built beside it. That is why the workflow doesn't cache it: packed, the output of the
   headless runner and the terminal's host was 1.4 GB for one runner, against the 10 GB a repository's caches may
   hold.
-- **Native Shell keeps no lock file for an app's Rust**: `.nsh/rust/Cargo.lock` is written by the build and ignored
+- **Native Shell keeps no lock file for an app's Rust**: `.nsh/rust/Cargo.lock` (a package's is in
+  `.nsh/rust-describe` since 0.9.0) is written by the build and ignored
   by Git, so two builds may differ in every crate below the pinned three. The proof seeds it from
   `apps/nsh-mesh/locks/` before a build and fails if the build changed it. A release would have to do the same.
 - **The web runtime needs a C compiler that targets WebAssembly**, for one of Native Shell's own dependencies (zstd).
@@ -482,7 +483,11 @@ With it:
 - **The Rust the module pins** (`rust-toolchain.toml`, through `RUSTUP_TOOLCHAIN`), and a build that stops where
   another is on the path.
 - **The crates are pinned**: `apps/nsh/locks/Cargo.lock` is copied to where Cargo reads it, and a build that
-  resolved anything else fails. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it resolved back, to review. A terminal
+  resolved anything else fails. Where that is depends on the command (`rustWorkspace` in `scripts/nsh.mjs`): `.nsh/rust`
+  for a test and a run on this computer, `.nsh/rust-describe` for a package and a bundle since Native Shell 0.9.0. A
+  build fails, too, where Native Shell wrote no workspace in the one expected. Until the upgrade to 0.11.1 packages
+  weren't pinned: their lock still went to `.nsh/rust`, which a package no longer reads, and the check compared that
+  untouched copy with the file it came from. `PIKIBUN_NSH_UPDATE_LOCKS=1` writes what it resolved back, to review. A terminal
   host has a lock of its own (`apps/nsh/tui/Cargo.lock`, [the terminal app](tui.md#the-host-is-built-with-iroh)),
   and so do the iPhone, Mac and Android builds (`locks/extra.Cargo.lock`), which link `nsh-extra` too: Native Shell names an app's
   programs after its modules, so two modules make other names than one.

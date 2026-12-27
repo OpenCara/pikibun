@@ -66,9 +66,20 @@ export function linksMesh(args, env = process.env) {
   return env.PIKIBUN_NSH_MESH === "1" && ["test", "run", "build"].includes(args[0] ?? "");
 }
 
-export function meshCargoLock(target) {
-  if (target === "tui") return { kept: `${NSH_TUI_HOST.workspace}/Cargo.lock`, used: ".nsh/rust/tui/Cargo.lock" };
-  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? "extra." : ""}Cargo.lock`, used: ".nsh/rust/Cargo.lock" };
+export const RUST_WORKSPACES = Object.freeze({ shared: ".nsh/rust", describing: ".nsh/rust-describe" });
+const DESKTOP_TARGETS = { darwin: "macos", linux: "linux", win32: "windows" };
+
+export function rustWorkspace(args, host = platform()) {
+  const target = commandTarget(args);
+  const here = target === null || target === DESKTOP_TARGETS[host];
+  return args[0] === "test" || (args[0] === "run" && here) ? RUST_WORKSPACES.shared : RUST_WORKSPACES.describing;
+}
+
+export function meshCargoLock(args, host = platform()) {
+  const target = commandTarget(args);
+  const workspace = rustWorkspace(args, host);
+  if (target === "tui") return { kept: `${NSH_TUI_HOST.workspace}/Cargo.lock`, used: `${workspace}/tui/Cargo.lock` };
+  return { kept: `locks/${NSH_TARGET_MODULES[target ?? ""] ? "extra." : ""}Cargo.lock`, used: `${workspace}/Cargo.lock` };
 }
 
 export function tuiHostAsKept(manifest) {
@@ -250,20 +261,23 @@ export function meshToolchain() {
   return channel;
 }
 
-async function withTargetModules(target, mesh, work) {
+async function withTargetModules(args, mesh, work) {
+  const target = commandTarget(args);
   const modules = { ...NSH_TARGET_MODULES[target], ...(mesh ? { [NSH_MESH_MODULE.name]: NSH_MESH_MODULE } : {}) };
   if (!Object.keys(modules).length) return work();
-  const cargo = mesh ? meshCargoLock(target) : null;
+  const cargo = mesh ? meshCargoLock(args) : null;
+  const workspace = cargo ? path.join(app, path.dirname(cargo.used)) : null;
   const updating = process.env.PIKIBUN_NSH_UPDATE_LOCKS === "1";
   const linked = path.join(app, ".nsh", "modules.json");
   const names = JSON.stringify(Object.keys(modules).sort());
   if (!existsSync(linked) || readFileSync(linked, "utf8") !== names) {
-    rmSync(path.join(app, ".nsh", "rust"), { recursive: true, force: true });
+    for (const directory of Object.values(RUST_WORKSPACES)) rmSync(path.join(app, directory), { recursive: true, force: true });
     mkdirSync(path.dirname(linked), { recursive: true });
     writeFileSync(linked, names);
   }
   if (mesh) {
     process.env.RUSTUP_TOOLCHAIN = meshToolchain();
+    rmSync(path.join(workspace, "Cargo.toml"), { force: true });
     const kept = path.join(app, cargo.kept);
     if (existsSync(kept) && !updating) {
       mkdirSync(path.dirname(path.join(app, cargo.used)), { recursive: true });
@@ -306,6 +320,10 @@ async function withTargetModules(target, mesh, work) {
       console.error(`Native Shell locked other modules than scripts/nsh.mjs pins for ${target} (NSH_TARGET_MODULES, NSH_MESH_MODULE):\n${locked}`);
       return 1;
     }
+    if (status === 0 && workspace && !existsSync(path.join(workspace, "Cargo.toml"))) {
+      console.error(`Native Shell didn't build this app's Rust in apps/nsh/${path.dirname(cargo.used)}, where apps/nsh/${cargo.kept} pins its crates, so nothing pinned them. Find where it builds them now, and correct rustWorkspace in scripts/nsh.mjs.`);
+      return 1;
+    }
     if (cargo && existsSync(path.join(app, cargo.used))) {
       const kept = path.join(app, cargo.kept);
       const resolved = readFileSync(path.join(app, cargo.used), "utf8");
@@ -317,7 +335,7 @@ async function withTargetModules(target, mesh, work) {
         return status || 1;
       }
     }
-    const written = path.join(app, ".nsh", "rust", "tui", "tui-host");
+    const written = path.join(app, rustWorkspace(args), "tui", "tui-host");
     if (mesh && target === "tui" && existsSync(path.join(written, "main.rs"))) {
       const files = [["Cargo.toml", tuiHostAsKept(readFileSync(path.join(written, "Cargo.toml"), "utf8"))], ["main.rs", readFileSync(path.join(written, "main.rs"), "utf8").replace(/\r\n/g, "\n")]];
       for (const [name, text] of files) {
@@ -450,7 +468,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const bin = await nshBinary();
       const component = targetComponent(args);
       if (component) await nshComponent(component);
-      process.exitCode = await withTargetModules(commandTarget(args), linksMesh(args), () => run(bin, args));
+      process.exitCode = await withTargetModules(args, linksMesh(args), () => run(bin, args));
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

@@ -143,7 +143,9 @@ The buttons that asked the Pikibun server work again: **Export** under **Details
 everyone who reads the session, and **Data export** under **Settings → Workspaces**, now for every member. In a
 browser the file is downloaded. The native apps write it to `exports` in their data folder and open the system's
 share sheet where there is one (iOS, Android, macOS), and say where the file is; for that the app asks for the
-`share` capability and for that folder. A browser downloads it as a person's backup is downloaded in the app
+`share` capability and for that folder. Windows and Linux have no share sheet, so there the system's save dialog asks
+where the file goes, and only that file is written (`saveWhereChosen` in `apps/nsh/src/lib/files.ts`); cancelled,
+nothing is, and where no dialog opens the data folder keeps it. A browser downloads it as a person's backup is downloaded in the app
 (`page.saveFile`). A native app that can't write the file says why (a full disk, say), and one whose share sheet
 fails says where the file was saved.
 
@@ -196,13 +198,14 @@ the host's endpoint for the time it takes. A host exports its own sessions only 
 `tests/mesh-app-map.test.ts` checks the map and this design's table of it. In the app's own tests, headless:
 **Export** in a session's panel on the web build hands the file to the page to download (`apps/nsh/tests/panel.test.tsx`),
 and **Data export** of a workspace on macOS writes it to `exports` in the app's data folder and gives it to the share
-sheet, says why when the disk is full, and says where it was saved when the share sheet fails, each stood in for
+sheet, says why when the disk is full, and says where it was saved when the share sheet fails; on Windows it writes the
+file the save dialog answers, none when it is cancelled, and to `exports` where no dialog opens; each stood in for
 (`apps/nsh/tests/settings.test.tsx`).
 
 ## Not checked
 
 - **The app on a device**: a download in a real browser, a file written in a native app's real data folder, the
-  share sheet, and a desktop without one, where the app says where the file is.
+  share sheet, and the save dialog of a desktop without one.
 - **An export near its bound**: a session's near 24 MiB over the mesh, or a workspace's near 64 MiB.
 - **A packed or archived session's export**, a session with images, and one with schedules and messages.
 - **A copy with more settings than the control directory takes** (2 MiB) from the command line to a running host.

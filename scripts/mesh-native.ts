@@ -9,13 +9,14 @@ import { HostMesh } from "../apps/runner/src/mesh/host.ts";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.ts";
 import { runnerModels } from "../apps/runner/src/provider.ts";
 import { decodeMeshCode, encodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.ts";
-import { nshBinary, nshComponent } from "./nsh.mjs";
+import { nshBinary, nshComponent, RUST_WORKSPACES, rustWorkspace } from "./nsh.mjs";
 
 const app = resolve("apps/nsh-mesh");
 const crate = resolve("apps/nsh/ext/pikibun-mesh");
 const SESSION = "Started from Native Shell";
 const model: MeshModel = { provider: "faux", modelId: "faux-1", name: "Deterministic test provider" };
-const locks = [["Cargo.lock", ".nsh/rust/Cargo.lock"], ["tui.Cargo.lock", ".nsh/rust/tui/Cargo.lock"]] as const;
+const locks = [["Cargo.lock", "Cargo.lock"], ["tui.Cargo.lock", "tui/Cargo.lock"]] as const;
+const workspaces = Object.values(RUST_WORKSPACES);
 const components: Record<string, string> = { tui: "tui", ios: "ios", "ios-simulator": "ios", android: "android", web: "web" };
 
 function option(args: string[], name: string): string | undefined {
@@ -35,26 +36,26 @@ function flag(args: string[], name: string): boolean {
 const normal = (text: string) => text.replace(/\r\n/g, "\n");
 
 async function seedLocks(): Promise<void> {
-  for (const [kept, used] of locks) {
+  for (const workspace of workspaces) for (const [kept, used] of locks) {
     if (!existsSync(join(app, "locks", kept))) continue;
-    await mkdir(dirname(join(app, used)), { recursive: true });
-    await copyFile(join(app, "locks", kept), join(app, used));
+    await mkdir(dirname(join(app, workspace, used)), { recursive: true });
+    await copyFile(join(app, "locks", kept), join(app, workspace, used));
   }
 }
 
 async function driftedLocks(): Promise<string[]> {
   const drifted: string[] = [];
-  for (const [kept, used] of locks) {
-    if (!existsSync(join(app, used))) continue;
+  for (const workspace of workspaces) for (const [kept, used] of locks) {
+    if (!existsSync(join(app, workspace, used))) continue;
     const pinned = existsSync(join(app, "locks", kept)) ? normal(await readFile(join(app, "locks", kept), "utf8")) : "";
-    if (normal(await readFile(join(app, used), "utf8")) !== pinned) drifted.push(`apps/nsh-mesh/${used} is not apps/nsh-mesh/locks/${kept}`);
+    if (normal(await readFile(join(app, workspace, used), "utf8")) !== pinned) drifted.push(`apps/nsh-mesh/${workspace}/${used} is not apps/nsh-mesh/locks/${kept}`);
   }
   return drifted;
 }
 
-async function keepLocks(): Promise<void> {
+async function keepLocks(workspace: string): Promise<void> {
   await mkdir(join(app, "locks"), { recursive: true });
-  for (const [kept, used] of locks) if (existsSync(join(app, used))) await copyFile(join(app, used), join(app, "locks", kept));
+  for (const [kept, used] of locks) if (existsSync(join(app, workspace, used))) await copyFile(join(app, workspace, used), join(app, "locks", kept));
 }
 
 async function toolchain(): Promise<string> {
@@ -76,10 +77,15 @@ async function nsh(args: string[], env: Record<string, string>): Promise<number>
   return await new Promise<number>((done, fail) => { child.on("error", fail); child.on("exit", status => done(status ?? 1)); });
 }
 
-async function locked(work: () => Promise<number>, again: string): Promise<number> {
+async function locked(work: () => Promise<number>, again: string, workspace: string): Promise<number> {
+  await rm(join(app, workspace, "Cargo.toml"), { force: true });
   if (!updateLocks) await seedLocks();
   let status = await work();
-  if (updateLocks) await keepLocks();
+  if (status === 0 && !existsSync(join(app, workspace, "Cargo.toml"))) {
+    console.error(`Native Shell didn't build the proof's Rust in apps/nsh-mesh/${workspace}, where its crates are pinned. Find where it builds them now, and correct rustWorkspace in scripts/nsh.mjs.`);
+    return 1;
+  }
+  if (updateLocks) await keepLocks(workspace);
   const drifted = updateLocks ? [] : await driftedLocks();
   if (drifted.length) {
     console.error(`Cargo resolved other crates than the ones pinned: ${drifted.join("; ")}. Run "pnpm test:mesh-native --update-locks${again}" and review the change.`);
@@ -93,7 +99,7 @@ async function packaged(platform: string, rust: string): Promise<number> {
   const out = resolve(option(args, "--out") ?? join(app, ".nsh", "packages", platform));
   await rm(out, { recursive: true, force: true });
   const began = Date.now();
-  const status = await locked(() => nsh(["package", "App.tsx", "--target", platform, "--out", out, ...args], { RUSTUP_TOOLCHAIN: rust }), ` --package ${platform}`);
+  const status = await locked(() => nsh(["package", "App.tsx", "--target", platform, "--out", out, ...args], { RUSTUP_TOOLCHAIN: rust }), ` --package ${platform}`, rustWorkspace(["package"]));
   if (status !== 0) return status;
   console.log(`Packaged for ${platform} in ${Math.round((Date.now() - began) / 1000)} s. Its files of 1 MiB and more:`);
   for (const entry of await readdir(out, { recursive: true, withFileTypes: true })) {
@@ -190,7 +196,7 @@ try {
   const starts = process.platform !== "win32";
   const test = (more: string[], given: Record<string, unknown>) => nsh(["test", ...more, ...(target ? ["--target", target] : []), ...args], { PIKIBUN_MESH_PROOF: JSON.stringify(given), RUSTUP_TOOLCHAIN: rust });
   if (target && components[target]) await nshComponent(components[target]);
-  status = await locked(async () => (target ? 0 : await nsh(["check"], { RUSTUP_TOOLCHAIN: rust })) || await test(target ? ["tests/proof.test.tsx"] : [], proof), target ? ` --target ${target}` : "");
+  status = await locked(async () => (target ? 0 : await nsh(["check"], { RUSTUP_TOOLCHAIN: rust })) || await test(target ? ["tests/proof.test.tsx"] : [], proof), target ? ` --target ${target}` : "", rustWorkspace(["test"]));
   if (withHost && status === 0) {
     directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-native-")));
     await chmod(directory, 0o700);

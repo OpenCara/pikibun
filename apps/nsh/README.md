@@ -267,7 +267,8 @@ instead ([what each screen became](../../docs/design/mesh-app-screens.md#the-scr
 - **Up** in an empty chat box takes back a queued message on the desktops and in desktop browsers; on phones the
   queue's Edit does.
 - **Exports** of a session and of a workspace are downloaded in a browser; the native builds write them to `exports`
-  in their data folder and open the share sheet where there is one (`src/lib/exports.ts`,
+  in their data folder and open the share sheet where there is one, and Windows and Linux, which have none, ask where
+  to save them (`src/lib/exports.ts`,
   [how](../../docs/design/mesh-exports.md#the-app-and-the-command-line)).
 - **OAuth sign-ins** to document providers and remote MCP servers are made by one of the person's own hosts, in every
   build: the host gives the address to open, the app opens it in the browser, and the provider's last page comes back
@@ -405,13 +406,13 @@ as an update, as one without `host` is.
 
 Each workaround below is on the [list of upstream workarounds](../../docs/design/upstream-workarounds.md), with what tracks it upstream and when to remove it.
 
-- **The web app's realm**: NSH's web runtime (0.7.2 to 0.10.1) runs the app in a frame with no `src`, which no service
+- **The web app's realm**: NSH's web runtime (0.7.2 to 0.11.1) runs the app in a frame with no `src`, which no service
   worker controls, so its code would go past the worker that keeps the page to a signed build.
   `scripts/nsh-web-fixes.mjs` gives that frame an empty document of its own; drop the patch once NSH's realm is one.
 - **Secure storage**: the device's key and its logs are plain files in the app's data (`mesh`, or NSH's `Storage` where
   that folder can't be written), not in the Keychain or
   Keystore ([nsh#1061](https://github.com/longbridge/nsh/issues/1061)).
-- **Types**: NSH (0.4 to 0.10.1) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
+- **Types**: NSH (0.4 to 0.11.1) declares `CryptoKey` only as a value; `src/globals.d.ts` declares the type the shared
   code names.
 - **Tests**: screenshots need `--target`. Since NSH 0.5 an app imports only files inside its directory, the nearest one
   up with an `nsh.json`: the harnesses in `tests/harness` build with the app's, but the attach test's, which writes

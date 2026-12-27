@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import {
   checkAsset, commandTarget, componentAsset, linksMesh, MESH_SHIM, meshCargoLock, NSH_ASSET_SHA256, NSH_CLI_HOSTS, NSH_COMPONENTS, NSH_MESH_MODULE, NSH_TARGET_MODULES, NSH_TUI_HOST, NSH_TUI_HOSTS, NSH_VERSION,
-  nshComponent, release, releaseAsset, targetComponent, targetLock, targetManifest, tuiHostAsKept,
+  nshComponent, release, releaseAsset, rustWorkspace, targetComponent, targetLock, targetManifest, tuiHostAsKept,
 } from "../scripts/nsh.mjs";
 
 const url = `https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-linux-x86_64.tar.gz`;
@@ -132,10 +132,10 @@ test("the mesh's module is linked into every package but the web's, and into a t
   assert.deepEqual(built.dependencies["pikibun-mesh"], { path: "ext/pikibun-mesh" });
   assert.ok(built.dependencies["nsh-extra"].version.startsWith("="));
   assert.deepEqual(JSON.parse(targetLock({ [NSH_MESH_MODULE.name]: NSH_MESH_MODULE })).packages, [{ name: "pikibun-mesh", version: "0.0.0", path: "ext/pikibun-mesh", module: "pikibun-mesh" }]);
-  assert.deepEqual(["windows", "linux", null, "ios-simulator", "tui", "ios", "macos", "android"].map(target => meshCargoLock(target).kept),
+  assert.deepEqual(["windows", "linux", null, "ios-simulator", "tui", "ios", "macos", "android"].map(target => meshCargoLock(["package", ...(target ? ["--target", target] : [])]).kept),
     ["locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "locks/Cargo.lock", "tui/Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock", "locks/extra.Cargo.lock"],
     "the crates a build resolves are pinned by a lock file of its kind: the targets with nsh-extra share one");
-  for (const target of ["windows", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(target).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.6\.0"/);
+  for (const target of ["windows", "tui", "ios"]) assert.match(readFileSync(new URL(`../apps/nsh/${meshCargoLock(["package", "--target", target]).kept}`, import.meta.url), "utf8"), /name = "iroh"\nversion = "1\.6\.0"/);
   const extra = readFileSync(new URL("../apps/nsh/locks/extra.Cargo.lock", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.ok(extra.includes(`name = "nsh-extra"\nversion = "${NSH_VERSION.slice(1)}"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${NSH_TARGET_MODULES.ios!["nsh-extra"]!.sha256}"`),
     "the lock takes the crate the pinned SHA-256 names");
@@ -144,6 +144,18 @@ test("the mesh's module is linked into every package but the web's, and into a t
   }
   const unlinked = readFileSync(new URL("../apps/nsh/src/lib/mesh-module.ts", import.meta.url), "utf8");
   assert.ok(!unlinked.includes("import(") && MESH_SHIM.includes(`import("pikibun-mesh")`), "the app as it is checked in imports no module; a linked build's does, by name");
+});
+
+test("a build's kept lock goes where Native Shell builds that command's Rust: a package's workspace is not a test's", () => {
+  for (const target of ["macos", "windows", "linux", "android", "ios"]) {
+    assert.equal(meshCargoLock(["package", "App.tsx", "--target", target]).used, ".nsh/rust-describe/Cargo.lock", `a package for ${target}: since 0.9.0 (longbridge/nsh#4857) its crates are resolved apart from a test's`);
+  }
+  assert.equal(meshCargoLock(["test", "tests/mesh-engine.test.tsx"]).used, ".nsh/rust/Cargo.lock");
+  assert.equal(meshCargoLock(["test", "tests/terminal.test.tsx", "--target", "tui"]).used, ".nsh/rust/tui/Cargo.lock");
+  assert.equal(rustWorkspace(["build", "App.tsx", "--release"]), ".nsh/rust-describe");
+  assert.equal(rustWorkspace(["run"], "linux"), ".nsh/rust");
+  assert.equal(rustWorkspace(["run", "--target", "linux"], "linux"), ".nsh/rust");
+  assert.equal(rustWorkspace(["run", "--target", "ios"], "darwin"), ".nsh/rust-describe", "a host for another device shares no build with the describing program");
 });
 
 test("the terminal host the releases build is the one Native Shell writes for the app, with the module by a path of its own", () => {

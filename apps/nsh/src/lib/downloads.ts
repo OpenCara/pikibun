@@ -53,7 +53,7 @@ export const showInFolder = (path: string): Promise<void> => revealPath(path);
 export function downloadedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Downloaded ${saved.name}`;
   if (saved.how === "shared") return `Shared ${saved.name}`;
-  if (saved.how === "kept") return `Saved to ${saved.path}`;
+  if (saved.how === "kept" || saved.how === "chosen") return `Saved to ${saved.path}`;
   return `${saved.name} wasn't saved`;
 }
 

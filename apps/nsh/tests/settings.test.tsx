@@ -85,6 +85,37 @@ describe("settings", () => {
     await app.waitFor("text:Saved as /data/pikibun/exports/pikibun-workspace-analytical-engine-w1.json.");
   });
 
+  test("on a computer without a share sheet, Workspaces' export goes where its reader chooses: nowhere when they cancel, and to the app's data folder where no dialog opens", async () => {
+    const made = { format: "pikibun-mesh-workspace-export", version: 1, workspace: { id: "w1", name: "Analytical Engine" } };
+    const name = "pikibun-workspace-analytical-engine-w1.json";
+    const written: [string, string][] = [];
+    const asked: unknown[] = [];
+    let answer: string | null | Error = "C:\\Users\\ada\\Desktop\\engine.json";
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/export`]: { body: { export: made, name } } }, {
+      platform: "windows",
+      modules: {
+        "fs/promises": { mkdir: () => undefined, writeFile: (path: string, text: string) => { written.push([path, text]); } },
+        process: { "default.dataDir": "C:\\data" },
+        "nsh/desktop": { "FileDialog.saveFile": (options: unknown) => { asked.push(options); if (answer instanceof Error) throw answer; return answer; } },
+      },
+    });
+    await openWorkspace(app);
+    await openAdvanced(app, "workspace-overview-advanced");
+    await app.waitFor("id:workspace-export");
+    await app.press("id:workspace-export-button");
+    await app.waitFor("text:Saved as C:\\Users\\ada\\Desktop\\engine.json.");
+    expect(asked).toEqual([{ fileName: name, filters: [{ name: "JSON", extensions: ["json"] }] }]);
+    expect(written.map(([path, text]) => [path, JSON.parse(text)])).toEqual([["C:\\Users\\ada\\Desktop\\engine.json", made]]);
+    answer = null;
+    await app.press("id:workspace-export-button");
+    await app.waitFor(`text:${name} wasn't saved.`);
+    expect(written.length).toBe(1);
+    answer = new Error("no dialog here");
+    await app.press("id:workspace-export-button");
+    await app.waitFor(`text:Saved as C:\\data\\exports\\${name}.`);
+    expect(written.length).toBe(2);
+  });
+
   const PASSPHRASE = "correct horse battery staple";
   const made = { backup: "{\"format\":\"pikibun-backup\"}\n", name: "pikibun-backup-2026-12-03.json", madeAt: "2026-12-03T10:00:00.000Z", bytes: 29, holds: { workspaces: 1, people: 2, preferences: true, backupKeys: 2 } };
 
@@ -170,6 +201,35 @@ describe("settings", () => {
     expect(app.texts().some(text => text.includes("Saving pikibun-backup-2026-12-03.json failed (the share sheet broke)"))).toBe(true);
     await app.press("id:backup-copy");
     await app.waitUntil(() => app.clipboard() === made.backup);
+  });
+
+  test("on a computer without a share sheet, Profile's backup is saved where its person chooses, and offered to copy when they choose no place", async () => {
+    const written: [string, string][] = [];
+    let answer: string | null = null;
+    const app = await openSettings("profile", { [`POST ${ORIGIN}/api/me/backup`]: { body: made } }, {
+      platform: "linux",
+      modules: {
+        "fs/promises": { mkdir: () => undefined, writeFile: (path: string, text: string) => { written.push([path, text]); } },
+        process: { "default.dataDir": "/data/pikibun" },
+        "nsh/desktop": { "FileDialog.saveFile": () => answer },
+      },
+    });
+    const make = async () => {
+      await app.type("id:backup-passphrase", PASSPHRASE);
+      await app.type("id:backup-passphrase-again", PASSPHRASE);
+      await app.press("id:backup-make");
+    };
+    await openTab(app, "profile", "devices");
+    await app.waitFor("id:backup-passphrase");
+    await make();
+    await app.waitFor("id:backup-copy");
+    expect(app.texts().some(text => text.includes("wasn't saved, as no place was chosen for it"))).toBe(true);
+    expect(written).toEqual([]);
+    answer = "/media/usb/ada.json";
+    await make();
+    await app.waitUntil(() => app.texts().some(text => text.includes("was saved as /media/usb/ada.json. Keep it somewhere that isn't this device.")));
+    expect(app.shows("id:backup-copy")).toBe(false);
+    expect(written).toEqual([["/media/usb/ada.json", made.backup]]);
   });
 
   test("Profile's backup asks for the recovery code where the device keeps none, and keeps the file where nothing shares it, or offers it to copy", async () => {
