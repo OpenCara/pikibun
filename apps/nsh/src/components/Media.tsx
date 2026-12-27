@@ -1,4 +1,4 @@
-import { AudioPlayer, cleanup, effect, Image, signal, Text, Video, View } from "nsh";
+import { AudioPlayer, cleanup, effect, Image, platform, signal, Text, Video, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { mediaType, type MediaKind } from "../../../../packages/shared/src/media";
 import { errorMessage } from "../shared";
@@ -168,10 +168,13 @@ function VideoMedia(props: { link: MediaLink; alt?: string; onError: (message: s
   );
 }
 
+const playsSoundAsVideo = () => platform.os === "ios";
+
 function AudioMedia(props: { link: MediaLink; alt?: string; onError: (message: string) => void }) {
   const state = signal<"idle" | "loading" | "playing" | "paused" | "ended">("idle");
   const position = signal(0);
   const duration = signal(Number.NaN);
+  const opened = signal(false);
   let player: AudioPlayer | undefined;
   effect(() => holdPlayable(props.link.url));
   const release = () => {
@@ -183,6 +186,7 @@ function AudioMedia(props: { link: MediaLink; alt?: string; onError: (message: s
   effect(() => {
     void props.link.url;
     release();
+    opened.set(false);
     state.set("idle");
     position.set(0);
     duration.set(Number.NaN);
@@ -207,6 +211,11 @@ function AudioMedia(props: { link: MediaLink; alt?: string; onError: (message: s
     if (state() === "playing" || state() === "loading") {
       player?.pause();
       state.set("paused");
+      return;
+    }
+    if (playsSoundAsVideo()) {
+      opened.set(true);
+      state.set("loading");
       return;
     }
     const current = start();
@@ -237,6 +246,20 @@ function AudioMedia(props: { link: MediaLink; alt?: string; onError: (message: s
         </View>
       </View>
       <Text style={{ fontSize: text.caption, color: palette().muted }}>{`${formatTime(position())} / ${formatTime(duration())}`}</Text>
+      <If when={opened()}>
+        <Video testID="media-audio-player" src={props.link.url} paused={!playing()} audioSession="playback"
+          onLoad={event => duration.set(event.duration)}
+          onProgress={event => {
+            if (!playing()) return;
+            state.set("playing");
+            position.set(event.currentTime);
+            if (Number.isFinite(event.duration)) duration.set(event.duration);
+          }}
+          onBuffer={event => { if (playing()) state.set(event.isBuffering ? "loading" : "playing"); }}
+          onEnd={() => { state.set("ended"); position.set(0); }}
+          onError={event => props.onError(event.code === "ERR_ACCESS_DENIED" ? "This app isn't allowed to play this audio." : "This audio couldn't be played.")}
+          style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} />
+      </If>
     </View>
   );
 }

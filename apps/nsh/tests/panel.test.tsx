@@ -459,6 +459,35 @@ describe("a session's panel", () => {
     expect(app.texts().some(text => text.includes("couldn't be played"))).toBe(false);
   });
 
+  test("on an iPhone, a reply's sound plays through a video player, whose audio session the silent switch doesn't mute, and elsewhere through the audio player", async () => {
+    const reply = { id: "0:m8", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
+    const start = async (platform: "ios" | "android") => {
+      const app = await open("../TestApp.tsx", {
+        network: server({
+          [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, entries: [reply], approvals: [], busy: false, queue: [] }, revision: "r1" } },
+          [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: `${ORIGIN}/beep.wav`, path: "out/beep.wav", kind: "audio", mimeType: "audio/wav" } } },
+        }),
+        storage: signedIn, platform,
+      });
+      await app.press("id:session-row-s1");
+      await app.waitFor("label:Play Beep");
+      expect(app.shows("id:media-audio-player")).toBe(false);
+      await app.press("id:media-audio-toggle");
+      return app;
+    };
+    const iphone = await start("ios");
+    await iphone.waitFor("label:Pause Beep");
+    expect(iphone.count("id:media-audio-player")).toBe(1);
+    expect(iphone.audio()).toEqual([]);
+    await iphone.press("id:media-audio-toggle");
+    await iphone.waitFor("label:Play Beep");
+    expect(iphone.count("id:media-audio-player")).toBe(1);
+
+    const android = await start("android");
+    await android.waitUntil(() => android.audio().length > 0);
+    expect(android.count("id:media-audio-player")).toBe(0);
+  });
+
   test("a reply's worktree media copies its path and downloads as its file, which the page saves from the link it plays", async () => {
     const reply = { id: "0:m5", kind: "message", role: "assistant", conversationId: "0", text: "![Beep](out/beep.wav)" };
     const url = "data:audio/wav;base64,UklGRg==";
