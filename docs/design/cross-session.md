@@ -142,6 +142,13 @@ tool call it makes, back to the message (`messageChain`). The text tells the age
 - **Loops**: each message records the sessions it came through (`chain_json`); none goes to a session in its chain or
   back to itself. A notification keeps its message's chain, so the coordinator can follow up with the worker that
   notified it, one hop further.
+- **To the parent**: a `send` or `ask` to the session that started this one is let through both rules above, up to 12
+  hops: a sub-task's opening message came from its parent, so otherwise it could never report or ask before it ends.
+  It still ends: the parent works on that message with the child in its chain, so it can't send back to it, and past 3
+  hops messages only climb from child to parent. The parent's answer is its reply, which the child gets with `notify`
+  or `wait`. For a parent on another host, the child's host says so (`toParent`), as it says the hops and the chain; a
+  host from before this refuses it as it did. Every other rule (permission, Read only, sandbox, workspace, a busy
+  target) applies as to any message.
 - **Fan-out**: one message sends any number of messages, asks and opening messages. A session starts at most 20
   sessions; the runner makes the tool's calls one at a time.
 - **Busy targets**: like scheduled prompts, a shared message to a session that is working or waiting is refused, not

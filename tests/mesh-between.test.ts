@@ -135,6 +135,52 @@ test("a sandboxed session's agent messages or asks a session outside a sandbox o
   await assert.rejects(unknown.between.ask(unknown.sessions.get("sorigin")!, request("schedule:x:4", { targetSessionId: "starget", message: "To a session of no known sandbox" })), refusal(403, /runs without one/));
 });
 
+test("a session messages or asks the one that started it from any message, past the hop limit too, and nothing else goes back or further", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true, schild1: true, schild2: true, schild3: true } });
+  type Sent = { session: { id: string }; message: { id: string; hops: number } };
+  const from = (session: string, message: string | undefined, change: Partial<SessionsToolRequest>) => at.between.ask(at.sessions.get(session)!,
+    request("", { sessionId: session, admissionId: admission(session, PERSON, message ? `xs:${message}` : "app-parent"), message: "Hello", ...change })) as Promise<Sent>;
+  const first = await from("sorigin", undefined, { action: "create", title: "First" });
+  const second = await from(first.session.id, first.message.id, { action: "create", title: "Second" });
+  const third = await from(second.session.id, second.message.id, { action: "create", title: "Third" });
+  assert.equal(third.message.hops, crossSessionLimits.maxHops);
+  await from(third.session.id, third.message.id, { action: "ask", targetSessionId: second.session.id });
+  await assert.rejects(from(third.session.id, third.message.id, { targetSessionId: "starget" }), refusal(403, /came through 3 sessions already/), "another session is still too far");
+  await assert.rejects(from(third.session.id, third.message.id, { targetSessionId: first.session.id }), refusal(403, /came through 3 sessions already/), "and so is its parent's parent");
+  await assert.rejects(from(second.session.id, second.message.id, { targetSessionId: "sorigin" }), refusal(409, /came from that session/), "which a session below the limit doesn't go back to either");
+
+  const up = await from(third.session.id, third.message.id, { targetSessionId: `${second.session.id}.${DEVICE}` });
+  assert.equal(up.message.hops, 4, "named with its host too");
+  await assert.rejects(from(second.session.id, up.message.id, { targetSessionId: third.session.id }), refusal(403, /came through 4 sessions already/), "the parent sends nothing back");
+  await assert.rejects(from(second.session.id, up.message.id, { action: "create", title: "More" }), refusal(403, /came through 4 sessions already/), "and starts nothing");
+  const higher = await from(second.session.id, up.message.id, { targetSessionId: first.session.id });
+  const top = await from(first.session.id, higher.message.id, { targetSessionId: "sorigin" });
+  assert.equal(top.message.hops, 6, "but passes it on to its own parent");
+});
+
+test("a session messages the one on another host that started it: its host says so, and that host lets it through", async t => {
+  const asked: Record<string, unknown>[] = [];
+  const across: BetweenHost["across"] = {
+    reach: async () => ({ hosts: [{ device: PEER, name: "Bo's host" }] }),
+    ask: async (_device, _person, _workspace, _action, body) => { asked.push(body); return {}; },
+  };
+  const at = await stand(t, { sandboxed: { starget: true }, across });
+  const body = (more: Record<string, unknown>) => ({ origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], sandboxed: true, request: { title: "Sub-task", message: "Start" }, ...more });
+  const made = await at.between.across(PEER, PERSON, WORKSPACE, "create", body({})) as { session: { id: string }; message: { id: string } };
+  const child = at.sessions.get(made.session.id)!;
+  const send = (target: string) => at.between.ask(child, request("", { sessionId: child.id, admissionId: admission(child.id, PERSON, `xs:${made.message.id}`), targetSessionId: target, message: "A question" }));
+  await send(`sremote.${PEER}`);
+  await send(`sother.${PEER}`);
+  assert.deepEqual(asked.map(item => [item.toParent, item.chain]), [[true, [`sremote.${PEER}`]], [undefined, [`sremote.${PEER}`]]]);
+
+  const back = (more: Record<string, unknown>) => body({ hops: 3, chain: [`starget.${DEVICE}`], request: { targetSessionId: "starget", message: "A question" }, ...more });
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", back({ hops: 1 })), refusal(409, /came from that session/));
+  await at.between.across(PEER, PERSON, WORKSPACE, "send", back({ toParent: true }));
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", back({ toParent: true, hops: crossSessionLimits.maxParentHops })), refusal(403, /came through 12 sessions already/));
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "send", back({ toParent: "yes" })), refusal(400, /isn't one this host takes/));
+  await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "create", body({ hops: 3, toParent: true })), refusal(403, /came through 3 sessions already/), "it starts nothing past the limit");
+});
+
 test("a run its host submitted counts as no person's even when the host stopped before it kept anything else of it", async t => {
   const crashing = await stand(t, { sandboxed: { sorigin: true, starget: false }, submit: () => { throw new Error("the host stopped here"); } });
   await assert.rejects(scheduled(crashing, "schedule:x:5"), /the host stopped here/);
