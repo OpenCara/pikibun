@@ -21,7 +21,10 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
 - **read** and **search** read a session's shared conversation as its host shapes it for that person.
 - **ask** and **send** put a message in the other session, as that person. It starts with a line that names the
   session it came from and who sent it. A message is refused once it came through three sessions, and to a
-  session it came from, so chains end and never loop. A session reached by a Read-only message, or by a side
+  session it came from, so chains end and never loop. The exception is the session that started the sender, which it can
+  send to or ask until the message came through twelve: a sub-task's opening message came from there, so it could
+  never report or ask anything before it ends. Chains still end, as the parent can't send back to it, and past three
+  sessions messages only climb from child to parent. A session reached by a Read-only message, or by a side
   ask, changes no other session. One message sends at most ten messages to other sessions (ask, send, and create
   with a message, on any host), counted by the host of the session that sends them from what it keeps, so a restart
   doesn't reset the count, and from those still being sent, so sending several at once doesn't pass it (finding 102
@@ -165,8 +168,8 @@ Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mes
   the asking session's model where that host offers it, and on the model named otherwise.
 - **Whose request it is.** The asking host sends `between`: the person, the workspace, the action, and a body with
   the asking session (its ID, title and, for create, its model), the hop count, the sessions the message came
-  through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox and whether a
-  person sent the message. The host asked answers only where the person's log
+  through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox, whether a
+  person sent the message and whether it goes to the session that started the asking one (`toParent`). The host asked answers only where the person's log
   lists the asking host as one of their devices, or says `served.<asking host>`: what **Trust with your account**
   on another member's host (Settings → Hosts), and `pikibun mesh serve`, write. Where it doesn't, the asking host
   says so before asking anyone. Then it decides each action as for that person's own device.
