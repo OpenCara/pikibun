@@ -142,8 +142,8 @@ reason.
 
 ### Where it is kept
 
-The setting `room.home` names a host, and an owner or admin sets it. The host must be one that takes the workspace's
-sessions: a host of their own, or one whose offer was accepted. Its person reads the room in any case, being a member.
+The setting `room.home` names a host, and the one it takes over `from` where there was one. An owner or admin sets it.
+The host must be one that takes the workspace's sessions: a host of their own, or one whose offer was accepted. Its person reads the room in any case, being a member.
 
 The host keeps the messages in `mesh/rooms/<workspace>/`. They are as private as its other files: read by the host's
 user, and sealed where the host's keychain is on, for which `SEALED_FILES` has to list them. A sealed file is written
@@ -154,14 +154,21 @@ part it is in. They are in no log, which holds 8,192 operations and is copied to
   home ends its part before the new one begins:
   1. The new home asks the old one for the room. The old one answers only once its own copy of the log names the new
      home, and syncs to see whether it does. Until then it is the home, and takes messages.
-  2. It then stops taking messages for good, and only after that gives its parts. It answers everyone else with the
-     new home.
-  3. The new home answers once it holds every part. In between, a `post` is refused as one to try again, and the app
-     keeps the text.
+  2. It then stops taking messages, and only after that gives its parts. In between, a `post` is refused as one to try
+     again, and the app keeps the text.
+  3. The new home says when it holds every part, and answers from then on. Only now has the old one handed the room
+     over: it answers everyone else with the new home, and removes its own copy once the new home has made a backup.
+- **Finding who holds it.** A home may be named and never take the room, as one that slept until an owner named another.
+  So a new home asks the host in `from`, and where that one has handed the room over, it answers with the host it gave it
+  to, which the new home asks next. A host that hasn't handed it over gives it to whichever host the log names now. The
+  app sets `from` to the last host that said it holds the room.
 - **When the old home is lost**, nothing tells that apart from one that is asleep, so an owner says so, and which
   [backup](#backups) to start from. A host of theirs opens the backup and sends the room to the new home, which so needs
-  neither the old key nor the old storage. If the old home comes back, the new one takes from it the messages it lacks,
-  by their IDs. One deleted since stays deleted.
+  neither the old key nor the old storage.
+- **If the lost home comes back**, the new one merges what it holds, message by message, by their IDs. A message only one
+  of them has is kept. Of two texts for one message, the later edit stands. A deletion always stands, whichever of them
+  has it. So what was deleted after the backup was made is deleted again, but until the old home is back, the restored
+  room shows it. The app says so before a room is restored.
 - **Its own home, not the database's.** A workspace may name the same host for both. A room has nothing the database
   needs, and the database is one document of at most 4 MiB.
 
@@ -174,9 +181,15 @@ backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-o
   that make up the room that day. A list is removed once it is seven days old and a newer one exists, and so is a part
   that no list names. The home looks each day, whether or not the room changed: otherwise a room that went quiet after a
   message was deleted would keep that message in its older lists.
-- **How long a deleted message lasts.** It is out of the backups about a week after the next one, while the home is on
-  and reaches the storage. The app says so where a message is deleted, and that a secret posted by mistake is to be
-  changed, not only deleted.
+- **Copies on the owners' hosts age in the same way.** The home tells the owners' hosts of each backup it makes,
+  wherever it goes. So each knows when a newer one exists, and removes what it keeps itself.
+- **An earlier home's backups go too.** Once the new home has made a backup, the old one removes those it made, as only it
+  has the credential for its storage. Where the old home is lost, an owner's host that reaches the storage removes them.
+- **How long a deleted message lasts.** About a week after the next backup, if every host that keeps one is on by then
+  and reaches its storage. A host that is off removes its copies when it is back. The backups of a lost home whose
+  storage no owner reaches stay until its person removes them, and the room's settings name them. The app doesn't promise
+  a time where a message is deleted. It says that backups keep it for a while, and that a secret posted by mistake is to
+  be changed, not only deleted.
 - **A key of the room's own seals them**, not the home's backup key. That one stays with the home's person, and a room
   belongs to the workspace: if they leave, or lose the host, nobody else could open it. Each home makes a key when it
   begins, and gives it to the hosts of the workspace's owners, with where the backups are and no credential for it. A
