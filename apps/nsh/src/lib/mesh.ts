@@ -29,6 +29,7 @@ export interface AppMesh {
   follow(session: string, shown: (followed: FollowedView) => void, options: { from?: FollowedView; signal: AbortSignal }): Promise<{ status: number; reason: string }>;
   onChange(listener: () => void): () => void;
   onSessions?(listener: () => void): () => void;
+  onRoom?(listener: () => void): () => void;
 }
 
 export type MeshOpener = (name: string) => Promise<AppMesh>;
@@ -49,9 +50,11 @@ async function pageMesh(name: string): Promise<AppMesh> {
   const relays: MeshRelays = opened.relays ?? "default";
   const listeners = new Set<() => void>();
   const sessionListeners = new Set<() => void>();
+  const roomListeners = new Set<() => void>();
   const views = new Map<number, (followed: FollowedView) => void>();
   host.on("mesh.change", () => { for (const listener of [...listeners]) listener(); });
   host.on("mesh.sessions", () => { for (const listener of [...sessionListeners]) listener(); });
+  host.on("mesh.room", () => { for (const listener of [...roomListeners]) listener(); });
   host.on<{ id: number; view: FollowedView["view"]; revision: string }>("mesh.view", frame => { views.get(frame.id)?.({ view: frame.view, revision: frame.revision }); });
   let follows = 0;
   return {
@@ -84,6 +87,10 @@ async function pageMesh(name: string): Promise<AppMesh> {
     onSessions(listener) {
       sessionListeners.add(listener);
       return () => { sessionListeners.delete(listener); };
+    },
+    onRoom(listener) {
+      roomListeners.add(listener);
+      return () => { roomListeners.delete(listener); };
     },
   };
 }

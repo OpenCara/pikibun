@@ -421,5 +421,6 @@ export async function engineMesh(name: string): Promise<AppMesh> {
     },
     onChange: listener => client.onChange(listener),
     onSessions: listener => door.onSessions(listener),
+    onRoom: listener => door.onRoom(listener),
   };
 }

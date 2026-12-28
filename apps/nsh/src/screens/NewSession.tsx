@@ -1,18 +1,19 @@
 import { computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Switch } from "nsh/base";
 import {
-  autoChatOptionsBody, canCreateSessions, chatOptionsBody, effectiveLevel, fallbackTitle, findModel, levelLabels, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type MeshHost, type ModelDefinition,
+  autoChatOptionsBody, canCreateSessions, chatOptionsBody, effectiveLevel, fallbackTitle, findModel, levelLabels, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type ModelDefinition,
   type SessionRecord, type Workspace, type WorkspaceRepositoryList,
 } from "../shared";
 import { hostDirectoryRule, validHostDirectory } from "../../../../packages/shared/src/host-directory";
 import { SMALL_CONTEXT_WINDOW } from "../../../../packages/shared/src/connector";
-import { chooseAgentRun, type AgentHost, type WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
+import { chooseAgentRun, type WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { createConnections, hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
+import { agentHosts } from "../lib/agent-hosts";
 import { useAppData, type AutoPreference } from "../lib/app-data";
 import { createAutoMode } from "../lib/auto-mode";
 import { createAttachments, createFileOptions, encodeImages, handOverAttachments, imagesUnavailable, withFilesNote } from "../lib/attachments";
@@ -138,12 +139,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const autoPick = signal<AutoPreference | null>(null);
   const autoModel = () => !agent() && autoMode.enabled() && (autoPick() ?? data.lastAuto()).model;
   const setAuto = (model: boolean) => { const value = { host: false, model }; autoPick.set(value); data.rememberAuto(value); };
-  const busyOn = (id: string) => data.sessions().filter(item => item.connectorId === id && item.status !== "archived" && (item.activity === "working" || item.activity === "waiting")).length;
-  const agentHosts = (): AgentHost[] => (connectors() ?? []).filter(item => !item.revokedAt).sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id)).map(item => ({
-    device: item.id, name: item.name, models: item.models, active: busyOn(item.id),
-    state: hostAsking(item) ? "checking" : !item.online ? "away" : (item as Partial<MeshHost>).mesh?.creates === false ? "refuses" : item.capabilities.workspaceAgents ? "ready" : "older",
-  }));
-  const agentChoice = computed(() => { const current = agent(); return current ? chooseAgentRun(current, agentHosts()) : undefined; });
+  const agentChoice = computed(() => { const current = agent(); return current ? chooseAgentRun(current, agentHosts(connectors() ?? [], data.sessions(), user.id)) : undefined; });
   const agentRun = () => { const chosen = agentChoice(); return chosen && "host" in chosen ? chosen : undefined; };
   const host = () => (agent() ? hosts().find(item => item.id === agentRun()?.host) : manualHost());
   const hostModel = (wanted?: { provider: string; modelId: string }) => {

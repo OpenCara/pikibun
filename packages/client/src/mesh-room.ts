@@ -78,6 +78,7 @@ export function lastReply(view: Pick<SessionView, "entries" | "conversations">):
 export function createRoomDoor(options: RoomDoorOptions) {
   const { client } = options;
   const pages = new Map<string, RoomPage>();
+  const homes = new Map<string, string>();
   const starting = new Map<string, { error?: string }>();
   const key = (message: string, agent: string) => `${message} ${agent}`;
 
@@ -194,7 +195,14 @@ export function createRoomDoor(options: RoomDoorOptions) {
       }
     },
 
+    keptBy(host: string, workspace: string): boolean {
+      return homes.get(workspace) === host;
+    },
+
     async messages(held: Held, before: string | null): Promise<RoomView> {
+      const home = roomHome(held.state.settings)?.host;
+      if (home !== homes.get(held.id)) pages.delete(held.id);
+      if (home) homes.set(held.id, home); else homes.delete(held.id);
       if (before !== null) {
         const page = parseRoomPage(await ask(held, "entries", { before }));
         if (!page) throw new ApiError(502, "invalid_answer", "The room's host answered with something that isn't a page of messages.");

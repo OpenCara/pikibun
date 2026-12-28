@@ -383,7 +383,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
   }
 
-  client.onRoomChanged(() => roomChanged());
+  client.onRoomChanged((host, workspace) => { if (rooms.keptBy(host, workspace)) roomChanged(); });
   client.onSessionsChanged((host, workspace) => {
     const names = [answerName(workspace, host, true), answerName(workspace, host, false)];
     if (!names.some(name => answers.has(name) || settled.has(name))) return;

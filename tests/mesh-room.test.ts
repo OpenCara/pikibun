@@ -219,6 +219,10 @@ test("members on different hosts talk in a workspace's room, and one who mention
   bo.onRoom(() => { told++; });
   const hello = (await call<{ message: RoomMessage }>(ana.api, "POST", `${room}/messages`, { id: messageId(), text: "Hello, @Bo", people: [bo.person] })).message;
   await until(async () => told, count => count > 0, "the other member's app being told that the room changed");
+  const heard = told;
+  await worker.endpoint.request(bo.client.address(), { type: "room-changed", workspace: ws });
+  await delay(200);
+  assert.equal(told, heard, "and only by the host that keeps it");
   assert.deepEqual((await messages(bo)).messages, [hello], "one member reads what another wrote, through a third person's host");
   const answer = (await call<{ message: RoomMessage }>(bo.api, "POST", `${room}/messages`, { id: messageId(), text: "Hi", replyTo: hello.id })).message;
   assert.deepEqual((await messages(ana)).messages.map(item => [item.author, item.text, item.replyTo]), [[ana.person, "Hello, @Bo", undefined], [bo.person, "Hi", hello.id]]);
