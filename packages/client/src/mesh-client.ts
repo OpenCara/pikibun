@@ -40,6 +40,7 @@ import type { MemberRole } from "../../shared/src/workspace-log";
 import { AUTO_MODELS_SETTING, memberAutoModels, withMemberAutoModels } from "../../shared/src/auto-choice";
 import { GITHUB_REACH_SETTING, githubReachOn, withGithubReach } from "../../shared/src/github-reach";
 import type { NamedAgent } from "../../shared/src/workspace-agents";
+import { ROOM_HOME_SETTING, roomHome, type MeshRoomAction } from "../../shared/src/workspace-room";
 import { DATABASE_HOME_SETTING, databaseHome, databaseOfferName, databaseOffers, offeredDatabase, type MeshDatabaseAction } from "../../shared/src/workspace-database";
 
 const DEVICE_FILE = "device.json";
@@ -171,6 +172,7 @@ function unreferenced<T>(timer: T): T {
 export class MeshClient {
   readonly #listeners = new Set<() => void>();
   readonly #sessionListeners = new Set<(host: string, workspace: string) => void>();
+  readonly #roomListeners = new Set<(host: string, workspace: string) => void>();
   readonly #timers: ReturnType<typeof setTimeout>[] = [];
   readonly #report: MeshReport;
   #attended = new Set<string>();
@@ -234,6 +236,11 @@ export class MeshClient {
         if (isMeshSessionRequest(request)) throw new MeshError(404, "This device keeps no sessions: ask the host that runs them");
         if (request.type === "own" || request.type === "through" || request.type === "relay") throw new MeshError(404, "This device keeps no credentials: ask one of your hosts");
         if (request.type === "between" || request.type === "database" || request.type === "share") throw new MeshError(404, "This device runs no sessions: ask the host that runs them");
+        if (request.type === "room") throw new MeshError(404, "This device keeps no room: ask the host that does");
+        if (request.type === "room-changed") {
+          started.#roomChanged(peer, request.workspace);
+          return { type: "ok" };
+        }
         if (request.type === "bundle" || request.type === "parcel" || request.type === "lent") throw new MeshError(404, "This device keeps nothing to give or to lend: ask a host");
         if (request.type === "notifications") throw new MeshError(404, "This device sends no notifications: the host that runs a session does");
         if (request.type === "relay-vouch") throw new MeshError(404, "This device serves no relay: a host that serves one is vouched to");
@@ -316,6 +323,17 @@ export class MeshClient {
   #sessionsChanged(host: string, workspace: string): void {
     for (const listener of [...this.#sessionListeners]) {
       try { listener(host, workspace); } catch (error) { this.#report("Telling a screen that a host's sessions changed failed", error); }
+    }
+  }
+
+  onRoomChanged(listener: (host: string, workspace: string) => void): () => void {
+    this.#roomListeners.add(listener);
+    return () => { this.#roomListeners.delete(listener); };
+  }
+
+  #roomChanged(host: string, workspace: string): void {
+    for (const listener of [...this.#roomListeners]) {
+      try { listener(host, workspace); } catch (error) { this.#report("Telling a screen that a room changed failed", error); }
     }
   }
 
@@ -768,6 +786,22 @@ export class MeshClient {
     const answer = await this.endpoint.ask(home.address, { type: "database", person, workspace: await this.logs.current(workspace), action, ...(body === undefined ? {} : { body: true as const }) }, "session",
       { timeoutMs: options.timeoutMs ?? 20_000, ...(body === undefined ? {} : { body }) });
     return { status: answer.status, body: answer.body };
+  }
+
+  async askRoom(workspace: string, action: MeshRoomAction, body?: unknown, options: { timeoutMs?: number; host?: WorkspaceHost } = {}): Promise<{ status: number; body: unknown }> {
+    const home = options.host?.device ?? roomHome((await this.#held(workspace)).settings)?.host;
+    if (!home) throw new MeshError(404, "This workspace has no room: an owner or admin starts one");
+    const host = options.host ?? (await this.hosts(workspace)).find(item => item.device === home);
+    if (!host) throw new MeshError(404, "The host that kept this workspace's room is no longer one of its members' hosts");
+    if (!host.address) throw new MeshError(502, `${host.name}, which keeps this workspace's room, hasn't said where it is reached`);
+    const { person } = await this.logs.me();
+    const answer = await this.endpoint.ask(host.address, { type: "room", person, workspace: await this.logs.current(workspace), action, ...(body === undefined ? {} : { body: true as const }) }, "session",
+      { timeoutMs: options.timeoutMs ?? 20_000, ...(body === undefined ? {} : { body }) });
+    return { status: answer.status, body: answer.body };
+  }
+
+  async setRoomHome(workspace: string, device: string | null): Promise<void> {
+    await this.#done(this.logs.setWorkspace(await this.logs.current(workspace), ROOM_HOME_SETTING, device === null ? null : { host: device }));
   }
 
   async offerDatabase(workspace: string, device: string, offered: boolean): Promise<void> {

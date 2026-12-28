@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 293 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 67 are new: 46 the logs', 18 asked of a host, and 3 the device's.
+The table has 301 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 75 are new: 48 the logs', 24 asked of a host, and 3 the device's.
 
-### Asked of the logs this device keeps (101)
+### Asked of the logs this device keeps (103)
 
 | The app asks | What it is |
 |---|---|
@@ -74,6 +74,7 @@ The table has 293 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/workspaces/ask` | Asking to join a workspace by its network's link, of the hosts it names, and learning the answer (new) |
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
+| `GET, PUT /api/workspaces/:workspace/room` | A workspace's room: which host keeps it, a setting in its log, starting it on one and closing it ([the room](rooms-and-agents.md#the-room)) (new) |
 | `GET, POST /api/workspaces/:workspace/agents` | A workspace's agents, each a setting in its log: a name for instructions, tools, and the models, reasoning levels and hosts it runs on ([a workspace's agents](rooms-and-agents.md#a-workspaces-agents)) (new) |
 | `PUT, DELETE /api/workspaces/:workspace/agents/:agent` | Changing one of a workspace's agents, and removing it: sessions started as it before keep what it was (new) |
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
@@ -110,7 +111,7 @@ The table has 293 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (111)
+### Asked of a host (117)
 
 | The app asks | What it is |
 |---|---|
@@ -185,6 +186,10 @@ The table has 293 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/sessions/:session/backup` | A session's backup, made by its host and kept by a host of its owner's, in its own state or with the storage provider set on it |
 | `GET /api/sessions/:session/backups` | A session's backups, asked of its owner's hosts |
 | `POST /api/sessions/:session/backups/:backup/restore` | A session made again from a backup, on the host the first is on or another |
+| `GET, POST /api/workspaces/:workspace/room/messages` | The messages of a workspace's room, kept by its host, each with how the threads of the agents it mentions go (new) |
+| `PATCH, DELETE /api/workspaces/:workspace/room/messages/:message` | Changing a message's text, and deleting it (new) |
+| `POST /api/workspaces/:workspace/room/messages/:message/threads/:agent` | Starting the thread of an agent a message mentions, by its author, where it didn't start: on the host the message names, or on another it then names (new) |
+| `GET /api/sessions/:session/reply` | The start of a session's last reply, read from its view in brief (new) |
 | `GET /api/sessions/:session/export` | A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has |
 | `GET /api/sessions/:session/connections` | The sessions a session started and the messages between it and others, on its host |
 | `GET, POST /api/sessions/:session/schedules`<br>`PATCH, DELETE /api/sessions/:session/schedules/:schedule`<br>`POST /api/sessions/:session/schedules/:schedule/run` | A session's schedules, kept and run by its host |

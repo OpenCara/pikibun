@@ -27,6 +27,7 @@ export const SEALED_FILES: readonly { folder: readonly string[]; name: RegExp }[
   { folder: ["mesh", "sources"], name: /^[A-Za-z0-9_-]+\.json$/ },
   { folder: ["mesh", "database"], name: /^[A-Za-z0-9_-]{43}\.json$/ },
   { folder: ["mesh", "database-copies"], name: /^[A-Za-z0-9_-]{43}\.[0-9]{1,20}\.json$/ },
+  { folder: ["mesh", "rooms"], name: /^[A-Za-z0-9_-]{43}\.[0-9]{6}\.json$/ },
 ]);
 
 export function sealedPath(directory: string, path: string): boolean {
