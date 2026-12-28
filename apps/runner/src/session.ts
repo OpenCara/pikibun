@@ -385,9 +385,14 @@ export class RunnerSession {
       forgeAccess: () => this.forgeAccessNow(),
     };
     this.#defined = new SessionDefinitions({
-      sessionId: binding.session.id, workspaceId: binding.session.workspaceId, windows: process.platform === "win32" && this.sandbox.isolated, config,
+      sessionId: binding.session.id, workspaceId: binding.session.workspaceId, ownHost: binding.session.connectorOwnerId === binding.owner.id, windows: process.platform === "win32" && this.sandbox.isolated, config,
       tool: definition => definedTool(this.#toolContext, definition), registry: () => this.#registry, toolNames: () => this.tools.map(tool => tool.name),
       added: (tools, names) => { this.tools.push(...tools); this.#hostExtensions?.reserve(names); this.groupTools(); },
+      replaced: tools => {
+        for (const tool of tools) this.tools.splice(this.tools.findIndex(item => item.name === tool.name), 1, tool);
+        this.#registry?.install(this.#extension);
+        this.groupTools();
+      },
     });
     const alreadyAllowed = async () => {};
     const find = async (pattern: string, limit: number) =>

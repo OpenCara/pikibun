@@ -16,7 +16,7 @@ export const browserRefusals = {
     actions: ["sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish"],
     what: "Your document accounts aren't shown in a browser",
   },
-  mcp: { actions: ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"], what: "Your MCP servers aren't shown in a browser" },
+  mcp: { actions: ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-use", "mcp-sign-in", "mcp-sign-in-finish"], what: "Your MCP servers aren't shown in a browser" },
   accounts: { actions: ["credentials", "model-keys", "sources", "mcp"], what: "Your Git accounts, model keys, document accounts and MCP servers aren't shown in a browser" },
   library: { actions: ["library", "library-add", "library-remove", "library-sync", "library-bundle"], what: "Your library isn't shown in a browser" },
   templates: { actions: ["templates", "template-save", "template-get", "template-remove", "templates-sync"], what: "Your workspace templates aren't shown in a browser" },

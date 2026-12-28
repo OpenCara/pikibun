@@ -8,11 +8,12 @@ import { BUNDLE_FORMAT, bundledSkills, bundleKinds, BundleRefused, parseBundle, 
 import { HostBundles } from "./bundles.js";
 import { HostClaims } from "./claims.js";
 import { HostMcp, mcpSummary } from "./mcp/store.js";
+import { PersonalMcp } from "./mcp/own.js";
 import { publicHttpsTransport } from "./mcp/transport.js";
 import { documentAdapter, hostDocumentKinds, HostSources } from "./sources/store.js";
 import type { BoundItem } from "./sources/document-http.js";
 import { documentKinds, validSourceItem, type GrantSource } from "../../../../packages/shared/src/sources.js";
-import { remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type RemoteMcpSessionServer, type RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
+import { ownMcpRoute, remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpToolList, type RemoteMcpSessionServer, type RemoteMcpTransport } from "../../../../packages/shared/src/remote-mcp.js";
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding, StartClone } from "../../../../packages/shared/src/types.js";
@@ -69,7 +70,7 @@ import {
 import { environment } from "../../../../packages/shared/src/mesh-preferences.js";
 import {
   hostShared, lentBy, lentModelKeys, mcpOfferName, mcpPrefix, namesBundle, sourceOfferId, sourceOffers, workspaceBundles, workspaceExtensions, workspaceMcp, workspaceSources,
-  type BundleOffer, type LentSource, type McpOffer, type OfferedBundle,
+  type BundleOffer, type LentSource, type OfferedBundle,
 } from "../../../../packages/shared/src/mesh-offers.js";
 import {
   egressRepositories, keptElsewhere, memoryPlace, memoryRepositoryName, meshRepositoryRemote, workspaceMemoryStore, workspaceNetwork, workspaceRepositories, workspaceSessionSetting, type MeshRepository, type WorkspaceMemoryStore,
@@ -158,7 +159,7 @@ const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
 const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
 const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage"];
-const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-sign-in", "mcp-sign-in-finish"];
+const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-use", "mcp-sign-in", "mcp-sign-in-finish"];
 const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish"];
 const OWN_FORMER: readonly MeshOwnAction[] = ["former-sessions", "former-bring"];
 const NOT_RUNNING_TO_GIVE = "This host gives sessions while it runs (\"pikibun connect\", or the app's host)";
@@ -436,6 +437,7 @@ export class MeshSessions {
   readonly backups: HostBackups;
   readonly claims: HostClaims;
   readonly mcp: HostMcp;
+  readonly #ownServers: PersonalMcp;
   readonly databases: HostDatabase;
   readonly #memories = new Map<string, { at: number; prompt?: WorkspaceMemoryPrompt }>();
   memoryReader = new RepositoryMemoryReader();
@@ -470,6 +472,8 @@ export class MeshSessions {
     this.mcp = new HostMcp(directory, this.#now, options.mcp ?? publicHttpsTransport(undefined, {
       fakeIp: async () => (host ? (host.config ? await host.config() : (await host.describe()).config).fakeIpTunnels : false),
     }));
+    this.#ownServers = new PersonalMcp({ store: this.mcp, logs, ...(endpoint ? { endpoint } : {}), now: this.#now, failures: this.#failures,
+      patience: () => delay(BUNDLE_WAIT_MS, undefined, { signal: this.#stopping.signal, ref: false }).catch(() => undefined) });
     this.sources = new HostSources(directory, this.#now);
     this.databases = new HostDatabase(directory, this.#now);
     this.host = options.host;
@@ -1203,6 +1207,7 @@ export class MeshSessions {
     const servers = await this.#mcpServers(followed);
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
     const unread = documentKinds.filter(kind => !read.has(kind)).map(kind => ({ source: `piki:${kind}`, enabled: false, tools: "automatic" as const, settings: {} }));
+    const own = await this.#ownMcpServers(followed);
     const members = Object.keys(followed.state.roles);
     const { person } = await this.logs.me();
     const alone = members.length === 1 && members[0] === person;
@@ -1213,6 +1218,7 @@ export class MeshSessions {
       extensions: [...workspaceExtensions(followed.state).filter(extension => !unread.some(item => item.source === extension.source)), ...unread], automaticTools: false,
       toolGroups: memberToolGroups(followed.state), ...(skills.length ? { skills } : {}), ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
       ...(servers.length ? { remoteTools: remoteMcpSessionTools(servers).definitions, remoteServers: servers.map(server => ({ prefix: server.prefix, name: server.name })) } : {}),
+      ...(own.length ? { ownerTools: remoteMcpSessionTools(own).definitions, ownerServers: own.map(server => ({ prefix: server.prefix, name: server.name, own: true as const })) } : {}),
       ...await this.#ownerInstructions(),
     };
   }
@@ -1224,14 +1230,25 @@ export class MeshSessions {
     const servers: RemoteMcpSessionServer[] = [];
     for (const item of lent) {
       const kept = item.offer.member === me ? await this.mcp.get(item.mcp.id) : undefined;
-      const listed = kept ? { tools: kept.tools, readOnlyTools: kept.readOnlyTools } : await this.#lentListing(followed, item);
+      const listed = kept ? { tools: kept.tools, readOnlyTools: kept.readOnlyTools } : await this.#lentListing(followed, item.offer.id, item.offer.member, item.mcp.id);
       if (listed?.tools.length) servers.push({ name: item.mcp.name, prefix: item.mcp.prefix, ...listed });
     }
     return servers;
   }
 
-  async #lentListing(followed: Followed, item: McpOffer): Promise<Pick<RemoteMcpSessionServer, "tools" | "readOnlyTools"> | undefined> {
-    const key = `${followed.id}\0${item.offer.id}`;
+  async #ownMcpServers(followed: Followed): Promise<RemoteMcpSessionServer[]> {
+    const me = (await this.logs.me()).person;
+    const taken = new Set(workspaceMcp(followed.state).map(item => item.mcp.prefix));
+    const found = await Promise.all((await this.#ownServers.servers()).filter(server => !taken.has(server.prefix)).map(async server => {
+      const kept = await this.mcp.get(server.id);
+      const listed = kept ? { tools: kept.tools, readOnlyTools: kept.readOnlyTools } : await this.#lentListing(followed, `own.${server.id}`, me, server.id);
+      return listed?.tools.length ? [{ name: server.name, prefix: server.prefix, ownId: server.id, ...listed }] : [];
+    }));
+    return found.flat();
+  }
+
+  async #lentListing(followed: Followed, offer: string, member: string, id: string): Promise<Pick<RemoteMcpSessionServer, "tools" | "readOnlyTools"> | undefined> {
+    const key = `${followed.id}\0${offer}`;
     const known = this.#lentTools.get(key);
     if (known && this.#now() - known.at < (known.listed ? LENT_LISTED_MS : LENT_RETRY_MS)) return known.listed;
     if (!this.endpoint) return known?.listed;
@@ -1239,9 +1256,9 @@ export class MeshSessions {
     if (!fetching) {
       fetching = (async () => {
         const me = await this.logs.me();
-        for (const device of (await this.#hostsOf(item.offer.member, followed)).slice(0, BUNDLE_PEERS)) {
+        for (const device of (await this.#hostsOf(member, followed)).slice(0, BUNDLE_PEERS)) {
           try {
-            const answer = await this.endpoint!.ask(device.address!, { type: "lent", person: me.person, workspace: followed.id, offer: item.mcp.id, action: "mcp-tools" }, "session", { timeoutMs: BUNDLE_TIMEOUT });
+            const answer = await this.endpoint!.ask(device.address!, { type: "lent", person: me.person, workspace: followed.id, offer: id, action: "mcp-tools" }, "session", { timeoutMs: BUNDLE_TIMEOUT });
             const said = answer.status === 200 ? answer.body as { tools?: unknown; readOnlyTools?: unknown } | null : null;
             if (!said) continue;
             const tools = remoteMcpToolList(said.tools).tools;
@@ -1296,12 +1313,22 @@ export class MeshSessions {
       return this.#throughLender({ member: lent.offer.member, id: lent.source.id, name: lent.source.title }, followed, session, "source-read", item === null ? {} : { item });
     }
     if (route === "memory") return this.#memoryTool(session, followed, request);
+    const args = request.arguments && typeof request.arguments === "object" && !Array.isArray(request.arguments) ? request.arguments as Record<string, unknown> : {};
+    const own = ownMcpRoute(route);
+    if (own) {
+      if (session.owner !== me.person || request.actorId !== session.owner) throw new RunnerError(403, "A person's own MCP servers run only for their own messages, in their own sessions. Nothing ran");
+      const here = await this.mcp.get(own.id);
+      if (here && !here.ownSessions) throw new RunnerError(403, `Your sessions no longer use ${here.name}. Nothing ran`);
+      if (here) return this.mcp.call(own.id, own.key, args);
+      const name = (await this.#ownServers.servers()).find(server => server.id === own.id)?.name;
+      if (!name) throw new RunnerError(403, "Your sessions no longer use that MCP server. Nothing ran");
+      return this.#throughLender({ member: me.person, id: own.id, name }, followed, session, "mcp-call", { tool: own.key, arguments: args });
+    }
     const prefix = remoteMcpRoutePrefix(route);
     if (!prefix) throw new RunnerError(503, "A session of the mesh has no Pikibun server to ask for that, and nothing else gives it yet");
     const lent = workspaceMcp(followed.state).find(item => item.mcp.prefix === prefix);
     if (!lent) throw new RunnerError(403, "That MCP server is no longer lent to this workspace. Nothing ran");
     const key = route.split("/")[2]!;
-    const args = request.arguments && typeof request.arguments === "object" && !Array.isArray(request.arguments) ? request.arguments as Record<string, unknown> : {};
     if (lent.offer.member === me.person && await this.mcp.get(lent.mcp.id)) return this.mcp.call(lent.mcp.id, key, args);
     return this.#throughLender({ member: lent.offer.member, id: lent.mcp.id, name: lent.mcp.name }, followed, session, "mcp-call", { tool: key, arguments: args });
   }
@@ -1313,7 +1340,8 @@ export class MeshSessions {
     if (!workspace || !host || request.person !== host) throw new MeshError(404, NO_WORKSPACE);
     const me = await this.logs.me();
     const mcp = request.action === "source-read" ? undefined : workspaceMcp(workspace.state).find(item => item.mcp.id === request.offer && item.offer.member === me.person);
-    const kept = mcp && await this.mcp.get(request.offer);
+    const connection = request.action !== "source-read" && (mcp || host === me.person) ? await this.mcp.get(request.offer) : undefined;
+    const kept = mcp || connection?.ownSessions ? connection : undefined;
     const source = request.action === "source-read" ? workspaceSources(workspace.state).find(item => item.source.id === request.offer && item.offer.member === me.person) : undefined;
     if (request.action === "source-read" ? !source || !await this.sources.has(source.source.provider) : !kept) {
       throw new MeshError(404, request.action === "source-read" ? "This host lends that workspace no such document" : "This host lends that workspace no such MCP server");
@@ -1321,6 +1349,7 @@ export class MeshSessions {
     this.#allow({ person: host, device: peer }, workspace.id, `lent:${request.action}`, undefined, undefined, request.action !== "mcp-tools");
     if (request.action === "mcp-tools") return { type: "session", status: 200, body: { tools: kept!.tools, readOnlyTools: kept!.readOnlyTools } };
     if (!request.owner || !startsSessions(workspace.state, request.owner)) throw new MeshError(403, "That session's owner starts no sessions in this workspace");
+    if (kept && !mcp && request.owner !== me.person) throw new MeshError(403, "A person's own MCP servers run only in their own sessions");
     if (request.owner !== host && !hostShared(workspace.state, host, peer)) throw new MeshError(403, "That host takes sessions in this workspace from its own person only, so it runs none of another member's");
     const body = request.body ? await asked.body() as { tool?: unknown; arguments?: unknown; item?: unknown } | null : null;
     try {
@@ -1427,6 +1456,7 @@ export class MeshSessions {
     }
     if (action === "mcp-discover") return { server: mcpSummary(await this.mcp.discover(id)) };
     if (action === "mcp-read-only") return { server: mcpSummary(await this.mcp.readOnly(id, input.tools)) };
+    if (action === "mcp-use") return { server: mcpSummary(await this.mcp.use(id, input.on)) };
     if (action === "mcp-sign-in") return this.mcp.signIn(id);
     return { server: mcpSummary(await this.mcp.finishSignIn(id, input.address)) };
   }

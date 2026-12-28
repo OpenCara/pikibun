@@ -7,6 +7,7 @@ import {
   MCP_HOST_CALLBACK_PORT, MCP_HOST_CLIENT_ID, remoteMcpHeaders, remoteMcpLimits, remoteMcpSignInHeaders, remoteMcpToolKey, remoteMcpToolList, remoteMcpUrl,
   type RemoteMcpSignIn, type RemoteMcpTool, type RemoteMcpToolsLeftOut, type RemoteMcpTransport,
 } from "../../../../../packages/shared/src/remote-mcp.js";
+import { mcpPrefix } from "../../../../../packages/shared/src/mesh-offers.js";
 import { StateSeal } from "../sealed.js";
 import { RunnerError } from "../../protocol.js";
 import { callRemoteMcpTool, discoverRemoteMcpTools, RemoteMcpError, RemoteMcpUnauthorized, type RemoteMcpCallResult } from "./client.js";
@@ -28,6 +29,7 @@ export interface McpConnection {
   headers?: Record<string, string>;
   oauth?: McpOAuthSecret;
   readOnlyTools: string[];
+  ownSessions?: true;
   tools: RemoteMcpTool[];
   leftOut?: RemoteMcpToolsLeftOut;
   discoveredAt?: string;
@@ -42,6 +44,7 @@ export interface McpSummary {
   signIn: "none" | "token" | "header" | "oauth";
   headerNames: string[];
   tools: { name: string; description: string; readOnly: boolean }[];
+  ownSessions: boolean;
   discoveredAt?: string;
   error?: string;
   createdAt: string;
@@ -53,6 +56,7 @@ export function mcpSummary(connection: McpConnection): McpSummary {
     id: connection.id, name: connection.name, url: connection.url,
     signIn: connection.oauth ? "oauth" : !headerNames.length ? "none" : headerNames.some(name => name.toLowerCase() === "authorization") ? "token" : "header", headerNames,
     tools: connection.tools.map(tool => ({ name: tool.name, description: tool.description.slice(0, 300), readOnly: connection.readOnlyTools.includes(tool.name) })),
+    ownSessions: connection.ownSessions === true,
     ...(connection.discoveredAt ? { discoveredAt: connection.discoveredAt } : {}), ...(connection.error ? { error: connection.error } : {}), createdAt: connection.createdAt,
   };
 }
@@ -80,9 +84,18 @@ function parsed(id: string, value: unknown): McpConnection | undefined {
   if (input.oauth !== undefined && !oauth) return undefined;
   const readOnly = Array.isArray(input.readOnlyTools) ? input.readOnlyTools.filter((item): item is string => typeof item === "string" && item.length <= 128).slice(0, remoteMcpLimits.tools) : [];
   return {
-    id, name: input.name, url, ...(headers && Object.keys(headers).length ? { headers } : {}), ...(oauth ? { oauth } : {}), readOnlyTools: readOnly, tools,
+    id, name: input.name, url, ...(headers && Object.keys(headers).length ? { headers } : {}), ...(oauth ? { oauth } : {}), readOnlyTools: readOnly, ...(input.ownSessions === true ? { ownSessions: true as const } : {}), tools,
     ...(typeof input.discoveredAt === "string" ? { discoveredAt: input.discoveredAt } : {}), ...(typeof input.error === "string" ? { error: input.error.slice(0, 500) } : {}), createdAt: input.createdAt,
   };
+}
+
+function requireUsable(server: Pick<McpConnection, "id" | "name">, kept: readonly McpConnection[]): void {
+  const prefix = mcpPrefix(server.name);
+  if (!prefix) throw new RunnerError(400, "That MCP server's name has no letter to name its tools by: keep it under another name");
+  const used = kept.filter(item => item.ownSessions && item.id !== server.id);
+  const taken = used.find(item => mcpPrefix(item.name) === prefix);
+  if (taken) throw new RunnerError(409, `Your sessions use ${taken.name}, whose tools start with ${prefix}_ already: keep this one under another name`);
+  if (used.length >= remoteMcpLimits.servers) throw new RunnerError(409, `Your own sessions use at most ${remoteMcpLimits.servers} MCP servers: stop using another one first`);
 }
 
 interface Pending { client: McpOAuthClient; state: string; verifier: string; expires: number; server: Server; fixedPort: boolean }
@@ -154,7 +167,7 @@ export class HostMcp {
     return connection;
   }
 
-  add(input: { name?: unknown; url?: unknown; signIn?: unknown; readOnlyTools?: unknown }): Promise<McpConnection> {
+  add(input: { name?: unknown; url?: unknown; signIn?: unknown; readOnlyTools?: unknown; ownSessions?: unknown }): Promise<McpConnection> {
     return this.#serial(async () => {
       if (typeof input.name !== "string" || !NAME.test(input.name.trim()) || !input.name.trim()) throw new RunnerError(400, "An MCP server is kept under a name of one line, at most 64 characters");
       let url: string;
@@ -168,7 +181,9 @@ export class HostMcp {
       if (before.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new RunnerError(409, "This host keeps an MCP server under that name already");
       if (before.length >= remoteMcpLimits.connections) throw new RunnerError(409, `A host keeps at most ${remoteMcpLimits.connections} MCP servers`);
       const readOnly = Array.isArray(input.readOnlyTools) ? input.readOnlyTools.filter((item): item is string => typeof item === "string") : [];
-      const connection: McpConnection = { id: randomBytes(8).toString("hex"), name, url, ...(Object.keys(headers).length ? { headers } : {}), readOnlyTools: readOnly, tools: [], createdAt: new Date(this.now()).toISOString() };
+      const id = randomBytes(8).toString("hex");
+      if (input.ownSessions === true) requireUsable({ id, name }, before);
+      const connection: McpConnection = { id, name, url, ...(Object.keys(headers).length ? { headers } : {}), readOnlyTools: readOnly, ...(input.ownSessions === true ? { ownSessions: true as const } : {}), tools: [], createdAt: new Date(this.now()).toISOString() };
       await this.#save(connection);
       const oauth = (input.signIn as { method?: unknown } | undefined)?.method === "oauth";
       return oauth ? connection : this.#discovered(connection);
@@ -192,6 +207,15 @@ export class HostMcp {
       const unknown = (tools as string[]).find(name => !known.has(name));
       if (unknown !== undefined) throw new RunnerError(400, `${connection.name} has no tool named ${unknown.slice(0, 64)}`);
       return this.#save({ ...connection, readOnlyTools: [...new Set(tools as string[])] });
+    });
+  }
+
+  use(id: string, on: unknown): Promise<McpConnection> {
+    return this.#serial(async () => {
+      const { ownSessions: _used, ...rest } = await this.#named(id);
+      if (typeof on !== "boolean") throw new RunnerError(400, "Say whether your own sessions use that MCP server");
+      if (on) requireUsable(rest, await this.list());
+      return this.#save({ ...rest, ...(on ? { ownSessions: true as const } : {}) });
     });
   }
 

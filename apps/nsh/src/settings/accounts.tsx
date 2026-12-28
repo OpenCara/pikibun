@@ -12,7 +12,7 @@ import { Icon } from "../icons";
 import { palette, text, weight } from "../theme";
 import { Field, Select, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
-import { McpConnectionsGroup } from "./mcp-connections";
+import { OwnMcpServersGroup } from "./own-mcp-servers";
 import { ModelKeysGroup } from "./model-keys";
 import { TokenHostsGroup, type TokenHost } from "./token-trust";
 import { NotInBrowser, refusal } from "../components/NotInBrowser";
@@ -575,7 +575,7 @@ export function ConnectedAccountsSection() {
         <Note>{gitAccountsInfo}</Note>
         <Note>A token or key is kept by one of your hosts, and a session uses only the ones its own host keeps. Under Hosts that keep your tokens, trust each host whose sessions should use them: hosts you trust pass them to each other.</Note>
         <Note>Documents are read with your own connections: sign in to a provider, or for Notion, Google Drive and Feishu/Lark paste a secret. Their tokens and secrets are kept encrypted on the host of yours that signed in, refreshed there, and never sent to other people's hosts. Each provider lets its connection read only what you share with it, and sessions read only what lies under the workspace's sources.</Note>
-        <Note>Remote MCP servers: sign in to one once here, with OAuth, a token, a username and password or a header, and use it in the workspaces you choose. A workspace uses it only where its server signs in with each member's own account, and only for requests you send. The sign-in is kept encrypted on your host and never sent to other people's hosts or to any other address.</Note>
+        <Note>Remote MCP servers: add one here, with OAuth, a token, a username and password or a header, and use it in all your own sessions, whatever workspace they are in. Only messages you send run its tools; where a workspace has a server of the same name, its sessions use that one. Everyone who can read a session sees what the tools answer. The sign-in is kept on one of your hosts, which makes every call, and is never sent anywhere else.</Note>
         <Note>Connecting an account doesn't change how you sign in; viewing a session, sharing a host or publishing an agent never grants access to your accounts.</Note>
       </View>}>
       <If when={!refused} else={
@@ -589,7 +589,7 @@ export function ConnectedAccountsSection() {
           <GitAccountsGroup accounts={gitAccounts} />
           <If when={gitAccounts.data()?.hosts}>{hosts => <TokenHostsGroup hosts={hosts()} changed={gitAccounts.refresh} />}</If>
           <DocumentAccountsGroup />
-          <McpConnectionsGroup />
+          <OwnMcpServersGroup />
         </View>
       </If>
     </Section>

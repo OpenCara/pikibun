@@ -1,5 +1,5 @@
 import { browserUnavailableReason, type BrowserUnavailableReason, type HostBrowserStatus } from "../../../../packages/shared/src/browser.js";
-import type { WorkspaceExtensionsAnswer, WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
+import { offeredRemoteTools, type WorkspaceExtensionsAnswer, type WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
 import { documentKindsOff, extensionSwitchOn, sessionToolExtensions, sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
 import { programInstallStep } from "../../../../packages/shared/src/program-install.js";
 import type { DocumentKind } from "../../../../packages/shared/src/sources.js";
@@ -35,9 +35,10 @@ export interface ToolAvailabilityOptions {
   toolNames(): string[];
 }
 
+const onOwnHost = (binding: Pick<RunnerBinding, "session" | "owner">): boolean => binding.session.connectorOwnerId === binding.owner.id;
+
 export function offeredSkills(answer: Pick<WorkspaceExtensionsAnswer, "skills" | "ownerSkills"> | undefined, binding: Pick<RunnerBinding, "session" | "owner">): WorkspaceSkills[] {
-  const own = binding.session.connectorOwnerId === binding.owner.id;
-  return [...answer?.skills ?? [], ...(own ? answer?.ownerSkills ?? [] : [])];
+  return [...answer?.skills ?? [], ...(onOwnHost(binding) ? answer?.ownerSkills ?? [] : [])];
 }
 
 export class ToolAvailability {
@@ -111,9 +112,10 @@ export class ToolAvailability {
     const workspaceId = binding.session.workspaceId;
     const answer = config ? await config.workspace(workspaceId).catch(() => undefined) : undefined;
     const extensions = answer?.extensions ?? [];
-    const off = this.definedToolsOff(sessionToolsOff(extensions), extensions, answer?.remoteTools ?? []);
+    const ownersMessage = senderId === undefined || senderId === binding.owner.id;
+    const off = this.definedToolsOff(sessionToolsOff(extensions), extensions, offeredRemoteTools(answer, onOwnHost(binding) && ownersMessage));
     for (const tool of (await this.memberToolGroup(binding.owner.id))?.off ?? []) off.add(tool);
-    if (senderId !== undefined && senderId !== binding.owner.id) {
+    if (!ownersMessage) {
       for (const tool of (await this.memberToolGroup(senderId))?.off ?? []) off.add(tool);
     }
     if (!config) return off;
@@ -147,6 +149,10 @@ export class ToolAvailability {
 
   async requireSenderTool(tool: string, senderId: string): Promise<void> {
     if (senderId === this.options.binding.owner.id) return;
+    const answer = await this.options.config.extensions?.workspace(this.options.binding.session.workspaceId).catch(() => undefined);
+    if (answer?.ownerTools?.some(item => item.name === tool) && !answer.remoteTools?.some(item => item.name === tool)) {
+      throw new RunnerError(403, `${tool} comes from an MCP server of this session's owner, called with their own account: only their own messages run it. Nothing ran.`);
+    }
     const group = await this.memberToolGroup(senderId);
     if (!group?.off.includes(tool)) return;
     throw new RunnerError(403, `${tool} isn't among the tools of the person who sent this message (${group.name}): a message runs only the tools both its sender and the session's owner have. Workspace owners and admins choose each member's tools under Settings → Workspaces → Tool groups. Nothing ran.`);

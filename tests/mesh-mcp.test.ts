@@ -19,8 +19,9 @@ import { createMeshDoor, type MeshDoor } from "../packages/client/src/mesh-api.j
 import { MeshClient } from "../packages/client/src/mesh-client.js";
 import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
+import { parseWorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import type { Json } from "../packages/shared/src/log-rules.js";
-import { mcpOfferName, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
+import { mcpOfferName, mcpOffers, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { peerState } from "../packages/shared/src/mesh-peers.js";
 import { MCP_HOST_CALLBACK, MCP_HOST_CLIENT_ID, mcpHostClientDocument, remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
@@ -420,6 +421,121 @@ test("a person's MCP server lent to a workspace serves their own sessions on the
   await assert.rejects(laptop.sessions.brokered(session, route, { arguments: { text: "while it is off" } }), refusedRunner(502, /None of your other hosts that keeps Notes could be reached/));
 });
 
+test("a person's own MCP server reaches their own sessions in a workspace it isn't lent to, on each of their hosts, and nobody else's", bounded, async t => {
+  const server = standIn();
+  server.tokens.add("anas-token");
+  const [home, laptop, bo] = await Promise.all([host(t, "Ana's host", { mcp: server.transport }), host(t, "Ana's laptop"), host(t, "Bo's host")]);
+  const code = decodeMeshCode(await home.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  await laptop.logs.enrolWith(code);
+  await until(async () => (await home.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  const ws = await home.logs.foundWorkspace("Team");
+  await joins(home, ws, bo, "member");
+  const kept = await home.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "token", token: "anas-token" } });
+  await home.sessions.mcp.readOnly(kept.id, ["echo"]);
+  assert.equal((await home.sessions.workspace(ws)).ownerTools, undefined, "a server its person only keeps reaches no session");
+
+  await assert.rejects(home.sessions.ownMcp("mcp-use", { id: kept.id, on: "yes" }), refusedRunner(400));
+  assert.equal(((await home.sessions.ownMcp("mcp-use", { id: kept.id, on: true })) as { server: { ownSessions: boolean } }).server.ownSessions, true);
+  const mine = await home.sessions.workspace(ws);
+  const route = `own-mcp/notes/${kept.id}/${remoteMcpToolKey("echo")}`;
+  assert.deepEqual(mine.ownerTools?.map(tool => [tool.name, tool.write, tool.route]), [["notes_echo", false, route], ["notes_write_note", true, `own-mcp/notes/${kept.id}/${remoteMcpToolKey("write.note")}`]]);
+  assert.match(mine.ownerTools![0]!.description, /From the session owner's own remote MCP server Notes .*its owner marked it read-only/);
+  assert.deepEqual([mine.ownerServers, mine.remoteTools, mine.remoteServers], [[{ prefix: "notes", name: "Notes", own: true }], undefined, undefined], "it is not among the workspace's");
+  assert.deepEqual(workspaceMcp((await home.logs.store.workspace(ws))!), [], "and the workspace's log says nothing of it");
+  assert.equal((await home.sessions.workspace(home.person)).ownerTools?.length, 2, "their personal sessions have it too");
+  const crossed = parseWorkspaceExtensionsAnswer(JSON.parse(JSON.stringify(mine)));
+  assert.deepEqual([crossed.ownerTools, crossed.ownerServers], [mine.ownerTools, mine.ownerServers], "the answer crosses from the host to its runner whole");
+
+  const there = await until(async () => { await laptop.sync(); return laptop.sessions.workspace(ws); }, answer => answer.ownerTools !== undefined, "the other host asking the one that keeps the server", 1300);
+  assert.deepEqual(there.ownerTools?.map(tool => [tool.name, tool.write, tool.route]), mine.ownerTools?.map(tool => [tool.name, tool.write, tool.route]));
+  assert.ok(!JSON.stringify(there).includes("anas-token"));
+  assert.deepEqual(await laptop.sessions.mcp.list(), []);
+
+  const session = (owner: string): HostedSession => ({ id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner, title: "Uses the notes", createdAt: new Date().toISOString(), model: faux });
+  const says = (text: string, actorId = home.person) => ({ actorId, arguments: { text } });
+  assert.deepEqual(await home.sessions.brokered(session(home.person), route, says("at home")), { result: "echo: at home" });
+  assert.deepEqual(await laptop.sessions.brokered(session(home.person), route, says("from the laptop")), { result: "echo: from the laptop" });
+  assert.deepEqual(server.calls.at(-1), { tool: "echo", arguments: { text: "from the laptop" }, authorization: "Bearer anas-token" }, "the host that keeps the sign-in makes the call");
+
+  const sent = server.calls.length;
+  const theirs = refusedRunner(403, /only for their own messages, in their own sessions/);
+  await assert.rejects(home.sessions.brokered(session(home.person), route, says("in Ana's session", bo.person)), theirs, "another member's message in the owner's session");
+  await assert.rejects(home.sessions.brokered(session(bo.person), route, says("in Bo's session", bo.person)), theirs, "another member's session on the owner's host");
+  await assert.rejects(home.sessions.brokered(session(home.person), route, { arguments: { text: "from nobody" } }), theirs, "a call that names no sender");
+  await until(async () => { await bo.sync(); return bo.sessions.workspace(ws); }, answer => answer.toolGroups !== undefined, "Bo's host reading the workspace");
+  assert.equal((await bo.sessions.workspace(ws)).ownerTools, undefined);
+  await assert.rejects(bo.endpoint.ask(home.address(), { type: "lent", person: bo.person, workspace: ws, offer: kept.id, action: "mcp-tools" }, "session"), refused(404, /lends that workspace no such/), "another member's host is told nothing of it");
+  await assert.rejects(bo.endpoint.ask(home.address(), { type: "lent", person: bo.person, workspace: ws, offer: kept.id, action: "mcp-call", session: "s1", owner: bo.person, body: true }, "session",
+    { body: { tool: remoteMcpToolKey("echo"), arguments: { text: "x" } } }), refused(404), "nor may it call it");
+  await assert.rejects(laptop.endpoint.ask(home.address(), { type: "lent", person: home.person, workspace: ws, offer: kept.id, action: "mcp-call", session: "s1", owner: bo.person, body: true }, "session",
+    { body: { tool: remoteMcpToolKey("echo"), arguments: { text: "x" } } }), refused(403, /only in their own sessions/), "nor the person's own host for another member's session");
+  assert.equal(server.calls.length, sent);
+
+  const bos = await bo.sessions.mcp.add({ name: "Notes", url: "https://notes.example.test/mcp", signIn: { method: "none" } });
+  await bo.sessions.lendMcp(ws, "Notes", true);
+  const offered = await until(async () => { await bo.sync(); await home.sync(); return mcpOffers((await home.logs.store.workspace(ws))!); }, offers => offers.length === 1, "Bo's offer arriving");
+  await home.logs.answerOffer(ws, offered[0]!.offer.id, "accepted");
+  assert.equal((await home.sessions.workspace(ws)).ownerTools, undefined, "where the workspace has a server of that prefix, the workspace's is the one its sessions have");
+  assert.equal((await home.sessions.workspace(home.person)).ownerTools?.length, 2, "and only there");
+  assert.deepEqual(await home.sessions.brokered(session(home.person), route, says("still mine")), { result: "echo: still mine" }, "a call listed before goes to the server it was listed for, never to the other member's");
+  assert.notEqual(bos.id, kept.id);
+
+  await home.sessions.ownMcp("mcp-use", { id: kept.id, on: false });
+  assert.equal((await home.sessions.workspace(home.person)).ownerTools, undefined);
+  await assert.rejects(home.sessions.brokered(session(home.person), route, says("after")), refusedRunner(403, /no longer use Notes/));
+  await assert.rejects(laptop.sessions.brokered(session(home.person), route, says("after")), refusedRunner(502, /None of your other hosts that keeps Notes/), "the host that keeps it refuses what another host still lists");
+});
+
+test("a person's sessions use at most eight MCP servers of theirs on a host, one for each prefix", bounded, async t => {
+  const directory = await temporary(t);
+  const mcp = new HostMcp(directory, Date.now, standIn().transport);
+  const add = (name: string, ownSessions = true) => mcp.add({ name, url: MCP, signIn: { method: "none" }, ownSessions });
+  const first = await add("Notes");
+  assert.equal(mcpSummary((await mcp.get(first.id))!).ownSessions, true);
+  await assert.rejects(add("notes!"), refusedRunner(409, /start with notes_ already/));
+  await assert.rejects(add("123"), refusedRunner(400, /no letter/));
+  for (const name of ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight"]) await add(name);
+  await assert.rejects(add("Nine"), refusedRunner(409, /at most 8/));
+  const nine = await add("Nine", false);
+  await assert.rejects(mcp.use(nine.id, true), refusedRunner(409, /at most 8/));
+  await mcp.use(first.id, false);
+  assert.equal((await mcp.use(nine.id, true)).ownSessions, true);
+  assert.equal((await mcp.discover(nine.id)).ownSessions, true, "asking for its tools again leaves it as it was");
+});
+
+test("an open session gets its owner's MCP server from their next message once they use it, and another member's message in it runs none of its tools", sessions, async t => {
+  const server = standIn();
+  const ana = await host(t, "Ana's host", { mcp: server.transport, serves: true });
+  const laptop = await host(t, "Ana's laptop");
+  const code = decodeMeshCode(await ana.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  await laptop.logs.enrolWith(code);
+  const bo = await host(t, "Bo's host");
+  const ws = await ana.logs.foundWorkspace("Team");
+  await joins(ana, ws, bo, "admin");
+  await ana.sessions.share(ws, true);
+  const kept = await ana.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "none" } });
+  const id = `s${randomBytes(16).toString("hex")}`;
+  await laptop.sync();
+  await laptop.sessions.startAt(ana.address(), { workspace: ws, session: id, title: "Use my notes", model: faux });
+  const said = async (by: "ana" | "bo", content: string, shows: RegExp) => {
+    const input = { content, requestId: randomBytes(8).toString("hex") };
+    const act = (action: "submit" | "view", body: unknown) => (by === "ana" ? laptop : bo).sessions.actAt(ana.address(), id, action, body);
+    const answer = await act("submit", input);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return until(async () => ((await act("view", {})).body as { view: SessionView }).view, view => !view.busy && shows.test(texts(view)), `the session showing ${shows}`);
+  };
+  const call = (text: string) => `TEST_CALL notes_echo ${JSON.stringify({ text })}`;
+  await said("ana", call("before"), /notes_echo/);
+  assert.equal(server.calls.length, 0);
+  await ana.sessions.ownMcp("mcp-use", { id: kept.id, on: true });
+  await said("ana", call("mine"), /echo: mine/);
+  assert.equal(server.calls.length, 1);
+  await said("bo", call("not Bo's"), /not Bo's[\s\S]*notes_echo/);
+  assert.equal(server.calls.length, 1, "a message of another member's runs nothing with the owner's account");
+});
+
 test("a session calls a lent MCP server's tools by their names, and the server is sent no arguments its tool's schema refuses", sessions, async t => {
   const server = standIn();
   const ana = await host(t, "Ana's host", { mcp: server.transport, serves: true });
@@ -464,6 +580,12 @@ test("pikibun mesh mcp keeps a server, lists its tools, lends it and forgets it,
   assert.match(last(), /2 tools: echo \(reads\), write\.note/);
   await assert.rejects(mesh("mcp", "tools", "Missing"), /keeps no MCP server by that name/);
   await assert.rejects(mesh("mcp", "sign-in", "Notes", "--address", "http://127.0.0.1:1/callback?code=c&state=s"), /No sign-in to that MCP server is under way/);
+  await mesh("mcp", "use", "Notes");
+  assert.match(last(), /Your own sessions now have Notes's tools, named notes_\.\.\., in every workspace/);
+  await mesh("mcp");
+  assert.match(last(), /used in your own sessions, in every workspace/);
+  await mesh("mcp", "use", "Notes", "--off");
+  assert.match(last(), /no longer use Notes/);
   await mesh("mcp", "lend", "Team", "Notes");
   assert.match(last(), /now have Notes's tools, named notes_\.\.\./);
   await mesh("offers", "Team");
@@ -485,6 +607,11 @@ test("pikibun mesh mcp keeps a server, lists its tools, lends it and forgets it,
   const lent = await ana.api<{ servers: { connectionId: string; name: string; prefix: string; state: string; mine: boolean; used: boolean }[]; answers: boolean }>(`/api/workspaces/${ws}/mcp-servers`);
   assert.deepEqual([lent.servers.map(item => [item.connectionId, item.name, item.prefix, item.state, item.mine, item.used]), lent.answers], [[[listed.connections[0]!.id, "Notes", "notes", "accepted", true, true]], true]);
   await assert.rejects(ana.api("/api/mcp-connections", { method: "POST", body: { name: "Bad", url: "ftp://x" } }), declined(400, "refused", /https:\/\//));
+  const own = (on: unknown) => ana.api<{ connection: { ownSessions: boolean } }>(`/api/mcp-connections/${listed.connections[0]!.id}/own-sessions`, { method: "PUT", body: { on } });
+  assert.equal((await own(true)).connection.ownSessions, true);
+  assert.equal((await running.sessions.mcp.get(listed.connections[0]!.id))?.ownSessions, true, "the app turns it on, on the host that keeps the server");
+  await assert.rejects(own("yes"), (error: unknown) => error instanceof ApiError && error.status === 400);
+  assert.equal((await own(false)).connection.ownSessions, false);
   const second = await ana.api<{ connection: { id: string; name: string; error?: string } }>("/api/mcp-connections", { method: "POST", body: { name: "Second notes", url: MCP, signIn: { method: "header", name: "X-Api-Key", value: "key-123" } } });
   assert.deepEqual([second.connection.name, second.connection.error], ["Second notes", undefined]);
   assert.equal((await ana.api<{ lent: { accepted: boolean }; prefix: string }>(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "PUT" })).prefix, "secondnotes");

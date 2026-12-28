@@ -18,7 +18,7 @@ import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
 import { HostBackups } from "./mesh/backups.js";
-import { extensionOfferName, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredModelKey, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
+import { extensionOfferName, mcpPrefix, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredModelKey, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
 import { BundleRefused, type BundleKind } from "../../../packages/shared/src/mesh-bundles.js";
@@ -318,6 +318,9 @@ MCP servers:
   mcp tools NAME          Ask it for its tools again, and list them. --reads TOOL
                           (several times) says which of them only read, so that
                           Read-only messages run them
+  mcp use NAME            Use it in your own sessions, in every workspace and on each of
+                          your hosts, without lending it to anyone: only messages you
+                          send run its tools. With --off, stop
   mcp lend WORKSPACE NAME Offer it to a workspace: once an owner or admin accepts, which
                           this does as well where you are one, its sessions have the
                           server's tools, each called through this host. The sign-in
@@ -1875,7 +1878,7 @@ export async function meshMain(given: string[], write: Write = text => { process
   }
   if (command === "mcp") {
     await mine(context);
-    const mcp = <T>(action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish", body?: Json) => refusing(() => act<T>(context, { type: "mcp", action, ...(body === undefined ? {} : { body }) }, "none"));
+    const mcp = <T>(action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-use" | "mcp-sign-in" | "mcp-sign-in-finish", body?: Json) => refusing(() => act<T>(context, { type: "mcp", action, ...(body === undefined ? {} : { body }) }, "none"));
     const listed = async () => (await mcp<{ servers: McpSummary[] }>("mcp")).servers;
     const named = async (text: string) => {
       const found = (await listed()).filter(item => item.id === text || item.name.toLowerCase() === text.toLowerCase());
@@ -1884,7 +1887,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     };
     const shown = (server: McpSummary) => {
       const how = server.signIn === "oauth" ? "signed in with OAuth" : server.signIn === "none" ? "no sign-in" : `signs in with ${server.headerNames.join(", ")}`;
-      write(`${server.name}\n  ${server.url}, ${how}\n  ${server.error ? `could not list its tools: ${server.error}` : `${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}${server.tools.length ? `: ${server.tools.map(tool => `${tool.name}${tool.readOnly ? " (reads)" : ""}`).join(", ")}` : ""}`}\n  ${server.id}\n`);
+      write(`${server.name}\n  ${server.url}, ${how}\n  ${server.error ? `could not list its tools: ${server.error}` : `${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}${server.tools.length ? `: ${server.tools.map(tool => `${tool.name}${tool.readOnly ? " (reads)" : ""}`).join(", ")}` : ""}`}\n  ${server.ownSessions ? "used in your own sessions, in every workspace\n  " : ""}${server.id}\n`);
     };
     const [sub, ...more] = rest;
     if (sub === undefined) {
@@ -1932,6 +1935,13 @@ export async function meshMain(given: string[], write: Write = text => { process
       shown(values.reads ? (await mcp<{ server: McpSummary }>("mcp-read-only", { id: server.id, tools: values.reads })).server : found);
       return;
     }
+    if (sub === "use" && more.length === 1) {
+      const server = await named(more[0]!);
+      const now = (await mcp<{ server: McpSummary }>("mcp-use", { id: server.id, on: values.off !== true })).server;
+      write(now.ownSessions ? `Your own sessions now have ${now.name}'s tools, named ${mcpPrefix(now.name)}_..., in every workspace. Only messages you send run them, each through this host. The sign-in stays here.\n`
+        : `Your own sessions no longer use ${now.name}. Workspaces it is lent to still do.\n`);
+      return;
+    }
     if (sub === "remove" && more.length === 1) {
       const server = await named(more[0]!);
       const removed = await refusing(() => act<{ withdrawn: number }>(context, { type: "mcp", action: "mcp-remove", body: { id: server.id } }, "dial"));
@@ -1946,7 +1956,7 @@ export async function meshMain(given: string[], write: Write = text => { process
           : `${lent.name} is offered to that workspace. Its sessions have its tools once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} ${lent.name}").\n`);
       return;
     }
-    throw new ConnectorSetupError("An MCP server is kept (mcp add NAME URL), signed in to (mcp sign-in NAME), asked for its tools (mcp tools NAME), lent (mcp lend WORKSPACE NAME) or forgotten (mcp remove NAME).");
+    throw new ConnectorSetupError("An MCP server is kept (mcp add NAME URL), signed in to (mcp sign-in NAME), asked for its tools (mcp tools NAME), used in your own sessions (mcp use NAME), lent (mcp lend WORKSPACE NAME) or forgotten (mcp remove NAME).");
   }
   if (command === "sources" && takes(0)) {
     await mine(context);

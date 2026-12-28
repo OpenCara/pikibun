@@ -668,7 +668,7 @@ function definitionsFixture(options: Partial<SessionDefinitionsOptions> = {}) {
     sessionId: "s1", windows: false, config: {},
     tool: definition => ({ name: definition.name, description: definition.description, parameters: {}, execute: async () => ({ output: [] }) }) as unknown as ToolRegistration,
     registry: () => ({ install: (extension: { name: string }) => { installed.push(extension.name); } }) as unknown as Registry,
-    toolNames: () => tools, added: (added, names) => { tools.push(...added.map(tool => tool.name)); reserved.push(names); },
+    toolNames: () => tools, added: (added, names) => { tools.push(...added.map(tool => tool.name)); reserved.push(names); }, replaced: () => {},
     ...options,
   });
   return { definitions, tools, installed, reserved };
@@ -1370,6 +1370,25 @@ test("availability: a person's library of skills goes only to their own sessions
   assert.deepEqual(await availability({ config: {} }).offeredSkills(), []);
   assert.deepEqual(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerSkills: [entry("personal:personal"), { source: "bad source", skills: [] }] }).ownerSkills?.map(item => item.source),
     ["personal:personal"], "they cross from the host to its runner as the workspace's skills do");
+});
+
+test("availability: the tools of a person's own MCP servers go only to their own messages, in their own sessions on their own host", async () => {
+  const bound = (owner: string, host?: string) => ({ session: { workspaceId: "w", ...(host ? { connectorOwnerId: host } : {}) }, owner: { id: owner } }) as unknown as RunnerBinding;
+  const tool = (name: string, route: string) => ({ kind: "brokered" as const, name, extensions: ["piki:remote-mcp"], description: "x", parameters: {}, target: [], route, write: true, inputSchema: { type: "object" as const } });
+  const shared = tool("team_echo", "mcp/team/0123456789abcdef");
+  const own = tool("notes_echo", "own-mcp/notes/0123456789abcdef/0123456789abcdef");
+  const answer = { remoteTools: [shared], ownerTools: [own] };
+  const definitions = () => [shared, own];
+  const mine = availability({ binding: bound("p1", "p1"), definitions }, answer);
+  assert.deepEqual([(await mine.sessionToolsOff()).has("notes_echo"), (await mine.sessionToolsOff("p1")).has("notes_echo")], [false, false]);
+  const theirs = await mine.sessionToolsOff("p2");
+  assert.deepEqual([theirs.has("notes_echo"), theirs.has("team_echo")], [true, false], "another member's message has the workspace's alone");
+  await assert.rejects(mine.requireSenderTool("notes_echo", "p2"), /only their own messages run it/);
+  await mine.requireSenderTool("notes_echo", "p1");
+  await mine.requireSenderTool("team_echo", "p2");
+  for (const binding of [bound("p2", "p1"), bound("p1")]) assert.equal((await availability({ binding, definitions }, answer).sessionToolsOff()).has("notes_echo"), true);
+  const off = { ...answer, extensions: [{ source: "piki:remote-mcp", enabled: false, tools: "automatic" as const, settings: {} }] };
+  assert.equal((await availability({ binding: bound("p1", "p1"), definitions }, off).sessionToolsOff("p1")).has("notes_echo"), true, "a workspace that turns remote MCP servers off turns these off too");
 });
 
 test("availability: why the browser or a tunnel isn't offered, from where the session runs and what the host has", () => {

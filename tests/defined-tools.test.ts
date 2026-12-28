@@ -195,6 +195,60 @@ test("a session offers its workspace's remote tools, checks their arguments agai
   assert.match((await session.view()).entries.map(entry => entry.text).join("\n"), /Tool tracker_search is not available|no longer offered/);
 });
 
+test("in an open session, a tool whose name comes to mean another MCP server runs on neither until the next message is offered it as it is now, in both directions",
+  { skip: process.platform === "win32" }, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-rerouted-tools-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const tool = (route: string, whose: string): BrokeredToolDefinition => ({ kind: "brokered", name: "notes_write", extensions: ["piki:remote-mcp"], description: `Writes to ${whose}.`,
+    parameters: {}, target: [], route, write: true, inputSchema: { type: "object", properties: { note: { type: "string" } }, required: ["note"] } });
+  const mine = { ownerTools: [tool("own-mcp/notes/00000000000000aa/0123456789abcdef", "the owner's own notes")], ownerServers: [{ prefix: "notes", name: "Notes", own: true as const }] };
+  const team = { remoteTools: [tool("mcp/notes/0123456789abcdef", "the team's notes")], remoteServers: [{ prefix: "notes", name: "Notes" }] };
+  let answer: Partial<WorkspaceExtensionsAnswer> = {};
+  const described: string[] = [];
+  const says = (note: string, change?: () => void) => (context: { messages: { role: string; toolsAdded?: { name: string; description: string }[] }[] }) => {
+    described.push(context.messages.flatMap(message => message.toolsAdded ?? []).filter(item => item.name === "notes_write").at(-1)?.description ?? "none");
+    change?.();
+    return fauxAssistantMessage([fauxToolCall("notes_write", { note })], { stopReason: "toolUse" });
+  };
+  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const calls: [string, unknown][] = [];
+  const service = new RunnerService({
+    dataDir: directory, sharedSecret: "runner-rerouted-secret-not-a-production-secret", controlPlaneUrl: "http://127.0.0.1:8787", allowFaux: true, unsandboxed: true, connectorId: "host-1",
+    authorize: async (input: AuthorizationRequest) => ({ allowed: true, ownerId: input.ownerId, policyVersion: 1 }),
+    resolveModels: async model => ({ models, provider: model.provider, modelId: model.modelId }),
+    extensions: { installed: () => [], workspace: async () => ({ extensions: [], automaticTools: false, ...answer }) },
+    brokered: async (route, request) => { calls.push([route, request.arguments]); return { result: "kept" }; },
+  });
+  await service.initialize();
+  t.after(() => service.close());
+  for (const [id, first] of [["opened-with-it", true], ["offered-later", false]] as const) {
+    calls.length = described.length = 0;
+    answer = first ? mine : {};
+    faux.setResponses([
+      says("one"), fauxAssistantMessage("Written."),
+      says("two", () => { answer = team; }), fauxAssistantMessage("Refused."),
+      says("three"), fauxAssistantMessage("Written."),
+      says("four", () => { answer = mine; }), fauxAssistantMessage("Refused."),
+      says("five"), fauxAssistantMessage("Written."),
+    ] as never);
+    const bound = binding(id);
+    const session = await service.provision({ ...bound, session: { ...bound.session, connectorId: "host-1", connectorOwnerId: "test:alice" }, model: { ...bound.model, connectorId: "host-1", connectorOwnerId: "test:alice" } },
+      { ...await ticket(id, "create"), connectorId: "host-1" });
+    answer = mine;
+    for (const message of ["first", "second", "third", "fourth", "fifth"]) {
+      await session.submit({ ...await ticket(id, "submit"), connectorId: "host-1" }, { content: message, requestId: message, admissionId: await sha256(`${id} ${message}`) }, "write");
+      await idle(session);
+    }
+    assert.deepEqual(calls, [[mine.ownerTools[0]!.route, { note: "one" }], [team.remoteTools[0]!.route, { note: "three" }], [mine.ownerTools[0]!.route, { note: "five" }]],
+      `${id}: what was meant for one server never reaches the other`);
+    assert.deepEqual(described, ["Writes to the owner's own notes.", "Writes to the owner's own notes.", "Writes to the team's notes.", "Writes to the team's notes.", "Writes to the owner's own notes."],
+      `${id}: the model is told whose the tool is now`);
+    assert.equal((await session.view()).entries.map(entry => entry.text).join("\n").match(/notes_write now comes from another MCP server/g)?.length, 2);
+  }
+});
+
 function binding(id: string): RunnerBinding {
   return {
     session: { id, workspaceId: "workspace", ownerId: "test:alice", agentVersionId: "version-1", title: "Defined", policyVersion: 1, status: "ready", createdAt: "2026-01-01T00:00:00Z", repositories: [], repositoryMode: "clone" },

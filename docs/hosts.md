@@ -108,6 +108,7 @@ A host keeps what you sign in to an MCP server with, or a document account, the 
 ```sh
 npx pikibun@latest mesh mcp add Notes https://mcp.example.com/mcp < token.txt   # or --header NAME, --oauth, --no-sign-in
 npx pikibun@latest mesh mcp sign-in Notes                                       # OAuth: open the address it shows
+npx pikibun@latest mesh mcp use Notes                                           # its tools reach your own sessions, in every workspace
 npx pikibun@latest mesh mcp lend WORKSPACE Notes                                # its tools reach the workspace's sessions, as notes_...
 npx pikibun@latest mesh source notion < secret.txt                              # also google-drive, and feishu APP_ID
 npx pikibun@latest mesh source lend WORKSPACE notion https://www.notion.so/...   # sessions read it with source_read

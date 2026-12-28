@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 288 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 62 are new: 42 the logs', 17 asked of a host, and 3 the device's.
+The table has 289 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 63 are new: 42 the logs', 18 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -108,7 +108,7 @@ The table has 288 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (110)
+### Asked of a host (111)
 
 | The app asks | What it is |
 |---|---|
@@ -162,6 +162,7 @@ The table has 288 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `DELETE /api/mcp-connections/:connection` | Forgetting an MCP server and its sign-in, on the host that keeps it |
 | `POST /api/mcp-connections/:connection/discover` | Asking an MCP server for its tools again, by the host that keeps it |
 | `PUT /api/mcp-connections/:connection/read-only` | Which of an MCP server's tools only read, kept by the host that keeps it |
+| `PUT /api/mcp-connections/:connection/own-sessions` | Whether a person's own sessions use an MCP server of theirs, in every workspace, kept by the host that keeps it (new) |
 | `POST /api/mcp-connections/:connection/sign-in` | Signing in to an MCP server with OAuth: the host that keeps it gives the address to open, and waits for that page to come back to it |
 | `POST /api/mcp-connections/:connection/sign-in/finish` | Ending an OAuth sign-in with the address its page went to, where the browser isn't on the host's computer |
 | `GET, PUT /api/workspaces/:workspace/memory` | A workspace's memory: its instructions and what its sessions learned, kept in the workspace's database by the host that keeps it; where one of its repositories keeps it instead, the `GET` says where, and the `PUT` is refused |

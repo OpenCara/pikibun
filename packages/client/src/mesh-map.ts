@@ -187,6 +187,7 @@ host("GET POST", "/api/mcp-connections", "A person's remote MCP servers, each ke
 host("DELETE", "/api/mcp-connections/:connection", "Forgetting an MCP server and its sign-in, on the host that keeps it");
 host("POST", "/api/mcp-connections/:connection/discover", "Asking an MCP server for its tools again, by the host that keeps it");
 host("PUT", "/api/mcp-connections/:connection/read-only", "Which of an MCP server's tools only read, kept by the host that keeps it");
+host("PUT", "/api/mcp-connections/:connection/own-sessions", "Whether a person's own sessions use an MCP server of theirs, in every workspace, kept by the host that keeps it", true);
 host("POST", "/api/mcp-connections/:connection/sign-in", "Signing in to an MCP server with OAuth: the host that keeps it gives the address to open, and waits for that page to come back to it");
 host("POST", "/api/mcp-connections/:connection/sign-in/finish", "Ending an OAuth sign-in with the address its page went to, where the browser isn't on the host's computer");
 waits("later", "POST", "/api/mcp-servers/oauth/app/finish", mcp);
