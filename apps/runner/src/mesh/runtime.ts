@@ -28,6 +28,7 @@ import { createModels, type Models } from "@earendil-works/pi-ai/models";
 import { parseKeyedProvider } from "../../../../packages/shared/src/model-keys.js";
 import type { ModelDefinition } from "../../../../packages/shared/src/types.js";
 import { keyedModel, keyedThinkingLevel, withModelKeys, type HostModelKey } from "./model-keys.js";
+import { parseSessionAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 
 const AGENT = "mesh";
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -56,6 +57,7 @@ export interface HostedSession {
   createdAt: string;
   model: { provider: string; modelId: string };
   branch?: string;
+  agent?: SessionAgent;
 }
 
 export interface SessionAuthority {
@@ -90,6 +92,7 @@ export interface SessionStart {
   directory?: string;
   instructions?: string;
   clones?: StartClone[];
+  agent?: SessionAgent;
 }
 
 export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "translate" | "fork" | "backup">
@@ -138,9 +141,11 @@ export function hostedSession(value: unknown, id: string): HostedSession | undef
   if (!session || session.id !== id || typeof session.workspaceId !== "string" || !OPERATION_ID.test(session.workspaceId)
     || typeof session.ownerId !== "string" || !OPERATION_ID.test(session.ownerId) || typeof session.title !== "string" || typeof session.createdAt !== "string"
     || !model || typeof model.provider !== "string" || typeof model.modelId !== "string") return undefined;
+  const agent = binding.workspaceAgent === undefined ? undefined : parseSessionAgent(binding.workspaceAgent);
+  if (binding.workspaceAgent !== undefined && !agent) return undefined;
   return {
     id, workspace: session.workspaceId, owner: session.ownerId, title: session.title, createdAt: session.createdAt, model: { provider: model.provider, modelId: model.modelId },
-    ...(typeof session.branch === "string" && session.branch ? { branch: session.branch } : {}),
+    ...(typeof session.branch === "string" && session.branch ? { branch: session.branch } : {}), ...(agent ? { agent } : {}),
   };
 }
 
@@ -160,6 +165,7 @@ export function meshBinding(start: SessionStart, createdAt: string): RunnerBindi
       tools: toolNames.filter(tool => !(retiredToolNames as readonly string[]).includes(tool)), modelId: model, createdAt,
     },
     model: { id: model, workspaceId: start.workspace, name: model.slice(0, 200), provider: start.model.provider, modelId: start.model.modelId, connectorId: start.host.device, connectorOwnerId: start.host.person },
+    ...(start.agent ? { workspaceAgent: start.agent } : {}),
   };
 }
 
@@ -172,6 +178,7 @@ export function movedBinding(source: RunnerBinding, to: Pick<SessionStart, "id" 
     ...binding,
     session: { ...binding.session, ...(repositories?.length ? { repositories } : {}), ...(repositoryMode ? { repositoryMode } : {}) },
     agent: { ...binding.agent, instructions: source.agent.instructions },
+    ...(source.workspaceAgent ? { workspaceAgent: source.workspaceAgent } : {}),
   };
 }
 

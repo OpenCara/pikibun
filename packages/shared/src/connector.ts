@@ -19,6 +19,7 @@ export interface ConnectorCapabilities {
   sandbox: boolean;
   productionShell: boolean;
   unsandboxed?: boolean;
+  workspaceAgents?: boolean;
   chatOptions?: boolean;
   chatImages?: boolean;
   autoModel?: boolean;

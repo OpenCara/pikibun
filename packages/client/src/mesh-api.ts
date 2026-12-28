@@ -1,7 +1,7 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
 import { decodeMeshCode, invitedRoles, meshLimits, parseMeshResponse, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
-import { askNotifications, listSessions, type SessionListing } from "../../shared/src/mesh-asks";
+import { askNotifications, listSessions, newSessionId, type SessionListing } from "../../shared/src/mesh-asks";
 import {
   defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
   type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
@@ -55,6 +55,9 @@ import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
 import { parseAgentActivities } from "../../shared/src/mesh-agent-activity";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
+import {
+  agentSettingKey, namedWorkspaceAgent, parseWorkspaceAgent, validAgentName, workspaceAgentLimits, workspaceAgentNameRule, workspaceAgents, workspaceAgentValue, type ListedWorkspaceAgent, type NamedAgent, type WorkspaceAgentList,
+} from "../../shared/src/workspace-agents";
 
 export * from "./mesh-names";
 
@@ -80,6 +83,7 @@ const FEED_HOSTS = 64;
 const ARCHIVE_CHILDREN_LIMIT = 200;
 const ARCHIVE_CHILDREN_AT_ONCE = 6;
 const LISTS_ALL_MS = 10 * 60_000;
+const AGENT_HEARD_MS = 1_000;
 const SEEN_FILE = "seen-hosts.json";
 const SEEN_VERSION = 2;
 const DAY_MS = 24 * 60 * 60_000;
@@ -158,10 +162,10 @@ function seenAnswer(value: unknown): SettledAnswer | undefined {
   const given = value as Record<string, unknown>;
   if (given.state === "listed") {
     const listing = parseMeshResponse({ type: "sessions", workspace: given.workspace, sessions: given.sessions, creates: given.creates, models: given.models,
-      ...(given.archived === undefined ? {} : { archived: given.archived }) });
+      ...(given.archived === undefined ? {} : { archived: given.archived }), ...(given.agents === undefined ? {} : { agents: given.agents }) });
     if (listing?.type !== "sessions") return undefined;
     return { state: "listed", workspace: listing.workspace, sessions: listing.sessions, creates: listing.creates, models: listing.models,
-      ...(listing.archived === undefined ? {} : { archived: listing.archived }) };
+      ...(listing.archived === undefined ? {} : { archived: listing.archived }), ...(listing.agents ? { agents: true as const } : {}) };
   }
   if (given.state !== "refused" && given.state !== "unreachable" && given.state !== "unaddressed") return undefined;
   const error = seenError(given.error);
@@ -385,6 +389,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (dropped) sessionsChanged();
   });
   const listsAll = new Map<string, number>();
+  const listsAgents = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
   const media = options.media ?? mediaStore();
@@ -507,17 +512,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    const refusedAt = listsAll.get(device);
-    if (active && (refusedAt === undefined || now() - refusedAt > LISTS_ALL_MS)) {
+    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean }): Promise<SessionListing | undefined> => {
+      const refusedAt = refusals.get(device);
+      if (refusedAt !== undefined && now() - refusedAt <= LISTS_ALL_MS) return undefined;
       try {
-        const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, active: true });
-        listsAll.delete(device);
+        const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, ...wanted });
+        refusals.delete(device);
         return answer;
       } catch (error) {
         if (!(error instanceof MeshError) || error.status !== 400) throw error;
-        listsAll.set(device, now());
+        refusals.set(device, now());
+        return undefined;
       }
-    }
+    };
+    const known = await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
+    if (known) return known;
     const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
     if (!active) return answer;
     const sessions = answer.sessions.filter(item => !item.archived);
@@ -541,7 +550,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         const answer = await listingOf(person, host.address, host.device, workspace, active);
         const creates = answer.creates && takesSessions(host);
         return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates, models: creates ? answer.models : [],
-          ...(answer.archived === undefined ? {} : { archived: answer.archived }) };
+          ...(answer.archived === undefined ? {} : { archived: answer.archived }), ...(answer.agents ? { agents: true as const } : {}) };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         const unreachable = error.status === 502 || error.status === 504;
@@ -610,7 +619,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       online: found.state === "listed", models: found.models.map(model => ({ provider: model.provider, modelId: model.modelId, name: model.name,
         ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) })),
       workspaceIds: found.host.offer === "accepted" ? [workspace] : [], connectedWorkspaceIds: [workspace],
-      capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true, hostMigration: true },
+      capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true, hostMigration: true, ...(found.agents ? { workspaceAgents: true } : {}) },
       ...(found.host.yours ? { role: "owner" as const } : {}), mesh,
     };
   }
@@ -623,7 +632,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
       ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
-      ...(summary.activity ? { activity: summary.activity } : {}),
+      ...(summary.activity ? { activity: summary.activity } : {}), ...(summary.agent ? { agent: summary.agent } : {}),
     };
     records.set(name, made);
     return made;
@@ -676,7 +685,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const { person } = await identity();
     for (const workspace of await workspaces()) {
       if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
-      const answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }).catch((error: unknown) => {
+      const answer = await listingOf(person, at.address, at.host.device, workspace.id, false).catch((error: unknown) => {
         if (error instanceof MeshError && error.status === 404) return undefined;
         throw error;
       });
@@ -912,6 +921,31 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
     if (!slug) throw invalid("A tool group's name needs a letter or a digit.");
     return slug;
+  }
+
+  async function agentList(workspace: string): Promise<WorkspaceAgentList> {
+    const { person } = await identity();
+    const held = await state(workspace);
+    const role = held.state.roles[person];
+    const agents = await Promise.all(workspaceAgents(held.state.settings).map(agent => namedWorkspaceAgent(held.state.settings, agent.name)));
+    return { agents: agents.filter((agent): agent is ListedWorkspaceAgent => agent !== undefined), admin: role === "owner" || role === "admin" };
+  }
+
+  function agentSetting(name: string, body: Record<string, unknown>): ReturnType<typeof workspaceAgentValue> {
+    const { description, instructions, tools, runs } = body;
+    if (typeof instructions === "string" && new TextEncoder().encode(instructions).length > workspaceAgentLimits.instructionsBytes) throw invalid(`An agent's instructions are at most ${workspaceAgentLimits.instructionsBytes / 1024} KiB.`);
+    if (!Array.isArray(runs) || !runs.length || runs.length > workspaceAgentLimits.runs) throw invalid(`An agent runs on 1 to ${workspaceAgentLimits.runs} choices of a model, in order.`);
+    const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }), runs });
+    if (!agent) throw invalid(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
+    return workspaceAgentValue(agent);
+  }
+
+  async function agentTaken(held: { id: string; state: WorkspaceLogState }, host: WorkspaceHost, agent: string): Promise<void> {
+    const { person } = await identity();
+    const found = await askedOf(person, host, held.id, true).found;
+    if (found.state === "listed" && !found.agents) {
+      throw new ApiError(409, "connector_update_required", `${host.name}'s connector is older than the workspace's agents: it would run @${agent} without its instructions and tools. Update it (npx pikibun@latest connect), or choose another host.`);
+    }
   }
 
   const safeOfferName = (source: string): string => {
@@ -2125,6 +2159,29 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       await client.setSetting(held.id, params.group!, null);
       return toolGroups(held.id);
     },
+    "GET /api/workspaces/:workspace/agents": async ({ params }) => agentList(params.workspace!),
+    "POST /api/workspaces/:workspace/agents": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (!validAgentName(body.name)) throw invalid(`An agent's name is ${workspaceAgentNameRule}.`);
+      const key = agentSettingKey(body.name);
+      const value = agentSetting(body.name, body);
+      if (held.state.settings[key] !== undefined) throw new ApiError(409, "refused", `This workspace has an agent @${body.name} already.`);
+      if (workspaceAgents(held.state.settings).length >= workspaceAgentLimits.agents) throw new ApiError(409, "refused", `A workspace has at most ${workspaceAgentLimits.agents} agents.`);
+      await client.setSetting(held.id, key, value);
+      return agentList(held.id);
+    },
+    "PUT /api/workspaces/:workspace/agents/:agent": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      if (!validAgentName(params.agent) || held.state.settings[agentSettingKey(params.agent)] === undefined) throw new ApiError(404, "not_found", "This workspace has no such agent.");
+      await client.setSetting(held.id, agentSettingKey(params.agent), agentSetting(params.agent, body));
+      return agentList(held.id);
+    },
+    "DELETE /api/workspaces/:workspace/agents/:agent": async ({ params }) => {
+      const held = await state(params.workspace!);
+      if (!validAgentName(params.agent) || held.state.settings[agentSettingKey(params.agent)] === undefined) throw new ApiError(404, "not_found", "This workspace has no such agent.");
+      await client.setSetting(held.id, agentSettingKey(params.agent), null);
+      return agentList(held.id);
+    },
     "PUT /api/workspaces/:workspace/members/:person/tool-group": async ({ params, body }) => {
       const held = await state(params.workspace!);
       const role = held.state.roles[params.person!];
@@ -2526,9 +2583,24 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const host = (await client.hosts(held.id)).find(item => item.device === model[1]);
       if (!host?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
       const title = (typeof body.title === "string" ? body.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "") || "New session";
-      const summary = await client.start(host.address, { workspace: held.id, title, model: { provider: model[2]!, modelId: model[3]! },
+      let agent: NamedAgent | undefined;
+      if (body.agent !== undefined) {
+        const found = typeof body.agent === "string" ? await namedWorkspaceAgent(held.state.settings, body.agent) : undefined;
+        if (!found) throw new ApiError(404, "not_found", "This workspace has no such agent.");
+        agent = { name: found.name, digest: found.digest };
+        await agentTaken(held, host, agent.name);
+      }
+      const address = host.address;
+      const session = newSessionId();
+      const start = () => client.start(address, { workspace: held.id, session, title, model: { provider: model[2]!, modelId: model[3]! },
         ...(onHost ? { onHost: true as const } : {}), ...(onHost && typeof body.hostDirectory === "string" ? { directory: body.hostDirectory } : {}),
-        ...(body.generateTitle === true ? { name: true as const } : {}), ...(repositories.length ? { repositories } : {}) });
+        ...(body.generateTitle === true ? { name: true as const } : {}), ...(repositories.length ? { repositories } : {}), ...(agent ? { agent } : {}) });
+      const summary = await start().catch(async (error: unknown) => {
+        if (!agent || !(error instanceof MeshError) || error.status !== 409) throw error;
+        await client.logs.announce([held.id]);
+        await new Promise(resolve => { setTimeout(resolve, AGENT_HEARD_MS); });
+        return start();
+      });
       forget(held.id);
       const { person } = await identity();
       const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
@@ -2564,6 +2636,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const target = (await client.hosts(held.id)).find(item => item.device === model[1]);
       if (!target?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
       if (target.device === source.at.host.device) throw invalid("That session is on that host already.");
+      if (source.summary.agent) await agentTaken(held, target, source.summary.agent);
       const from = parcelOf(await slowly(source.at, "handover", { to: target.device, ...(body.conversationOnly === true ? { conversationOnly: true } : {}) }));
       const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: { provider: model[2]!, modelId: model[3]! }, from }, { timeoutMs: MOVE_MS });
       const session = await made(summary, target, held);
@@ -2601,6 +2674,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (body.modelId !== undefined && !model) throw invalid("A model is named by its host, its provider and its ID.");
       const target = model ? (await client.hosts(held.id)).find(item => item.device === model[1]) : source.at.host;
       if (!target?.address) throw new ApiError(502, "host_unreachable", "That host hasn't said where it is reached.");
+      if (source.summary.agent) await agentTaken(held, target, source.summary.agent);
       const from = parcelOf(await ownAsk(kept.host, "backup-hand", { id: kept.backup.id, to: target.device }, MOVE_MS));
       const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: model ? { provider: model[2]!, modelId: model[3]! } : source.summary.model, from },
         { timeoutMs: MOVE_MS });
