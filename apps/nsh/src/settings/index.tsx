@@ -47,7 +47,7 @@ const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[]
   { id: "desktop", icon: "monitor", scope: "device", desktop: true, Component: ThisComputer,
     keywords: [computerTitle, "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"] },
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,
-    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language", "This app", "App updates", "Platform"] },
+    keywords: ["Theme", "Color theme", "Dark mode", "Light mode", "Language", "Display language", "Translation", "Translation model", "Translate messages into", "This app", "App updates", "Platform"] },
 ];
 
 const movedSections: Record<string, { section: SectionId; tab: SettingsTab }> = {

@@ -105,6 +105,15 @@ describe("the translation settings", () => {
     expect(bodies(app, "PUT", `${ORIGIN}/api/me/preferences`)[1]).toEqual({ translation: { model: { provider: "anthropic", modelId: "claude-sonnet" }, language: "es" } });
   });
 
+  test("are found by searching the settings", async () => {
+    const app = await desktop();
+    await app.press("id:open-settings");
+    await app.waitFor("id:settings-search");
+    await app.type("id:settings-search", "translate messages");
+    await app.submit("id:settings-search");
+    await app.waitFor("id:translation-model");
+  });
+
   test("warn when no host offers the chosen model", async () => {
     const app = await desktop();
     await app.press("id:open-settings");
