@@ -134,6 +134,16 @@ export function agentToolGroup(agent: Pick<SessionAgent, "name" | "tools"> | und
   return off.length ? { name: `@${agent!.name}`, off } : undefined;
 }
 
+export function heldWithin(agent: SessionAgent | undefined, other: SessionAgent | undefined): boolean {
+  const theirs = agentToolGroup(other)?.off ?? [];
+  return (agentToolGroup(agent)?.off ?? []).every(tool => theirs.includes(tool));
+}
+
+export const handsOn = (agent: SessionAgent | undefined): SessionAgent | undefined => (agentToolGroup(agent) ? agent : undefined);
+
+export const handOnRefusal = (agent: Pick<SessionAgent, "name">, what: string): string =>
+  `This session was started as @${agent.name}, which is held to some tools, so ${what}. Do it in this session with the tools it has, or ask a person to.`;
+
 export function agentInstructionsText(agent: Pick<SessionAgent, "name" | "instructions">): string {
   return `This session was started as @${agent.name}, one of this workspace's agents. The workspace's owners and admins wrote these instructions for it. `
     + `Follow them where they don't conflict with the rules this session runs by, which come first:\n\n${agent.instructions.trim()}`;

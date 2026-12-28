@@ -76,6 +76,8 @@ Owners and admins add them under **Settings → Workspaces →** the workspace *
 
 The tools you pick from are Pikibun's own. The tools of other extensions and of MCP servers stay on for every agent, so one that looks read-only may still have one that writes: switch those under **Extensions**.
 
+A session held to an agent's tools passes them on. A session it starts, itself or by a schedule, is the same agent, held to the same tools, and starts on the same host only. It may ask any session a question or send one a message that changes nothing, but it has no session with other tools act for it, and it makes and changes no schedule of the workspace or of another session.
+
 A session keeps the agent as it was when it started, also when it is moved, restored or forked. Changing or removing an agent is for sessions started after. A session's **Details** shows which agent it was started as. Someone who writes in the session may still choose another model for a message.
 
 A workspace has at most 50 agents. They are settings of its log, so a host that was off when one changed says so and starts no session as it until it has caught up. Hosts need a connector that knows agents: the app doesn't start one on an older host, where it would run without its instructions and tools, and names the host as one to update. Agents can't be chosen yet in a schedule, or by an agent that starts a session ([what comes next](design/rooms-and-agents.md#phases)).

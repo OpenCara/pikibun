@@ -709,6 +709,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
 
   const titled = (value: unknown): string => (typeof value === "string" ? value.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "");
 
+  const startedAs = (summary: MeshSessionSummary, agent: string | undefined): MeshSessionSummary => (agent && !summary.agent ? { ...summary, agent } : summary);
+
   async function made(summary: MeshSessionSummary, host: WorkspaceHost, held: { id: string; state: WorkspaceLogState }): Promise<SessionRecord> {
     forget(held.id);
     const { person } = await identity();
@@ -822,7 +824,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     for (const workspace of await workspaces()) {
       if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
       let answer;
-      try { answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }); }
+      try { answer = await listingOf(person, at.address, at.host.device, workspace.id, false); }
       catch (error) {
         if (error instanceof MeshError && error.status === 404) continue;
         const known = records.get(name);
@@ -2613,7 +2615,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       for (const workspace of await workspaces()) {
         if (!(await client.hosts(workspace.id)).some(item => item.device === at.host.device)) continue;
-        const answer = await listSessions(client.endpoint, person, at.address, workspace.id, { timeoutMs: askMs }).catch((error: unknown) => {
+        const answer = await listingOf(person, at.address, at.host.device, workspace.id, false).catch((error: unknown) => {
           if (error instanceof MeshError && error.status === 404) return undefined;
           throw error;
         });
@@ -2624,7 +2626,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         forget(answer.workspace);
         const held = await state(answer.workspace);
         const names = new Map((await client.members(held.id)).flatMap(member => (member.name ? [[member.person, member.name] as const] : [])));
-        return { session: record(summary, { host: at.host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
+        return { session: record(startedAs(summary, source.agent), { host: at.host, state: "listed", sessions: [summary], creates: true, models: [] }, held.state, person, names) };
       }
       throw new ApiError(404, "not_found", "This host has no such session for you to fork.");
     },
@@ -2639,7 +2641,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (source.summary.agent) await agentTaken(held, target, source.summary.agent);
       const from = parcelOf(await slowly(source.at, "handover", { to: target.device, ...(body.conversationOnly === true ? { conversationOnly: true } : {}) }));
       const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: { provider: model[2]!, modelId: model[3]! }, from }, { timeoutMs: MOVE_MS });
-      const session = await made(summary, target, held);
+      const session = await made(startedAs(summary, source.summary.agent), target, held);
       return { session, migration: { id: from.parcel, status: "completed", sourceSessionId: params.session, targetSessionId: session.id, sourceConnectorId: source.at.host.device, targetConnectorId: target.device } };
     },
     "GET /api/sessions/:session/migrations": async ({ params }) => {
@@ -2678,7 +2680,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const from = parcelOf(await ownAsk(kept.host, "backup-hand", { id: kept.backup.id, to: target.device }, MOVE_MS));
       const summary = await client.start(target.address, { workspace: held.id, title: titled(body.title) || source.summary.title, model: model ? { provider: model[2]!, modelId: model[3]! } : source.summary.model, from },
         { timeoutMs: MOVE_MS });
-      const session = await made(summary, target, held);
+      const session = await made(startedAs(summary, source.summary.agent), target, held);
       return { session, restore: { status: "completed", sourceSessionId: params.session, backupId: kept.backup.id, targetSessionId: session.id } };
     },
     "GET /api/sessions/:session/export": async ({ params }) => {

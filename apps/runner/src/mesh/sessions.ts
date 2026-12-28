@@ -83,7 +83,7 @@ import {
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
-import { agentRunsOn, agentToolGroup, namedWorkspaceAgent, sessionAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
+import { agentRunsOn, agentToolGroup, handsOn, namedWorkspaceAgent, sessionAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 import { apiAuthorization, apiHostOf, credentialLimits, forgeAuthorization, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
 import { HostModelKeys, keyCatalog, keyedModels, type HostModelKey } from "./model-keys.js";
@@ -621,10 +621,11 @@ export class MeshSessions {
       if (!this.host) throw new RunnerError(409, "This host runs no session directly on its computer");
     }
     const onHost = mayOnHost || (isPersonal(workspace.id, person) && sandboxes && input.sandboxed !== true);
+    const agent = origin.id && !origin.id.includes(".") ? handsOn((await runtime.session(origin.id))?.agent) : undefined;
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: await this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },
-      ...(onHost ? { onHost: true as const } : {}),
+      ...(onHost ? { onHost: true as const } : {}), ...(agent ? { agent } : {}),
     });
     const hostEnvironment: HostEnvironment | undefined = mayOnHost && input.onHost ? input.onHost : this.host?.unsandboxed === true ? "unsandboxed" : undefined;
     const asker = asking(origin.id, origin.title);
@@ -632,7 +633,7 @@ export class MeshSessions {
     this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker });
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
-      person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...marks })));
+      person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...(agent ? { agent: `@${agent.name}` } : {}), ...marks })));
     this.#listings.changed(workspace.id);
     return hosted;
   }

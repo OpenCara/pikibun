@@ -128,6 +128,12 @@ list narrows and never adds: a member who can't merge can't merge by mentioning 
 - `forgeWrites` counts the agent's list, so that an agent without the tools that write to a forge doesn't write
   through `gh` instead.
 - `movedBinding` carries that field with the agent's name and digest.
+- **It hands no work on to a session with more.** With `sessions` or `schedule` among its tools, a held session could
+  otherwise have an ordinary one of the same person write or push for it (found in the review of phase 1). So what it
+  starts is the same agent, held to the same tools. Where that can't be, the call is refused: starting a session on
+  another host, sending a session whose tools go further a message that may act, and making or changing a schedule of the
+  workspace or of another session. A side ask and a message with access `read` change nothing, and go through. An agent
+  that lists no tools has none to pass on, and what it starts is of no agent.
 - **Tools the list doesn't cover.** An extension's or an MCP server's tools are in no tool group, and stay the
   workspace's to switch on or off. The page says so beside the list, since an agent that looks read-only may still
   have one that writes.
@@ -342,6 +348,9 @@ of it is refused. So a new field goes only to a side that asked for it.
 - **Its tools** are checked in `ToolAvailability` (`apps/runner/src/session/availability.ts`): what a message is offered,
   every call, side asks too, and whether `gh` writes. The host's own answer to a write through a forge's API asks it as
   well (`apiCredential`).
+- **Handing work on** is refused or held in `mesh/between.ts` and `mesh/schedules.ts` (`handsOn`, `heldWithin`), and
+  `#startChild` gives a session started for a held one its agent. The host asking does this, as it is the one that knows
+  the agent.
 - **The memory prompt** no longer reads the fixed list of tools, for any session: one with the `memory` tool is told so.
 - **The app chooses** the host and the model from the agent's `runs`, by what each host last said, and sends the agent's
   name and digest with them. Where the host answers that its copy differs (409), the app tells the hosts that the log
@@ -361,7 +370,7 @@ agent's instructions.
 | Phase | What | Done when |
 |---|---|---|
 | 1 | Agents: the setting, the host's start, the enforced tools, moves, **Settings → Workspaces → Agents**, the new session's picker | A member starts a session as an agent, and a tool the agent lacks is refused in a message whose sender has it |
-| 2 | Agents in the `sessions` tool's `create` and in schedules | An agent starts another by name |
+| 2 | Agents in the `sessions` tool's `create` and in schedules, on other hosts too. To settle first: whether an agent held to some tools may start one with others, which its owners and admins also wrote, and how that one reports back | An agent starts another by name |
 | 3 | The room: its home, messages, mentions that start threads, cards | Two people on two hosts talk, and a mention starts a session on a third |
 | 4 | The room as the first page, notifications of a mention, the `room` tool | A closed app is told of a mention |
 | 5 | The home moved and backed up, search in the room, sharing a session to it | A room outlives its first host |
