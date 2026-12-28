@@ -159,7 +159,7 @@ part it is in. They are in no log, which holds 8,192 operations and is copied to
   3. The new home tells the old one that it holds every part, and the old one writes down that it has handed the room
      over, and to whom, before it confirms. The new home answers only once it has that. Otherwise it could take
      messages while the old one still thinks the room is its own to give. If the old one goes silent in between, it is
-     waited for, or an owner says it is lost.
+     waited for, or an owner says it is lost, and the new one then answers from the parts it holds, with no backup.
   4. The old one then answers everyone else with the new home, and removes its own copy once that has made a backup.
 - **Finding who holds it.** A home may be named and never take the room, as one that slept until an owner named another.
   So a new home asks the host in `from`, and where that one has handed the room over, it answers with the host it gave it
