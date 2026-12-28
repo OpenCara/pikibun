@@ -2,7 +2,7 @@
 
 Your [personal sessions](#your-private-workspace), which are in no workspace, are listed first in the sidebar, as **Personal**. Below them, put your workspaces in the order you like: drag one by its row in the sidebar (on a phone or tablet, by the grip at its right), or choose **Move up** or **Move down** in its menu. The order is yours alone: each of your devices keeps it and your own hosts pass it between them, in no log. A workspace you join or create later goes last. To clear a workspace you no longer use out of the way, choose **Hide from sidebar** in its menu: it leaves your sidebar (for you alone, kept as your order is), keeping its place in your order, and a **Hidden workspaces** row at the foot of the sidebar shows the hidden ones again, where **Show in sidebar** brings one back. Hiding changes nothing else: the workspace stays in your settings and in the new session's workspace choice, searching the sidebar still finds its sessions, and a session of it you open shows it in the sidebar while it's open. **Personal** can't be hidden. Create a workspace with **New workspace** in the sidebar or on the home screen, or with `pikibun mesh create NAME` on a host; you become its first owner. Its page under **Settings → Workspaces** shows the workspace's name with **New session** beside it, and six tabs that stay in place while their sections scroll:
 
-- **Overview**: **General**, **Setup** (until a source is added, a host is online and a session started), **Members** and **Leave**, or **Hand over** for the workspace's first owner. Under **Advanced settings**: **Data export**, and for owners and admins **Presets**, still listed though [presets are gone](#what-a-new-workspace-starts-with).
+- **Overview**: **General**, **Setup** (until a source is added, a host is online and a session started), **Room** (the host that keeps the workspace's [room](#the-room)), **Members** and **Leave**, or **Hand over** for the workspace's first owner. Under **Advanced settings**: **Data export**, and for owners and admins **Presets**, still listed though [presets are gone](#what-a-new-workspace-starts-with).
 - **Sources**: the **Git repositories** and **Documents** sessions work on. Under **Advanced settings**: **Connections**, the accounts members lend the workspace, and **Push access**, still listed though push identities went with the Pikibun server: a session pushes with its owner's own token, or with an account a member lent the workspace (see [Tokens for Git hosts](hosts.md#tokens-for-git-hosts) and [Sharing a host](hosts.md#sharing-a-host)).
 - **Agents**: the workspace's own [agents](#agents), and what agents can reach and remember. **Agents**, **Network access**, **Your GitHub reach** (each member's own choice of whether their own messages may act on [any GitHub repository they can access](github.md#repositories-outside-the-workspace)), **Workspace memory** (the instructions and memory every session starts with, and the notes agents propose for it: see [Workspace memory](extensions.md#workspace-memory-pikimemory)) and **Your Auto models** (the models you let [Auto](extensions.md#auto-mode-pikiauto-mode) choose for your own messages). Under **Advanced settings**: **Sub-task sessions**.
 - **Tools**: what sessions can call. **Extensions** and **Remote MCP servers and HTTP APIs**. Under **Advanced settings**: **Tool groups** and **Members' tools**.
@@ -61,6 +61,9 @@ Every session is visible to every member of its workspace; there are no private 
 | Make a tool group for owners and admins, and put one of them in it | ✓ | | | | |
 | Add, change and remove the workspace's [agents](#agents) | ✓ | ✓ | | | |
 | Start a session as one of them | ✓ | ✓ | ✓ | ✓ | |
+| Start and close the workspace's [room](#the-room), delete anyone's message in it | ✓ | ✓ | | | |
+| Write in the room, and give its agents tasks | ✓ | ✓ | ✓ | ✓ | |
+| Read the room | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## Agents
 
@@ -81,6 +84,21 @@ A session held to an agent's tools passes them on. A session it starts, itself o
 A session keeps the agent as it was when it started, also when it is moved, restored or forked. Changing or removing an agent is for sessions started after. A session's **Details** shows which agent it was started as. Someone who writes in the session may still choose another model for a message.
 
 A workspace has at most 50 agents. They are settings of its log, so a host that was off when one changed says so and starts no session as it until it has caught up. Hosts need a connector that knows agents: the app doesn't start one on an older host, where it would run without its instructions and tools, and names the host as one to update. Agents can't be chosen yet in a schedule, or by an agent that starts a session ([what comes next](design/rooms-and-agents.md#phases)).
+
+## The room
+
+A workspace's **room** is one conversation of all its members. **Room** is listed under the workspace in the sidebar once it has one.
+
+An owner or admin starts it under **Settings → Workspaces →** the workspace **→ Overview → Room**, by choosing the host that keeps it: one of their own, or one [shared with the workspace](hosts.md#sharing-a-host). That host keeps every message, and its owner can read them. The room can be read and written only while that host is on. It can't be moved to another host yet, and it has no backup, so choose a host that stays on. **Close it** ends the room for everyone, and the same host has its messages again if you start it there again.
+
+- **Writing**: messages are Markdown. HTML and images in one show as text. From a message's menu, reply to it, copy it, or change or delete one of your own. Deleting takes its text away for everyone.
+- **Mentioning people**: type `@` and choose a name. Nobody is notified of it yet.
+- **Giving an agent a task**: mention one of the workspace's [agents](#agents), such as `@reviewer why does this fail?`. That starts a **thread**: a new session of yours, with your Git account, on the first of the agent's choices that can run. What you type shows which host that is. The first time a task of yours goes to someone else's host, the app asks whether you trust it. Mentioning two agents starts two threads. To write about an agent without giving it a task, leave out the `@`.
+- **What the agent is told**: your message, and the one it replies to. It sees nothing else of the room.
+- **Threads**: each shows as a card under its message, with how it goes and, once it has finished, the start of its last reply. Opening the card opens the session. Continue there: a reply in the room doesn't reach the agent. Everyone in the workspace can open it, and [who may write in it](collaboration.md#visibility-and-session-roles) is as for any session.
+- **Not started**: if the app stopped or the host didn't answer, the card says so, and **Start** tries again. Only the person who wrote the message can.
+
+Changing a message starts no agent, and one that started already keeps the task it had. Secrets that Pikibun recognizes are hidden in messages, as in sessions, but the host keeps what was typed: change a secret you posted by mistake.
 
 ## Tool groups
 

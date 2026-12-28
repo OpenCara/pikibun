@@ -353,6 +353,7 @@ jobs:
           tests/mesh-networks.test.ts
           tests/mesh-notifications.test.ts
           tests/mesh-preferences.test.ts
+          tests/mesh-room.test.ts
           tests/mesh-relay-choice.test.ts
           tests/mesh-relay-token.test.ts
           tests/mesh-served.test.ts
