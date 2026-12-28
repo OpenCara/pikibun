@@ -425,6 +425,8 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 - **Deleting a session.** One is archived, and its files packed.
 - **A bound on how long after a message its run uses a credential** (the Pikibun server's admission lasted an hour).
 - **A host that became another person's device** keeps the sessions it started before under the person it was.
+- **A session started as one of its workspace's agents, or from a mention in its room**:
+  [proposed](rooms-and-agents.md).
 - What each later note lists: [a host's settings](mesh-host-settings.md#not-built-not-checked),
   [between sessions](mesh-between-sessions.md#not-built-not-checked), [credentials](mesh-credentials.md),
   [extensions](mesh-extensions.md), and [what went with the Pikibun server](mesh.md#what-went-with-the-pikibun-server).
