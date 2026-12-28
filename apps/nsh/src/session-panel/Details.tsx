@@ -215,6 +215,9 @@ function HostSection(props: Part) {
           hint={`Hosted by ${host()?.ownerName ?? (props.current.connectorOwnerId ? name(props.current.connectorOwnerId) : "unknown")}${props.current.connectorOwnerId === session().user.id ? " (you)" : ""}`}
           trailing={props.hostsLoading() && !props.hosts() ? "Checking…" : host() ? <ConnectionStatus connector={host()!} />
             : props.current.hostUnsandboxed ? <Badge tone="danger">Unsandboxed</Badge> : undefined} />
+        <If when={props.current.agent}>
+          {agent => <Row leading={icon("sparkles")} testID="session-agent" title={`Started as @${agent()}`} hint="One of the workspace's agents, with the instructions and tools it had when this session started" />}
+        </If>
         <If when={props.current.hostEnvironment}>
           <Row leading={icon("server")} title="Runs on the host" hint="No sandbox: its commands run on the host owner's machine, as its user" trailing={<Badge>On host</Badge>} />
         </If>

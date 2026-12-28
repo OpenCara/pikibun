@@ -172,6 +172,43 @@ describe("a new session", () => {
     expect(bodyOf(app, "POST", "/api/sessions")).toMatchObject({ workspaceId: "w1", hostEnvironment: true });
   });
 
+  test("started as one of the workspace's agents runs on the first of its choices a host can take, and says why where none can", async () => {
+    const key = (letter: string) => letter.repeat(43);
+    const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "medium", "high"] };
+    const run = { provider: "anthropic", modelId: "claude-opus", thinkingLevel: "high" };
+    const agents = [{ name: "reviewer", description: "Reviews pull requests", instructions: "Review only.", digest: "d", runs: [{ ...run, host: key("a") }, run] }];
+    const on = (letter: string, name: string, extra: Record<string, unknown> = {}) => ({ ...host, id: key(letter), name, models: [...host.models, opus], capabilities: { ...host.capabilities, workspaceAgents: true }, ...extra });
+    const start = async (connectors: ReturnType<typeof on>[]) => {
+      const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
+        [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents, admin: false } },
+        [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors } },
+        [`GET ${ORIGIN}/api/workspaces/w1/models`]: { body: { models: connectors.flatMap(item => item.models.map(model => ({ id: `${item.id}/${model.provider}/${model.modelId}`, workspaceId: "w1", name: model.name, connectorId: item.id, provider: model.provider, modelId: model.modelId }))) } },
+      }) });
+      await app.press("id:new-session");
+      await app.waitFor("id:new-agent");
+      expect(app.shows("id:chat-model")).toBe(true);
+      await app.press("id:new-agent");
+      await app.waitFor("text:@reviewer");
+      await app.press("text:@reviewer");
+      await app.waitUntil(() => !app.shows("id:chat-model"));
+      await app.type("id:new-message", "Review #12");
+      return app;
+    };
+    const app = await start([on("a", "laptop", { online: false }), on("b", "desk"), on("c", "old-box", { capabilities: host.capabilities })]);
+    await app.waitUntil(() => app.texts().includes("Claude Opus · High") && app.enabled("id:new-start"));
+    expect(app.enabled("id:new-host")).toBe(false);
+    await app.press("id:new-start");
+    await app.waitUntil(() => bodyOf(app, "POST", "/api/sessions/s3/submit") !== undefined);
+    expect(bodyOf(app, "POST", "/api/sessions")).toMatchObject({ workspaceId: "w1", agent: "reviewer", modelId: `${key("b")}/anthropic/claude-opus` });
+    expect(bodyOf(app, "POST", "/api/sessions/s3/submit")).toMatchObject({ content: "Review #12", options: { model: { provider: "anthropic", modelId: "claude-opus" }, thinkingLevel: "high" } });
+    expect(app.storage()["pikibun.lastChat"]).toBeUndefined();
+    app.dispose();
+    const none = await start([on("a", "laptop", { online: false }), on("c", "old-box", { capabilities: host.capabilities })]);
+    await none.waitFor("text:@reviewer can't run now");
+    expect(none.texts().join(" ")).toContain("laptop isn't reached. old-box needs a newer connector to run agents");
+    expect(none.enabled("id:new-start")).toBe(false);
+  });
+
   test("on its host works in the directory of the host its owner names, where the host lets them choose one", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, network: server({
       [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...capableHost, capabilities: { ...capableHost.capabilities, hostDirectories: true } }] } },

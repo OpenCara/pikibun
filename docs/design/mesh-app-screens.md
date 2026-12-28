@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 289 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 63 are new: 42 the logs', 18 asked of a host, and 3 the device's.
+The table has 293 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 67 are new: 46 the logs', 18 asked of a host, and 3 the device's.
 
-### Asked of the logs this device keeps (97)
+### Asked of the logs this device keeps (101)
 
 | The app asks | What it is |
 |---|---|
@@ -74,6 +74,8 @@ The table has 289 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/workspaces/ask` | Asking to join a workspace by its network's link, of the hosts it names, and learning the answer (new) |
 | `PUT /api/workspaces/:workspace/follow` | Choosing which successor to follow where a workspace's first owner named two (new) |
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
+| `GET, POST /api/workspaces/:workspace/agents` | A workspace's agents, each a setting in its log: a name for instructions, tools, and the models, reasoning levels and hosts it runs on ([a workspace's agents](rooms-and-agents.md#a-workspaces-agents)) (new) |
+| `PUT, DELETE /api/workspaces/:workspace/agents/:agent` | Changing one of a workspace's agents, and removing it: sessions started as it before keep what it was (new) |
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/transcripts` | Whether a workspace's new sessions show brief tool output, a setting in its log. A session is always sent with its latest entries first |
 | `GET, PUT /api/workspaces/:workspace/child-sessions` | Whether the sessions that sessions start choose their models, a setting in the workspace's log |

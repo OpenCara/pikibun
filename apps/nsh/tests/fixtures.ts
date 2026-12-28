@@ -146,6 +146,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/sessions/s1/migrations`]: { body: { migrations: [] } },
     [`PATCH ${ORIGIN}/api/sessions/s1`]: (request: Request) => ({ body: { session: { ...sessionRecord, ...JSON.parse(request.body ?? "{}") } } }),
     [`POST ${ORIGIN}/api/workspaces`]: { status: 201, body: { workspace: { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" } } },
+    [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [], admin: true } },
     [`GET ${ORIGIN}/api/workspaces/w1/tool-groups`]: { body: toolGroups },
     [`POST ${ORIGIN}/api/workspaces/w1/tool-groups`]: (request: Request) => ({ status: 201, body: { ...toolGroups,
       groups: [{ id: "g1", createdAt: "2026-11-10T10:00:00.000Z", updatedAt: "2026-11-10T10:00:00.000Z", ...JSON.parse(request.body ?? "{}") }] } }),

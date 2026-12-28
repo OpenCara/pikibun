@@ -19,7 +19,7 @@ const kinds: { kind: (typeof groupToolInfo)[GroupTool]["kind"]; title: string }[
 
 const label = (tool: GroupTool) => groupToolInfo[tool].label;
 
-function summary(names: readonly string[]): string {
+export function toolSummary(names: readonly string[]): string {
   const tools = canonicalGroupTools(names);
   const out = toolsLeftOut(tools);
   if (!out.length) return "Every tool";
@@ -70,14 +70,14 @@ export function ToolGroups(props: { workspace: Workspace; owner: boolean }) {
             {current => (
               <>
                 <Each of={roleRows} key={row => row.role}>
-                  {row => <Row title={`${row().roles} (role)`} hint={<Small>{summary(current().roles[row().role])}</Small>} trailing={<Badge>Built in</Badge>} />}
+                  {row => <Row title={`${row().roles} (role)`} hint={<Small>{toolSummary(current().roles[row().role])}</Small>} trailing={<Badge>Built in</Badge>} />}
                 </Each>
                 <Each of={current().groups} key={group => group.id}>
                   {group => {
                     const members = () => current().members.filter(member => member.groupId === group().id).length;
                     return (
                       <Row title={group().name} testID={`tool-group-${group().name}`}
-                        hint={<Small>{`${summary(group().tools)} · ${members()} ${members() === 1 ? "member" : "members"}`}</Small>}
+                        hint={<Small>{`${toolSummary(group().tools)} · ${members()} ${members() === 1 ? "member" : "members"}`}</Small>}
                         trailing={admin() ? <DropdownMenu label={`Actions for ${group().name}`} items={[
                           { label: "Edit", icon: "pencil", disabled: action.busy(), onSelect: () => editing.set(group()) },
                           { label: "Delete", icon: "trash", destructive: true, disabled: action.busy(), onSelect: () => void remove(group()) },
@@ -97,7 +97,7 @@ export function ToolGroups(props: { workspace: Workspace; owner: boolean }) {
             <Each of={current().members} key={member => member.userId}>
               {member => (
                 <Row title={member().displayName || username({ id: member().userId, username: member().username, githubLogin: member().githubLogin })}
-                  hint={<Small>{summary(current().groups.find(group => group.id === member().groupId)?.tools ?? current().roles[member().role])}</Small>}
+                  hint={<Small>{toolSummary(current().groups.find(group => group.id === member().groupId)?.tools ?? current().roles[member().role])}</Small>}
                   trailing={manages(member())
                     ? <Select<string> compact label={`Tool group of ${member().displayName}`} value={member().groupId ?? ""} disabled={action.busy()}
                       onChange={value => assign(member(), value)}
@@ -112,6 +112,23 @@ export function ToolGroups(props: { workspace: Workspace; owner: boolean }) {
         {group => <GroupEditor path={path()} group={group() === "new" ? null : group() as ToolGroup} close={() => editing.set(null)} saved={resource.refresh} />}
       </If>
     </>
+  );
+}
+
+export function ToolChecklist(props: { tools: ReadonlySet<GroupTool>; onToggle: (tool: GroupTool, on: boolean) => void; disabled: boolean }) {
+  return (
+    <Each of={kinds} key={item => item.kind}>
+      {item => (
+        <Field label={item().title}>
+          <View style={{ gap: 6 }}>
+            <Each of={(Object.keys(groupToolInfo) as GroupTool[]).filter(tool => groupToolInfo[tool].kind === item().kind)} key={tool => tool}>
+              {tool => <Checkbox testID={`tool-${tool()}`} label={label(tool())} hint={tool()} checked={props.tools.has(tool())} disabled={props.disabled}
+                onChange={on => props.onToggle(tool(), on)} />}
+            </Each>
+          </View>
+        </Field>
+      )}
+    </Each>
   );
 }
 
@@ -143,18 +160,7 @@ function GroupEditor(props: { path: string; group: ToolGroup | null; close: () =
       <Field label="Name" hint="Members you put in it see it as their tool group">
         <TextField testID="tool-group-name" value={name()} onChange={value => name.set(value)} placeholder="Releasers" autoFocus maxLength={80} />
       </Field>
-      <Each of={kinds} key={item => item.kind}>
-        {item => (
-          <Field label={item().title}>
-            <View style={{ gap: 6 }}>
-              <Each of={(Object.keys(groupToolInfo) as GroupTool[]).filter(tool => groupToolInfo[tool].kind === item().kind)} key={tool => tool}>
-                {tool => <Checkbox testID={`tool-${tool()}`} label={label(tool())} hint={tool()} checked={tools().has(tool())} disabled={action.busy()}
-                  onChange={on => toggle(tool(), on)} />}
-              </Each>
-            </View>
-          </Field>
-        )}
-      </Each>
+      <ToolChecklist tools={tools()} onToggle={toggle} disabled={action.busy()} />
       <Feedback error={action.error()} />
     </FormSheet>
   );

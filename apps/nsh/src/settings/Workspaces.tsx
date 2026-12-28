@@ -35,6 +35,7 @@ import { parseMeshLink } from "../lib/mesh";
 import { exportText, saveExport, savedText } from "../lib/exports";
 import { WorkspaceDatabaseHomeSection } from "./workspace-database-home";
 import { WorkspaceExtensions } from "./workspace-extensions";
+import { WorkspaceAgents } from "./workspace-agents";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
 import { WorkspaceMcpServers } from "./workspace-mcp-servers";
 import { WorkspaceSchedules } from "./workspace-schedules";
@@ -156,6 +157,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
   );
   const agents = () => (
     <>
+      <WorkspaceAgents workspace={workspace()} />
       <NetworkAccess workspace={workspace()} admin={admin()} />
       <GitHubReachSettings workspace={workspace()} />
       <WorkspaceMemorySettings workspace={workspace()} />

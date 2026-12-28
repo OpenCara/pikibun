@@ -38,6 +38,7 @@ export const workspaceSettings: readonly { title: string; tab: WorkspaceTab }[] 
   { title: "Document sources", tab: "sources" },
   { title: "Connections", tab: "sources" },
   { title: "Push access", tab: "sources" },
+  { title: "Agents", tab: "agents" },
   { title: "Network access", tab: "agents" },
   { title: "Your GitHub reach", tab: "agents" },
   { title: "Sub-task sessions", tab: "agents" },
