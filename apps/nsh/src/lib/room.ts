@@ -69,6 +69,7 @@ export interface RoomShown {
   messages: RoomMessageView[];
   quoted: ReadonlyMap<string, RoomMessage>;
   more: boolean;
+  revision: string;
 }
 
 const quotes = (list: readonly RoomMessage[], kept?: ReadonlyMap<string, RoomMessage>): ReadonlyMap<string, RoomMessage> => new Map([...(kept ?? []), ...list.map(item => [item.id, item] as const)]);
@@ -76,13 +77,34 @@ const quotes = (list: readonly RoomMessage[], kept?: ReadonlyMap<string, RoomMes
 export function latestRoom(kept: RoomShown | null, page: RoomView): RoomShown {
   const first = page.messages[0]?.id;
   const at = kept && first !== undefined ? kept.messages.findIndex(item => item.id === first) : -1;
-  if (at < 0) return { messages: page.messages, quoted: quotes(page.quoted), more: page.more };
-  return { messages: [...kept!.messages.slice(0, at), ...page.messages], quoted: quotes(page.quoted, kept!.quoted), more: at === 0 ? page.more : kept!.more };
+  if (at < 0) return { messages: page.messages, quoted: quotes(page.quoted), more: page.more, revision: page.revision };
+  return { messages: [...kept!.messages.slice(0, at), ...page.messages], quoted: quotes(page.quoted, kept!.quoted), more: at === 0 ? page.more : kept!.more, revision: page.revision };
+}
+
+export async function readAgain(kept: RoomShown, first: string, read: (before: string) => Promise<RoomView>): Promise<RoomView | null> {
+  const oldest = kept.messages[0]?.id;
+  if (oldest === undefined || oldest === first) return null;
+  const found: RoomView = { messages: [], quoted: [], more: true, revision: kept.revision };
+  let before = first;
+  while (found.more && !found.messages.some(message => message.id === oldest)) {
+    const page = await read(before);
+    if (!page.messages.length) break;
+    found.messages.unshift(...page.messages);
+    found.quoted.push(...page.quoted);
+    found.more = page.more;
+    before = page.messages[0]!.id;
+  }
+  return found;
+}
+
+export function againRoom(kept: RoomShown, older: RoomView, first: string): RoomShown {
+  const at = kept.messages.findIndex(message => message.id === first);
+  return at < 0 ? kept : { ...kept, messages: [...older.messages, ...kept.messages.slice(at)], quoted: quotes(older.quoted, kept.quoted), more: older.more };
 }
 
 export function olderRoom(kept: RoomShown, page: RoomView, before: string): RoomShown {
   if (kept.messages[0]?.id !== before) return kept;
-  return { messages: [...page.messages, ...kept.messages], quoted: quotes(page.quoted, kept.quoted), more: page.more };
+  return { messages: [...page.messages, ...kept.messages], quoted: quotes(page.quoted, kept.quoted), more: page.more, revision: kept.revision };
 }
 
 export function changedRoom(kept: RoomShown, message: RoomMessage): RoomShown {

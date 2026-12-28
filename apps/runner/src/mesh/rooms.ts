@@ -11,12 +11,14 @@ const LOG_ID = /^[A-Za-z0-9_-]{43}$/;
 const PART = /^([A-Za-z0-9_-]{43})\.([0-9]{6})\.json$/;
 
 interface Part {
+  log: string;
   number: number;
   messages: RoomMessage[];
   bytes: number;
 }
 
 interface Room {
+  logs: string;
   parts: Part[];
   places: Map<string, Part>;
   revision: number;
@@ -40,27 +42,37 @@ export class HostRooms {
     return join(this.#folder, `${workspace}.${String(number).padStart(6, "0")}.json`);
   }
 
-  async #load(workspace: string): Promise<Room> {
-    const room: Room = { parts: [], places: new Map(), revision: 0 };
+  async #files(): Promise<{ log: string; number: number }[]> {
     const names = await readdir(this.#folder).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
-    const numbers = names.flatMap(name => { const found = PART.exec(name); return found?.[1] === workspace ? [Number(found[2])] : []; }).sort((left, right) => left - right);
-    for (const number of numbers) {
-      const path = this.#path(workspace, number);
+    return names.flatMap(name => { const found = PART.exec(name); return found ? [{ log: found[1]!, number: Number(found[2]) }] : []; });
+  }
+
+  async kept(): Promise<string[]> {
+    return [...new Set((await this.#files()).map(file => file.log))];
+  }
+
+  async #load(workspace: string, earlier: readonly string[]): Promise<Room> {
+    const room: Room = { logs: earlier.join(" "), parts: [], places: new Map(), revision: 0 };
+    const own = [...earlier, workspace];
+    const files = (await this.#files()).filter(file => own.includes(file.log)).sort((left, right) => left.number - right.number);
+    for (const { log, number } of files) {
+      const path = this.#path(log, number);
       const value = JSON.parse(await this.#seal.read(path)) as { version?: unknown; messages?: unknown } | null;
       const messages = value?.version === 1 && Array.isArray(value.messages) ? value.messages.map(parseRoomMessage) : [undefined];
       if (messages.some(message => !message)) throw new Error(`${path} isn't a part of a room this host can read`);
-      const part: Part = { number, messages: messages as RoomMessage[], bytes: (messages as RoomMessage[]).reduce((sum, message) => sum + size(message), 0) };
+      const part: Part = { log, number, messages: messages as RoomMessage[], bytes: (messages as RoomMessage[]).reduce((sum, message) => sum + size(message), 0) };
       room.parts.push(part);
       for (const message of part.messages) room.places.set(message.id, part);
     }
+    if (earlier.length) room.parts.sort((left, right) => (left.log === right.log ? left.number - right.number : (left.messages[0]?.at ?? "") < (right.messages[0]?.at ?? "") ? -1 : 1));
     return room;
   }
 
-  #room(workspace: string): Promise<Room> {
-    if (!LOG_ID.test(workspace)) throw new Error("A room is named by its workspace's log");
-    const held = this.#rooms.get(workspace);
-    if (held) return held;
-    const loading = this.#load(workspace);
+  async #room(workspace: string, earlier: readonly string[]): Promise<Room> {
+    if (![workspace, ...earlier].every(log => LOG_ID.test(log))) throw new Error("A room is named by its workspace's log");
+    const held = await this.#rooms.get(workspace);
+    if (held && held.logs === earlier.join(" ")) return held;
+    const loading = this.#load(workspace, earlier).then(room => ({ ...room, revision: (held?.revision ?? -1) + 1 }));
     this.#rooms.set(workspace, loading);
     loading.catch(() => { if (this.#rooms.get(workspace) === loading) this.#rooms.delete(workspace); });
     return loading;
@@ -119,8 +131,8 @@ export class HostRooms {
     const last = room.parts.at(-1);
     const bytes = size(message);
     const fits = last && last.messages.length < roomLimits.partMessages && last.bytes + bytes <= roomLimits.partBytes;
-    const part: Part = fits ? last : { number: (last?.number ?? 0) + 1, messages: [], bytes: 0 };
-    await this.#save(workspace, part.number, [...part.messages, message]);
+    const part: Part = fits ? last : { log: workspace, number: Math.max(0, ...room.parts.filter(item => item.log === workspace).map(item => item.number)) + 1, messages: [], bytes: 0 };
+    await this.#save(part.log, part.number, [...part.messages, message]);
     if (!fits) room.parts.push(part);
     part.messages.push(message);
     part.bytes += bytes;
@@ -128,19 +140,19 @@ export class HostRooms {
     room.revision++;
   }
 
-  async #replace(workspace: string, room: Room, before: RoomMessage, after: RoomMessage): Promise<void> {
+  async #replace(room: Room, before: RoomMessage, after: RoomMessage): Promise<void> {
     if (after === before) return;
     const part = room.places.get(before.id)!;
     const messages = part.messages.map(message => (message.id === before.id ? after : message));
-    await this.#save(workspace, part.number, messages);
+    await this.#save(part.log, part.number, messages);
     part.messages = messages;
     part.bytes += size(after) - size(before);
     room.revision++;
   }
 
-  async act(workspace: string, action: MeshRoomAction, body: unknown, rights: RoomRights): Promise<{ answer: unknown; changed: boolean }> {
+  async act(workspace: string, action: MeshRoomAction, body: unknown, rights: RoomRights, earlier: readonly string[] = []): Promise<{ answer: unknown; changed: boolean }> {
     return this.#serial(workspace, async () => {
-      const room = await this.#room(workspace);
+      const room = await this.#room(workspace, earlier);
       const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
       const before = room.revision;
       if (action === "view") {
@@ -164,7 +176,7 @@ export class HostRooms {
         if (!posted.known) await this.#append(workspace, room, message);
       } else {
         message = action === "edit" ? roomEdit(found, body, rights, at) : action === "delete" ? roomDelete(found, rights, at) : roomThread(found, body, rights);
-        await this.#replace(workspace, room, found!, message);
+        await this.#replace(room, found!, message);
       }
       return { answer: { message: shownRoomMessage(message), quoted: this.#quoted(room, [message]) }, changed: room.revision !== before };
     });

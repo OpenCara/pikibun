@@ -386,6 +386,10 @@ agent's instructions.
 - **The home** is `HostRooms` (`apps/runner/src/mesh/rooms.ts`), which `MeshSessions.room` asks once it has checked the
   device, the person, their role and that this host is the home. A host keeps a room only where it takes the workspace's
   sessions. A part that can't be read stops the room with a message that says so, and nothing is written over it.
+- **A workspace that was handed over keeps its room.** Its new log names the same home, and the parts stay named by the
+  earlier log. The home reads them as one room with its new parts, once that log says it continues as this one.
+- **A thread counts as started once its session has worked.** One that was made and never got its task says **Not
+  started**, also after the app was closed in between, and **Start** gives that session the task.
 - **The app's part** is `packages/client/src/mesh-room.ts`. It asks a host whether it knows `room` before it makes it
   the home, posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
   that doesn't answer.

@@ -1,5 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
-import { changedRoom, followsOn, latestRoom, mentionsIn, mentionSuggestions, olderRoom, roomHandles, roomMarkdown } from "../src/lib/room";
+import { againRoom, changedRoom, followsOn, latestRoom, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown } from "../src/lib/room";
 import { threadStatus } from "../src/screens/Room";
 import { host, ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
 
@@ -83,12 +83,28 @@ describe("what a room's message says", () => {
     expect(followsOn({ ...message("b"), author: "u2" }, message("a"))).toBe(false);
   });
 
+  test("messages read back are read again, as far back as they were, once the room changed", async () => {
+    const message = (name: string, text = name) => ({ id: name, author: "u1", at: ago(1), text });
+    const pages: Record<string, { messages: ReturnType<typeof message>[]; more: boolean }> = { e: { messages: [message("c", "new"), message("d")], more: true }, c: { messages: [message("a"), message("b")], more: true } };
+    const kept = { messages: [..."bcdef"].map(name => message(name)), quoted: new Map(), more: true, revision: "r1" };
+    const read: string[] = [];
+    const older = await readAgain(kept, "e", async before => { read.push(before); return { ...pages[before]!, quoted: [], revision: "r2" }; });
+    expect(read).toEqual(["e", "c"]);
+    expect(againRoom(kept, older!, "e").messages.map(item => item.text)).toEqual(["a", "b", "new", "d", "e", "f"]);
+    expect(await readAgain(kept, "b", async () => { throw new Error("not asked"); })).toBe(null);
+  });
+
   test("a thread says how it goes, and can be started only once it surely wasn't", () => {
     const posted = ago(5);
     expect(threadStatus({ ...thread, state: "started" }, { ...sessionRecord, activity: "waiting" } as never, posted)).toMatchObject({ label: "Needs you", startable: false });
     expect(threadStatus({ ...thread, state: "not-started" }, undefined, posted)).toMatchObject({ label: "Not started", startable: true });
     expect(threadStatus({ ...thread, state: "not-started" }, undefined, ago(0))).toMatchObject({ label: "Starting", startable: false });
     expect(threadStatus({ ...thread, state: "not-started", error: "Refused" }, undefined, ago(0))).toMatchObject({ label: "Not started", startable: true });
+    const { activity: _activity, ...untold } = sessionRecord;
+    expect(threadStatus({ ...thread, state: "not-started", error: "Refused" }, untold as never, ago(0))).toMatchObject({ label: "Not started", startable: true });
+    expect(threadStatus({ ...thread, state: "not-started" }, untold as never, posted)).toMatchObject({ label: "Not started", startable: true });
+    expect(threadStatus({ ...thread, state: "not-started" }, untold as never, ago(0))).toMatchObject({ label: "Starting", startable: false });
+    expect(threadStatus({ ...thread, state: "not-started", error: "No answer" }, { ...sessionRecord, activity: "working" } as never, posted)).toMatchObject({ label: "In progress", startable: false });
     expect(threadStatus({ ...thread, state: "unknown" }, undefined, posted)).toMatchObject({ label: "Host not reached", startable: false });
   });
 });
@@ -171,6 +187,12 @@ describe("a workspace's room", () => {
     await app.press(`id:room-thread-start-${thread.sessionId}`);
     await app.waitUntil(() => asked(app, "POST", start).length === 1);
     expect(asked(app, "POST", start)[0]).toEqual({ modelId: `${key("b")}/anthropic/claude-opus`, thinkingLevel: "high" });
+    const { activity: _activity, ...untold } = sessionRecord;
+    const lost = await room(listed({ ...stopped, threads: [{ ...thread, state: "not-started", error: "The task wasn't taken", record: { ...untold, id: thread.sessionId } }] }), {}, { "pikibun.roomHosts": JSON.stringify([`u1 u2 ${key("b")}`]) });
+    await lost.waitFor("text:The task wasn't taken");
+    await lost.press(`id:room-thread-start-${thread.sessionId}`);
+    await lost.waitUntil(() => asked(lost, "POST", start).length === 1);
+    expect(lost.shows("id:room-messages")).toBe(true);
     const mine = { ...desk, id: key("c"), name: "ada-mac", ownerId: "u1", ownerName: "Ada Lovelace" };
     const moved = await room({ ...listed(stopped), [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [{ ...desk, online: false }, mine] } } });
     const titles: string[] = [];

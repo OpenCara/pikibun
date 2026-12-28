@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, List, signal, Storage, Text, untracked, View, type ListRef } from "nsh";
 import { Button as BaseButton, TextView } from "nsh/base";
-import type { RoomHostRow, RoomInfo, RoomMessageView, RoomThreadView, RoomView } from "../../../../packages/client/src/mesh-room";
+import { untasked, type RoomHostRow, type RoomInfo, type RoomMessageView, type RoomThreadView, type RoomView } from "../../../../packages/client/src/mesh-room";
 import { randomToken } from "../../../../packages/shared/src/mesh-keys";
 import { chooseAgentRun, type AgentChoice, type WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import type { RoomMessage } from "../../../../packages/shared/src/workspace-room";
@@ -17,7 +17,7 @@ import { relativeTime, timestamp } from "../lib/format";
 import { openMessageLink } from "../lib/links";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource, refreshWhenTold } from "../lib/resource";
-import { changedRoom, followsOn, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
+import { againRoom, changedRoom, followsOn, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
 import { errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Banner, Button, confirm, DropdownMenu, EmptyState, Feedback, FormSheet, IconButton, IdentityBadge, Loading, Small, StatusDot, type MenuAction } from "../ui";
@@ -41,10 +41,10 @@ function parseTrusted(raw: string | null | undefined): string[] {
 }
 
 export function threadStatus(thread: RoomThreadView, record: SessionRecord | undefined, posted: string, now = Date.now()): SessionStatus & { startable: boolean } {
-  if (record) return { ...sessionStatus(record), startable: false };
-  if (thread.state === "starting") return { tone: "running", label: "Starting", startable: false };
-  if (thread.state === "not-started" && !thread.error && now - Date.parse(posted) < STARTING_MS) return { tone: "running", label: "Starting", startable: false };
-  if (thread.state === "not-started") return { tone: "warning", label: "Not started", startable: true };
+  if (record && !untasked(record)) return { ...sessionStatus(record), startable: false };
+  const missing = thread.state === "not-started" || record !== undefined;
+  if (thread.state === "starting" || (missing && !thread.error && now - Date.parse(posted) < STARTING_MS)) return { tone: "running", label: "Starting", startable: false };
+  if (missing) return { tone: "warning", label: "Not started", startable: true };
   return { tone: "neutral", label: "Host not reached", startable: false };
 }
 
@@ -91,9 +91,19 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
   const agentList = createResource<WorkspaceAgentList>(() => `${base}/agents`, 30_000);
   const connections = createConnections(() => `${base}/connectors`);
   const shown = signal<RoomShown | null>(null);
+  const olderPage = (before: string) => session().api<RoomView>(`${base}/room/messages?before=${segment(before)}`);
+  const olderChanged = refreshWhenTold(async () => {
+    const kept = untracked(shown);
+    const first = untracked(page.data)?.messages[0]?.id;
+    const older = kept && first !== undefined ? await readAgain(kept, first, olderPage).catch(() => null) : null;
+    if (older) shown.update(current => (current ? againRoom(current, older, first!) : current));
+  });
   effect(() => {
     const latest = page.data();
-    if (latest) shown.update(kept => latestRoom(kept, latest));
+    if (!latest) return;
+    const before = untracked(shown);
+    shown.set(latestRoom(before, latest));
+    if (before && before.revision !== latest.revision) olderChanged();
   });
   const told = refreshWhenTold(page.refresh);
   for (const stop of [mesh.onRoom?.(told), mesh.onSessions?.(told)]) if (stop) cleanup(stop);
@@ -177,7 +187,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
     if (!kept?.more || !before || untracked(loadingOlder)) return;
     loadingOlder.set(true);
     await acting.run(async () => {
-      const older = await session().api<RoomView>(`${base}/room/messages?before=${segment(before)}`);
+      const older = await olderPage(before);
       shown.update(current => (current ? olderRoom(current, older, before) : current));
     });
     loadingOlder.set(false);
@@ -335,7 +345,7 @@ function ThreadCard(props: { thread: RoomThreadView; record?: SessionRecord; pos
   const finished = () => props.record?.activity === "done" || props.record?.activity === "failed" || props.record?.activity === "idle";
   const reply = createResource<{ text: string | null }>(() => (finished() ? `/api/sessions/${segment(props.thread.sessionId)}/reply` : null));
   return (
-    <BaseButton testID={`room-thread-${props.thread.sessionId}`} accessibilityLabel={`@${props.thread.agent}'s thread: ${status().label ?? "Ready"}`} disabled={!props.record} onPress={() => props.openSession(props.thread.sessionId)}
+    <BaseButton testID={`room-thread-${props.thread.sessionId}`} accessibilityLabel={`@${props.thread.agent}'s thread: ${status().label ?? "Ready"}`} disabled={!props.record || status().startable} onPress={() => props.openSession(props.thread.sessionId)}
       style={{ gap: 6, marginTop: 4, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderRadius: radius.medium, borderColor: palette().border, backgroundColor: palette().surface }}
       hoverStyle={props.record ? { borderColor: palette().borderStrong } : undefined} activeStyle={{ opacity: 0.8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

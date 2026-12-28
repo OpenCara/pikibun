@@ -20,7 +20,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import type { SessionRecord, SessionView } from "../packages/shared/src/types.js";
 import {
-  parseRoomHome, parseRoomMessage, roomHome, roomLimits, RoomRefusal, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomRights,
+  parseRoomHome, parseRoomMessage, parseRoomPage, roomHome, roomLimits, RoomRefusal, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomRights,
 } from "../packages/shared/src/workspace-room.js";
 import { bash, git } from "./helpers/workspaces.js";
 
@@ -84,6 +84,10 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
   const secret = `ghp_${"0123456789abcdefghijklmnopqrstuvwxyz".slice(0, 36)}`;
   const leaked = await post(`The token is ${secret}`, BO, { people: [ANA] });
   assert.ok(!leaked.text.includes(secret) && leaked.text.includes("[redacted]"), "a secret is hidden before a message leaves the host, for its author too");
+  const longest = await post(`${"x ".repeat(3990)}password=abc1 token=abc1`.slice(-roomLimits.text), BO);
+  assert.ok(longest.text.includes("[redacted]") && longest.text.length <= roomLimits.text);
+  assert.ok(parseRoomPage(await view()), "a secret hidden in a message near the limit leaves the page one an app reads");
+  await act("delete", { id: longest.id }, BO);
   const revision = (await view()).revision;
   assert.deepEqual(await act("view", { since: revision }), { revision, unchanged: true });
   await assert.rejects(act("edit", { id: leaked.id, text: "Never mind" }, ANA), turned(403, /Only its author/), "an owner rewrites nobody's words");
@@ -115,13 +119,22 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
     seen.unshift(...older.messages);
     more = older.more;
   }
-  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [roomLimits.partMessages + 64, roomLimits.partMessages + 64, first.id], "paging back reaches every message once");
+  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [roomLimits.partMessages + 65, roomLimits.partMessages + 65, first.id], "paging back reaches every message once");
   await assert.rejects(act("entries", { before: messageId() }), turned(404, /no such message/));
 
   rooms = open();
   const reopened = await view();
   assert.deepEqual(reopened.messages, page.messages, "a host that starts again has the same room");
   assert.notEqual(reopened.revision, page.revision, "under a revision of its own");
+  const heir = key("n");
+  const inherited = async <T>(action: MeshRoomAction, body: unknown) => (await rooms.act(heir, action, body, rights(ANA), [WORKSPACE])).answer as T;
+  assert.deepEqual((await inherited<RoomPage>("view", {})).messages, page.messages, "a workspace that was handed over has its room, kept under its earlier log");
+  const after = (await inherited<{ message: RoomMessage }>("post", { id: messageId(), text: "After it", replyTo: first.id })).message;
+  for (let count = 0; count < roomLimits.partMessages; count++) await inherited("post", { id: messageId(), text: `Later ${count}` });
+  assert.ok((await readdir(join(directory, "rooms"))).includes(`${heir}.000001.json`), "a new part is its own");
+  rooms = open();
+  assert.deepEqual((await inherited<RoomPage>("entries", { before: (await inherited<RoomPage>("view", {})).messages[0]!.id })).messages.length, roomLimits.page);
+  assert.deepEqual((await inherited<{ message: RoomMessage; quoted: RoomMessage[] }>("message", { id: after.id })).quoted.map(item => item.id), [first.id], "read again as one room");
   const other = key("o");
   assert.deepEqual(((await rooms.act(other, "view", {}, rights(ANA))).answer as RoomPage).messages, [], "each workspace has its own");
 
@@ -270,8 +283,41 @@ test("members on different hosts talk in a workspace's room, and one who mention
   assert.equal(parseMeshSessionName(sessionId)?.session, (await waiting(bo))!.session, "Start uses the session the message names");
   await until(() => waiting(ana), found => found?.state === "started", "the thread that was started later");
 
+  const deliver = bo.client.act.bind(bo.client);
+  bo.client.act = ((...given: Parameters<typeof deliver>) => (given[2] === "submit" ? Promise.reject(new MeshError(504, "The task wasn't taken in time")) : deliver(...given))) as typeof deliver;
+  const lost = messageId();
+  await call(bo.api, "POST", `${room}/messages`, { id: lost, text: "@reviewer and that?", agents });
+  const untold = async (door: Pick<App, "api">) => (await door.api<RoomView>(`${room}/messages`)).messages.find(item => item.id === lost)?.threads?.[0];
+  const failed = await until(() => untold(bo), found => found?.state === "not-started" && found.record !== undefined, "a session that was started without its task being said to be not started");
+  assert.match(failed!.error!, /wasn't taken in time/);
+  bo.client.act = deliver;
+  const reopened = createMeshDoor({ client: bo.client, askMs: 2_000 });
+  const found = await until(() => untold(reopened), item => item?.record !== undefined, "an app that starts again finding the session");
+  assert.deepEqual([found?.state, found?.error], ["not-started", undefined], "an app that stopped between the two steps says so too");
+  assert.equal((await call<{ sessionId: string }>(reopened.api, "POST", `${room}/messages/${lost}/threads/reviewer`, agents[0])).sessionId, found!.sessionId, "Start gives that session its task");
+  await until(() => untold(ana), item => item?.state === "started" && item.record?.activity === "done", "the thread doing it");
+  assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${found!.sessionId}/view`)).view.entries.filter(entry => entry.role === "user").length, 1);
+
+  const sessionCount = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.length;
+  const count = await sessionCount();
+  bo.client.start = () => Promise.reject(new MeshError(504, "The host didn't answer in time"));
+  const dropped = messageId();
+  await call(bo.api, "POST", `${room}/messages`, { id: dropped, text: "@reviewer never mind", agents });
+  await call(bo.api, "DELETE", `${room}/messages/${dropped}`);
+  bo.client.start = begin;
+  await call(bo.api, "POST", `${room}/messages`, { id: dropped, text: "@reviewer never mind", agents });
+  await delay(1_000);
+  assert.equal(await sessionCount(), count, "a message that was deleted starts nothing when it is sent again");
+
   await call(ana.api, "PUT", room, { host: null });
   await until(async () => { await bo.client.sync(); return bo.api<RoomInfo>(room); }, found => found.home === null, "the member's app hearing that the room was closed");
   await call(ana.api, "PUT", room, { host: keeper.device });
-  assert.equal((await messages(ana)).messages.length, 4, "opened again on the same host, it has its messages");
+  assert.equal((await messages(ana)).messages.length, 6, "opened again on the same host, it has its messages");
+
+  const { successor } = await keeper.logs.handOver(ws, keeper.person, "owner");
+  const heir = `/api/workspaces/${successor}/room`;
+  await until(async () => { await synced(); return ana.client.logs.current(ws); }, now => now === successor, "the member's app following the hand-over");
+  assert.equal((await until(() => ana.api<RoomView>(`${heir}/messages`).catch(() => undefined), page => page !== undefined, "the room of the workspace that was handed over"))!.messages.length, 6, "a workspace that was handed over keeps its room's messages");
+  await call(ana.api, "POST", `${heir}/messages`, { id: messageId(), text: "Still here" });
+  assert.equal((await ana.api<RoomView>(`${heir}/messages`)).messages.at(-1)!.text, "Still here");
 });

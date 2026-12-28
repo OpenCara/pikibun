@@ -2031,7 +2031,9 @@ export class MeshSessions {
       if (home.host !== this.logs.device) throw new RoomRefusal(409, "This host doesn't keep this workspace's room: another host does");
       if (!hostShared(state, mine, this.logs.device) && !this.#admin(state, mine)) throw new RoomRefusal(403, "This host keeps a room only where its person shares it with the workspace, or is an owner or admin of it");
       this.#roomReaders.listed(asked.connection, peer, followed.id);
-      const done = await this.#rooms.act(followed.id, request.action, body, { person: request.person, posts: startsSessions(state, request.person), manages: this.#admin(state, request.person), member: person => state.roles[person] !== undefined });
+      const earlier: string[] = [];
+      for (const log of (await this.#rooms.kept()).sort()) if (log !== followed.id && await this.#current(log) === followed.id) earlier.push(log);
+      const done = await this.#rooms.act(followed.id, request.action, body, { person: request.person, posts: startsSessions(state, request.person), manages: this.#admin(state, request.person), member: person => state.roles[person] !== undefined }, earlier);
       if (done.changed) this.#roomReaders.changed(followed.id);
       return { type: "session", status: 200, body: done.answer };
     } catch (error) {

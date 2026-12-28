@@ -68,6 +68,8 @@ const invalid = (message: string): ApiError => new ApiError(400, "invalid_input"
 const hostRow = (host: WorkspaceHost): RoomHostRow => ({ device: host.device, name: host.name, owner: host.owner ?? "A member", yours: host.yours });
 const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
+export const untasked = (record: Pick<SessionRecord, "status" | "activity">): boolean => record.status !== "archived" && record.activity === undefined;
+
 export function lastReply(view: Pick<SessionView, "entries" | "conversations">): string | null {
   const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
   const text = view.entries.filter((entry: EntryView) => entry.role === "assistant" && (entry.conversationId === undefined || shared.has(entry.conversationId)))
@@ -106,7 +108,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const sessionId = meshSessionName(item.session, item.host);
       const session = known.get(sessionId);
       const now = starting.get(key(message.id, item.agent));
-      return { ...item, sessionId, hostName: names.get(item.host) ?? "A host no longer here", state: now && !now.error ? "starting" : session && !now?.error ? "started" : listed.has(item.host) || now?.error ? "not-started" : "unknown",
+      return { ...item, sessionId, hostName: names.get(item.host) ?? "A host no longer here", state: session && !untasked(session) ? "started" : now && !now.error ? "starting" : session || listed.has(item.host) || now?.error ? "not-started" : "unknown",
         ...(now?.error ? { error: now.error } : {}), ...(session ? { record: session } : {}) };
     };
     return { ...page, messages: page.messages.map(({ threads, ...message }) => ({ ...message, ...(threads ? { threads: threads.map(item => thread({ ...message, threads }, item)) } : {}) })) };
@@ -224,7 +226,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const threads = chosen.map(item => ({ agent: item.agent.name, host: item.host.device, session: newSessionId() }));
       const { message, quoted } = one(await ask(held, "post", { id: body.id, text: body.text, ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }), ...(Array.isArray(body.people) && body.people.length ? { people: body.people } : {}),
         ...(threads.length ? { threads } : {}) }));
-      for (const thread of message.threads ?? []) {
+      for (const thread of message.deletedAt ? [] : message.threads ?? []) {
         const item = chosen.find(found => found.agent.name === thread.agent && found.host.device === thread.host);
         if (item) void begin(held, message, quoted, thread, item).catch(() => undefined);
       }
