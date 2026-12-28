@@ -30,6 +30,10 @@ The owner's, from the discussion this note comes from:
    reads more of the room by a tool, when it needs to.
 5. **Only a mention starts work**, and a thread is one card in the room: working, needs input, done or failed.
 6. **The room is the workspace's first page**, with the list of sessions beside it.
+7. **A room can be backed up to a cloud drive or an object store**, and so can a session.
+8. **A `member` may post and mention agents**, as they may start sessions today, and a viewer only reads.
+9. **A session started outside the room can be shared to it.**
+10. **A workspace has at most 50 agents.**
 
 ## What there is to build on
 
@@ -75,7 +79,7 @@ with a letter. As it is the setting's key, no two agents of a workspace share on
 - **Every member reads an agent**, instructions included, as they read any setting. The page says never to put a
   secret there.
 - **From a browser** an owner or admin sets one as they set any setting that isn't `reserved.`.
-- **Proposed**: at most 50 agents, as there are at most 50 tool groups.
+- **At most 50 agents**, as there are at most 50 tool groups.
 
 ### Starting a session as one
 
@@ -134,12 +138,33 @@ The host keeps the messages in `mesh/rooms/<workspace>/`, sealed as its other fi
 written whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB, and a message rewrites
 only the part it is in. They are in no log, which holds 8,192 operations and is copied to every device.
 
-- **Moving it.** Another host is named, and fetches the room from the old one before it answers. **Proposed**: once a
-  day the home sends the parts that changed, sealed, to the hosts of the workspace's owners, as
-  [the workspace's database](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it) is sent. A new
-  home starts from the newest copy where the old one is lost.
+- **Moving it.** Another host is named, and fetches the room from the old one before it answers. Where the old one is
+  lost, it starts from [the newest backup](#backups) it can open.
 - **Its own home, not the database's.** A workspace may name the same host for both. A room has nothing the database
   needs, and the database is one document of at most 4 MiB.
+
+### Backups
+
+Once a day, where something changed, the home saves the room with the storage provider set on it, as it does session
+backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-object-stores-not-built).
+
+- **What is saved.** The parts that aren't there yet, each named by the digest of what it holds, and a list of the parts
+  that make up the room that day. The newest seven lists are kept, and a part that none of them names is removed. So a
+  message deleted from the room is gone from its backups a week later.
+- **A key of the room's own seals them**, not the home's backup key. That one stays with the home's person, and a room
+  belongs to the workspace: if they leave, or lose the host, nobody else could open it. The home gives the room's key to
+  the hosts of the workspace's owners. **Proposed**: a new key is made when an owner stops being one, for what is
+  saved from then on.
+- **The key isn't enough where the storage is one person's.** A backup in the home person's own Google Drive is out of
+  the other owners' reach. A bucket the owners share isn't. The page that chooses the home says whose storage it uses.
+- **Proposed: with no storage set, or one the home can't write to that day**, the backup goes to the hosts of the
+  workspace's owners, as
+  [the workspace's database](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it) does. Otherwise
+  a room whose admin set nothing up would be lost with its host.
+- **When the last backup was made**, and where it went, shows on the room's settings, with what failed.
+
+A thread is backed up as a session, by its owner, to a host of theirs. A room's backup holds its messages and the names
+of its threads, and none of their transcripts.
 
 ### A message
 
@@ -226,8 +251,8 @@ A workspace with a room opens on it, with its sessions listed beside it. One wit
 and tells its owners and admins that they can start one. The personal workspace has no room, since nobody else is in
 it.
 
-A session started outside the room stays outside it. **Proposed**: **Share to the room** on a session posts a message
-with its card.
+A session started outside the room stays outside it, until someone who may post chooses **Share to the room** on it,
+which posts a message with its card.
 
 ## Older hosts and apps
 
@@ -252,7 +277,8 @@ of it is refused. So a new field goes only to a side that asked for it.
   may ignore. What holds is the tools, the sandbox and the sender's own permissions.
 - **The home's person can read and change the room's files**, as any host's person can with sessions. A message isn't
   signed by its author. Nothing decides by what the room says: a thread is judged by its session's host.
-- **A removed member** reads the room until its home hears of the removal.
+- **A removed member** reads the room until its home hears of the removal. A former owner's hosts keep the key of the
+  backups made while they were one, and open those they can still reach.
 - **Cost.** A mention spends the subscription or key of the host's person, as a session there does today. The room
   makes it easier to do. Nothing limits it yet.
 
@@ -264,7 +290,11 @@ of it is refused. So a new field goes only to a side that asked for it.
 | 2 | Agents in the `sessions` tool's `create` and in schedules | An agent starts another by name |
 | 3 | The room: its home, messages, mentions that start threads, cards | Two people on two hosts talk, and a mention starts a session on a third |
 | 4 | The room as the first page, notifications of a mention, the `room` tool | A closed app is told of a mention |
-| 5 | The home moved and copied, search in the room, sharing a session to it | A room outlives its first host |
+| 5 | The home moved and backed up, search in the room, sharing a session to it | A room outlives its first host |
+
+Beside these, and waiting for none of them: storage for backups on Google Drive and OneDrive, the check of a place when
+it is set, and its screen ([cloud drives and object stores](mesh-moves.md#cloud-drives-and-object-stores-not-built)).
+Phase 5 saves with whatever a host has by then.
 
 **Left for later**: several rooms in a workspace (`room.home` leaves names free for them), agents that answer each other in one
 thread, an agent that writes to the room, files and images in a message, starting repositories for an agent, reactions,
@@ -272,9 +302,7 @@ and a limit on what a member's mentions spend.
 
 ## To confirm
 
-None of these holds up phase 1.
+Neither holds up phase 1.
 
-1. The room's sealed daily copy goes to the hosts of the workspace's owners.
-2. A `member` may post in the room and mention agents, as they may start sessions today, and a viewer only reads.
-3. **Share to the room** for a session started elsewhere.
-4. At most 50 agents in a workspace.
+1. A room whose home has no storage set is backed up to the hosts of the workspace's owners.
+2. The room's key changes when an owner stops being one.

@@ -76,6 +76,59 @@ A backup is the same text, kept instead of made into a session at once.
 S3 is spoken with requests the host signs itself (AWS's Signature Version 4, over `fetch`), so the host gained no
 dependency: an endpoint of one's own is asked by path, and AWS by the bucket's own name.
 
+## Cloud drives and object stores (not built)
+
+The owner decided that backups, of sessions and of [a workspace's room](rooms-and-agents.md#backups), can go to a cloud
+drive (Google Drive, OneDrive, iCloud Drive and the like) or to an object store such as Cloudflare R2. What a backup
+is, who keeps it and how it is sealed don't change: this is only about more places for the storage provider to be. As
+each backup is sealed first, a drive holds nothing its provider can read.
+
+| Where | How | Today |
+|---|---|---|
+| R2, and other stores that speak S3 | The `s3` provider with the store's endpoint. R2's is `https://<account>.r2.cloudflarestorage.com`, with the region `auto` | The setting takes it, and the host uses only the PUT, GET and DELETE of an object, which R2 has. Not tried against a real store |
+| iCloud Drive | The `folder` provider, on a Mac signed in to iCloud, in a folder under `~/Library/Mobile Documents/com~apple~CloudDocs` | The setting takes it. Not tried |
+| Google Drive, OneDrive or Dropbox with its desktop app on the host | The `folder` provider, in the folder the app syncs | The same |
+| Google Drive or OneDrive on a host without the desktop app, such as a Linux server | A provider of its own, signed in on the host | To build |
+
+**iCloud Drive has only the folder.** No API of Apple's that we know of lets a program on another system write to a
+person's iCloud Drive: CloudKit's web services reach an app's own container. So a Linux or Windows host can't save there
+by itself.
+
+**What a synced folder doesn't say.** The host knows that a backup is in the folder, not that the drive's app sent it
+on. The screen says so. On macOS, a program that launchd starts is refused iCloud Drive (`Operation not permitted`)
+until its user allows it under Privacy & Security, though the same command works in Terminal. So setting a folder
+writes, reads and removes a small file there first, as the running host, and refuses the folder with that reason
+where it can't. A bucket and a drive are tried the same way.
+
+### Google Drive and OneDrive
+
+Two more kinds of `StorageSetting`, each an `ObjectStorage` (`put`, `get`, `delete`) as the folder and the bucket are.
+Dropbox can follow in the same way if it is asked for.
+
+- **Signing in** is the document accounts' way: a loopback page on the host, or a pasted address
+  ([phase 9](mesh-brought-back.md#phase-9-oauth-that-comes-back-to-the-host-for-document-providers)), with the same
+  clients. It is a sign-in of its own, since a document account may only read, and must stay so: agents read with it.
+- **It reaches its own files alone.** OneDrive's `Files.ReadWrite.AppFolder` opens one folder made for the app. Google's
+  `drive.file` opens only the files the app made **(verify)**. So a token that leaks opens sealed backups, and not the
+  person's documents.
+- **The token stays on the host**, sealed beside the setting as the S3 key is, and in no log.
+- **Size.** A backup is at most 24 MiB. OneDrive takes a file of up to 250 MB in one request. Google Drive wants a
+  resumable upload past 5 MB **(verify)**.
+- **Names.** OneDrive finds a file by its path. Google Drive lets two files have one name, so the host finds the one it
+  made by its name in its folder, and writes over that one.
+- **Bringing backups back** on another host takes the same account, and for Google Drive the same OAuth client, since
+  `drive.file` belongs to a client **(verify)**. A host with a client of its own says so when it finds nothing there.
+- **Needs, from the owner**: the project's clients with Google and Microsoft, which aren't registered yet. Until then a
+  host's operator gives their own, as for documents.
+
+### In the app
+
+A host answers `host-storage` already, and no screen asks it: storage is set with `pikibun mesh storage` alone. The
+host's page gets **Backups**: where they go, choosing another place, signing in, and what would be lost with the host.
+
+Still as before: a session is backed up when its owner asks. Backing sessions up on a timer is
+[not built](#not-built-not-checked), and matters more once there is somewhere safe to put them.
+
 ## From the app and the command line
 
 The app already had the screens, which asked a Pikibun server. Its door answers them from hosts:
