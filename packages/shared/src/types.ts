@@ -150,6 +150,7 @@ export interface SessionRecord {
   tunnel?: SessionTunnelRecord;
   sideAsks?: SideAskSummary[];
   forwarded?: ForwardedSession;
+  agent?: string;
 }
 export interface ForwardedSession {
   hostName: string;
@@ -225,6 +226,7 @@ export interface RunnerBinding {
   owner: UserProfile;
   agent: AgentVersion;
   model: ModelDefinition;
+  workspaceAgent?: { name: string; digest: string; instructions: string; tools?: string[] };
 }
 export type RunnerAction = "create" | "view" | "submit" | "ask" | "backup" | "restart" | "restore" | "stop" | "files" | "changes"
   | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "artifacts" | "title" | "translate" | "resources";

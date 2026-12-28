@@ -39,6 +39,7 @@ import { applyViewPatch, isPatchableView, isViewPatch } from "../../shared/src/v
 import type { MemberRole } from "../../shared/src/workspace-log";
 import { AUTO_MODELS_SETTING, memberAutoModels, withMemberAutoModels } from "../../shared/src/auto-choice";
 import { GITHUB_REACH_SETTING, githubReachOn, withGithubReach } from "../../shared/src/github-reach";
+import type { NamedAgent } from "../../shared/src/workspace-agents";
 import { DATABASE_HOME_SETTING, databaseHome, databaseOfferName, databaseOffers, offeredDatabase, type MeshDatabaseAction } from "../../shared/src/workspace-database";
 
 const DEVICE_FILE = "device.json";
@@ -124,6 +125,7 @@ export interface HostSessions {
   creates: boolean;
   models: MeshModel[];
   archived?: number;
+  agents?: true;
   error?: { status: number; message: string };
 }
 
@@ -913,13 +915,13 @@ export class MeshClient {
   }
 
   async start(host: MeshAddress, start: { workspace: string; title: string; model: { provider: string; modelId: string }; session?: string; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
-    from?: MeshParcelSource; repositories?: { id: string; ref?: string }[] },
+    from?: MeshParcelSource; repositories?: { id: string; ref?: string }[]; agent?: NamedAgent },
     options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {
     const { person } = await this.logs.me();
     return startSession(this.endpoint, person, host, {
       workspace: await this.logs.current(start.workspace), session: start.session ?? newSessionId(), title: start.title, model: start.model,
       ...(start.onHost ? { onHost: true as const } : {}), ...(start.onHost && start.directory ? { directory: start.directory } : {}), ...(start.name ? { name: true as const } : {}), ...(start.fork ? { fork: start.fork } : {}),
-      ...(start.from ? { from: start.from } : {}), ...(start.repositories?.length ? { repositories: start.repositories } : {}),
+      ...(start.from ? { from: start.from } : {}), ...(start.repositories?.length ? { repositories: start.repositories } : {}), ...(start.agent ? { agent: start.agent } : {}),
     }, options);
   }
 

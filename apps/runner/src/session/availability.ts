@@ -15,9 +15,14 @@ import { Sandbox } from "../sandbox.js";
 import type { SessionWorkspace } from "../workspace.js";
 import { hostServicesSupported } from "../platform.js";
 import type { WorkspaceMemoryPrompt } from "../../../../packages/shared/src/workspace-memory.js";
+import { agentToolGroup } from "../../../../packages/shared/src/workspace-agents.js";
 
 function ownerGroupRefusal(tool: string, group: string): string {
   return `${tool} isn't among the tools of this session's owner (${group}). Workspace owners and admins choose each member's tools under Settings → Workspaces → Tool groups. Nothing ran.`;
+}
+
+function agentRefusal(tool: string, agent: string): string {
+  return `${tool} isn't among the tools of ${agent}, the workspace's agent this session was started as. Workspace owners and admins choose an agent's tools under Settings → Workspaces → Agents, for sessions started after. Nothing ran.`;
 }
 
 export interface ToolAvailabilityOptions {
@@ -114,6 +119,7 @@ export class ToolAvailability {
     const extensions = answer?.extensions ?? [];
     const ownersMessage = senderId === undefined || senderId === binding.owner.id;
     const off = this.definedToolsOff(sessionToolsOff(extensions), extensions, offeredRemoteTools(answer, onOwnHost(binding) && ownersMessage));
+    for (const tool of agentToolGroup(binding.workspaceAgent)?.off ?? []) off.add(tool);
     for (const tool of (await this.memberToolGroup(binding.owner.id))?.off ?? []) off.add(tool);
     if (!ownersMessage) {
       for (const tool of (await this.memberToolGroup(senderId))?.off ?? []) off.add(tool);
@@ -134,12 +140,20 @@ export class ToolAvailability {
     return last ? last.toolGroups?.[userId] : unknownToolGroup;
   }
 
+  requireAgentTool(tool: string): void {
+    const agent = agentToolGroup(this.options.binding.workspaceAgent);
+    if (agent?.off.includes(tool)) throw new RunnerError(403, agentRefusal(tool, agent.name));
+  }
+
   async requireOwnerTool(tool: string): Promise<void> {
+    this.requireAgentTool(tool);
     const group = await this.memberToolGroup(this.options.binding.owner.id);
     if (group?.off.includes(tool)) throw new RunnerError(403, ownerGroupRefusal(tool, group.name));
   }
 
   async forgeWrites(senderId: string): Promise<boolean> {
+    const agent = agentToolGroup(this.options.binding.workspaceAgent);
+    if (agent && forgeWriteTools.some(tool => agent.off.includes(tool))) return false;
     for (const userId of new Set([this.options.binding.owner.id, senderId])) {
       const group = await this.memberToolGroup(userId);
       if (group && forgeWriteTools.some(tool => group.off.includes(tool))) return false;
@@ -198,6 +212,7 @@ export class ToolAvailability {
 
   async requireSessionTool(tool: string): Promise<void> {
     if (!(await this.sessionToolsOff()).has(tool)) return;
+    this.requireAgentTool(tool);
     const group = await this.memberToolGroup(this.options.binding.owner.id);
     if (group?.off.includes(tool)) throw new RunnerError(403, ownerGroupRefusal(tool, group.name));
     const defined = this.options.definitions().find(item => item.name === tool);

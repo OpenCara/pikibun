@@ -7,12 +7,14 @@ import { workspaceMemoryPrompt, type WorkspaceMemoryPrompt } from "../../../../p
 import { programToolsInstructions } from "../defined-tools.js";
 import { githubInstructions } from "../github-wait.js";
 import { hostGitLfs } from "../sandbox.js";
+import { agentInstructionsText, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 import { skillsPrompt, type Skill } from "./skills.js";
 
 export type InstructionsMode = "write" | "ask" | "read";
 
 export interface InstructionsInput {
   base: string;
+  agent?: Pick<SessionAgent, "name" | "instructions">;
   agentTools: readonly string[];
   mode: InstructionsMode;
   off: ReadonlySet<string>;
@@ -119,6 +121,7 @@ export function agentInstructions(input: InstructionsInput): string {
         + "manifest.json; Pikibun tries again when the session next opens, as long as nothing else is at their paths." : "");
     if (input.agentTools.includes("git_push") && !off.has("git_push")) instructions += gitPushInstructions(branch, true);
   }
+  if (input.agent?.instructions.trim()) instructions += `\n\n${agentInstructionsText(input.agent)}`;
   if (input.memory) {
     const offered = (name: string) => mode !== "ask" && input.agentTools.includes(name) && !off.has(name);
     const memory = workspaceMemoryPrompt(input.memory, {

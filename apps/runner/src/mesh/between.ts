@@ -1,3 +1,4 @@
+import { handOnRefusal, handsOn, heldWithin } from "../../../../packages/shared/src/workspace-agents.js";
 import { randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -580,6 +581,9 @@ export class SessionsBetween {
   async #away(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
     const across = this.host.across;
     if (!across) throw new RunnerError(404, "This host reaches no other host's sessions.");
+    const agent = handsOn(origin.local?.agent);
+    if (agent && request.action === "create") throw new RunnerError(403, handOnRefusal(agent, "it starts sessions on this host only, where they are held to the same ones: name no other host"));
+    if (agent && request.action === "send" && request.access !== "read") throw new RunnerError(403, handOnRefusal(agent, "it sends a session on another host only what changes nothing: ask it, or send with access read"));
     const reach = await across.reach(workspace, request.actorId);
     if (reach.refusal) throw new RunnerError(403, reach.refusal);
     if (!reach.hosts.some(host => host.device === device)) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
@@ -642,7 +646,7 @@ export class SessionsBetween {
         models: [...list.models, ...others.flatMap(item => item.models ?? [])],
         hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => {
           const { load: _load, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
-          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal };
+          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && !handsOn(origin.local?.agent) };
         }))],
         ...(unreached.length ? { unreached } : {}),
       };
@@ -786,6 +790,9 @@ export class SessionsBetween {
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write", chain.person, request.workspace);
       await this.#keptInSandbox(origin, chain, action, other.session);
+      if (action === "send" && request.access !== "read" && !heldWithin(origin.local?.agent, other.session.agent)) {
+        throw new RunnerError(403, handOnRefusal(origin.local!.agent!, "it has no session with other tools act for it: ask that session, or send with access read"));
+      }
       const sent = await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true));
       await this.#reached(origin, request.actorId, other.elsewhere, action, workspace, other.session);
       return { message: sent };
@@ -861,7 +868,8 @@ export class SessionsBetween {
     const unoffered = (host: PlacementHostSummary) => (wanted === undefined || (host.id === self && !patterns && named === undefined) || offered(host).some(fits) ? [] : [wanted]);
     const judged = hosts.map(host => {
       const shortfalls = placementShortfalls(candidate(host), placement);
-      const lacks = !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
+      const lacks = host.id !== self && handsOn(origin.local?.agent) ? [placementRefusals.hostLacks.held]
+        : !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
         : origin.sandboxed && host.sandbox !== "sandbox" ? [placementRefusals.hostLacks.sandbox]
         : [...unoffered(host), ...shortfalls.map(item => item.text)];
       return { host, shortfalls, lacks };

@@ -1,7 +1,8 @@
 # A workspace's room, and the agents it mentions
 
-Status: **the direction is decided** ([Decisions](#decisions)); nothing here is built. What the owner hasn't said is
-marked **Proposed**. The work goes in [phases](#phases), a pull request each.
+Status: **the direction is decided** ([Decisions](#decisions)), and phase 1, the workspace's agents, is
+[built](#built-phase-1). The room isn't. What the owner hasn't said is marked **Proposed**. The work goes in
+[phases](#phases), a pull request each.
 
 What was asked: a name for a device, a model and a reasoning level together; one place where a workspace's members
 chat; and `@name` there to give an agent a task, which it works on in a thread.
@@ -99,7 +100,7 @@ the asker's device holds it.
 - **The model must be one of the agent's choices**, on this host or on any.
 - **The session keeps the agent as it was when it started**: its name, digest, instructions and tools go in the
   binding, which is never changed. A later edit is for new sessions. The session's **Details** shows which agent it
-  is, and says where the agent has changed or gone since.
+  is. That the agent has changed or gone since isn't shown yet.
 - **A move, a backup and a fork keep all of it.**
 
 The reasoning level goes with the opening message, as it does today. A person may still choose another model for a
@@ -127,6 +128,12 @@ list narrows and never adds: a member who can't merge can't merge by mentioning 
 - `forgeWrites` counts the agent's list, so that an agent without the tools that write to a forge doesn't write
   through `gh` instead.
 - `movedBinding` carries that field with the agent's name and digest.
+- **It hands no work on to a session with more.** With `sessions` or `schedule` among its tools, a held session could
+  otherwise have an ordinary one of the same person write or push for it (found in the review of phase 1). So what it
+  starts is the same agent, held to the same tools. Where that can't be, the call is refused: starting a session on
+  another host, sending a session whose tools go further a message that may act, and making or changing a schedule of the
+  workspace or of another session. A side ask and a message with access `read` change nothing, and go through. An agent
+  that lists no tools has none to pass on, and what it starts is of no agent.
 - **Tools the list doesn't cover.** An extension's or an MCP server's tools are in no tool group, and stay the
   workspace's to switch on or off. The page says so beside the list, since an agent that looks read-only may still
   have one that writes.
@@ -330,12 +337,40 @@ of it is refused. So a new field goes only to a side that asked for it.
 - **Cost.** A mention spends the subscription or key of the host's person, as a session there does today. The room
   makes it easier to do. Nothing limits it yet.
 
+## Built: phase 1
+
+- **The rules** are `packages/shared/src/workspace-agents.ts`: the setting and its strict parser, the digest, the choice
+  among an agent's `runs` (`chooseAgentRun`), and what its tools turn off (`agentToolGroup`). A tool the host doesn't
+  know is kept in the list and gives nothing, so an older host never takes an unknown name for every tool.
+- **The host** reads the agent from its log in `#agentNamed` (`apps/runner/src/mesh/sessions.ts`) and keeps it in the
+  binding as `workspaceAgent`. A binding whose agent can't be read is no session, rather than one without its limits. A
+  fork takes the agent of the session it is made from, so a request can't name both.
+- **Its tools** are checked in `ToolAvailability` (`apps/runner/src/session/availability.ts`): what a message is offered,
+  every call, side asks too, and whether `gh` writes. The host's own answer to a write through a forge's API asks it as
+  well (`apiCredential`).
+- **Handing work on** is refused or held in `mesh/between.ts` and `mesh/schedules.ts` (`handsOn`, `heldWithin`), and
+  `#startChild` gives a session started for a held one its agent. The host asking does this, as it is the one that knows
+  the agent.
+- **The memory prompt** no longer reads the fixed list of tools, for any session: one with the `memory` tool is told so.
+- **The app chooses** the host and the model from the agent's `runs`, by what each host last said, and sends the agent's
+  name and digest with them. Where the host answers that its copy differs (409), the app tells the hosts that the log
+  changed and tries once more, with the same session ID.
+- **An older host** is asked for its sessions without `agents` after it refused, and again ten minutes later. The app
+  starts nothing as an agent there, and moves or restores no session of one there. That is the app's check: the host
+  that hands a session over doesn't know what the other one can do.
+- **The limit of 50** is the app's too, when one is added. A log that holds more is read whole.
+
+Checked by `tests/workspace-agents.test.ts`, by `tests/mesh-app.test.ts` with an app of an admin, two of members and a
+host, and in the client's tests. Taking the check of an agent's tools away fails both of the first two. Not checked: a
+move of an agent's session between two real hosts (only what the new binding holds), and a real model following an
+agent's instructions.
+
 ## Phases
 
 | Phase | What | Done when |
 |---|---|---|
 | 1 | Agents: the setting, the host's start, the enforced tools, moves, **Settings → Workspaces → Agents**, the new session's picker | A member starts a session as an agent, and a tool the agent lacks is refused in a message whose sender has it |
-| 2 | Agents in the `sessions` tool's `create` and in schedules | An agent starts another by name |
+| 2 | Agents in the `sessions` tool's `create` and in schedules, on other hosts too. To settle first: whether an agent held to some tools may start one with others, which its owners and admins also wrote, and how that one reports back | An agent starts another by name |
 | 3 | The room: its home, messages, mentions that start threads, cards | Two people on two hosts talk, and a mention starts a session on a third |
 | 4 | The room as the first page, notifications of a mention, the `room` tool | A closed app is told of a mention |
 | 5 | The home moved and backed up, search in the room, sharing a session to it | A room outlives its first host |

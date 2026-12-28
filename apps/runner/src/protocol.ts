@@ -9,6 +9,7 @@ import { gitProviderHosts, gitProviders, repositoryPath, validCloneDirectory, va
 import { validSessionBranch } from "../../../packages/shared/src/git-push.js";
 import { validHostDirectory } from "../../../packages/shared/src/host-directory.js";
 import { startClones } from "../../../packages/shared/src/mesh.js";
+import { parseSessionAgent } from "../../../packages/shared/src/workspace-agents.js";
 
 export class RunnerError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
@@ -101,6 +102,7 @@ export function validateBinding(value: unknown, id: string, allowNativeModels = 
     throw new RunnerError(400, "Invalid session branch");
   if (b.session.hostDirectory !== undefined && (b.session.hostEnvironment !== true || !validHostDirectory(b.session.hostDirectory)))
     throw new RunnerError(400, "Invalid session working directory");
+  if (b.workspaceAgent !== undefined && !parseSessionAgent(b.workspaceAgent)) throw new RunnerError(400, "Invalid workspace agent");
   b.owner.env = validateUserEnv(b.owner.env ?? {});
   return JSON.parse(JSON.stringify(b));
 }

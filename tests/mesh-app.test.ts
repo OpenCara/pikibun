@@ -30,6 +30,7 @@ import { memberTools } from "../packages/shared/src/mesh-sessions.js";
 import { sealSudoPassword } from "../packages/shared/src/sudo-seal.js";
 import { memoryStorage, type MeshStorage } from "../packages/shared/src/mesh-storage.js";
 import type { ToolGroupSettings } from "../packages/shared/src/tool-groups.js";
+import type { WorkspaceAgentList } from "../packages/shared/src/workspace-agents.js";
 import type { ModelDefinition, Schedule, SessionRecord, SessionView, UserProfile } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
 
@@ -1962,6 +1963,158 @@ test("a workspace's settings for its sessions are settings of its log, which its
   await cy.client.sync();
   await ana.client.sync();
   assert.deepEqual(await ana.api(at("packing")), { settings: { automatic: false } }, "and what a collaborator signs changes nothing");
+});
+
+test("an owner or admin names an agent of the workspace, and a member's session started as it keeps its instructions and runs only its tools, whoever writes in it", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const [ana, bo] = await Promise.all([app(t, "Ana's tablet"), app(t, "Bo's phone")]);
+  await ana.client.found();
+  await bo.client.found();
+  const ws = await shared.logs.foundWorkspace("Team");
+  await ana.client.join(await shared.logs.inviteCode(ws, "admin"));
+  await bo.client.join(await shared.logs.inviteCode(ws, "collaborator"));
+  await shared.sessions.share(ws, true);
+  for (const door of [ana, bo]) await until(async () => { await door.client.sync(); return door.client.hosts(ws); }, found => found.some(item => item.offer === "accepted" && item.address), "an app hearing that the host is the workspace's");
+  const path = `/api/workspaces/${ws}/agents`;
+  const modelId = `${shared.device}/faux/faux-1`;
+  const reviewer = { description: "Reviews changes", instructions: "Review only.", tools: ["identity", "ls", "read", "grep"], runs: [{ ...faux, host: shared.device }] };
+
+  assert.deepEqual(await ana.api(path), { agents: [], admin: true });
+  const added = await post<WorkspaceAgentList>(ana.api, path, { name: "reviewer", ...reviewer });
+  assert.deepEqual(added.agents.map(({ digest: _digest, ...agent }) => agent), [{ name: "reviewer", ...reviewer }]);
+  await assert.rejects(post(ana.api, path, { name: "reviewer", ...reviewer }), refused(409, "refused", /has an agent @reviewer already/));
+  await assert.rejects(post(ana.api, path, { ...reviewer, name: "Re viewer" }), refused(400, "invalid_input", /lowercase letters/));
+  await assert.rejects(post(ana.api, path, { ...reviewer, name: "second", runs: [] }), refused(400, "invalid_input", /1 to 8 choices/));
+  await assert.rejects(post(ana.api, path, { ...reviewer, name: "second", instructions: "x".repeat(12 * 1024 + 1) }), refused(400, "invalid_input", /at most 12 KiB/));
+  await assert.rejects(put(ana.api, `${path}/nobody`, reviewer), refused(404, "not_found"));
+  const seen = await until(() => bo.api<WorkspaceAgentList>(path), found => found.agents.length === 1, "the member's app hearing of the agent");
+  assert.deepEqual([seen.admin, seen.agents[0]!.digest], [false, added.agents[0]!.digest], "every member reads it, and computes the same digest");
+  await assert.rejects(put(bo.api, `${path}/reviewer`, { ...reviewer, instructions: "Merge everything." }), refused(403, "refused"), "only owners and admins write one");
+
+  const start = (agent: string, more: Record<string, unknown> = {}) => post<{ session: SessionRecord }>(bo.api, "/api/sessions", { workspaceId: ws, modelId, title: "Review it", agent, ...more });
+  await until(async () => (await shared.logs.store.workspace(ws))?.settings["agent.reviewer"], found => found !== undefined, "the host hearing of the agent");
+  const made = (await start("reviewer")).session;
+  assert.equal(made.agent, "reviewer");
+  const file = (session: SessionRecord, ...rest: string[]) => join(shared.directory, "mesh", "runner", "sessions", parseMeshSessionName(session.id)!.session, ...rest);
+  const bound = async (session: SessionRecord) => (JSON.parse(await readFile(file(session, "binding.json"), "utf8")) as { workspaceAgent?: unknown }).workspaceAgent;
+  const kept = { name: "reviewer", digest: added.agents[0]!.digest, instructions: "Review only.", tools: reviewer.tools };
+  assert.deepEqual(await bound(made), kept, "the host took what the agent is from its own copy of the log");
+  const listed = await until(async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id), found => found !== undefined, "the admin's app listing it");
+  assert.equal(listed?.agent, "reviewer", "every member sees which agent it is");
+  for (const door of [ana, bo]) assert.equal((await door.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session.agent, "reviewer", "and so does whoever opens it");
+
+  const denied = /write isn't among the tools of @reviewer|Denied: write is not available/;
+  await post(bo.api, `/api/sessions/${made.id}/submit`, { content: "TEST_WRITE theirs.txt\nnot written", requestId: "owner" });
+  await shown(bo, made.id, found => !found.busy && denied.test(texts(found)));
+  await post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_WRITE mine.txt\nnot written", requestId: "admin" });
+  await shown(ana, made.id, found => !found.busy && (texts(found).match(new RegExp(denied, "g"))?.length ?? 0) >= 2);
+  for (const name of ["theirs.txt", "mine.txt"]) await assert.rejects(readFile(file(made, "sandbox", "worktree", name), "utf8"), /ENOENT/, `${name}: an agent's tools hold for its session's owner and for an admin alike`);
+  await post(bo.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "identity" });
+  await shown(bo, made.id, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
+  const plain = (await post<{ session: SessionRecord }>(bo.api, "/api/sessions", { workspaceId: ws, modelId, title: "No agent" })).session;
+  assert.deepEqual([plain.agent, await bound(plain)], [undefined, undefined]);
+  await post(bo.api, `/api/sessions/${plain.id}/submit`, { content: "TEST_WRITE notes.txt\nwritten", requestId: "plain" });
+  await shown(bo, plain.id, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
+  assert.equal(await readFile(file(plain, "sandbox", "worktree", "notes.txt"), "utf8"), "written", "the same person's session of no agent writes as before");
+
+  const view = (await bo.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view;
+  const forked = (await post<{ session: SessionRecord }>(bo.api, `/api/sessions/${made.id}/fork`, { entryId: view.entries.filter(entry => entry.role === "assistant").at(-1)!.id })).session;
+  assert.deepEqual([forked.agent, await bound(forked)], ["reviewer", kept], "a fork is the agent it was forked from");
+
+  const changed = await put<WorkspaceAgentList>(ana.api, `${path}/reviewer`, { ...reviewer, instructions: "Review, and say what you didn't check.", tools: null });
+  const digest = changed.agents[0]!.digest;
+  assert.notEqual(digest, kept.digest);
+  await until(() => bo.api<WorkspaceAgentList>(path), found => found.agents[0]?.digest === digest, "the member's app hearing of the change");
+  assert.deepEqual(await bound((await start("reviewer")).session), { name: "reviewer", digest, instructions: "Review, and say what you didn't check." }, "a session started after a change is what the agent is now");
+  assert.deepEqual(await bound(made), kept, "and one started before keeps what it was");
+  const direct = (agent: { name: string; digest: string }, model = faux) => bo.client.start(shared.address(), { workspace: ws, title: "Direct", model, agent });
+  await assert.rejects(direct({ name: "reviewer", digest: kept.digest }), (error: unknown) => error instanceof MeshError && error.status === 409 && /@reviewer was changed, or this host hasn't heard/.test(error.message),
+    "a host starts none as an agent that isn't what the asker read");
+  await assert.rejects(direct({ name: "nobody", digest }), (error: unknown) => error instanceof MeshError && error.status === 409 && /knows no agent @nobody/.test(error.message));
+
+  await post(ana.api, path, { name: "elsewhere", runs: [{ ...faux, host: ana.client.device }] });
+  await until(async () => [(await bo.api<WorkspaceAgentList>(path)).agents.length, (await shared.logs.store.workspace(ws))?.settings["agent.elsewhere"] !== undefined], ([count, heard]) => count === 2 && heard === true, "both hearing of the second agent");
+  await assert.rejects(start("elsewhere"), refused(400, "refused", /@elsewhere doesn't run on faux\/faux-1 on this host/));
+  assert.deepEqual((await ana.api<WorkspaceAgentList>(`${path}/elsewhere`, { method: "DELETE" })).agents.map(agent => agent.name), ["reviewer"]);
+  await until(() => bo.api<WorkspaceAgentList>(path), found => found.agents.length === 1, "the member's app hearing that it is gone");
+  await assert.rejects(start("elsewhere"), refused(404, "not_found", /no such agent/));
+
+  const capable = async (door: App) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === shared.device)?.capabilities.workspaceAgents;
+  assert.equal(await capable(bo), true);
+  const late = await app(t, "Late phone");
+  await late.client.found();
+  await late.client.join(await shared.logs.inviteCode(ws, "collaborator"));
+  await until(async () => { await late.client.sync(); return late.client.hosts(ws); }, found => found.some(item => item.offer === "accepted" && item.address), "another app hearing of the host");
+  const ask = late.client.endpoint.ask.bind(late.client.endpoint);
+  const asked: unknown[] = [];
+  late.client.endpoint.ask = ((...given: Parameters<typeof ask>) => {
+    const request = given[1] as { type: string; agents?: true; agent?: unknown };
+    asked.push(request);
+    return request.agents || request.agent ? Promise.reject(new MeshError(400, "That request wasn't understood")) : ask(...given);
+  }) as typeof ask;
+  assert.equal(await capable(late), undefined, "a host from before agents says nothing of them");
+  assert.ok((await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.some(item => item.id === made.id), "and its sessions are still listed");
+  await assert.rejects(post(late.api, "/api/sessions", { workspaceId: ws, modelId, title: "Too old", agent: "reviewer" }), refused(409, "connector_update_required", /older than the workspace's agents/),
+    "nothing starts there as an agent it would run without its instructions and tools");
+  assert.ok(!asked.some(request => (request as { type: string }).type === "session-create"));
+});
+
+test("a session held to an agent's tools hands no work on to a session with others: what it starts is held to them too, and it changes nothing through sessions and schedules that aren't", sessions, async t => {
+  const shared = await host(t, "Shared host", { serves: true });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const modelId = `${shared.device}/faux/faux-1`;
+  await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  for (const [name, tools] of [["lead", ["identity", "read", "sessions", "schedule"]], ["narrow", ["identity", "read"]], ["free", undefined]] as const) {
+    await post(ana.api, `/api/workspaces/${ws}/agents`, { name, instructions: `You are ${name}.`, ...(tools ? { tools } : {}), runs: [faux] });
+  }
+  await until(async () => (await shared.logs.store.workspace(ws))?.settings["agent.free"], found => found !== undefined, "the host hearing of the agents");
+  const begin = async (title: string, agent?: string) => (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId, title, ...(agent ? { agent } : {}) })).session;
+  const bare = (id: string) => parseMeshSessionName(id)?.session ?? id;
+  const bound = async (id: string) => (JSON.parse(await readFile(join(shared.directory, "mesh", "runner", "sessions", bare(id), "binding.json"), "utf8")) as { workspaceAgent?: { name: string; tools?: string[] } }).workspaceAgent;
+  let asked = 0;
+  const call = async (session: SessionRecord, tool: string, args: Record<string, unknown>): Promise<string> => {
+    const content = `TEST_CALL ${tool} ${JSON.stringify({ ...args, _: ++asked })}`;
+    await post(ana.api, `/api/sessions/${session.id}/submit`, { content, requestId: `call-${asked}` });
+    const answered = (view: SessionView) => {
+      const from = view.entries.findIndex(entry => entry.role === "user" && entry.text === content);
+      return from < 0 ? undefined : view.entries.slice(from + 1).find(entry => entry.role === "assistant" && /^(Deterministic test provider result:|Denied:)/.test(entry.text))?.text;
+    };
+    return answered(await shown(ana, session.id, found => !found.busy && answered(found) !== undefined))!;
+  };
+  const made = (said: string) => (JSON.parse(said.slice(said.indexOf("\n") + 1)) as { session: { id: string } }).session.id;
+  const [lead, plain, narrow, free] = [await begin("Lead", "lead"), await begin("Plain"), await begin("Narrow", "narrow"), await begin("Free", "free")];
+
+  const child = `${made(await call(lead, "sessions", { action: "create", title: "The part", message: "Edit the file and push it" }))}.${shared.device}`;
+  assert.deepEqual([(await bound(child))?.name, (await bound(child))?.tools], ["lead", ["identity", "read", "sessions", "schedule"]], "a session it starts is held to the same tools");
+  await shown(ana, child, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  await post(ana.api, `/api/sessions/${child}/submit`, { content: "TEST_WRITE part.txt\nnot written", requestId: "child-writes" });
+  await shown(ana, child, found => !found.busy && /write isn't among the tools of @lead|Denied: write is not available/.test(texts(found)));
+  await assert.rejects(readFile(join(shared.directory, "mesh", "runner", "sessions", bare(child), "sandbox", "worktree", "part.txt"), "utf8"), /ENOENT/);
+  assert.match(await call(lead, "sessions", { action: "create", title: "Elsewhere", message: "Push it", placement: { hosts: [ana.client.device] } }), /@lead, which is held to some tools, so it starts sessions on this host only/);
+
+  for (const other of [plain, free]) assert.match(await call(lead, "sessions", { action: "send", session: bare(other.id), message: "Push it" }), /@lead, which is held to some tools, so it has no session with other tools act for it/, other.title);
+  assert.match(await call(lead, "sessions", { action: "send", session: `${bare(plain.id)}.${ana.client.device}`, message: "Push it" }), /sends a session on another host only what changes nothing/);
+  for (const [to, args] of [[narrow, { action: "send", message: "Read it" }], [plain, { action: "send", message: "Read it", access: "read" }], [plain, { action: "ask", message: "What changed?" }]] as const) {
+    assert.match(await call(lead, "sessions", { ...args, session: bare(to.id) }), /"targetSessionId"/, `${to.title}: ${args.action}`);
+    await shown(ana, to.id, found => !found.busy);
+  }
+
+  assert.match(await call(lead, "schedule", { action: "create", run_in: "workspace", cron: "0 4 * * 1", message: "Push it" }), /@lead, which is held to some tools, so it makes and changes no schedule of the workspace/);
+  const schedules = async (session: SessionRecord) => (await ana.api<{ schedules: Schedule[] }>(`/api/sessions/${session.id}/schedules`)).schedules;
+  await post(ana.api, `/api/sessions/${plain.id}/schedules`, { cron: "0 9 * * *", content: "Tidy up", runIn: "child" });
+  const [theirs] = await schedules(plain);
+  assert.match(await call(lead, "schedule", { action: "update", id: theirs!.id, message: "Push it" }), /it changes no schedule another session made/);
+  assert.equal((await schedules(plain))[0]!.content, "Tidy up");
+  await call(lead, "schedule", { action: "create", run_in: "child", cron: "0 9 * * *", message: "Look again", name: "Morning" });
+  const [own] = await schedules(lead);
+  const run = await post<{ startedSessionId?: string }>(ana.api, `/api/sessions/${lead.id}/schedules/${own!.id}/run`);
+  assert.equal((await bound(run.startedSessionId!))?.name, "lead", "and so is one its schedule starts");
+
+  const freed = made(await call(free, "sessions", { action: "create", title: "Of the free one", message: "Go on" }));
+  assert.equal(await bound(freed), undefined, "an agent that lists no tools has none to pass on");
 });
 
 test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {

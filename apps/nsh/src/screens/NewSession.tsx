@@ -1,11 +1,12 @@
 import { computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Switch } from "nsh/base";
 import {
-  autoChatOptionsBody, canCreateSessions, chatOptionsBody, fallbackTitle, findModel, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type ModelDefinition,
+  autoChatOptionsBody, canCreateSessions, chatOptionsBody, effectiveLevel, fallbackTitle, findModel, levelLabels, preferredSelection, segment, type ChatSelection, type ConnectorInfo, type MeshHost, type ModelDefinition,
   type SessionRecord, type Workspace, type WorkspaceRepositoryList,
 } from "../shared";
 import { hostDirectoryRule, validHostDirectory } from "../../../../packages/shared/src/host-directory";
 import { SMALL_CONTEXT_WINDOW } from "../../../../packages/shared/src/connector";
+import { chooseAgentRun, type AgentHost, type WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
@@ -99,6 +100,10 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const repos = createResource<WorkspaceRepositoryList>(() => `${workspacePath}/repositories`);
   const extensionHosts = createResource<{ extensions: { source: string; enabled: boolean }[]; hosts: { id: string; availability?: Record<string, { status: string }> }[] }>(
     () => (props.workspace.personal ? null : `${workspacePath}/extensions`), 30_000);
+  const agentList = createResource<WorkspaceAgentList>(() => (props.workspace.personal ? null : `${workspacePath}/agents`), 30_000);
+  const agentName = signal("");
+  const agents = () => agentList.data()?.agents ?? [];
+  const agent = () => agents().find(item => item.name === agentName());
   const choice = signal("");
   const draftId = newSessionDraftId(props.workspace.id);
   const content = createDraft(draftId);
@@ -131,9 +136,16 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     ?? hosts().find(item => item.online) ?? hosts().find(item => !hostAsking(item)) ?? hosts()[0];
   const autoMode = createAutoMode(() => props.workspace.id);
   const autoPick = signal<AutoPreference | null>(null);
-  const autoModel = () => autoMode.enabled() && (autoPick() ?? data.lastAuto()).model;
+  const autoModel = () => !agent() && autoMode.enabled() && (autoPick() ?? data.lastAuto()).model;
   const setAuto = (model: boolean) => { const value = { host: false, model }; autoPick.set(value); data.rememberAuto(value); };
-  const host = manualHost;
+  const busyOn = (id: string) => data.sessions().filter(item => item.connectorId === id && item.status !== "archived" && (item.activity === "working" || item.activity === "waiting")).length;
+  const agentHosts = (): AgentHost[] => (connectors() ?? []).filter(item => !item.revokedAt).sort((a, b) => Number(b.ownerId === user.id) - Number(a.ownerId === user.id)).map(item => ({
+    device: item.id, name: item.name, models: item.models, active: busyOn(item.id),
+    state: hostAsking(item) ? "checking" : !item.online ? "away" : (item as Partial<MeshHost>).mesh?.creates === false ? "refuses" : item.capabilities.workspaceAgents ? "ready" : "older",
+  }));
+  const agentChoice = computed(() => { const current = agent(); return current ? chooseAgentRun(current, agentHosts()) : undefined; });
+  const agentRun = () => { const chosen = agentChoice(); return chosen && "host" in chosen ? chosen : undefined; };
+  const host = () => (agent() ? hosts().find(item => item.id === agentRun()?.host) : manualHost());
   const hostModel = (wanted?: { provider: string; modelId: string }) => {
     const current = host();
     return wanted && current && current.models.some(item => sameModel(item, wanted)) ? modelList()?.find(item => item.connectorId === current.id && sameModel(item, wanted)) : undefined;
@@ -145,8 +157,13 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     return current && picked?.key === current.id ? picked.value
       : preferredSelection(current, data.lastChat(), current?.models.map(item => hostModel(item)).find(Boolean), item => Boolean(hostModel(item)));
   };
-  const selection = manualSelection;
+  const selection = (): ChatSelection => {
+    if (!agent()) return manualSelection();
+    const run = agentRun();
+    return run ? { model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: run.thinkingLevel, access: "auto" } : { access: "auto" };
+  };
   const changeSelection = (value: ChatSelection) => {
+    if (agent()) return;
     const current = host();
     if (current) chat.set({ key: current.id, value });
   };
@@ -195,6 +212,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     const options = chosenByAuto ? autoChatOptionsBody(current, selection(), "submit") : chatOptionsBody(current, selection(), "submit");
     const hostEnvironment = runOnHost();
     const chosenDirectory = hostEnvironment ? directory() : "";
+    const started = agent()?.name;
     void action.run(async () => {
       const { api } = session();
       const images = await encodeImages(pasted);
@@ -202,10 +220,11 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         workspaceId: props.workspace.id, modelId: picked.id, title: deriveTitle(typed, picked.name), generateTitle: true,
         ...(foreign() ? { trustedConnectorId: current.id } : {}), ...(hostEnvironment ? { hostEnvironment: true } : {}),
         ...(chosenDirectory ? { hostDirectory: chosenDirectory } : {}), ...(startRepositories().length ? { repositories: startRepositories() } : {}),
+        ...(started ? { agent: started } : {}),
       } });
       const sessionId = result.session.id;
       data.setLastWorkspaceId(props.workspace.id);
-      if (!chosenByAuto) data.rememberChat(current, selection());
+      if (!chosenByAuto && !started) data.rememberChat(current, selection());
       if (message || images.length || attached.length) {
         try {
           const note = await attachments.upload(sessionId, attached);
@@ -244,6 +263,11 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       return { tone: "info", title: "No host takes sessions from you here yet", text: "Enrol a host of your own as one of your devices, or ask a member to share theirs with this workspace under Settings › Hosts, and an owner or admin to accept it.",
         action: settings({ name: "settings", section: "hosts" }, "Hosts", "new-pair-host") };
     }
+    const chosen = agentChoice();
+    if (chosen && !("host" in chosen)) {
+      return chosen.checking ? { tone: "info", title: `Checking where @${agentName()} can run`, text: "A host it runs on hasn't answered yet. It is asked again every two seconds." }
+        : { tone: "warning", title: `@${agentName()} can't run now`, text: `${chosen.lacks.join(". ")}. Its choices are under the workspace's Agents.`, refresh: true };
+    }
     const current = host();
     if (!current) return null;
     if (hostAsking(current)) {
@@ -277,10 +301,21 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   };
   const hostPicker = () => (
     <Picker<string> title="Host" value={host()?.id} onSelect={value => choice.set(value)} placement="bottom"
-      trigger={<Chip small testID="new-host" icon="monitor" label={hostLabel()} disabled={hosts().length < 2 || action.busy()}
+      trigger={<Chip small testID="new-host" icon="monitor" label={hostLabel()} disabled={Boolean(agent()) || hosts().length < 2 || action.busy()}
         tone={host() && !host()!.online ? "warning" : undefined} />}
       options={hosts().map(item => ({ value: item.id, label: item.name, icon: "monitor" as const, hint: `${item.ownerId === user.id ? "Your host" : `${item.ownerName}'s host`} · ${hostState(item)}` }))} />
   );
+  const agentPicker = () => (
+    <Picker<string> title="Agent" value={agent()?.name ?? ""} onSelect={value => agentName.set(value)} placement="bottom"
+      trigger={<Chip small testID="new-agent" icon="sparkles" label={agent() ? `@${agent()!.name}` : "No agent"} disabled={action.busy()} />}
+      options={[{ value: "", label: "No agent", hint: "You choose the host, the model and the reasoning" },
+        ...agents().map(item => ({ value: item.name, label: `@${item.name}`, icon: "sparkles" as const, hint: item.description || undefined }))]} />
+  );
+  const agentModel = () => {
+    const offered = findModel(host(), selection().model);
+    const level = effectiveLevel(offered, selection().thinkingLevel);
+    return offered ? `${offered.name}${level && level !== "off" ? ` · ${levelLabels[level]}` : ""}` : "";
+  };
   const autoModelOption = () => (autoMode.enabled() ? {
     selected: autoModel(), perMessage: true,
     hint: "A model on the host judges each message and picks the model and reasoning for it, as Anthropic's model guide suggests",
@@ -321,9 +356,12 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
           busy={action.busy()} ready={canStart()} minHeight={72} sendLabel="Start session" attachments={attachments}
           placeholder="Describe a task, or start without one"
           hint=""
-          tools={<ChatOptionsBar host={host()} value={selection()} onChange={changeSelection} auto={autoModelOption()} />} />
+          tools={<If when={agent()} else={<ChatOptionsBar host={host()} value={selection()} onChange={changeSelection} auto={autoModelOption()} />}>
+            <Text testID="new-agent-model" style={{ fontSize: text.small, color: palette().muted, paddingHorizontal: 8, numberOfLines: 1 }}>{agentModel()}</Text>
+          </If>} />
         <View testID="new-context" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: 4, columnGap: 2, paddingHorizontal: 4 }}>
           {props.workspacePicker}
+          <If when={agents().length}>{agentPicker()}</If>
           {hostPicker()}
           <If when={hostSessions() && !personal()}>{environmentPicker()}</If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginLeft: "auto" }}>

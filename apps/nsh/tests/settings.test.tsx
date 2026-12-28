@@ -1513,7 +1513,7 @@ describe("settings", () => {
     const tabs: Record<string, string[]> = {
       overview: ["workspace-members", "invite-member", "workspace-overview-advanced"],
       sources: ["workspace-sources", "workspace-sources-advanced"],
-      agents: ["workspace-network", "workspace-github-reach", "workspace-memory", "workspace-agents-advanced"],
+      agents: ["workspace-agents", "workspace-network", "workspace-github-reach", "workspace-memory", "workspace-agents-advanced"],
       tools: ["workspace-extensions", "workspace-mcp-servers", "workspace-tools-advanced"],
       sessions: ["workspace-schedules", "workspace-database", "workspace-sessions-advanced"],
       network: ["workspace-mesh-network", "workspace-network-advanced"],
@@ -2129,6 +2129,65 @@ describe("settings", () => {
     await app.press("id:tool-group-save");
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/tool-groups`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/tool-groups`)).toEqual({ name: "Releasers", tools: ["read", "git", "git_push", "github_merge"] });
+  });
+
+  test("Agents are added with a fallback and only the tools picked, changed under the name they keep, and read by members who don't manage them", async () => {
+    const key = (letter: string) => letter.repeat(43);
+    const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "high"] };
+    const sonnet = { provider: "anthropic", modelId: "claude-sonnet", name: "Claude Sonnet", thinkingLevels: ["off", "low"] };
+    const connectors = [{ ...host, id: key("a"), models: [opus, sonnet] }, { ...host, id: key("b"), name: "build-box", ownerId: "u2", ownerName: "grace", models: [sonnet], workspaceIds: [] }];
+    const reviewer = { name: "reviewer", description: "Reviews pull requests", instructions: "Review only.", tools: ["read", "grep", "tool_of_later"], digest: "d", runs: [{ provider: "anthropic", modelId: "claude-opus", thinkingLevel: "high", host: key("a") }] };
+    const network = { [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors } }, [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [reviewer], admin: true } },
+      [`POST ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [reviewer], admin: true } }, [`PUT ${ORIGIN}/api/workspaces/w1/agents/reviewer`]: { body: { agents: [reviewer], admin: true } } };
+    const app = await openSettings("workspaces", network);
+    await openWorkspace(app, "agents");
+    await app.waitFor("id:agent-reviewer");
+    await app.waitUntil(() => app.texts().some(item => item.startsWith("Claude Opus, high reasoning, on ada-mac")));
+    await app.press("id:new-agent");
+    await app.waitFor("id:agent-editor");
+    expect(app.enabled("id:agent-save")).toBe(false);
+    await app.type("id:agent-name", "Fixer");
+    await app.waitUntil(() => app.texts().some(item => item.startsWith("A name is 1 to 32 lowercase letters")));
+    await app.clear("id:agent-name");
+    await app.type("id:agent-name", "fixer");
+    await app.type("id:agent-instructions", "Fix it.");
+    const pick = async (id: string, option: string) => { await app.press(`id:${id}`); await app.waitFor(`text:${option}`); await app.press(`text:${option}`); };
+    await pick("agent-run-model-0", "Claude Opus");
+    await pick("agent-run-level-0", "High");
+    await app.press("id:agent-run-add");
+    await app.waitFor("id:agent-run-1");
+    expect(app.enabled("id:agent-save")).toBe(false);
+    await pick("agent-run-model-1", "Claude Sonnet");
+    await pick("agent-run-host-1", "build-box");
+    await app.press("id:agent-every-tool");
+    await app.waitFor("id:agent-tools-note");
+    await app.press("id:tool-github_merge");
+    await app.waitUntil(() => app.enabled("id:agent-save"));
+    await app.press("id:agent-save");
+    await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/agents`) !== undefined);
+    const added = bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/agents`);
+    expect({ ...added, tools: undefined }).toEqual({ name: "fixer", description: "", instructions: "Fix it.", tools: undefined,
+      runs: [{ provider: "anthropic", modelId: "claude-opus", thinkingLevel: "high" }, { provider: "anthropic", modelId: "claude-sonnet", host: key("b") }] });
+    expect(added.tools.includes("git_push")).toBe(true);
+    expect(added.tools.includes("github_merge")).toBe(false);
+
+    await app.waitUntil(() => !app.shows("id:agent-editor"));
+    await app.press("id:agent-menu-reviewer");
+    await app.waitFor("id:agent-edit-reviewer");
+    await app.press("id:agent-edit-reviewer");
+    await app.waitFor("id:agent-editor");
+    expect(app.shows("id:agent-name")).toBe(false);
+    await app.press("id:tool-write");
+    await app.press("id:agent-save");
+    await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/agents/reviewer`) !== undefined);
+    expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/agents/reviewer`)).toEqual({ description: "Reviews pull requests", instructions: "Review only.", tools: ["read", "grep", "write", "tool_of_later"], runs: reviewer.runs });
+    app.dispose();
+
+    const member = await openSettings("workspaces", { ...network, [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [reviewer], admin: false } } });
+    await openWorkspace(member, "agents");
+    await member.waitFor("id:agent-reviewer");
+    expect(member.shows("id:new-agent")).toBe(false);
+    expect(member.shows("id:agent-menu-reviewer")).toBe(false);
   });
 
   test("Hosts lets the owner share build caches by role once confirmed, with a size limit in GiB", async () => {

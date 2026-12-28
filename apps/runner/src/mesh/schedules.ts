@@ -1,3 +1,4 @@
+import { handOnRefusal, handsOn } from "../../../../packages/shared/src/workspace-agents.js";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -363,6 +364,8 @@ export class HostSchedules {
     const own = (await this.#read()).schedules.find(item => item.id === scheduleId && item.workspace === open.workspace && item.session === null && item.owner === person);
     const home = own?.origin && own.origin !== session.id ? await this.host.session(own.origin) ?? session : session;
     if (action === "delete") return { deleted: await this.remove(home, person, scheduleId!) };
+    const agent = handsOn(session.agent);
+    if (agent && home.id !== session.id) throw new RunnerError(403, handOnRefusal(agent, "it changes no schedule another session made, whose runs may have other tools"));
     return { schedule: await this.update(home, person, scheduleId!, fields, true) };
   }
 
@@ -370,6 +373,8 @@ export class HostSchedules {
     const database = this.host.database?.bind(this.host);
     if (!database) throw new RunnerError(501, "This host keeps no workspace schedules: leave out run_in workspace.");
     if (action === "delete") return { deleted: ((await database(session, person, "schedule-remove", { id: scheduleId })) as { deleted: string }).deleted };
+    const agent = handsOn(session.agent);
+    if (agent) throw new RunnerError(403, handOnRefusal(agent, "it makes and changes no schedule of the workspace, whose runs aren't held to them: run_in session or child keeps to them"));
     const fields = this.#fields(input);
     if (fields.runIn !== undefined) throw new RunnerError(400, "A workspace schedule always runs in a new session of its own: leave out run_in, or make it anew in this session.");
     const change: Record<string, unknown> = {};
