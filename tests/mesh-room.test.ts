@@ -101,8 +101,12 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
   await assert.rejects(act("thread", { id: tasked.id, thread: moved }, ANA), turned(403, /Only the author/));
   await assert.rejects(act("thread", { id: tasked.id, thread: { ...moved, agent: "other" } }, BO), turned(400, /isn't a thread/));
   assert.deepEqual((await act<{ message: RoomMessage }>("thread", { id: tasked.id, thread: moved }, BO)).message.threads, [moved]);
+  const given = { ...moved, given: true };
+  assert.deepEqual((await act<{ message: RoomMessage }>("thread", { id: tasked.id, thread: given }, BO)).message.threads, [given]);
+  await assert.rejects(act("thread", { id: tasked.id, thread: threads[0] }, BO), turned(409, /given this task already/), "a task that arrived is given to no second session");
+  assert.equal((await post("@reviewer now", BO, { threads: [{ ...threads[0], given: true }] })).threads![0]!.given, undefined, "a new message's threads have no task yet");
   const gone = (await act<{ message: RoomMessage }>("delete", { id: tasked.id }, ANA)).message;
-  assert.deepEqual([gone.text, gone.threads, gone.replyTo, typeof gone.deletedAt], ["", [moved], first.id, "string"], "a deleted message keeps its place and its threads, and loses its text");
+  assert.deepEqual([gone.text, gone.threads, gone.replyTo, typeof gone.deletedAt], ["", [given], first.id, "string"], "a deleted message keeps its place and its threads, and loses its text");
   await assert.rejects(act("edit", { id: tasked.id, text: "Back" }, BO), turned(409, /was deleted/));
 
   for (let count = 0; count < roomLimits.partMessages + 60; count++) await post(`Message ${count}`);
@@ -119,7 +123,7 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
     seen.unshift(...older.messages);
     more = older.more;
   }
-  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [roomLimits.partMessages + 65, roomLimits.partMessages + 65, first.id], "paging back reaches every message once");
+  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [roomLimits.partMessages + 66, roomLimits.partMessages + 66, first.id], "paging back reaches every message once");
   await assert.rejects(act("entries", { before: messageId() }), turned(404, /no such message/));
 
   rooms = open();
@@ -288,14 +292,16 @@ test("members on different hosts talk in a workspace's room, and one who mention
   const lost = messageId();
   await call(bo.api, "POST", `${room}/messages`, { id: lost, text: "@reviewer and that?", agents });
   const untold = async (door: Pick<App, "api">) => (await door.api<RoomView>(`${room}/messages`)).messages.find(item => item.id === lost)?.threads?.[0];
-  const failed = await until(() => untold(bo), found => found?.state === "not-started" && found.record !== undefined, "a session that was started without its task being said to be not started");
+  const failed = await until(() => untold(bo), found => found?.record?.activity === "idle", "a session that was started without its task being said to be not started");
+  assert.equal(failed!.state, "not-started", "though its host lists it as idle");
   assert.match(failed!.error!, /wasn't taken in time/);
   bo.client.act = deliver;
   const reopened = createMeshDoor({ client: bo.client, askMs: 2_000 });
-  const found = await until(() => untold(reopened), item => item?.record !== undefined, "an app that starts again finding the session");
+  const found = await until(() => untold(reopened), item => item?.record?.activity === "idle", "an app that starts again finding the session");
   assert.deepEqual([found?.state, found?.error], ["not-started", undefined], "an app that stopped between the two steps says so too");
   assert.equal((await call<{ sessionId: string }>(reopened.api, "POST", `${room}/messages/${lost}/threads/reviewer`, agents[0])).sessionId, found!.sessionId, "Start gives that session its task");
-  await until(() => untold(ana), item => item?.state === "started" && item.record?.activity === "done", "the thread doing it");
+  await until(() => untold(ana), item => item?.state === "started" && item.record?.activity === "done" && item.given === true, "the thread doing it, and the room saying that it has its task");
+  await assert.rejects(call(bo.api, "POST", `${room}/messages/${lost}/threads/reviewer`, agents[0]), refused(409, "refused", /given this task already/), "and it is given once");
   assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${found!.sessionId}/view`)).view.entries.filter(entry => entry.role === "user").length, 1);
 
   const sessionCount = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.length;

@@ -100,7 +100,12 @@ describe("what a room's message says", () => {
     expect(threadStatus({ ...thread, state: "not-started" }, undefined, posted)).toMatchObject({ label: "Not started", startable: true });
     expect(threadStatus({ ...thread, state: "not-started" }, undefined, ago(0))).toMatchObject({ label: "Starting", startable: false });
     expect(threadStatus({ ...thread, state: "not-started", error: "Refused" }, undefined, ago(0))).toMatchObject({ label: "Not started", startable: true });
-    const { activity: _activity, ...untold } = sessionRecord;
+    const { activity: _activity, ...cached } = sessionRecord;
+    const untold = { ...sessionRecord, activity: "idle" };
+    expect(threadStatus({ ...thread, state: "unknown" }, cached as never, posted).startable).toBe(false);
+    expect(threadStatus({ ...thread, state: "not-started", given: true }, cached as never, posted).startable).toBe(false);
+    expect(threadStatus({ ...thread, state: "started", given: true }, untold as never, posted)).toMatchObject({ label: "Idle", startable: false });
+    expect(threadStatus({ ...thread, state: "unknown", given: true }, undefined, posted)).toMatchObject({ label: "Host not reached", startable: false });
     expect(threadStatus({ ...thread, state: "not-started", error: "Refused" }, untold as never, ago(0))).toMatchObject({ label: "Not started", startable: true });
     expect(threadStatus({ ...thread, state: "not-started" }, untold as never, posted)).toMatchObject({ label: "Not started", startable: true });
     expect(threadStatus({ ...thread, state: "not-started" }, untold as never, ago(0))).toMatchObject({ label: "Starting", startable: false });
@@ -187,8 +192,7 @@ describe("a workspace's room", () => {
     await app.press(`id:room-thread-start-${thread.sessionId}`);
     await app.waitUntil(() => asked(app, "POST", start).length === 1);
     expect(asked(app, "POST", start)[0]).toEqual({ modelId: `${key("b")}/anthropic/claude-opus`, thinkingLevel: "high" });
-    const { activity: _activity, ...untold } = sessionRecord;
-    const lost = await room(listed({ ...stopped, threads: [{ ...thread, state: "not-started", error: "The task wasn't taken", record: { ...untold, id: thread.sessionId } }] }), {}, { "pikibun.roomHosts": JSON.stringify([`u1 u2 ${key("b")}`]) });
+    const lost = await room(listed({ ...stopped, threads: [{ ...thread, state: "not-started", error: "The task wasn't taken", record: { ...sessionRecord, id: thread.sessionId, activity: "idle" } }] }), {}, { "pikibun.roomHosts": JSON.stringify([`u1 u2 ${key("b")}`]) });
     await lost.waitFor("text:The task wasn't taken");
     await lost.press(`id:room-thread-start-${thread.sessionId}`);
     await lost.waitUntil(() => asked(lost, "POST", start).length === 1);

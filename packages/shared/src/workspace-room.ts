@@ -18,6 +18,7 @@ export interface RoomThread {
   agent: string;
   host: string;
   session: string;
+  given?: true;
 }
 
 export interface RoomMessage {
@@ -61,8 +62,8 @@ export const roomHome = (settings: Readonly<Record<string, Json>>): RoomHome | u
 
 export function parseRoomThread(value: unknown): RoomThread | undefined {
   const input = record(value);
-  return input && only(input, ["agent", "host", "session"]) && validAgentName(input.agent) && typeof input.host === "string" && DEVICE_KEY.test(input.host)
-    && typeof input.session === "string" && THREAD_SESSION.test(input.session) ? { agent: input.agent, host: input.host, session: input.session } : undefined;
+  return input && only(input, ["agent", "host", "session", "given"]) && (input.given === undefined || input.given === true) && validAgentName(input.agent) && typeof input.host === "string" && DEVICE_KEY.test(input.host)
+    && typeof input.session === "string" && THREAD_SESSION.test(input.session) ? { agent: input.agent, host: input.host, session: input.session, ...(input.given ? { given: true as const } : {}) } : undefined;
 }
 
 function parseThreads(value: unknown): RoomThread[] | undefined {
@@ -134,7 +135,7 @@ export function roomPost(body: unknown, rights: RoomRights, at: string, find: (i
   }
   if (people.some(person => !rights.member(person))) throw new RoomRefusal(400, "A message mentions only members of the workspace.");
   if (input.replyTo !== undefined && (!validRoomMessageId(input.replyTo) || !find(input.replyTo))) throw new RoomRefusal(404, "The message it answers isn't in this room.");
-  return { known: false, message: { id: input.id, author: rights.person, at, text, ...(input.replyTo !== undefined ? { replyTo: input.replyTo as string } : {}), ...(people.length ? { people } : {}), ...(threads.length ? { threads } : {}) } };
+  return { known: false, message: { id: input.id, author: rights.person, at, text, ...(input.replyTo !== undefined ? { replyTo: input.replyTo as string } : {}), ...(people.length ? { people } : {}), ...(threads.length ? { threads: threads.map(({ given: _given, ...thread }) => thread) } : {}) } };
 }
 
 const NO_MESSAGE = "This room has no such message.";
@@ -162,8 +163,12 @@ export function roomThread(message: RoomMessage | undefined, body: unknown, righ
   if (message.author !== rights.person) throw new RoomRefusal(403, "Only the author of a message starts the threads of the agents it mentions.");
   if (message.deletedAt) throw new RoomRefusal(409, "That message was deleted.");
   const thread = parseRoomThread(record(body)?.thread);
-  if (!thread || !message.threads?.some(item => item.agent === thread.agent)) throw new RoomRefusal(400, "That isn't a thread of an agent this message mentions.");
-  return { ...message, threads: message.threads.map(item => (item.agent === thread.agent ? thread : item)) };
+  const threads = message.threads ?? [];
+  const held = threads.find(item => item.agent === thread?.agent);
+  if (!thread || !held) throw new RoomRefusal(400, "That isn't a thread of an agent this message mentions.");
+  if (held.given && (held.host !== thread.host || held.session !== thread.session)) throw new RoomRefusal(409, `@${thread.agent} was given this task already.`);
+  if (held.given) return message;
+  return { ...message, threads: threads.map(item => (item.agent === thread.agent ? thread : item)) };
 }
 
 export const shownRoomMessage = (message: RoomMessage): RoomMessage => ({ ...message, text: redactSecrets(message.text).slice(0, roomLimits.text) });

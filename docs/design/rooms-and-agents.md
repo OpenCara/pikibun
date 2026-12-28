@@ -227,7 +227,7 @@ of its threads, and none of their transcripts.
 | `text` | At most 8,000 characters, as Markdown |
 | `replyTo` | A message it answers |
 | `people` | The members it mentions, by their ID |
-| `threads` | For each agent mentioned, by its name, the session it started: its host and ID |
+| `threads` | For each agent mentioned, by its name, the session it started: its host and ID, and `given` once it has the task |
 | `editedAt`, `deletedAt` | An edit keeps the ID. A deleted message keeps its place and loses its text |
 
 The sender's app reads the mentions from the text as it is sent, by the names it offered while it was typed. Those in
@@ -252,7 +252,7 @@ session's view does, so the stream would have been a second way to do what the l
 | `post` | Everyone but viewers | A message |
 | `edit` | Its author | New text |
 | `delete` | Its author, an owner or an admin | Takes the text away |
-| `thread` | Its author | Another host and session for an agent whose thread hasn't started |
+| `thread` | Its author | Another host and session for an agent whose thread hasn't started, or that it has its task |
 
 Secrets in a message are redacted as they are in a transcript, before it leaves the home.
 
@@ -388,8 +388,10 @@ agent's instructions.
   sessions. A part that can't be read stops the room with a message that says so, and nothing is written over it.
 - **A workspace that was handed over keeps its room.** Its new log names the same home, and the parts stay named by the
   earlier log. The home reads them as one room with its new parts, once that log says it continues as this one.
-- **A thread counts as started once its session has worked.** One that was made and never got its task says **Not
-  started**, also after the app was closed in between, and **Start** gives that session the task.
+- **The room says which threads have their task.** Once a session took it, the author's app marks the thread (`given`),
+  and the home then gives that agent's thread to no other session. A session without the mark that its host reports as
+  idle never got the task: its card says **Not started**, also after the app was closed in between, and **Start** gives
+  that session the task. A listing kept from before says nothing of a session's activity, so it offers no **Start**.
 - **The app's part** is `packages/client/src/mesh-room.ts`. It asks a host whether it knows `room` before it makes it
   the home, posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
   that doesn't answer.

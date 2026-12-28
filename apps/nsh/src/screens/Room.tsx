@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, List, signal, Storage, Text, untracked, View, type ListRef } from "nsh";
 import { Button as BaseButton, TextView } from "nsh/base";
-import { untasked, type RoomHostRow, type RoomInfo, type RoomMessageView, type RoomThreadView, type RoomView } from "../../../../packages/client/src/mesh-room";
+import { tasked, type RoomHostRow, type RoomInfo, type RoomMessageView, type RoomThreadView, type RoomView } from "../../../../packages/client/src/mesh-room";
 import { randomToken } from "../../../../packages/shared/src/mesh-keys";
 import { chooseAgentRun, type AgentChoice, type WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import type { RoomMessage } from "../../../../packages/shared/src/workspace-room";
@@ -41,11 +41,12 @@ function parseTrusted(raw: string | null | undefined): string[] {
 }
 
 export function threadStatus(thread: RoomThreadView, record: SessionRecord | undefined, posted: string, now = Date.now()): SessionStatus & { startable: boolean } {
-  if (record && !untasked(record)) return { ...sessionStatus(record), startable: false };
-  const missing = thread.state === "not-started" || record !== undefined;
+  if (record && tasked(thread, record)) return { ...sessionStatus(record), startable: false };
+  if (thread.given) return { tone: "neutral", label: "Host not reached", startable: false };
+  const missing = thread.state === "not-started" || record?.activity === "idle";
   if (thread.state === "starting" || (missing && !thread.error && now - Date.parse(posted) < STARTING_MS)) return { tone: "running", label: "Starting", startable: false };
   if (missing) return { tone: "warning", label: "Not started", startable: true };
-  return { tone: "neutral", label: "Host not reached", startable: false };
+  return record ? { ...sessionStatus(record), startable: false } : { tone: "neutral", label: "Host not reached", startable: false };
 }
 
 export function Room(props: { workspace: Workspace; openSession: (id: string) => void; go: (route: PageRoute) => void }) {

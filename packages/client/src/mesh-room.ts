@@ -68,7 +68,8 @@ const invalid = (message: string): ApiError => new ApiError(400, "invalid_input"
 const hostRow = (host: WorkspaceHost): RoomHostRow => ({ device: host.device, name: host.name, owner: host.owner ?? "A member", yours: host.yours });
 const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
-export const untasked = (record: Pick<SessionRecord, "status" | "activity">): boolean => record.status !== "archived" && record.activity === undefined;
+export const tasked = (thread: Pick<RoomThread, "given">, record: Pick<SessionRecord, "status" | "activity">): boolean =>
+  thread.given === true || record.status === "archived" || (record.activity !== undefined && record.activity !== "idle");
 
 export function lastReply(view: Pick<SessionView, "entries" | "conversations">): string | null {
   const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
@@ -108,7 +109,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const sessionId = meshSessionName(item.session, item.host);
       const session = known.get(sessionId);
       const now = starting.get(key(message.id, item.agent));
-      return { ...item, sessionId, hostName: names.get(item.host) ?? "A host no longer here", state: session && !untasked(session) ? "started" : now && !now.error ? "starting" : session || listed.has(item.host) || now?.error ? "not-started" : "unknown",
+      return { ...item, sessionId, hostName: names.get(item.host) ?? "A host no longer here", state: session && tasked(item, session) ? "started" : item.given ? "unknown" : now && !now.error ? "starting" : now?.error || (session ? session.activity === "idle" : listed.has(item.host)) ? "not-started" : "unknown",
         ...(now?.error ? { error: now.error } : {}), ...(session ? { record: session } : {}) };
     };
     return { ...page, messages: page.messages.map(({ threads, ...message }) => ({ ...message, ...(threads ? { threads: threads.map(item => thread({ ...message, threads }, item)) } : {}) })) };
@@ -146,6 +147,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const sent = await client.act(address, thread.session, "submit", { content, requestId: `room-${message.id}`, options: { model: chosen.model, ...(chosen.thinkingLevel ? { thinkingLevel: chosen.thinkingLevel } : {}) } });
       const said = (sent.body as { error?: unknown } | null)?.error;
       if (sent.status >= 400 && !(sent.status === 409 && typeof said === "string" && said.startsWith("requestId reused"))) throw new ApiError(sent.status, "refused", typeof said === "string" ? said : "The session's host refused the task.");
+      await ask(held, "thread", { id: message.id, thread: { agent: thread.agent, host: thread.host, session: thread.session, given: true } }).catch(() => undefined);
       starting.delete(at);
     } catch (error) {
       starting.set(at, { error: error instanceof Error ? error.message : "The session couldn't be started." });
@@ -253,6 +255,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       if (found.message.author !== await options.person()) throw new ApiError(403, "refused", "Only the author of a message starts the threads of the agents it mentions.");
       let thread = found.message.threads?.find(item => item.agent === agent);
       if (!thread || found.message.deletedAt) throw new ApiError(404, "not_found", "This message mentions no such agent.");
+      if (thread.given) throw new ApiError(409, "refused", `@${agent} was given this task already: its thread is on the host that took it.`);
       if (thread.host !== chosen.host.device) {
         thread = { agent, host: chosen.host.device, session: newSessionId() };
         await ask(held, "thread", { id, thread });
