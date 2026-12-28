@@ -8,6 +8,7 @@ import { themePreference, type ThemePreference } from "../theme";
 import { AppUpdateRows } from "../components/AppUpdate";
 import { Note, Row, Section, Segmented } from "../ui";
 import { SectionPage, type SectionProps } from "./parts";
+import { TranslationSettings } from "./translation";
 
 const KEY = "pikibun.appearance";
 
@@ -60,7 +61,8 @@ export function Appearance(_props: SectionProps) {
               value={languagePreference()} options={languageOptions()} onChange={value => chooseLanguage(value)} />
           </View>} />
       </Section>
-      <Note testID="appearance-shared">The theme and the language are your private preferences: they go to your other devices through your own hosts, and into your backup, and nobody else sees them.</Note>
+      <TranslationSettings />
+      <Note testID="appearance-shared">The theme, the language and how messages are translated are your private preferences: they go to your other devices through your own hosts, and into your backup, and nobody else sees them.</Note>
       <Section title="This app" testID="appearance-this-app">
         <AppUpdateRows />
         <Row testID="app-platform" title="Platform" trailing={`${platform.os} ${platform.version} · ${inTerminal ? "terminal" : platform.desktop ? "desktop" : platform.idiom}`} />

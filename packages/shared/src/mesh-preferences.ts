@@ -5,10 +5,11 @@ import type { MeshKeep } from "./mesh-storage.js";
 import { validateUserEnv } from "./policy.js";
 import { personalInstructionsLimit } from "./host-extensions.js";
 import { parseHostDefaults, type HostDefaults } from "./host-config.js";
+import { parseTranslationPreference, type TranslationPreference } from "./translations.js";
 import { thinkingLevels, type ThinkingLevel } from "./types.js";
 
 export const PREFERENCES_FILE = "preferences.json";
-export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions", "chat", "hostDefaults"] as const;
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions", "chat", "hostDefaults", "translation"] as const;
 export type PreferenceName = (typeof preferenceNames)[number];
 export const themes = ["light", "dark", "pikibun"] as const;
 export type Theme = (typeof themes)[number];
@@ -22,6 +23,7 @@ export interface Preferences {
   instructions?: string | null;
   chat?: ChatDefault | null;
   hostDefaults?: HostDefaults | null;
+  translation?: TranslationPreference | null;
 }
 
 export interface ChatDefault {
@@ -31,7 +33,7 @@ export interface ChatDefault {
   thinkingLevel?: ThinkingLevel;
 }
 
-export type PreferenceValue = Theme | string | string[] | Record<string, string> | ChatDefault | HostDefaults;
+export type PreferenceValue = Theme | string | string[] | Record<string, string> | ChatDefault | HostDefaults | TranslationPreference;
 
 export interface KeptPreference {
   value: PreferenceValue | null;
@@ -85,6 +87,7 @@ export function preferenceValue(name: PreferenceName, value: unknown): Preferenc
   if (name === "instructions") return typeof value === "string" && value.trim() && value.length <= personalInstructionsLimit && !value.includes("\0") ? value : undefined;
   if (name === "chat") return chatDefault(value);
   if (name === "hostDefaults") return parseHostDefaults(value);
+  if (name === "translation") return parseTranslationPreference(value);
   return workspaceList(value);
 }
 

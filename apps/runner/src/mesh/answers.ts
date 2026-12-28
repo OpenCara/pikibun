@@ -20,6 +20,7 @@ export function shapedAnswer(action: string, answer: unknown): unknown {
     return files && files.type === "file" ? { ...value, files: redactedText(files, "text", true) } : value;
   }
   if (action === "changes") return { ...value, changes: redactLocalChanges(checkLocalChanges(value.changes)) };
+  if (action === "translate") return redactedText(value, "text", false);
   if (action === "artifacts") {
     const artifact = record(value.artifact);
     if (artifact) return { ...value, artifact: redactedText(redactedText(artifact, "content", true), "title", false) };

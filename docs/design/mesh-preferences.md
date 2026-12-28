@@ -93,6 +93,7 @@ device.
 | The person's own instructions | Yes, `instructions` | The same |
 | The host, model and reasoning level chosen last | Yes, `chat` | A new session starts with them on whichever device the person picks up |
 | Host settings for all of the person's hosts | Yes, `hostDefaults` | Set once rather than on each host |
+| The model and language messages are translated with | Yes, `translation` | A person reads one language, whichever device they read on |
 | Whether Auto chose, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
 | Notifications on this device, its push registration | No | A device's own |
 | Local hosts, the command's updates | No | A computer's own |

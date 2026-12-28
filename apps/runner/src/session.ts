@@ -85,6 +85,8 @@ import { SessionSkills, type Skill } from "./session/skills.js";
 import { EXTENSION_SKILL_COPIES, EXTENSION_SKILLS_DIRECTORY, ExtensionSkillFiles } from "./session/extension-skills.js";
 import { autoModelRequest, chooseAutoModel, messageText } from "./session/auto-model.js";
 import { titleRequestInput, titleTimeoutMs, writeTitle } from "./session/titles.js";
+import { translate, translationTimeoutMs } from "./session/translations.js";
+import { parseTranslationRequest, translationLimits, type TranslationModel } from "../../../packages/shared/src/translations.js";
 import type { AutoRunChoice } from "../../../packages/shared/src/auto-dispatch.js";
 import type { AutoModelRequest } from "../../../packages/shared/src/types.js";
 import {
@@ -281,6 +283,7 @@ export class RunnerSession {
   readonly #sudo: SudoPrompts | undefined;
   #sudoOffered = false;
   readonly #titles = new Set<AbortController>();
+  readonly #translations = new Set<AbortController>();
   #warmers: CacheWarmers | undefined;
   #releases: ProviderReleases | undefined;
   readonly #warmingSettings = cachedSettings(async (): Promise<SessionCacheWarming> =>
@@ -1288,6 +1291,38 @@ export class RunnerSession {
     }
   }
 
+  private async translationModel({ provider, modelId }: TranslationModel) {
+    const refused = () => new RunnerError(422, `This session's host doesn't offer ${provider}/${modelId}, the model chosen for translations, so nothing was translated`);
+    const resolved = this.config.resolveModels
+      ? await this.config.resolveModels({ ...this.binding.model, provider, modelId }, { binding: this.binding, use: "choose" }).catch(() => { throw refused(); })
+      : { models: this.models, provider, modelId };
+    const model = resolved.provider === provider && resolved.modelId === modelId && !("unavailable" in resolved && resolved.unavailable) ? resolved.models.getModel(provider, modelId) : undefined;
+    if (!model || !await this.offers({ provider, modelId })) throw refused();
+    return { models: resolved.models, model };
+  }
+
+  async translate(ticket: RunnerTicket, input: unknown): Promise<{ text: string }> {
+    this.assertTicket(ticket);
+    const request = parseTranslationRequest(input);
+    if (!request) throw new RunnerError(400, `A translation takes a message of at most ${translationLimits.text} characters, a language and a model`);
+    await this.authorize(ticket.actorId, "write", ticket.policyVersion);
+    if (this.closing) throw new RunnerError(503, "Session is closing");
+    if (this.#translations.size >= translationLimits.atOnce) throw new RunnerError(429, "This session is already translating several messages: try again in a moment");
+    const controller = new AbortController();
+    this.#translations.add(controller);
+    try {
+      const { models, model } = await this.translationModel(request);
+      const reply = await translate(models, model, request, AbortSignal.any([controller.signal, AbortSignal.timeout(translationTimeoutMs)]));
+      const used = reply.usage;
+      const shared = this.#shared;
+      if (used && !controller.signal.aborted) await shared.commit(async tx => { await recordUsage(tx, shared.id, "models", used.key, used.usage); }, context);
+      if ("failure" in reply) throw new RunnerError(502, reply.failure);
+      return { text: reply.text };
+    } finally {
+      this.#translations.delete(controller);
+    }
+  }
+
   async tunnelAction(ticket: RunnerTicket, input: unknown): Promise<{ stopped: boolean; url?: string }> {
     this.assertTicket(ticket);
     if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "action" && key !== "reason")
@@ -1915,6 +1950,7 @@ export class RunnerSession {
   async close({ abortPushes = true }: { abortPushes?: boolean } = {}): Promise<void> {
     this.closing = true;
     for (const title of this.#titles) title.abort();
+    for (const translation of this.#translations) translation.abort();
     this.#wholeResults.dropResults();
     this.#repositories.reset();
     this.#opened = false;

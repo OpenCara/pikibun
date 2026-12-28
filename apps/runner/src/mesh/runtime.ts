@@ -92,7 +92,7 @@ export interface SessionStart {
   clones?: StartClone[];
 }
 
-export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "fork" | "backup">
+export type RuntimeAction = Extract<SessionAction, "ask" | "submit" | "stop" | "withdraw" | "files" | "changes" | "revert" | "upload" | "image" | "artifacts" | "resources" | "restart" | "sudo" | "tunnel" | "title" | "translate" | "fork" | "backup">
   | "pack" | "unpack";
 
 export interface SessionRuntime {
