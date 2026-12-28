@@ -184,6 +184,8 @@ function savedText(saved: SavedFile): string {
   if (saved.how === "downloaded") return `Your browser saved ${saved.name}, in its downloads.`;
   if (saved.how === "shared") return `${saved.name} was handed to where you chose.${saved.path ? ` A copy is kept in this app's data folder: ${saved.path}` : ""}`;
   if (saved.how === "kept") return `${saved.name} was written to this app's data folder: ${saved.path}. Copy it somewhere that isn't this device.`;
+  if (saved.how === "chosen") return `${saved.name} was saved as ${saved.path}. Keep it somewhere that isn't this device.`;
+  if (saved.cancelled) return `${saved.name} wasn't saved, as no place was chosen for it: make a new backup, or copy it, and keep it as a file named so.`;
   if (saved.why) return `Saving ${saved.name} failed (${saved.why}): copy it, and keep it as a file named so.`;
   return `This app has no folder to write ${saved.name} to, and nothing to hand it to: copy it, and keep it as a file named so.`;
 }

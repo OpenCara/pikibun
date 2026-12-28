@@ -2,8 +2,6 @@
 mod connection;
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoint;
-#[cfg(target_os = "ios")]
-mod ios_symbols;
 #[cfg(not(target_arch = "wasm32"))]
 mod networks;
 #[cfg(not(target_arch = "wasm32"))]

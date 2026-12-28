@@ -826,7 +826,7 @@ jobs:
         if: failure()
         with:
           name: ios-cargo-lock
-          path: apps/nsh/.nsh/rust/Cargo.lock
+          path: apps/nsh/.nsh/rust-describe/Cargo.lock
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7

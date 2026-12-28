@@ -2,8 +2,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-export const REALM_FRAME = "(document.body??document.documentElement).append(b);let d=b.contentWindow";
-export const CONTROLLED_REALM_FRAME = "b.srcdoc=`<!doctype html><title></title>`,(document.body??document.documentElement).append(b);await new Promise(e=>b.addEventListener(`load`,e,{once:!0}));let d=b.contentWindow";
+export const REALM_FRAME = "(document.body??document.documentElement).append(x);let f=x.contentWindow";
+export const CONTROLLED_REALM_FRAME = "x.srcdoc=`<!doctype html><title></title>`,(document.body??document.documentElement).append(x);await new Promise(e=>x.addEventListener(`load`,e,{once:!0}));let f=x.contentWindow";
 
 export function controlledRealm(source) {
   if (source.split(REALM_FRAME).length !== 2) {
