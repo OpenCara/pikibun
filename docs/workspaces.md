@@ -4,7 +4,7 @@ Your [personal sessions](#your-private-workspace), which are in no workspace, ar
 
 - **Overview**: **General**, **Setup** (until a source is added, a host is online and a session started), **Members** and **Leave**, or **Hand over** for the workspace's first owner. Under **Advanced settings**: **Data export**, and for owners and admins **Presets**, still listed though [presets are gone](#what-a-new-workspace-starts-with).
 - **Sources**: the **Git repositories** and **Documents** sessions work on. Under **Advanced settings**: **Connections**, the accounts members lend the workspace, and **Push access**, still listed though push identities went with the Pikibun server: a session pushes with its owner's own token, or with an account a member lent the workspace (see [Tokens for Git hosts](hosts.md#tokens-for-git-hosts) and [Sharing a host](hosts.md#sharing-a-host)).
-- **Agents**: what agents can reach and remember. **Network access**, **Your GitHub reach** (each member's own choice of whether their own messages may act on [any GitHub repository they can access](github.md#repositories-outside-the-workspace)), **Workspace memory** (the instructions and memory every session starts with, and the notes agents propose for it: see [Workspace memory](extensions.md#workspace-memory-pikimemory)) and **Your Auto models** (the models you let [Auto](extensions.md#auto-mode-pikiauto-mode) choose for your own messages). Under **Advanced settings**: **Sub-task sessions**.
+- **Agents**: the workspace's own [agents](#agents), and what agents can reach and remember. **Agents**, **Network access**, **Your GitHub reach** (each member's own choice of whether their own messages may act on [any GitHub repository they can access](github.md#repositories-outside-the-workspace)), **Workspace memory** (the instructions and memory every session starts with, and the notes agents propose for it: see [Workspace memory](extensions.md#workspace-memory-pikimemory)) and **Your Auto models** (the models you let [Auto](extensions.md#auto-mode-pikiauto-mode) choose for your own messages). Under **Advanced settings**: **Sub-task sessions**.
 - **Tools**: what sessions can call. **Extensions** and **Remote MCP servers and HTTP APIs**. Under **Advanced settings**: **Tool groups** and **Members' tools**.
 - **Sessions**: how sessions run and are kept. **Schedules**, **Transcripts** and **Database** (which host keeps the workspace's database: its memory and its [schedules](#schedules)). Under **Advanced settings**: **Attachments**, **Prompt cache** (whether hosts [keep sessions' prompt caches warm](models-and-tools.md#prompt-cache-warming)), **Archived sessions** (whether their files are [packed automatically](backups.md#packing-archived-sessions)) and **Build caches**, still listed though build caches went with the Pikibun server: no host keeps one, and a session builds from what its sandbox holds.
 - **Network**: the workspace as a network. **Network** (its ID, its members' devices and which hosts answer, and, for owners and admins, requests to join). Under **Advanced settings**: **Relays** (the relays its members' devices use: see [Relays](relays.md)).
@@ -59,6 +59,26 @@ Every session is visible to every member of its workspace; there are no private 
 | Export the workspace | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Create, change and delete tool groups; choose the group of collaborators, members and viewers | ✓ | ✓ | | | |
 | Make a tool group for owners and admins, and put one of them in it | ✓ | | | | |
+| Add, change and remove the workspace's [agents](#agents) | ✓ | ✓ | | | |
+| Start a session as one of them | ✓ | ✓ | ✓ | ✓ | |
+
+## Agents
+
+An **agent** is a name, such as `@reviewer`, for instructions, tools, and the models, reasoning and hosts it runs on. Members choose one when they [start a session](sessions.md#starting-a-session). The session is still theirs: it runs as them, with their own Git account, on a host that takes their sessions.
+
+Owners and admins add them under **Settings → Workspaces →** the workspace **→ Agents → New agent**:
+
+- **Name**: 1 to 32 lowercase letters, digits and dashes, starting with a letter. It can't be changed later.
+- **Description**: a line shown where members choose an agent.
+- **Instructions**: what it is told in every message, at most 12 KiB. They come after the session's own rules and before the [workspace memory](extensions.md#workspace-memory-pikimemory). Every member can read them, so never put a secret there.
+- **Runs on**: up to eight choices of a model, a host and a reasoning level, in order. The first that can run when the session starts is used, so an agent on a laptop that is asleep runs on its next choice. **Any host that offers it** takes the host with the fewest sessions at work. Naming a host gives nobody access to it: a member's host takes other people's sessions only once it is [shared with the workspace](hosts.md#sharing-a-host).
+- **Tools**: every tool, or only those you pick. An agent's tools only narrow. A message runs a tool where the agent, the session owner's [tool group](#tool-groups) and the sender's all have it, and an agent without the tools that write to GitHub gives `gh` no write access either.
+
+The tools you pick from are Pikibun's own. The tools of other extensions and of MCP servers stay on for every agent, so one that looks read-only may still have one that writes: switch those under **Extensions**.
+
+A session keeps the agent as it was when it started, also when it is moved, restored or forked. Changing or removing an agent is for sessions started after. A session's **Details** shows which agent it was started as. Someone who writes in the session may still choose another model for a message.
+
+A workspace has at most 50 agents. They are settings of its log, so a host that was off when one changed says so and starts no session as it until it has caught up. Hosts need a connector that knows agents: the app doesn't start one on an older host, where it would run without its instructions and tools, and names the host as one to update. Agents can't be chosen yet in a schedule, or by an agent that starts a session ([what comes next](design/rooms-and-agents.md#phases)).
 
 ## Tool groups
 

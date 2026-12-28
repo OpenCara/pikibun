@@ -1,7 +1,8 @@
 # A workspace's room, and the agents it mentions
 
-Status: **the direction is decided** ([Decisions](#decisions)); nothing here is built. What the owner hasn't said is
-marked **Proposed**. The work goes in [phases](#phases), a pull request each.
+Status: **the direction is decided** ([Decisions](#decisions)), and phase 1, the workspace's agents, is
+[built](#built-phase-1). The room isn't. What the owner hasn't said is marked **Proposed**. The work goes in
+[phases](#phases), a pull request each.
 
 What was asked: a name for a device, a model and a reasoning level together; one place where a workspace's members
 chat; and `@name` there to give an agent a task, which it works on in a thread.
@@ -99,7 +100,7 @@ the asker's device holds it.
 - **The model must be one of the agent's choices**, on this host or on any.
 - **The session keeps the agent as it was when it started**: its name, digest, instructions and tools go in the
   binding, which is never changed. A later edit is for new sessions. The session's **Details** shows which agent it
-  is, and says where the agent has changed or gone since.
+  is. That the agent has changed or gone since isn't shown yet.
 - **A move, a backup and a fork keep all of it.**
 
 The reasoning level goes with the opening message, as it does today. A person may still choose another model for a
@@ -329,6 +330,31 @@ of it is refused. So a new field goes only to a side that asked for it.
   backups made while they were one, and open those they can still reach.
 - **Cost.** A mention spends the subscription or key of the host's person, as a session there does today. The room
   makes it easier to do. Nothing limits it yet.
+
+## Built: phase 1
+
+- **The rules** are `packages/shared/src/workspace-agents.ts`: the setting and its strict parser, the digest, the choice
+  among an agent's `runs` (`chooseAgentRun`), and what its tools turn off (`agentToolGroup`). A tool the host doesn't
+  know is kept in the list and gives nothing, so an older host never takes an unknown name for every tool.
+- **The host** reads the agent from its log in `#agentNamed` (`apps/runner/src/mesh/sessions.ts`) and keeps it in the
+  binding as `workspaceAgent`. A binding whose agent can't be read is no session, rather than one without its limits. A
+  fork takes the agent of the session it is made from, so a request can't name both.
+- **Its tools** are checked in `ToolAvailability` (`apps/runner/src/session/availability.ts`): what a message is offered,
+  every call, side asks too, and whether `gh` writes. The host's own answer to a write through a forge's API asks it as
+  well (`apiCredential`).
+- **The memory prompt** no longer reads the fixed list of tools, for any session: one with the `memory` tool is told so.
+- **The app chooses** the host and the model from the agent's `runs`, by what each host last said, and sends the agent's
+  name and digest with them. Where the host answers that its copy differs (409), the app tells the hosts that the log
+  changed and tries once more, with the same session ID.
+- **An older host** is asked for its sessions without `agents` after it refused, and again ten minutes later. The app
+  starts nothing as an agent there, and moves or restores no session of one there. That is the app's check: the host
+  that hands a session over doesn't know what the other one can do.
+- **The limit of 50** is the app's too, when one is added. A log that holds more is read whole.
+
+Checked by `tests/workspace-agents.test.ts`, by `tests/mesh-app.test.ts` with an app of an admin, two of members and a
+host, and in the client's tests. Taking the check of an agent's tools away fails both of the first two. Not checked: a
+move of an agent's session between two real hosts (only what the new binding holds), and a real model following an
+agent's instructions.
 
 ## Phases
 
