@@ -549,6 +549,25 @@ test("a create with placement conditions and no hosts starts on the qualifying h
     "a named host takes a glob in models, and doesn't hold against itself a condition it doesn't report");
 });
 
+test("a session held to an agent's tools is placed on its own host wherever that qualifies, however idle another is, and is told why where it doesn't", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const at = await stand(t, { sandboxed: { sorigin: false, starget: true }, across: placing(created), hardware: { hardware: machine(), gpu: false }, activity: { sorigin: "working", starget: "working" } });
+  const origin = at.sessions.get("sorigin")!;
+  const held: HostedSession = { ...origin, agent: { name: "reviewer", digest: "d".repeat(43), instructions: "", tools: ["read", "sessions"] } };
+  const placed = (result: unknown) => (result as { placement?: { host: { id: string }; qualified: number } }).placement;
+  const anywhere = { action: "create" as const, title: "Anywhere", placement: { models: ["faux/*"] } };
+  assert.equal(placed(await at.between.ask(origin, request("app-60", anywhere)))!.host.id, OLD_HOST, "an idle host is chosen for a session of no agent");
+  const own = placed(await at.between.ask(held, request("app-61", anywhere)))!;
+  assert.deepEqual([own.host.id, own.qualified, created.length, at.started.length], [DEVICE, 1, 1, 1], "a held one starts on its own host, busier as it is");
+  const listed = await at.between.ask(held, request("app-62", { action: "list" })) as unknown as { hosts: { id: string; agentMayStart: boolean }[] };
+  assert.deepEqual(listed.hosts.filter(host => host.agentMayStart).map(host => host.id), [DEVICE], "and list says it may start sessions on no other");
+  const gpu = await refused(at.between.ask(held, request("app-63", { action: "create", title: "Render", placement: { gpu: true } })));
+  assert.equal(gpu[0], 409);
+  assert.ok(gpu[1].includes("Host: no GPU its sessions can use (gpu true)") && gpu[1].includes(`GPU box: ${placementRefusals.hostLacks.held}`), gpu[1]);
+  assert.match((await refused(at.between.ask(held, request("app-64", { action: "create", title: "There", placement: { hosts: [GPU_BOX] } }))))[1], /starts sessions on this host only/);
+  assert.equal(created.length, 1);
+});
+
 test("a create whose placement no host meets is refused with what each host lacks, in the words the sub-agents extension reads", async t => {
   const created: { device: string; body: Record<string, unknown> }[] = [];
   const at = await stand(t, { sandboxed: { sorigin: false, starget: true }, across: placing(created), hardware: { hardware: machine(), gpu: false } });

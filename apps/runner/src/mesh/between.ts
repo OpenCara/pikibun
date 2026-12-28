@@ -646,7 +646,7 @@ export class SessionsBetween {
         models: [...list.models, ...others.flatMap(item => item.models ?? [])],
         hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => {
           const { load: _load, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
-          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal };
+          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && !handsOn(origin.local?.agent) };
         }))],
         ...(unreached.length ? { unreached } : {}),
       };
@@ -868,7 +868,8 @@ export class SessionsBetween {
     const unoffered = (host: PlacementHostSummary) => (wanted === undefined || (host.id === self && !patterns && named === undefined) || offered(host).some(fits) ? [] : [wanted]);
     const judged = hosts.map(host => {
       const shortfalls = placementShortfalls(candidate(host), placement);
-      const lacks = !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
+      const lacks = host.id !== self && handsOn(origin.local?.agent) ? [placementRefusals.hostLacks.held]
+        : !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
         : origin.sandboxed && host.sandbox !== "sandbox" ? [placementRefusals.hostLacks.sandbox]
         : [...unoffered(host), ...shortfalls.map(item => item.text)];
       return { host, shortfalls, lacks };
