@@ -68,7 +68,7 @@ export type MeshCommand =
   | { type: "bundle"; workspace: string; kind: BundleKind; name: string; files?: BundleFile[]; offered: boolean }
   | { type: "library"; action: "library" | "library-add" | "library-remove"; body?: Json }
   | { type: "templates"; action: "templates" | "template-save" | "template-remove" | "template-use"; body?: Json }
-  | { type: "mcp"; action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-sign-in" | "mcp-sign-in-finish"; body?: Json }
+  | { type: "mcp"; action: "mcp" | "mcp-add" | "mcp-remove" | "mcp-discover" | "mcp-read-only" | "mcp-use" | "mcp-sign-in" | "mcp-sign-in-finish"; body?: Json }
   | { type: "mcp-lend"; workspace: string; name: string; lent: boolean }
   | { type: "source"; action: "sources" | "source-connect" | "source-remove" | "source-resolve"; body?: Json }
   | { type: "source-lend"; workspace: string; provider: string; target: string; lent: boolean }

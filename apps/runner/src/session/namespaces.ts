@@ -49,15 +49,16 @@ const namespaceKey = (name: string) => toCodemodeIdentifier(name.toLowerCase());
 export const reservedNamespaceKeys: ReadonlySet<string> = new Set([...Object.values(sessionNamespaces), ...Object.values(pikiNamespaces)].map(item => namespaceKey(item.name)));
 
 export function remoteNamespaces(servers: readonly RemoteMcpServerSummary[], prefixes: Iterable<string>): Map<string, ToolNamespace> {
-  const named = new Map(servers.map(server => [server.prefix, server.name]));
+  const named = new Map([...servers].reverse().map(server => [server.prefix, server]));
   const taken = new Set(reservedNamespaceKeys);
   const namespaces = new Map<string, ToolNamespace>();
   for (const prefix of [...new Set(prefixes)].sort()) {
-    const label = oneLine(named.get(prefix) ?? "", NAME_LIMIT);
+    const server = named.get(prefix);
+    const label = oneLine(server?.name ?? "", NAME_LIMIT);
     let name = label && !taken.has(namespaceKey(label)) ? label : `mcp_${prefix}`;
     for (let suffix = 2; taken.has(namespaceKey(name)); suffix++) name = `mcp_${prefix}_${suffix}`;
     taken.add(namespaceKey(name));
-    namespaces.set(prefix, { name, description: oneLine(`The workspace's remote MCP server ${label || prefix}: its tools, named ${prefix}_*, run through Pikibun with credentials no session sees.`, DESCRIPTION_LIMIT) });
+    namespaces.set(prefix, { name, description: oneLine(`${server?.own ? "The session owner's own" : "The workspace's"} remote MCP server ${label || prefix}: its tools, named ${prefix}_*, run through Pikibun with credentials no session sees.`, DESCRIPTION_LIMIT) });
   }
   return namespaces;
 }

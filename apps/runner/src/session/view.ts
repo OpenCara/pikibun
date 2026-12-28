@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Message, Models } from "@earendil-works/pi-ai";
 import type { CompactionSettings, Conversation, EntryRecord, Harness, UsageState } from "@earendil-works/pi-durable";
 import type { BrowserUnavailableReason } from "../../../../packages/shared/src/browser.js";
-import { extensionPackageKey, hostRunsExtension, isExtensionIntegrity, missingRequiredExtensions, sessionExtensions, type WorkspaceExtension, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import { extensionPackageKey, hostRunsExtension, isExtensionIntegrity, missingRequiredExtensions, offeredRemoteTools, sessionExtensions, type WorkspaceExtension, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import type { HostConfig, RequiredExtension } from "../../../../packages/shared/src/host-config.js";
 import { sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
 import type { TunnelUnavailableReason } from "../../../../packages/shared/src/tunnel.js";
@@ -239,7 +239,7 @@ export async function extensionView(source: ExtensionViewSource): Promise<Pick<S
       && !storeInstalled.some(stored => !stored.dev && stored.source === item.source)).map(item => item.source) : [];
     const missing = absent.map(item => item.source).filter(item => !fetching.includes(item));
     const builtin = source.builtins()?.select(enabled, new Set(running.flatMap(item => item.tools))).map(item => item.name) ?? [];
-    const off = source.definedToolsOff(sessionToolsOff(answer.extensions), answer.extensions, answer.remoteTools ?? []);
+    const off = source.definedToolsOff(sessionToolsOff(answer.extensions), answer.extensions, offeredRemoteTools(answer, binding.session.connectorOwnerId === binding.owner.id));
     const browserReason = off.has("browser") ? undefined : source.browserUnavailable();
     const tunnelReason = off.has("tunnel") ? undefined : source.tunnelUnavailable();
     const unavailable = [...(browserReason ? [{ source: "piki:browser", tools: ["browser"], reason: browserReason }] : []),

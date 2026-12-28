@@ -109,9 +109,25 @@ export interface McpConnection {
   updatedAt: string;
 }
 
+export interface KeptMcpServer {
+  id: string;
+  name: string;
+  url: string;
+  signIn: "none" | "token" | "header" | "oauth";
+  headerNames: string[];
+  tools: { name: string; description: string; readOnly: boolean }[];
+  ownSessions?: boolean;
+  discoveredAt?: string;
+  error?: string;
+  createdAt: string;
+  connectorId: string;
+  connectorName: string;
+}
+
 export interface RemoteMcpServerSummary {
   prefix: string;
   name: string;
+  own?: true;
 }
 
 const PREFIX = /^[a-z][a-z0-9]{0,15}$/;
@@ -124,8 +140,17 @@ export function validRemoteMcpPrefix(value: unknown): value is string {
   return typeof value === "string" && PREFIX.test(value);
 }
 
+const OWN_ROUTE = /^own-mcp\/([^/]+)\/([0-9a-f]{16})\/([0-9a-f]{16})$/;
+
+export interface OwnMcpRoute { prefix: string; id: string; key: string }
+
+export function ownMcpRoute(route: string): OwnMcpRoute | undefined {
+  const [, prefix, id, key] = OWN_ROUTE.exec(route) ?? [];
+  return validRemoteMcpPrefix(prefix) && id && key ? { prefix, id, key } : undefined;
+}
+
 export function remoteMcpRoutePrefix(route: string): string | undefined {
-  const prefix = /^mcp\/([^/]+)\/[^/]+$/.exec(route)?.[1];
+  const prefix = /^mcp\/([^/]+)\/[^/]+$/.exec(route)?.[1] ?? ownMcpRoute(route)?.prefix;
   return validRemoteMcpPrefix(prefix) ? prefix : undefined;
 }
 
@@ -134,10 +159,10 @@ export function parseRemoteMcpServers(value: unknown): RemoteMcpServerSummary[] 
   const servers: RemoteMcpServerSummary[] = [];
   for (const item of value.slice(0, 64)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const { prefix, name } = item as { prefix?: unknown; name?: unknown };
+    const { prefix, name, own } = item as { prefix?: unknown; name?: unknown; own?: unknown };
     if (!validRemoteMcpPrefix(prefix) || typeof name !== "string" || servers.some(other => other.prefix === prefix)) continue;
     const line = name.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, remoteMcpLimits.name);
-    servers.push({ prefix, name: line || prefix });
+    servers.push({ prefix, name: line || prefix, ...(own === true ? { own: true as const } : {}) });
   }
   return servers;
 }
@@ -307,19 +332,20 @@ export function remoteMcpDefinitions(server: RemoteMcpSessionServer): BrokeredTo
     const name = remoteMcpToolName(server.prefix, tool.name);
     if (!name || definitions.some(other => other.name === name)) continue;
     const readOnly = server.readOnlyTools.includes(tool.name);
-    const label = `From the workspace's ${server.kind === "http" ? "HTTP API" : "remote MCP server"} ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
-      + `${readOnly ? "; its owners marked it read-only" : "; it may change things, so Read-only messages don't run it"}.`;
+    const whose = server.ownId ? "the session owner's own" : "the workspace's";
+    const label = `From ${whose} ${server.kind === "http" ? "HTTP API" : "remote MCP server"} ${server.name} (${tool.name}), called through Pikibun with credentials no session sees`
+      + `${readOnly ? `; its ${server.ownId ? "owner" : "owners"} marked it read-only` : "; it may change things, so Read-only messages don't run it"}.`;
     definitions.push({
       kind: "brokered", name, extensions: [REMOTE_MCP_EXTENSION],
       description: `${tool.description.trim() ? `${tool.description.trim().slice(0, 4096 - label.length - 2)} ` : ""}${label}`,
-      parameters: {}, target: [], route: `mcp/${server.prefix}/${remoteMcpToolKey(tool.name)}`, write: !readOnly, inputSchema: tool.inputSchema,
+      parameters: {}, target: [], route: `${server.ownId ? `own-mcp/${server.prefix}/${server.ownId}` : `mcp/${server.prefix}`}/${remoteMcpToolKey(tool.name)}`, write: !readOnly, inputSchema: tool.inputSchema,
     });
   }
   return definitions;
 }
 
 export interface RemoteMcpSessionServer {
-  name: string; prefix: string; kind?: RemoteServerKind; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[];
+  name: string; prefix: string; ownId?: string; kind?: RemoteServerKind; readOnlyTools: readonly string[]; offTools?: readonly string[]; tools: readonly RemoteMcpTool[];
 }
 
 export function remoteMcpSessionTools(servers: readonly RemoteMcpSessionServer[], limit: number = REMOTE_MCP_SESSION_TOOLS):

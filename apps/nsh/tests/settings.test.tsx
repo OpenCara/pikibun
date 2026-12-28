@@ -429,152 +429,87 @@ describe("settings", () => {
     await app.waitFor("text:Signed in to Dropbox.");
   });
 
-  test("Profile connects a remote MCP server once and uses the connection in a workspace whose server signs in with members' own accounts", async () => {
-    const at = "2026-11-20T10:00:00.000Z";
-    const mine = { id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: [], workspaces: [], offeredIn: [{ id: "w1", name: workspace.name }], createdAt: at, updatedAt: at };
-    let added = false;
-    let used = false;
-    const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: !added ? [] : [used ? { ...mine, workspaces: [{ id: "w1", name: workspace.name }], offeredIn: [] } : mine] } }),
-      [`POST ${ORIGIN}/api/mcp-connections`]: () => { added = true; return { status: 201, body: { connection: mine } }; },
-      [`PUT ${ORIGIN}/api/mcp-connections/mc1/workspaces/w1`]: () => { used = true; return { body: { connection: mine } }; },
-    });
-    await openTab(app, "profile", "accounts");
-    await app.waitFor("id:mcp-connections");
-    await app.waitFor("text:No connections");
-    await app.press("id:mcp-connection-add");
-    await app.waitFor("id:mcp-connection-name");
-    await app.type("id:mcp-connection-name", "Linear");
-    await app.type("id:mcp-connection-url", "https://mcp.linear.app/mcp");
-    await app.press("id:mcp-connection-connect");
-    await app.waitFor("id:mcp-connection-mc1");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp" });
-    await app.press("text:Linear");
-    await app.waitFor("id:mcp-connection-use-w1");
-    await app.press("id:mcp-connection-use-w1");
-    await app.waitFor(`text:${workspace.name} uses it for your requests from your next message.`);
-    await app.waitUntil(() => app.texts().join(" ").includes(`used in ${workspace.name}`));
-  });
+  const keptServer = { id: "0123456789abcdef", name: "Linear", url: "https://mcp.linear.app/mcp", signIn: "token", headerNames: ["Authorization"], ownSessions: true,
+    tools: [{ name: "list_issues", description: "Lists issues.", readOnly: false }, { name: "add_issue", description: "Adds one.", readOnly: false }],
+    discoveredAt: "2026-12-20T10:00:00.000Z", createdAt: "2026-12-20T10:00:00.000Z", connectorId: "d1", connectorName: "Studio Mac" };
 
-  test("Profile signs in to a remote MCP server right after connecting it, with OAuth, and asks for a token instead when OAuth can't sign in to it", async () => {
-    const at = "2026-11-20T10:00:00.000Z";
-    const mine = { id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: [] as string[], workspaces: [], offeredIn: [], shares: [], createdAt: at, updatedAt: at,
-      error: "The server needs a sign-in (HTTP 401): sign in to it with Sign in" as string | undefined };
-    const begin = `${ORIGIN}/api/mcp-servers/oauth/app/begin?token=${"b".repeat(43)}`;
-    let connections: typeof mine[] = [];
+  test("Profile adds a remote MCP server for the person's own sessions, says which of its tools only read, stops using it, and removes it once confirmed", async () => {
+    let mine: typeof keptServer | undefined;
+    const path = `${ORIGIN}/api/mcp-connections/${keptServer.id}`;
     const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections } }),
-      [`POST ${ORIGIN}/api/mcp-connections`]: () => { connections = [mine]; return { status: 201, body: { connection: mine } }; },
-      [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
-      [`PATCH ${ORIGIN}/api/mcp-connections/mc1`]: () => {
-        const connection = { ...mine, headerNames: ["Authorization"], error: undefined };
-        connections = [connection];
-        return { body: { connection } };
+      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: mine ? [mine] : [], hosts: [] } }),
+      [`POST ${ORIGIN}/api/mcp-connections`]: () => { mine = keptServer; return { body: { connection: mine } }; },
+      [`PUT ${path}/own-sessions`]: (request: { body?: string | null }) => { mine = { ...mine!, ownSessions: JSON.parse(request.body ?? "{}").on }; return { body: { connection: mine } }; },
+      [`PUT ${path}/read-only`]: (request: { body?: string | null }) => {
+        const reads = JSON.parse(request.body ?? "{}").tools as string[];
+        mine = { ...mine!, tools: mine!.tools.map(tool => ({ ...tool, readOnly: reads.includes(tool.name) })) };
+        return { body: { connection: mine } };
       },
+      [`DELETE ${path}`]: () => { mine = undefined; return { body: { removed: true, withdrawn: 0 } }; },
     });
     await openTab(app, "profile", "accounts");
-    await app.waitFor("id:mcp-connections");
-    await app.press("id:mcp-connection-add");
-    await app.waitFor("id:mcp-connection-name");
-    await app.type("id:mcp-connection-name", "Linear");
-    await app.type("id:mcp-connection-url", "https://mcp.linear.app/mcp");
-    await app.press("id:mcp-connection-connect");
-    await app.waitFor("id:mcp-connection-app-sign-in");
-    expect(app.openedUrls()).toContain(begin);
-
-    await app.press("id:mcp-connection-app-other-sign-in");
-    await app.waitFor("id:mcp-connection-sign-in-reason");
+    await app.waitFor("id:own-mcp-servers");
+    await app.waitFor("text:No remote MCP servers");
+    await app.press("id:own-mcp-add");
+    await app.waitFor("id:own-mcp-sheet");
+    expect(app.shows("text:OAuth with a code")).toBe(false);
+    await app.type("id:own-mcp-name", "Linear");
+    await app.type("id:own-mcp-url", "https://mcp.linear.app/mcp");
+    await app.press("text:Token");
     await app.type("id:mcp-sign-in-token", "secret");
-    await app.press("id:mcp-connection-sign-in-save");
-    await app.waitUntil(() => !app.shows("id:mcp-connection-sign-in-reason"));
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/mcp-connections/mc1`)).toEqual({ headers: { Authorization: "Bearer secret" } });
-    await app.waitFor("text:Its new sign-in is kept encrypted.");
-  });
+    await app.press("id:own-mcp-save");
+    await app.waitFor("id:own-mcp-0123456789abcdef");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "token", token: "secret" }, ownSessions: true });
+    await app.waitFor("text:In your sessions");
+    await app.waitUntil(() => app.texts().join(" ").includes("signs in with Authorization · 2 tools · kept by Studio Mac"));
 
-  test("Profile signs in to a remote MCP server with a code: it shows the code, opens the server's page, and finishes by itself once the server answers", async () => {
-    const at = "2026-11-20T10:00:00.000Z";
-    const mine = { id: "mc1", name: "Studio", url: "https://studio.example.com/mcp", headerNames: [] as string[], workspaces: [], offeredIn: [], shares: [], createdAt: at, updatedAt: at,
-      error: "The server needs a sign-in (HTTP 401): sign in to it with Sign in" as string | undefined, oauth: undefined as { signedInAt: string } | undefined };
-    const page = "https://login.example.com/device?user_code=WDJB-MJHT";
-    let connections: typeof mine[] = [];
-    let polls = 0;
-    const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections } }),
-      [`POST ${ORIGIN}/api/mcp-connections`]: () => { connections = [mine]; return { status: 201, body: { connection: mine } }; },
-      [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/device`]: { status: 201, body: { signIn: { id: "ds1", userCode: "WDJB-MJHT", verificationUri: "https://login.example.com/device",
-        verificationUriComplete: page, expiresAt: "2099-01-01T00:10:00.000Z", interval: 5 } } },
-      [`POST ${ORIGIN}/api/mcp-connections/mc1/oauth/device/ds1`]: () => {
-        polls++;
-        if (polls === 1) return { body: { status: "pending", interval: 5 } };
-        if (polls === 2) return { status: 503, body: { code: "mcp_sign_in_unavailable", error: "Still waiting: It couldn't be reached. The sign-in stays open, so ask again." } };
-        const connection = { ...mine, error: undefined, oauth: { signedInAt: at } };
-        connections = [connection];
-        return { body: { status: "signed-in", connection } };
-      },
-    }, { clock: {} });
-    await openTab(app, "profile", "accounts");
-    await app.waitFor("id:mcp-connections");
-    await app.press("id:mcp-connection-add");
-    await app.waitFor("id:mcp-connection-name");
-    await app.type("id:mcp-connection-name", "Studio");
-    await app.type("id:mcp-connection-url", "https://studio.example.com/mcp");
-    await app.press("text:OAuth with a code");
-    await app.waitFor("id:mcp-sign-in-client-id");
-    await app.type("id:mcp-sign-in-client-id", "studio-pikibun");
-    await app.press("id:mcp-connection-connect");
-    await app.waitFor("id:mcp-device-sign-in");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Studio", url: "https://studio.example.com/mcp" });
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections/mc1/oauth/device`)).toEqual({ clientId: "studio-pikibun" });
-    expect(app.shows("text:WDJB-MJHT")).toBe(true);
-    expect(app.openedUrls()).toContain(page);
-    expect(polls).toBe(0);
-
-    await app.clock!.runFor(5_000);
-    await app.waitUntil(() => polls === 1);
-    expect(app.shows("id:mcp-device-sign-in")).toBe(true);
-    await app.clock!.runFor(5_000);
-    await app.waitUntil(() => polls === 2);
-    expect(app.shows("id:mcp-device-sign-in")).toBe(true);
-    expect(app.shows("text:WDJB-MJHT")).toBe(true);
-    await app.clock!.runFor(5_000);
-    await app.waitFor("text:Signed in to Studio.");
-    expect(polls).toBe(3);
-    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
-    await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth"));
-  });
-
-  test("Profile's Accounts lists the workspaces a member can share each remote MCP server with, and shares it with a whole workspace once confirmed", async () => {
-    const at = "2026-11-20T10:00:00.000Z";
-    let shared = false;
-    const mine = () => ({ id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: ["Authorization"], workspaces: [], offeredIn: [], createdAt: at, updatedAt: at,
-      shares: [
-        shared ? { id: "w1", name: workspace.name, shared: true, server: { id: "srv1", prefix: "linear" } } : { id: "w1", name: workspace.name, shared: false },
-        { id: "w2", name: "Full house", shared: false, unavailable: "It already has the 8 remote MCP servers a workspace can have." },
-      ] });
-    const app = await openSettings("profile", {
-      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: [mine()] } }),
-      [`PUT ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { shared = true; return { body: { connection: mine() } }; },
-      [`DELETE ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { shared = false; return { body: { connection: mine() } }; },
-    });
-    expect(app.shows("id:settings-section-mcp-sharing")).toBe(false);
-    await openTab(app, "profile", "accounts");
-    await app.waitFor("id:mcp-connection-mc1");
     await app.press("text:Linear");
-    await app.waitFor("id:mcp-sharing-mc1");
-    await app.waitFor("id:mcp-share-mc1-w1");
-    await app.waitFor("text:It already has the 8 remote MCP servers a workspace can have.");
+    await app.press("id:own-mcp-reads-0123456789abcdef-list_issues");
+    await app.waitFor("text:list_issues now runs in Read-only messages too.");
+    expect(bodyOf(app, "PUT", `${path}/read-only`)).toEqual({ tools: ["list_issues"] });
+    await app.press("id:own-mcp-use-0123456789abcdef");
+    await app.waitFor("text:Your sessions no longer use Linear.");
+    expect(bodyOf(app, "PUT", `${path}/own-sessions`)).toEqual({ on: false });
+    await app.waitFor("text:Kept");
+
     const asked: string[] = [];
-    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return dialog.title?.startsWith("Share ") ? "Share" : null; });
-    await app.press("id:mcp-share-toggle-mc1-w1");
-    await app.waitFor(`text:${workspace.name} offers Linear's tools to every member from their next message.`);
-    expect(asked).toEqual([`Share Linear with ${workspace.name}?`]);
-    expect(app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/mcp-connections/mc1/shares/w1`)).toBe(true);
-    await app.waitUntil(() => app.texts().join(" ").includes("(linear_*)"));
-    await app.press("id:mcp-share-toggle-mc1-w1");
-    await app.waitFor(`text:${workspace.name} no longer uses Linear.`);
-    expect(asked.length).toBe(1);
-    expect(app.requests().some(item => item.method === "DELETE" && item.url === `${ORIGIN}/api/mcp-connections/mc1/shares/w1`)).toBe(true);
-    expect(app.requests().some(item => item.url === `${ORIGIN}/api/mcp-connections/mc1/shares/w2`)).toBe(false);
+    app.onDialog(dialog => { asked.push(dialog.title ?? ""); return "Remove"; });
+    await app.press("id:own-mcp-remove-0123456789abcdef");
+    await app.waitFor("text:No remote MCP servers");
+    expect(asked).toEqual(["Remove Linear?"]);
+  });
+
+  test("Profile signs in to a remote MCP server with OAuth on the host that keeps it, and finishes with the pasted address where the page couldn't come back", async () => {
+    const page = "https://linear.app/oauth/authorize?state=s1";
+    const redirect = "http://127.0.0.1:50123/callback";
+    const { discoveredAt: _listed, ...unsigned } = { ...keptServer, signIn: "none", headerNames: [], tools: [] };
+    let mine: unknown[] = [];
+    const path = `${ORIGIN}/api/mcp-connections/${keptServer.id}`;
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: mine, hosts: [] } }),
+      [`POST ${ORIGIN}/api/mcp-connections`]: () => { mine = [unsigned]; return { body: { connection: unsigned } }; },
+      [`POST ${path}/sign-in`]: { body: { url: page, redirect, expiresAt: "2099-01-01T00:10:00.000Z" } },
+      [`POST ${path}/sign-in/finish`]: () => { mine = [{ ...keptServer, signIn: "oauth", headerNames: [] }]; return { body: { connection: mine[0] } }; },
+    });
+    await openTab(app, "profile", "accounts");
+    await app.waitFor("id:own-mcp-servers");
+    await app.press("id:own-mcp-add");
+    await app.waitFor("id:own-mcp-sheet");
+    await app.type("id:own-mcp-name", "Linear");
+    await app.type("id:own-mcp-url", "https://mcp.linear.app/mcp");
+    await app.press("id:own-mcp-own-sessions");
+    await app.press("id:own-mcp-save");
+    await app.waitFor("id:own-mcp-sign-in");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "oauth" }, ownSessions: false });
+    expect(app.openedUrls()).toContain(page);
+    await app.waitFor("text:Signing in to Linear on Studio Mac");
+    await app.waitUntil(() => app.texts().join(" ").includes("not signed in to yet"));
+    await app.type("id:own-mcp-sign-in-address", `${redirect}?code=abc&state=s1`);
+    await app.press("id:own-mcp-sign-in-finish");
+    await app.waitUntil(() => !app.shows("id:own-mcp-sign-in"));
+    expect(bodyOf(app, "POST", `${path}/sign-in/finish`)).toEqual({ address: `${redirect}?code=abc&state=s1` });
+    await app.waitFor("text:Signed in to Linear.");
+    await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth · 2 tools"));
   });
 
   test("Profile's Accounts keeps a model key on the person's hosts, lends it to a workspace once confirmed, and forgets it", async () => {
@@ -927,7 +862,7 @@ describe("settings", () => {
     await app.waitFor("text:No remote MCP servers of yours");
     await app.press("id:mcp-share-mine-accounts");
     await app.waitFor("id:profile-tab-accounts");
-    await app.waitFor("id:mcp-connections");
+    await app.waitFor("id:own-mcp-servers");
   });
 
   test("no Password section is listed: nobody signs in", async () => {

@@ -1,7 +1,7 @@
 import { defineExtension, type Extension, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
 import { bundledToolDefinitions, type BrokeredToolDefinition, type ToolDefinition } from "../../../../packages/shared/src/tool-definitions.js";
 import type { RemoteMcpServerSummary } from "../../../../packages/shared/src/remote-mcp.js";
-import type { WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
+import { offeredRemoteTools, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import { rememberToolDefinitions } from "../defined-tools.js";
 import { wholeForScripts } from "../script-output.js";
 
@@ -9,6 +9,7 @@ export interface SessionDefinitionsOptions {
   sessionId: string;
   windows: boolean;
   workspaceId?: string;
+  ownHost?: boolean;
   config: { toolDefinitions?: () => Promise<readonly ToolDefinition[]>; extensions?: { workspace(workspaceId: string): Promise<WorkspaceExtensionsAnswer> } };
   tool(definition: ToolDefinition): ToolRegistration;
   registry(): Registry | undefined;
@@ -58,10 +59,10 @@ export class SessionDefinitions {
   }
 
   private async remote(): Promise<{ tools: readonly ToolDefinition[]; servers?: RemoteMcpServerSummary[] }> {
-    const { workspaceId, config } = this.options;
+    const { workspaceId, config, ownHost } = this.options;
     if (!workspaceId || !config.extensions) return { tools: [] };
     const answer = await config.extensions.workspace(workspaceId).catch(() => undefined);
-    return { tools: answer?.remoteTools ?? [], ...(answer ? { servers: answer.remoteServers ?? [] } : {}) };
+    return { tools: offeredRemoteTools(answer, ownHost === true), ...(answer ? { servers: [...answer.remoteServers ?? [], ...(ownHost ? answer.ownerServers ?? [] : [])] } : {}) };
   }
 
   usable(definitions: readonly ToolDefinition[], own: readonly string[]): ToolDefinition[] {
@@ -81,7 +82,8 @@ export class SessionDefinitions {
   }
 
   async refresh(extensionTools: readonly string[] = []): Promise<void> {
-    if (!this.options.config.toolDefinitions || !this.options.registry()) return;
+    const { toolDefinitions, extensions } = this.options.config;
+    if ((!toolDefinitions && !extensions) || !this.options.registry()) return;
     const fetched = await this.fetch();
     for (const definition of fetched) {
       const had = this.#definitions.find(item => item.name === definition.name);

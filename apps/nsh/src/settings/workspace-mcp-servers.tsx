@@ -1,7 +1,7 @@
 import { cleanup, effect, openUrl, signal, Text, untracked, UrlScheme, View } from "nsh";
 import {
   parseRemoteMcpAppCode, REMOTE_MCP_APP_LINK, REMOTE_MCP_DEVICE_CLIENT_ID, remoteMcpLeftOutNote, remoteMcpLimits, remoteMcpSignInAsOptions, remoteMcpSignInHeaders, remoteMcpSignInMethods,
-  remoteMcpSignInOf, type McpConnection, type RemoteMcpSignInAs, type RemoteMcpSignInMethod, type WorkspaceMcpServer,
+  remoteMcpSignInOf, type McpConnection, type RemoteMcpSignIn, type RemoteMcpSignInAs, type RemoteMcpSignInMethod, type WorkspaceMcpServer,
 } from "../../../../packages/shared/src/remote-mcp";
 import { descriptionSummary } from "../../../../packages/shared/src/workspace-tools";
 import { httpApiLimits, parseHttpApiDefinition } from "../../../../packages/shared/src/http-apis";
@@ -26,6 +26,8 @@ interface McpServersResponse { servers: WorkspaceMcpServer[]; admin: boolean }
 interface SignInOffer { server: WorkspaceMcpServer; initial?: RemoteMcpSignInMethod; reason?: string }
 
 const signInFailed = (server: WorkspaceMcpServer) => signInFailedError(server.error);
+
+const OAUTH_METHODS: readonly RemoteMcpSignInMethod[] = ["oauth", "device"];
 
 const isHttp = (server: WorkspaceMcpServer) => server.kind === "http";
 
@@ -449,8 +451,8 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   );
 }
 
-export function signInForm(initial: RemoteMcpSignInMethod, withoutOAuth = false) {
-  const methods = withoutOAuth ? remoteMcpSignInMethods.filter(option => option.value !== "oauth" && option.value !== "device") : remoteMcpSignInMethods;
+export function signInForm(initial: RemoteMcpSignInMethod, without: readonly RemoteMcpSignInMethod[] = []) {
+  const methods = remoteMcpSignInMethods.filter(option => !without.includes(option.value));
   const method = signal(untracked(() => initial));
   const token = signal("");
   const username = signal("");
@@ -459,16 +461,20 @@ export function signInForm(initial: RemoteMcpSignInMethod, withoutOAuth = false)
   const headerValue = signal("");
   const clientId = signal("");
   const touched = () => !!(token() || username() || password() || headerName() || headerValue() || clientId());
+  const signIn = (): RemoteMcpSignIn => {
+    const chosen = method();
+    return chosen === "token" ? { method: chosen, token: token() }
+      : chosen === "basic" ? { method: chosen, username: username(), password: password() }
+      : chosen === "header" ? { method: chosen, name: headerName(), value: headerValue() }
+      : { method: chosen };
+  };
   const result = (): { headers: Record<string, string> } | { error: string } => {
     try {
       const chosen = method();
       if (chosen === "device" && !REMOTE_MCP_DEVICE_CLIENT_ID.test(clientId().trim())) {
         return { error: "Give the client ID its makers give apps: one line without spaces" };
       }
-      return { headers: remoteMcpSignInHeaders(chosen === "token" ? { method: chosen, token: token() }
-        : chosen === "basic" ? { method: chosen, username: username(), password: password() }
-        : chosen === "header" ? { method: chosen, name: headerName(), value: headerValue() }
-        : { method: chosen }) };
+      return { headers: remoteMcpSignInHeaders(signIn()) };
     } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
   };
   const headers = () => { const found = result(); return "headers" in found ? found.headers : undefined; };
@@ -512,14 +518,14 @@ export function signInForm(initial: RemoteMcpSignInMethod, withoutOAuth = false)
       </View>
     );
   }
-  return { method, headers, fields, clientId: () => clientId().trim() };
+  return { method, signIn, headers, fields, clientId: () => clientId().trim() };
 }
 
 function SignInSheet(props: {
   server: WorkspaceMcpServer; initial?: RemoteMcpSignInMethod; reason?: string; busy: boolean; error: string; close: () => void;
   save: (method: RemoteMcpSignInMethod, headers: Record<string, string>, clientId: string) => Promise<void>;
 }) {
-  const form = signInForm(untracked(() => props.initial ?? remoteMcpSignInOf(props.server)), untracked(() => isHttp(props.server)));
+  const form = signInForm(untracked(() => props.initial ?? remoteMcpSignInOf(props.server)), untracked(() => (isHttp(props.server) ? OAUTH_METHODS : [])));
   const ready = () => !!form.headers();
   function submit() {
     const headers = form.headers();
@@ -577,7 +583,7 @@ function AddHttpApiSheet(props: { busy: boolean; error: string; close: () => voi
   const text = signal(first ? JSON.stringify(first.definition, null, 2) : CUSTOM_DEFINITION);
   const editing = signal(!first);
   const signInAs = signal<RemoteMcpSignInAs>("workspace");
-  const form = signInForm(first?.signIn ?? "token", true);
+  const form = signInForm(first?.signIn ?? "token", OAUTH_METHODS);
   const result = () => definitionResult(text());
   const problem = () => { const found = result(); return "error" in found ? found.error : undefined; };
   function choose(id: string) {

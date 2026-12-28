@@ -1,4 +1,4 @@
-# MCP servers and document accounts: a person's sign-ins, on their host, lent to a workspace
+# MCP servers and document accounts: a person's sign-ins, on their host, used by them or lent to a workspace
 
 Status: built on the cut-over branch of [the mesh](mesh.md), as part of step 6 (decision 6). Every choice here that
 changes what people may do or what others can read is marked **Proposed**: it is built that way, and it is the
@@ -113,10 +113,31 @@ host answers when:
 3. the session's owner starts sessions in the workspace, and the asking host is theirs or shared with the
    workspace.
 
-A session gets a workspace's servers and no other: **a person's server reaches their own sessions by being lent to
-their workspace**, a workspace of one included. It reaches them on each of their hosts in that workspace. A host
-that doesn't keep the server lists its tools and calls it through one of the person's other hosts, under the same
-three conditions, just as for another member's session. The sign-in stays on the host that keeps it.
+A lent server also reaches the lender's own sessions, on each of their hosts in that workspace. A host that doesn't
+keep the server lists its tools and calls it through one of the person's other hosts, under the same three
+conditions, just as for another member's session. The sign-in stays on the host that keeps it.
+
+### Using one in one's own sessions
+
+`pikibun mesh mcp use NAME` (own action `mcp-use`), or **Use in all my sessions** in the app, marks a kept server
+`ownSessions`. The person's own sessions then have its tools in every workspace, their personal one included. It is a
+mark in the host's file: no log says so, and no workspace is asked. It is off for a server until its person turns it
+on, so servers kept before it existed reach no session by themselves.
+
+- **Which sessions.** The host passes the tools apart from the workspace's (`ownerTools`, `ownerServers`), and its
+  runner gives them only to a session whose owner is the host's own person, as it does their instructions and library.
+- **Whose messages.** Someone else with a grant to write in that session would otherwise act with its owner's
+  account. So the tools are off in a message that isn't the owner's, a call checks its sender again, and the host
+  refuses a call whose message isn't the owner's (`actorId`).
+- **By ID, not by prefix.** A call's route is `own-mcp/<prefix>/<id>/<tool>`. A workspace's server with the same prefix
+  takes the person's place in that workspace's sessions, and a call made for the person's server as that happens still
+  goes to the person's server, never to the other member's.
+- **On the person's other hosts.** Each asks the others which servers are so marked (own action `mcp`, believed for a
+  minute, and for as long as a host that answered before doesn't), then lists their tools and calls them with the
+  same `lent` request. The keeping host answers it for a server that isn't lent only when the asking host is its own
+  person's, and calls it only for a session of theirs.
+- **Bounds.** Eight servers, one for each prefix, and 64 tools beside the workspace's 64. A workspace that turns
+  `piki:remote-mcp` off has none of them.
 
 ## Document accounts
 
@@ -189,6 +210,7 @@ pikibun mesh mcp                                   the servers this host keeps
 pikibun mesh mcp add NAME URL [--token-file F | --header NAME | --oauth | --no-sign-in]
 pikibun mesh mcp sign-in NAME [--address URL]
 pikibun mesh mcp tools NAME [--reads TOOL]...
+pikibun mesh mcp use NAME [--off]
 pikibun mesh mcp lend WORKSPACE NAME [--withdraw]
 pikibun mesh mcp remove NAME
 
@@ -218,6 +240,10 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - Two hosts of one person: the server's tools on the host that doesn't keep it, and a call from that host made
   by the other with its token. Once the keeping host is off in the workspace, the call fails, saying none of the
   person's other hosts could be reached.
+- A server used in its person's own sessions: its tools on both their hosts, in a workspace it isn't lent to and in
+  their personal one; refusals for another member's message, session and host; a workspace's server of the same
+  prefix taking its place without taking its calls; turning it off. An open session gets it from its owner's next
+  message, and another member's message in that session runs none of it.
 - A session whose model calls two of a lent server's tools by name, and whose invalid arguments never leave the
   host.
 - `pikibun mesh mcp` against a running host, and the app's door.
@@ -248,5 +274,6 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - **A server on a private address.**
 - **A Read-only message running a tool marked as reading**: the mark reaches the session's tool list, and no check
   sent such a message.
-- **The app's screens for these**, which were not driven against the door.
+- **The app's workspace screens for these**, which were not driven against the door. The profile's MCP screen was
+  rewritten for the door's answers and is tested against stand-ins for them.
 - **Passing a sign-in between a person's trusted hosts**, by choice ([Proposed](#proposed)).

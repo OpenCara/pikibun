@@ -1729,7 +1729,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const hosts = (await client.ownHosts()).filter(item => item.address);
       const chosen = typeof body.connectorId === "string" ? hosts.find(item => item.device === body.connectorId) : hosts.find(item => item.trusted) ?? hosts[0];
       if (!chosen) throw new ApiError(409, "no_host", "An MCP server's sign-in is kept by one of your hosts, which calls it, and none of them has said where it is reached. Start one, or enrol one with pikibun mesh enrol.");
-      const said = await ownAsk(chosen, "mcp-add", { name: body.name, url: body.url, ...(body.signIn === undefined ? {} : { signIn: body.signIn }), ...(body.readOnlyTools === undefined ? {} : { readOnlyTools: body.readOnlyTools }) }, DESCRIBE_MS * 6);
+      const said = await ownAsk(chosen, "mcp-add", { name: body.name, url: body.url, ...(body.signIn === undefined ? {} : { signIn: body.signIn }), ...(body.readOnlyTools === undefined ? {} : { readOnlyTools: body.readOnlyTools }), ...(body.ownSessions === undefined ? {} : { ownSessions: body.ownSessions }) }, DESCRIBE_MS * 6);
       return { connection: { ...(said.server as object), connectorId: chosen.device, connectorName: chosen.name } };
     },
     "DELETE /api/mcp-connections/:connection": async ({ params }) => {
@@ -1743,6 +1743,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PUT /api/mcp-connections/:connection/read-only": async ({ params, body }) => {
       const kept = await keptServer(params.connection!);
       return { connection: (await ownAsk(kept.host, "mcp-read-only", { id: kept.server.id, tools: body.tools })).server };
+    },
+    "PUT /api/mcp-connections/:connection/own-sessions": async ({ params, body }) => {
+      if (typeof body.on !== "boolean") throw invalid("Say whether your own sessions use that MCP server.");
+      const kept = await keptServer(params.connection!);
+      return { connection: (await ownAsk(kept.host, "mcp-use", { id: kept.server.id, on: body.on })).server };
     },
     "POST /api/mcp-connections/:connection/sign-in": async ({ params }) => {
       const kept = await keptServer(params.connection!);

@@ -417,6 +417,14 @@ export interface WorkspaceExtensionsAnswer {
   membersMemory?: WorkspaceMemoryPrompt;
   ownerInstructions?: string;
   ownerSkills?: WorkspaceSkills[];
+  ownerTools?: BrokeredToolDefinition[];
+  ownerServers?: RemoteMcpServerSummary[];
+}
+
+export function offeredRemoteTools(answer: Pick<WorkspaceExtensionsAnswer, "remoteTools" | "ownerTools"> | undefined, own: boolean): BrokeredToolDefinition[] {
+  const shared = answer?.remoteTools ?? [];
+  const personal = own ? answer?.ownerTools ?? [] : [];
+  return personal.length ? [...shared, ...personal.filter(tool => !shared.some(other => other.name === tool.name))] : shared;
 }
 
 function parseRemoteTools(value: unknown): BrokeredToolDefinition[] {
@@ -456,5 +464,7 @@ export function parseWorkspaceExtensionsAnswer(value: unknown): WorkspaceExtensi
     ...(value.remoteServers !== undefined ? { remoteServers: parseRemoteMcpServers(value.remoteServers) } : {}),
     ...(memory ? { memory } : {}), ...(membersMemory ? { membersMemory } : {}),
     ...(typeof value.ownerInstructions === "string" && value.ownerInstructions.trim() ? { ownerInstructions: value.ownerInstructions.slice(0, personalInstructionsLimit) } : {}),
-    ...(value.ownerSkills !== undefined ? { ownerSkills: parseWorkspaceSkills(value.ownerSkills) } : {}) };
+    ...(value.ownerSkills !== undefined ? { ownerSkills: parseWorkspaceSkills(value.ownerSkills) } : {}),
+    ...(value.ownerTools !== undefined ? { ownerTools: parseRemoteTools(value.ownerTools) } : {}),
+    ...(value.ownerServers !== undefined ? { ownerServers: parseRemoteMcpServers(value.ownerServers) } : {}) };
 }
