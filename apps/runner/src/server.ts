@@ -376,6 +376,7 @@ export async function actOnSession(service: RunnerService, session: RunnerSessio
   if (action === "tunnel") return session.tunnelAction(ticket, input);
   if (action === "sudo") return session.sudoAction(ticket, input);
   if (action === "title") return session.title(ticket, input);
+  if (action === "translate") return session.translate(ticket, input);
   if (action === "revert") return session.revert(ticket, input);
   if (action === "fork") return service.fork(session, ticket, input);
   if (action === "files" && input && typeof input === "object" && !Array.isArray(input) && "offset" in input) {

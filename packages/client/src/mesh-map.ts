@@ -126,12 +126,13 @@ host("POST", `${S}/unarchive`, "Archiving a session, kept on its host");
 host("POST", `${S}/pack`, "Packing an archived session's files, by its owner");
 host("POST", `${S}/tunnel/stop`, "Taking a session's tunnel offline");
 host("POST", `${S}/sudo`, "A session's sudo prompt, answered by its host's own person in their own session");
+host("POST", `${S}/translate`, "A message translated by the model its reader chose, which the session's host runs: refused where the host doesn't offer that model, and kept in no transcript", true);
 host("GET", `${S}/audit`, "A session's activity: what its host recorded of who changed it");
 
 device("PUT", "/api/workspaces/order", "The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
 device("PUT", `${W}/hidden`, "Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log");
 device("POST", `${S}/media/release`, "Letting go of a file from a session's worktree that a message, the Files tab, a copy or a download held: one no message keeps is dropped at once, the others once the device keeps more than its limit", true);
-device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log", true);
+device("GET PUT", "/api/me/preferences", "A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, their hosts' defaults, and the model and language messages are translated with): kept on this device and passed to their own hosts, in no log", true);
 
 const lent = "an account a member lends the workspace (/api/workspaces/:workspace/connections), which its lender's hosts push the sessions' own branches with";
 gone("GET POST", `${W}/push-identities`, "A workspace's push identities", lent);

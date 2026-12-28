@@ -2732,6 +2732,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return { session: await found(params.session!) };
     },
     "POST /api/sessions/:session/sudo": async ({ params, body }) => act(params.session!, "sudo", body),
+    "POST /api/sessions/:session/translate": async ({ params, body }) => {
+      const answer = await act(params.session!, "translate", body);
+      if (typeof answer.text !== "string" || !answer.text) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't a translation.");
+      return { text: answer.text };
+    },
     "POST /api/sessions/:session/tunnel/stop": async ({ params }) => act(params.session!, "tunnel", { action: "stop" }),
     "GET /api/sessions/:session/audit": async ({ params }) => act(params.session!, "activity", {}),
     "GET /api/sessions/:session/grants": async ({ params }) => grants(params.session!),

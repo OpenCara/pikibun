@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 287 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 61 are new: 42 the logs', 16 asked of a host, and 3 the device's.
+The table has 288 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 62 are new: 42 the logs', 17 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (97)
 
@@ -108,7 +108,7 @@ The table has 287 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (109)
+### Asked of a host (110)
 
 | The app asks | What it is |
 |---|---|
@@ -152,6 +152,7 @@ The table has 287 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `POST /api/sessions/:session/pack` | Packing an archived session's files, by its owner |
 | `POST /api/sessions/:session/tunnel/stop` | Taking a session's tunnel offline |
 | `POST /api/sessions/:session/sudo` | A session's sudo prompt, answered by its host's own person in their own session |
+| `POST /api/sessions/:session/translate` | A message translated by the model its reader chose, which the session's host runs: refused where the host doesn't offer that model, and kept in no transcript (new) |
 | `GET /api/sessions/:session/audit` | A session's activity: what its host recorded of who changed it |
 | `GET /api/source-accounts` | A person's document accounts, each kept by one of their own hosts, which reads with it |
 | `PUT, DELETE /api/source-accounts/:provider` | Keeping a Notion, Google Drive or Feishu account by its secret on one of a person's hosts, and forgetting any document account |
@@ -205,7 +206,7 @@ The table has 287 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `PUT /api/workspaces/order` | The order of the workspaces in the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `PUT /api/workspaces/:workspace/hidden` | Hiding a workspace from the list, one of a person's private preferences: kept on this device and passed to their own hosts, in no log |
 | `POST /api/sessions/:session/media/release` | Letting go of a file from a session's worktree that a message, the Files tab, a copy or a download held: one no message keeps is dropped at once, the others once the device keeps more than its limit (new) |
-| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults): kept on this device and passed to their own hosts, in no log (new) |
+| `GET, PUT /api/me/preferences` | A person's private preferences (the theme, the language, the order of the workspaces and which are hidden, their sessions' environment and instructions, the host, model and reasoning level a new session starts with, their hosts' defaults, and the model and language messages are translated with): kept on this device and passed to their own hosts, in no log (new) |
 
 ### Gone with the Pikibun server (48)
 
