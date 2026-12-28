@@ -1,4 +1,4 @@
-import { computed, effect, keymap, safeArea, signal, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, safeArea, signal, untracked, View, windowSize } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";
 import { HomeUpdate } from "./components/AppUpdate";
@@ -23,6 +23,7 @@ import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./scree
 import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
+import { translationPreference } from "./lib/translation";
 import { resumeThisComputer } from "./lib/this-computer";
 import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, shortId, type PaletteSession } from "./shared";
@@ -77,10 +78,11 @@ function Shell() {
   const data = createAppData();
   createNotificationDelivery(untracked(session).user.id);
   followPreferences({
-    current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null },
-    apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value) },
+    current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null, translation: () => untracked(translationPreference) },
+    apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value), translation: value => translationPreference.set(value ?? null) },
     pushed: ["theme", "language"],
   });
+  cleanup(() => translationPreference.set(null));
   resumeThisComputer();
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;

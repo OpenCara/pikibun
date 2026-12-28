@@ -1,4 +1,5 @@
 import { computed, effect, platform, signal, Text, View, type JSX } from "nsh";
+import { t } from "nsh/i18n";
 import { Button as BaseButton, TextView, Tooltip, type TextViewCodeAction, type TextViewImage } from "nsh/base";
 import {
   callHeadline, choosableEntry, COMPACTION_FAILED_TITLE, compactionFailureText, copyText, publishedArtifact, resultOutcome, resultOutput, shownImages, splitToolCalls, textBesideImages, toolCallRows,
@@ -13,9 +14,10 @@ import { mediaType, worktreeMediaPath } from "../../../../packages/shared/src/me
 import { formatDuration, modelFailure } from "../lib/format";
 import { openMessageLink } from "../lib/links";
 import { createUsername } from "../lib/people";
+import type { EntryTranslation, Translations } from "../lib/translation";
 import { Icon, type IconName } from "../icons";
 import { monospace, palette, radius, text } from "../theme";
-import { Banner } from "../ui";
+import { Banner, Button, Small } from "../ui";
 
 function autoApprovedSuffix(calls: EntryView["autoApproved"]): string {
   if (!Array.isArray(calls) || !calls.length) return "";
@@ -198,10 +200,12 @@ function ActionButton(props: { icon: IconName; label: string; onPress: () => voi
   );
 }
 
-function Footer(props: { entry: EntryView; meta: string; actions?: MessageActions; onCopy?: (entry: EntryView) => Promise<void>; onShare?: (entry: EntryView) => void; end?: boolean }) {
+function Footer(props: { entry: EntryView; meta: string; actions?: MessageActions; onCopy?: (entry: EntryView) => Promise<void>; onShare?: (entry: EntryView) => void; translations?: Translations; end?: boolean }) {
   const copyable = () => Boolean(props.onCopy) && copyText(props.entry) !== "";
   const shareable = () => Boolean(props.onShare) && choosableEntry(props.entry);
   const offered = computed((): ReturnType<MessageActions> => (props.actions ? props.actions(props.entry) : {}));
+  const translates = computed(() => Boolean(props.translations?.offered(props.entry)));
+  const translation = () => props.translations?.of(props.entry)?.status;
   const copied = signal<string | null>(null);
   effect(() => {
     if (!copied()) return;
@@ -215,7 +219,7 @@ function Footer(props: { entry: EntryView; meta: string; actions?: MessageAction
     void props.onCopy?.(props.entry).then(() => copied.set(id), () => {});
   }
   return (
-    <If when={props.meta || copyable() || shareable() || offered().revert || offered().fork}>
+    <If when={props.meta || copyable() || shareable() || translates() || offered().revert || offered().fork}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: pointer ? 2 : 4, justifyContent: props.end ? "flex-end" : "flex-start" }}>
         <If when={props.meta}>
           <Text style={{ fontSize: text.caption, color: palette().muted, marginRight: 4 }}>{props.meta}</Text>
@@ -225,6 +229,11 @@ function Footer(props: { entry: EntryView; meta: string; actions?: MessageAction
         </If>
         <If when={shareable()}>
           <ActionButton testID={testID("share")} icon="share" label="Share messages…" onPress={() => props.onShare?.(props.entry)} />
+        </If>
+        <If when={translates()}>
+          <ActionButton testID={testID("translate")} icon={translation() === "shown" ? "undo" : "languages"} disabled={translation() === "working"}
+            label={translation() === "shown" ? t("message.show_original") : translation() === "working" ? t("message.translating") : t("message.translate")}
+            onPress={() => props.translations?.toggle(props.entry)} />
         </If>
         <If when={offered().revert}>
           {revert => <ActionButton testID={testID("revert")} icon="history" label={revert().label} disabled={revert().disabled} onPress={() => revert().run()} />}
@@ -237,10 +246,37 @@ function Footer(props: { entry: EntryView; meta: string; actions?: MessageAction
   );
 }
 
+function TranslationNote(props: { translation?: EntryTranslation; translations?: Translations; end?: boolean }) {
+  const note = () => {
+    const translation = props.translation;
+    switch (translation?.status) {
+      case "working": return t("message.translating");
+      case "shown": return t("message.translated_by", { model: translation.model });
+      case "unchosen": return t("message.translation_no_model");
+      case "unavailable": return t("message.translation_unavailable", { model: translation.model });
+      case "failed": return t("message.translation_failed", { reason: translation.reason });
+      default: return "";
+    }
+  };
+  const chooses = () => props.translation?.status === "unchosen" || props.translation?.status === "unavailable";
+  const warns = () => chooses() || props.translation?.status === "failed";
+  return (
+    <If when={note()}>
+      <View role={warns() ? "alert" : undefined} style={{ gap: 6, alignItems: props.end ? "flex-end" : "flex-start" }}>
+        <Small testID="message-translation-note" tone={warns() ? "warning" : undefined}>{note()}</Small>
+        <If when={chooses()}>
+          <Button small variant="outline" icon="settings" testID="message-translation-settings" label={t("message.translation_settings")} onPress={() => props.translations?.openSettings()} />
+        </If>
+      </View>
+    </If>
+  );
+}
+
 export function TranscriptEntry(props: {
   entry: EntryView; userId: string; expanded: (id: string) => boolean; toggle: (id: string) => void; shared?: boolean;
   onCopy?: (entry: EntryView) => Promise<void>;
   onShare?: (entry: EntryView) => void;
+  translations?: Translations;
   actions?: MessageActions;
   imagesOf?: string;
   results?: readonly (EntryView | undefined)[];
@@ -249,6 +285,8 @@ export function TranscriptEntry(props: {
   const name = createUsername();
   const images = () => shownImages(props.entry, props.imagesOf !== undefined);
   const shown = computed(() => describe(props.entry, props.userId, name, props.shared, props.imagesOf !== undefined, props.results));
+  const translation = () => props.translations?.of(props.entry);
+  const translated = () => { const found = translation(); return found?.status === "shown" ? found.text : undefined; };
   const thumbnails = (end?: boolean) => (
     <If when={images().length > 0 ? props.imagesOf : undefined}>
       {sessionId => <EntryImages sessionId={sessionId()} entryId={props.entry.id} images={images()} end={end} />}
@@ -308,7 +346,7 @@ export function TranscriptEntry(props: {
             </If>
             <If when={user().text || !images().length}>
               <View selectable style={{ borderRadius: radius.large, paddingHorizontal: 12, paddingVertical: 8, maxWidth: "85%", backgroundColor: palette().userBubble }}>
-                <Text style={{ fontSize: text.reading, lineHeight: 23, color: palette().onUserBubble }}>{user().text}</Text>
+                <Text style={{ fontSize: text.reading, lineHeight: 23, color: palette().onUserBubble }}>{translated() ?? user().text}</Text>
               </View>
             </If>
             {thumbnails(true)}
@@ -319,7 +357,8 @@ export function TranscriptEntry(props: {
                 </Each>
               </View>
             </If>
-            <Footer entry={props.entry} meta="" onCopy={props.onCopy} onShare={props.onShare} actions={props.actions} end />
+            <TranslationNote translation={translation()} translations={props.translations} end />
+            <Footer entry={props.entry} meta="" onCopy={props.onCopy} onShare={props.onShare} translations={props.translations} actions={props.actions} end />
           </View>
         )}
       </If>
@@ -327,13 +366,14 @@ export function TranscriptEntry(props: {
         {assistant => (
           <>
             <If when={assistant().prose.trim()}>
-              <TextView markdown={assistant().prose} selectable options={{ streaming: true }} onLinkPress={event => openMessageLink(event.url)}
+              <TextView markdown={translated() ?? assistant().prose} selectable options={{ streaming: true }} onLinkPress={event => openMessageLink(event.url)}
                 codeBlockActions={messageCodeBlockActions} renderImage={image => messageImage(image, props.imagesOf, () => props.entry.id)} />
             </If>
             <If when={assistant().tools.length}>
               <View style={{ gap: 8 }}>{toolRows()}</View>
             </If>
-            <Footer entry={props.entry} meta={assistant().meta} onCopy={props.onCopy} onShare={props.onShare} actions={props.actions} />
+            <TranslationNote translation={translation()} translations={props.translations} />
+            <Footer entry={props.entry} meta={assistant().meta} onCopy={props.onCopy} onShare={props.onShare} translations={props.translations} actions={props.actions} />
           </>
         )}
       </If>

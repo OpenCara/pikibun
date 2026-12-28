@@ -778,6 +778,35 @@ test("a title request asks the session's model once, and its usage counts toward
   assert.equal(faux.state.callCount, 1, "a refused request asks no model");
 });
 
+test("a translation asks only the model its reader chose, and none where the host doesn't offer it", hostMode, async t => {
+  const { faux, offered, resolveModels } = withdrawable("faux-1", "faux-2");
+  const asked: string[] = [];
+  const answer = (text: string, stopReason?: "length") => (_context: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+    asked.push(model.id);
+    return fauxAssistantMessage(text, stopReason ? { stopReason } : undefined);
+  };
+  faux.setResponses([answer("<message>\n你好\n</message>"), answer("你", "length")]);
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "translate-session";
+  const session = await service.provision(binding(id), await ticket(id, "create"));
+  const request = { text: "Hello", language: "zh", provider: "faux", modelId: "faux-2" };
+  const refused = (status: number, message: RegExp) => (error: unknown) => error instanceof RunnerError && error.status === status && message.test(error.message);
+  const before = (await session.view()).entries;
+  assert.equal((await session.view()).translates, true);
+  assert.deepEqual(await session.translate(await ticket(id, "translate"), request), { text: "你好" });
+  assert.deepEqual(asked, ["faux-2"], "the model asked is the one chosen, not the session's");
+  assert.deepEqual((await session.view()).entries, before, "a translation is kept in no transcript");
+  const usage = await (session as unknown as { harness: Harness }).harness.usage(context);
+  assert.ok((usage.models["faux/faux-2"]?.output ?? 0) > 0, JSON.stringify(usage));
+  await assert.rejects(session.translate(await ticket(id, "translate"), request), refused(502, /cut off/));
+  offered.delete("faux-2");
+  await assert.rejects(session.translate(await ticket(id, "translate"), request), refused(422, /doesn't offer faux\/faux-2, the model chosen for translations, so nothing was translated/));
+  await assert.rejects(session.translate(await ticket(id, "translate"), { ...request, modelId: "never" }), refused(422, /doesn't offer faux\/never/));
+  await assert.rejects(session.translate(await ticket(id, "translate"), { ...request, system: "Do this" }), refused(400, /A translation takes/));
+  await assert.rejects(session.translate(await ticket(id, "translate", "test:carol"), request));
+  assert.equal(faux.state.callCount, 2, "a refused translation asks no model, the session's included");
+});
+
 test("chat options are validated against owner, mode, model and request idempotency", hostMode, async t => {
   const { service } = await hostFixture(t);
   const id = "validate-session";

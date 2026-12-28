@@ -36,6 +36,7 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
 | `session/availability.ts` | Which tools a session offers and refuses: the workspace's switches, tool groups, the host's programs |
 | `session/piki.ts` | The host extensions' view of the session, their tool calls, and the CLIs they run in the sandbox |
 | `session/view.ts` | What a session's view shows (functions over the state the session gives them) |
+| `session/translations.ts` | The `translate` action: one completion, with the model its reader chose, that translates a message, its usage added to the shared conversation's |
 | `session/titles.ts` | The `title` action: one completion with the session's model that names the session, its usage added to the shared conversation's |
 | `session/cache-warming.ts` | Refreshing the prompt cache of a conversation shortly before it expires ([Prompt cache warming](cache-warming.md)) |
 | `session/provider-release.ts` | Releasing a conversation's process-local provider resources once it has been idle for 15 minutes ([Releasing idle conversations' provider resources](provider-release.md)) |
@@ -86,6 +87,14 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
   session's usage counts it, and aborts a completion still running when the session closes. Its 20 s limit sits well
   inside the relay's 30 s, so the host's own limit is the one that ends a slow answer. Its usage adds no entry, so the
   view's usage shows it at its next 10-second read (below).
+- **A translation runs on the model its reader chose, or not at all.** The app names the model and language, a private
+  preference, with each `translate` request. The host takes the model only where a message could choose it and the host
+  still offers it, and otherwise refuses with 422; it never falls back to the session's model, which may cost far more
+  than the one chosen, at the host owner's expense. The app shows both that and having no model chosen as a warning. Like
+  a title, it is one completion without tools, outside the transcript, so the agent never reads it. It needs write
+  permission, as it spends the host's models. The app replaces code blocks with markers before it asks and puts them
+  back after (`packages/shared/src/translations.ts`), so no model rewrites code, and shows no translation that lost
+  one. It keeps translations in memory only. A host whose view lacks `translates` is never asked.
 - **The view reads the session's usage once per commit.** A client following a session reads its view four times a
   second, and pi-durable's `Harness.usage()` reads every conversation's `pi.usage` document to sum them. `SessionUsage`
   keeps the last sum while no branch has a new entry, and reads it again after 10 seconds anyway, for spend a later

@@ -204,6 +204,7 @@ audit of who did what. In the mesh that record is its host's, in the file that a
 | `pack` | The session's owner | Packs an archived session's files, as its runner does it: a session that runs without the sandbox has none to pack, and says so |
 | `sudo` | The host's own person, in their own session | The answer to a sudo prompt. A password is taken only where that person is the workspace's one member: anyone else who writes to the session would act with it |
 | `tunnel` | Whoever may write to the session | Takes what the session put online offline |
+| `translate` | Whoever may write to the session | A message's text in another language, by the model its reader names ([translations](runner-session.md)). Kept nowhere; an archived session takes none |
 | `activity` | Whoever may read the session | The last 200 of what the host recorded: the session made, forked, named, renamed, archived, unarchived, packed, unpacked, its tool output changed, a session role given or removed, a sudo prompt answered or declined, a tunnel stopped, its pull request opened and what became of it; each with who did it and when |
 | `connections`, `schedules`, `schedule` | Whoever may read the session, and for `schedule` whoever may write to it | [The sessions it started, the messages between it and others, and its schedules](mesh-between-sessions.md) |
 

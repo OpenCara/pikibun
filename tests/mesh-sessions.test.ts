@@ -669,6 +669,8 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   for (const action of ["submit", "ask"] as const) {
     assert.deepEqual(await said(b, action, { content: "TEST_IDENTITY", requestId: action }), [409, { error: "This session is archived: unarchive it first" }]);
   }
+  const translation = { text: "Hello", language: "ja", provider: "nobody", modelId: "never" };
+  assert.deepEqual(await said(b, "translate", translation), [409, { error: "This session is archived: unarchive it first" }]);
   assert.deepEqual(await said(b, "rename", { title: "Later" }), [409, { error: "This session is archived: unarchive it first" }]);
   assert.equal((await said(c, "view", {}))[0], 200, "an archived session is still read");
   assert.equal(((await said(b, "files", { path: "notes.txt" }))[1] as { files: { text?: string } }).files.text, "written over the mesh");
@@ -683,6 +685,8 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
 
   assert.deepEqual(await said(b, "tunnel", {}), [200, { stopped: false }], "a session with nothing online has nothing to take offline");
   assert.equal((await said(b, "tunnel", { action: "start" }))[0], 400);
+  assert.deepEqual(await said(b, "translate", translation), [422, { error: "This session's host doesn't offer nobody/never, the model chosen for translations, so nothing was translated" }]);
+  assert.equal((await said(b, "translate", { text: "Hello", language: "ja" }))[0], 400);
   assert.deepEqual(await said(b, "sudo", { id: "p1", decline: true }), [403, { error: "Only the host's own person answers sudo on it, in their own sessions" }]);
   await assert.rejects(c.sessions.actAt(to, id, "sudo", { id: "p1", decline: true }), refused(403, /Only a session's owner may sudo it/));
 

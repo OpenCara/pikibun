@@ -37,6 +37,7 @@ import { drawsHeaders, headerInPage, PageFrame, PageHeader, pageStyle } from "./
 import type { PageRoute } from "../lib/page";
 import { panelTabs, SessionPanel } from "../session-panel";
 import { createSessionActions } from "../lib/session-actions";
+import { createTranslations } from "../lib/translation";
 import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
 import { excerptLimits, type SessionExcerptLink } from "../../../../packages/shared/src/sharing";
 import { CheckControl } from "../form";
@@ -684,6 +685,9 @@ function Conversation(props: {
     });
   }
 
+  const translations = createTranslations({ sessionId: props.id, allowed: () => view().translates === true && canWrite() && !readOnly(),
+    models: () => props.host()?.models ?? [], openSettings: () => props.go({ name: "settings", section: "appearance" }) });
+
   const hostedCommands = computed(() => hostCommands(view().commands));
   const hostModels = () => (props.host()?.capabilities.chatOptions ? props.host()!.models : []);
   const chosenModel = () => findModel(props.host(), selection().model);
@@ -879,7 +883,7 @@ function Conversation(props: {
         {entry => {
           const shown = () => (
             <TranscriptEntry entry={entry()} userId={user.id} imagesOf={imagesOf()} expanded={id => expanded().has(id)}
-              onCopy={choosing() ? undefined : copyMessage} onShare={choosing() ? undefined : startChoosing} actions={choosing() ? undefined : messageActions}
+              onCopy={choosing() ? undefined : copyMessage} onShare={choosing() ? undefined : startChoosing} translations={choosing() ? undefined : translations} actions={choosing() ? undefined : messageActions}
               results={transcript().results.get(entry().id)} artifacts={sessionArtifacts(props.id)}
               toggle={id => expanded.update(set => { const next = new Set(set); if (!next.delete(id)) next.add(id); return next; })} />
           );
