@@ -111,7 +111,7 @@ Dropbox can follow in the same way if it is asked for.
 - **It reaches its own files alone.** OneDrive's `Files.ReadWrite.AppFolder` opens one folder made for the app. Google's
   `drive.file` opens only the files the app made **(verify)**. So a token that leaks opens sealed backups, and not the
   person's documents.
-- **The token stays on the host**, sealed beside the setting as the S3 key is, and in no log.
+- **The token stays on the host**, kept as the S3 key is, sealed where the keychain is on, and in no log.
 - **Size.** A backup is at most 24 MiB. OneDrive takes a file of up to 250 MB in one request. Google Drive wants a
   resumable upload past 5 MB **(verify)**.
 - **Names.** OneDrive finds a file by its path. Google Drive lets two files have one name, so the host finds the one it
@@ -166,7 +166,8 @@ pikibun mesh storage host
   Here the first session is untouched until the second exists.
 - **Backups are not made automatically**, and none is removed by age. A Pikibun server did both on a workspace's
   setting.
-- **The storage key is kept as given**, in a file the host's user reads, as tokens are.
+- **The storage key is kept as given**, in a file the host's user reads, as tokens are, unless the host's keychain is on,
+  which seals it ([the secrets](mesh-e2ee.md#where-it-isnt-worst-first)).
 
 ## What was checked
 
@@ -200,4 +201,3 @@ pikibun mesh storage host
   holds its conversation and record, not its files: a backup is still what holds those.
 - **Moving to a macOS or Windows host, or to a Linux one without the sandbox.**
 - **The app's screens driven in the app**: the checks are at its door.
-- **Encrypting a backup at rest.** It is a file as private as the host's other files, or as the bucket is.

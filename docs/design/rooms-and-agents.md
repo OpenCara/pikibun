@@ -40,20 +40,25 @@ The owner's, from the discussion this note comes from:
 | Needed | What exists |
 |---|---|
 | Something only owners and admins write, and every host reads | A setting of the workspace's log: at most 16 KiB each, and an operation each time it changes ([settings](mesh-log.md#settings)) |
-| A session with instructions and tools of its own | A session's binding has an `agent` with a name, instructions and tools. `meshBinding` (`apps/runner/src/mesh/runtime.ts`) fills it with the session's title, the starting repositories and every tool |
+| A session with instructions and tools of its own | A session's binding has an `agent` with a name, instructions and tools. `meshBinding` (`apps/runner/src/mesh/runtime.ts`) fills it with the session's title, the starting repositories and a fixed list of tools |
 | A model at a reasoning level on a host | A row of a workspace's schedules holds the three already (`WorkspaceScheduleRow`) |
 | Who may start a session where | The host decides: the person's role, and the host's accepted offer ([a shared host](mesh-offers.md#a-shared-host)) |
 | Who reads a thread | Every member reads every session of the workspace, so a thread in the room shows nobody anything new |
 | What a card shows | A session's summary: its title, activity and pull request, which apps are told to ask for again when it changes |
 
-Two gaps in the second row matter:
+Three things about the second row matter:
 
 - **An agent's tools aren't enforced.** `binding.agent.tools` decides what the instructions mention and what a side
   ask may use. A message that may act is checked against the owner's and the sender's tool groups alone
   (`ToolCalls.check`).
-- **A move loses them.** `movedBinding` carries the instructions to the new host and sets the tools back to all.
+- **A move loses them.** `movedBinding` carries the instructions to the new host and sets the tools back to the fixed list.
+- **The fixed list isn't every tool.** It is `toolNames` without the retired ones, and `toolNames` has no `memory`,
+  `workspace` or `tunnel`, which are tools of the tool groups. Sessions have those three today only because nothing
+  enforces the list. The instructions do read it, so a session's prompt speaks of the workspace's memory as if it had
+  no `memory` tool (`agentInstructions`).
 
-Both are harmless while every session has every tool. They have to be closed before an agent can have fewer.
+So the list in a binding made until now says nothing about what its session may use, and a binding is never changed.
+[Enforcing it](#its-tools) has to leave those sessions alone.
 
 ## A workspace's agents
 
@@ -111,11 +116,17 @@ admins for this agent. Starting repositories keep their place.
 A message runs a tool only where the agent, the session's owner and the message's sender all have it. So an agent's
 list narrows and never adds: a member who can't merge can't merge by mentioning an agent that can.
 
-- `ToolCalls.check` asks the binding too, before every call, and refuses with a text that names the agent.
+- **Only a session started as an agent that lists its tools is held to a list.** The binding says so with a field of its
+  own, beside the agent's name and digest: the tools as the setting named them. `binding.agent.tools` stays as it is,
+  and nothing new reads it. A binding without that field, as every one made until now, is held to the tool groups
+  alone, as today.
+- **Only names a tool group covers are judged by it**, and with each the tools grouped under it (`find` with `grep`).
+- `ToolCalls.check` asks it too, before every call, and refuses with a text that names the agent.
 - `sessionToolsOff` leaves the same tools out of what the model is offered.
+- `agentInstructions` stops reading the fixed list, so that a session with the `memory` tool is told it has it.
 - `forgeWrites` counts the agent's list, so that an agent without the tools that write to a forge doesn't write
   through `gh` instead.
-- `movedBinding` carries the tools.
+- `movedBinding` carries that field with the agent's name and digest.
 - **Tools the list doesn't cover.** An extension's or an MCP server's tools are in no tool group, and stay the
   workspace's to switch on or off. The page says so beside the list, since an agent that looks read-only may still
   have one that writes.
@@ -134,12 +145,23 @@ reason.
 The setting `room.home` names a host, and an owner or admin sets it. The host must be one that takes the workspace's
 sessions: a host of their own, or one whose offer was accepted. Its person reads the room in any case, being a member.
 
-The host keeps the messages in `mesh/rooms/<workspace>/`, sealed as its other files are (`StateSeal`). A sealed file is
-written whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB, and a message rewrites
-only the part it is in. They are in no log, which holds 8,192 operations and is copied to every device.
+The host keeps the messages in `mesh/rooms/<workspace>/`. They are as private as its other files: read by the host's
+user, and sealed where the host's keychain is on, for which `SEALED_FILES` has to list them. A sealed file is written
+whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB, and a message rewrites only the
+part it is in. They are in no log, which holds 8,192 operations and is copied to every device.
 
-- **Moving it.** Another host is named, and fetches the room from the old one before it answers. Where the old one is
-  lost, it starts from [the newest backup](#backups) it can open.
+- **Moving it.** An owner or admin names another host in `room.home`. Hosts hear of that at different times, so the old
+  home ends its part before the new one begins:
+  1. The new home asks the old one for the room. The old one answers only once its own copy of the log names the new
+     home, and syncs to see whether it does. Until then it is the home, and takes messages.
+  2. It then stops taking messages for good, and only after that gives its parts. It answers everyone else with the
+     new home.
+  3. The new home answers once it holds every part. In between, a `post` is refused as one to try again, and the app
+     keeps the text.
+- **When the old home is lost**, nothing tells that apart from one that is asleep, so an owner says so, and which
+  [backup](#backups) to start from. A host of theirs opens the backup and sends the room to the new home, which so needs
+  neither the old key nor the old storage. If the old home comes back, the new one takes from it the messages it lacks,
+  by their IDs. One deleted since stays deleted.
 - **Its own home, not the database's.** A workspace may name the same host for both. A room has nothing the database
   needs, and the database is one document of at most 4 MiB.
 
@@ -149,14 +171,19 @@ Once a day, where something changed, the home saves the room with the storage pr
 backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-object-stores-not-built).
 
 - **What is saved.** The parts that aren't there yet, each named by the digest of what it holds, and a list of the parts
-  that make up the room that day. The newest seven lists are kept, and a part that none of them names is removed. So a
-  message deleted from the room is gone from its backups a week later.
+  that make up the room that day. A list is removed once it is seven days old and a newer one exists, and so is a part
+  that no list names. The home looks each day, whether or not the room changed: otherwise a room that went quiet after a
+  message was deleted would keep that message in its older lists.
+- **How long a deleted message lasts.** It is out of the backups about a week after the next one, while the home is on
+  and reaches the storage. The app says so where a message is deleted, and that a secret posted by mistake is to be
+  changed, not only deleted.
 - **A key of the room's own seals them**, not the home's backup key. That one stays with the home's person, and a room
-  belongs to the workspace: if they leave, or lose the host, nobody else could open it. The home gives the room's key to
-  the hosts of the workspace's owners. **Proposed**: a new key is made when an owner stops being one, for what is
-  saved from then on.
-- **The key isn't enough where the storage is one person's.** A backup in the home person's own Google Drive is out of
-  the other owners' reach. A bucket the owners share isn't. The page that chooses the home says whose storage it uses.
+  belongs to the workspace: if they leave, or lose the host, nobody else could open it. Each home makes a key when it
+  begins, and gives it to the hosts of the workspace's owners, with where the backups are and no credential for it. A
+  new home makes its own. **Proposed**: so does a home when an owner stops being one, for what is saved from then on.
+- **The key isn't enough where the storage is one person's.** An owner opens a backup in a bucket or a folder that is set
+  on a host of theirs too. One in the home person's own Google Drive is out of their reach. The page that chooses the
+  home says whose storage it uses, and whether any owner's host reaches it.
 - **Proposed: with no storage set, or one the home can't write to that day**, the backup goes to the hosts of the
   workspace's owners, as
   [the workspace's database](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it) does. Otherwise
@@ -191,6 +218,7 @@ decides each from its copy of the log.
 | `post` | Everyone but viewers | A message |
 | `edit` | Its author | New text |
 | `delete` | Its author, an owner or an admin | Takes the text away |
+| `thread` | Its author | Another host and session for an agent whose thread hasn't started |
 
 Secrets in a message are redacted as they are in a transcript, before it leaves the home.
 
@@ -208,6 +236,10 @@ room's home with their account.
 
 - **An app that stops in between loses nothing.** The message is there, and its card says **Not started**, with
   **Start** for its author. Each step can be repeated: the ID makes one session, and the request ID one message.
+- **Start tries the host the message names first**, which finds a session that was made after all. Where that host
+  refuses or doesn't answer, the app chooses again from the agent's `runs`, with a new ID, and tells the room (`thread`)
+  before it starts there. A host that made the session and then went to sleep keeps one with no task in it, or, where
+  the task had reached it, one that works beside the new one. The app says so before it chooses again without an answer.
 - **Posting comes first**, since a session nobody in the room can see is worse than a card that waits.
 - **Two agents in one message** are two sessions with the same task. Neither knows of the other.
 - **A viewer** isn't offered agents. A `post` that names a thread from one is refused with the post itself.
