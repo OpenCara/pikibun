@@ -131,7 +131,10 @@ on, so servers kept before it existed reach no session by themselves.
   refuses a call whose message isn't the owner's (`actorId`).
 - **By ID, not by prefix.** A call's route is `own-mcp/<prefix>/<id>/<tool>`. A workspace's server with the same prefix
   takes the person's place in that workspace's sessions, and a call made for the person's server as that happens still
-  goes to the person's server, never to the other member's.
+  goes to the person's server, never to the other member's. A session's runner looks a tool up again by its name
+  before each call, so it compares the two routes: where the name has come to mean another server since the message was
+  offered it, in either direction, the call is refused, and the next message is offered the tool as it is now, with
+  the description that says whose it is.
 - **On the person's other hosts.** Each asks the others which servers are so marked (own action `mcp`, believed for a
   minute, and for as long as a host that answered before doesn't), then lists their tools and calls them with the
   same `lent` request. The keeping host answers it for a server that isn't lent only when the asking host is its own

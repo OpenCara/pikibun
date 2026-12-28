@@ -15,7 +15,10 @@ export interface SessionDefinitionsOptions {
   registry(): Registry | undefined;
   toolNames(): string[];
   added(tools: ToolRegistration[], names: string[]): void;
+  replaced(tools: ToolRegistration[]): void;
 }
+
+const fromServer = (definition: ToolDefinition | undefined): definition is BrokeredToolDefinition => definition?.kind === "brokered" && !!definition.inputSchema;
 
 export class SessionDefinitions {
   #definitions: ToolDefinition[] = [];
@@ -55,7 +58,7 @@ export class SessionDefinitions {
 
   async current(name: string): Promise<BrokeredToolDefinition | undefined> {
     const found = (await this.remote()).tools.find(item => item.name === name);
-    return found?.kind === "brokered" && found.inputSchema ? found : undefined;
+    return fromServer(found) ? found : undefined;
   }
 
   private async remote(): Promise<{ tools: readonly ToolDefinition[]; servers?: RemoteMcpServerSummary[] }> {
@@ -81,13 +84,32 @@ export class SessionDefinitions {
     return this.#definitions.map(definition => wholeForScripts(this.options.tool(definition)));
   }
 
+  #reroute(fetched: readonly ToolDefinition[]): void {
+    const moved = new Map<string, ToolRegistration>();
+    this.#definitions = this.#definitions.map(had => {
+      const now = fetched.find(item => item.name === had.name);
+      if (!fromServer(had) || !fromServer(now) || now.route === had.route) return had;
+      moved.set(now.name, wholeForScripts(this.options.tool(now)));
+      return now;
+    });
+    if (!moved.size) return;
+    this.#extensions = this.#extensions.map(extension => {
+      if (!extension.tools?.some(tool => moved.has(tool.name))) return extension;
+      const replaced = defineExtension({ ...extension, tools: extension.tools.map(tool => moved.get(tool.name) ?? tool) });
+      this.options.registry()!.install(replaced);
+      return replaced;
+    });
+    this.options.replaced([...moved.values()]);
+  }
+
   async refresh(extensionTools: readonly string[] = []): Promise<void> {
     const { toolDefinitions, extensions } = this.options.config;
     if ((!toolDefinitions && !extensions) || !this.options.registry()) return;
     const fetched = await this.fetch();
+    this.#reroute(fetched);
     for (const definition of fetched) {
       const had = this.#definitions.find(item => item.name === definition.name);
-      const remote = definition.kind === "brokered" && !!definition.inputSchema;
+      const remote = fromServer(definition);
       if (had && !remote && JSON.stringify(had) !== JSON.stringify(definition)) this.#note(definition.name, "changed; the session uses it as it was until it next opens");
       else if (!had && extensionTools.includes(definition.name)) this.#note(definition.name, "is offered by one of the workspace's extensions, which keeps it");
     }

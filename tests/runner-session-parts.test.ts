@@ -668,7 +668,7 @@ function definitionsFixture(options: Partial<SessionDefinitionsOptions> = {}) {
     sessionId: "s1", windows: false, config: {},
     tool: definition => ({ name: definition.name, description: definition.description, parameters: {}, execute: async () => ({ output: [] }) }) as unknown as ToolRegistration,
     registry: () => ({ install: (extension: { name: string }) => { installed.push(extension.name); } }) as unknown as Registry,
-    toolNames: () => tools, added: (added, names) => { tools.push(...added.map(tool => tool.name)); reserved.push(names); },
+    toolNames: () => tools, added: (added, names) => { tools.push(...added.map(tool => tool.name)); reserved.push(names); }, replaced: () => {},
     ...options,
   });
   return { definitions, tools, installed, reserved };

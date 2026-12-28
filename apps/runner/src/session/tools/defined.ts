@@ -53,6 +53,9 @@ export function definedTool(context: ToolContext, definition: ToolDefinition): T
         await context.requireSessionTool(definition.name);
         const current = await context.remoteDefinition(definition.name);
         if (!current) throw new RunnerError(403, `${definition.name} is no longer offered in this workspace. Nothing ran.`);
+        if (current.route !== definition.route) {
+          throw new RunnerError(409, `${definition.name} now comes from another MCP server than the one this message was offered it from. Nothing ran. The next message is offered it as it is now.`);
+        }
         const attribution = await calls.actor(api, current.write);
         const args = (input ?? {}) as Record<string, unknown>;
         const errors = validatorOf(current.inputSchema!).errors(args);
