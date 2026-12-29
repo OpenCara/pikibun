@@ -298,8 +298,14 @@ describe("the first page of a workspace with a room", () => {
     const phone = await start({}, {}, two, { platform: "ios", width: 390, height: 844 });
     await phone.waitFor("id:workspace-row-w1");
     expect(phone.shows("id:room-messages")).toBe(false);
+    await phone.longPress("id:workspace-row-w1");
+    await phone.press("id:workspace-fold-w1");
+    await phone.waitUntil(() => !phone.shows("id:session-row-s1"));
     await phone.press("id:workspace-row-w1");
     await phone.waitFor("id:room-messages");
+    await phone.press("id:header-back");
+    await phone.waitFor("id:workspace-row-w1");
+    expect(phone.shows("id:session-row-s1")).toBe(false);
   });
 
   test("tells an owner or admin of one without a room that they can start it, until told not to", async () => {

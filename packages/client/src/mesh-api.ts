@@ -1312,29 +1312,32 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
-  async function givePreferences(host: OwnHost, preferences: NotificationPreferences, at: string): Promise<void> {
+  async function givePreferences(host: OwnHost, preferences: NotificationPreferences, at: string, mentions = true): Promise<void> {
     const sent = sentPreferences(preferences);
-    try { await ownAsk(host, "notify-preferences", { ...sent, at }); }
+    try { await ownAsk(host, "notify-preferences", mentions ? { ...sent, at } : { preferences: sent.preferences, at }); }
     catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 400) throw error;
+      if (!mentions || !(error instanceof ApiError) || error.status !== 400) throw error;
       await ownAsk(host, "notify-preferences", { preferences: sent.preferences, at });
     }
   }
 
   function newestPreferences(found: readonly NotifyConfig[]): NotificationPreferences {
     let newest: { at: number; preferences: NotificationPreferences } | undefined;
-    for (const item of [...found].sort((left, right) => Number(right.said.mentions !== undefined) - Number(left.said.mentions !== undefined))) {
+    let mentions: { at: number; on: boolean } | undefined;
+    for (const item of found) {
       const preferences = heardPreferences(item.said);
       const at = typeof item.said.preferencesAt === "string" ? Date.parse(item.said.preferencesAt) : NaN;
-      if (preferences && Number.isFinite(at) && (!newest || at > newest.at)) newest = { at, preferences };
+      if (!preferences || !Number.isFinite(at)) continue;
+      if (!newest || at > newest.at) newest = { at, preferences };
+      if (item.said.mentions !== undefined && (!mentions || at > mentions.at)) mentions = { at, on: preferences.mentions };
     }
-    const preferences = newest?.preferences ?? { ...defaultNotificationPreferences };
+    const preferences = { ...(newest?.preferences ?? defaultNotificationPreferences), ...(mentions ? { mentions: mentions.on } : {}) };
     notifyPreferences = { at: now(), preferences };
     if (newest) {
       const at = new Date(newest.at).toISOString();
       for (const item of found) {
         if (item.said.preferencesAt === at) continue;
-        void givePreferences(item.host, preferences, at).catch(() => undefined);
+        void givePreferences(item.host, preferences, at, mentions !== undefined).catch(() => undefined);
       }
     }
     return preferences;

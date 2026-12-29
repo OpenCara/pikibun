@@ -186,7 +186,7 @@ export function SessionList(props: {
   const toggle = (id: string) => collapsed.update(flip(id));
   const enter = (id: string) => {
     if (!props.onRoom || props.roomId === id || !data.workspaces().find(item => item.id === id)?.room) return toggle(id);
-    collapsed.update(current => current.filter(item => item !== id));
+    if (props.roomId !== undefined) collapsed.update(current => current.filter(item => item !== id));
     props.onRoom(id);
   };
   const { user } = untracked(session);

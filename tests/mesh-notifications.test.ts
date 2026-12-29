@@ -271,6 +271,21 @@ test("someone a message in a room mentions is told by the room's host: in their 
   await bo.api("/api/notifications/preferences", { method: "PUT", body: { failed: false } });
   assert.ok(refusals > 0 && (await config()).preferences.failed === false, "an older host is given what it knows");
 
+  bo.client.askOwn = ask;
+  const attic = await host(t, "Bo's attic", { enrol: await box.logs.enrolCode() });
+  await until(async () => { await bo.client.sync(); return bo.client.ownHosts(); }, hosts => hosts.length === 2 && hosts.every(item => item.address), "Bo's phone knowing his second host");
+  const later = new Date(Date.now() + 60_000).toISOString();
+  await attic.sessions.notifications.perform("notify-preferences", { preferences: { approvals: true, finished: true, failed: false, details: true }, at: later }, attic.device);
+  bo.client.askOwn = (async (...given: Parameters<typeof ask>) => {
+    const answer = await ask(...given);
+    if (given[0] !== attic.device || given[1] !== "notify-config") return answer;
+    const { mentions: _mentions, ...older } = answer.body as Record<string, unknown>;
+    return { ...answer, body: older };
+  }) as typeof ask;
+  assert.deepEqual((await bo.api<NotificationConfig>("/api/notifications/config")).preferences, { approvals: true, finished: true, failed: false, mentions: false, details: true }, "an older host's newer choices are taken, and the switch it doesn't know from one that does");
+  await until(config, said => said.preferences.finished === true, "the other host being given them");
+  assert.equal((await config()).mentions, false, "without turning mentions on again");
+
   const push = (body: Record<string, unknown>) => askNotifications(laptop.endpoint, laptop.person, box.address(), "push", { workspace: ws, title: "Ana", ...body }).then(answer => answer.status);
   assert.deepEqual([await push({ kind: "mention", text: "Hi" }), await push({ kind: "mention" }), await push({ kind: "mention", text: "Hi", session: "s1" }), await push({ kind: "finished", text: "Hi", session: "s1" })], [200, 400, 400, 400]);
 });
