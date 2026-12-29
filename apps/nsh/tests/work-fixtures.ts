@@ -48,7 +48,7 @@ export const machines = (more: Record<string, unknown> = {}) => everything({
   [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, room: true }, team] } },
   [`GET ${ORIGIN}/api/workspaces/w1/room`]: { body: { home: { device: "c1", name: "studio-mac", owner: "u1", yours: true }, posts: true, manages: true, choices: [] } },
   [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [{ ...done, connectorId: "c1" }, { ...working, connectorId: "c1" }, { ...failed, connectorId: "c2" }, { ...theirs, connectorId: "c3" }] } },
-  [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [studio, attic] } },
+  [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [studio, attic, { ...desk, connectedWorkspaceIds: ["w1", "w2"] }] } },
   [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [studio, desk] } },
   [`GET ${ORIGIN}/api/workspaces/w2/connectors`]: { body: { connectors: [studio, desk] } },
   ...more,

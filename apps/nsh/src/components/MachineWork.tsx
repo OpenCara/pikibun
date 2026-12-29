@@ -9,6 +9,8 @@ import { useWork } from "../lib/work";
 import { segment, type SessionRecord, type Workspace } from "../shared";
 import { Row, Section, StatusDot, TurnDot } from "../ui";
 
+export const runsIt = (connector: ConnectorInfo): boolean => connector.ownerId === session().user.id || connector.role === "admin";
+
 export interface SharedHost { connector: ConnectorInfo; workspaces: string[] }
 
 interface Told { workspace: string; connectors: ConnectorInfo[] | null; error: string; refresh: () => void }

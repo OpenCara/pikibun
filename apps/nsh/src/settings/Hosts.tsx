@@ -20,7 +20,7 @@ import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
 import { HostAgentActivitySection } from "./host-agents";
 import { BROWSER_ONLY, BROWSER_TRUST, BrowserOnlyNote, confirmWhere, HostTokenTrustSection } from "./token-trust";
-import { createSharedHosts, MachineWork, SharedHostsWatch, type SharedHost } from "../components/MachineWork";
+import { createSharedHosts, MachineWork, runsIt, SharedHostsWatch, type SharedHost } from "../components/MachineWork";
 import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
 import { TabbedPage } from "./tabs";
 
@@ -142,7 +142,7 @@ export function PairHostSheet(props: { open: boolean; onClose: () => void; refre
 export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: HostTab) => void; onBack?: () => void; openSession: (id: string) => void; go: SectionProps["go"] }) {
   const own = createConnections(() => "/api/connectors");
   const shared = createSharedHosts();
-  const connector = () => own.data()?.connectors.find(item => item.id === props.id);
+  const connector = () => own.data()?.connectors.find(item => item.id === props.id && runsIt(item));
   const lent = () => shared.listed().find(item => item.connector.id === props.id);
   const looking = () => (own.loading() && !own.data()) || shared.loading();
   const back = () => (

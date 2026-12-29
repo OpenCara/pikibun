@@ -63,7 +63,7 @@ const ofYou: Record<YouTab, readonly string[]> = {
 };
 
 const ofMachines: Record<MachinesTab, readonly string[]> = {
-  machines: ["Add a machine", "Pair a host", "Shared with you", "Trust with my account", "Host sharing", "Host configuration", "Host models", "Host extensions", "Host admins", "Host command access", "Revoke host", "Models you can use now"],
+  machines: ["Add a machine", "Pair a host", "Shared with you", "Trust with my account", "Host sharing", "Host configuration", "Host models", "Host extensions", "Host admins", "Host command access", "Compaction", "Revoke host", "Models you can use now"],
   network: ["Your network", "Your devices' reach", "Relays in use", "Pikibun's public relay", "relay.pikibun.com", "iroh's public relays", "Private relay", "Who talks to whom"],
   defaults: ["Your hosts' defaults", "Command time limit", "Service lifetime", "Preview size limit", "Prompt cache warming", "Built-in tools"],
   here: ["Local hosts", "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"],

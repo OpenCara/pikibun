@@ -31,6 +31,7 @@ describe("Machines", () => {
     const app = await start();
     await app.waitFor("text:Grace Hopper's, shared with Analytical Engine and Difference Engine");
     expect(app.count("id:machine-c3")).toBe(1);
+    expect(app.shows("text:Nothing shared with you")).toBe(false);
   });
 
   test("a workspace whose machines can't be read is named, beside the ones that were", async () => {

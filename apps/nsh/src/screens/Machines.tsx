@@ -3,7 +3,7 @@ import { Button as BaseButton } from "nsh/base";
 import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../../packages/shared/src/hardware";
 import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
-import { asleepText, createMachineSessions, createRooms, createSharedHosts, RoomsWatch, SharedHostsWatch, type MachineSessions } from "../components/MachineWork";
+import { asleepText, createMachineSessions, createRooms, createSharedHosts, RoomsWatch, runsIt, SharedHostsWatch, type MachineSessions } from "../components/MachineWork";
 import { NearbyHosts } from "../components/NearbyHosts";
 import { TabRow } from "../components/TabRow";
 import { createConnections, hostLink, hostState, hostTone, PublicRelayNote } from "../hosts";
@@ -54,7 +54,7 @@ function MachineList(props: { openSession: (id: string) => void; go: (route: Pag
   const sessionsOn = createMachineSessions();
   const trust = createTrust();
   const pairing = signal(false);
-  const mine = () => own.data()?.connectors ?? [];
+  const mine = () => (own.data()?.connectors ?? []).filter(runsIt);
   const theirs = () => shared.listed().filter(item => !mine().some(known => known.id === item.connector.id));
   const empty = () => Boolean(own.data()) && !own.error() && !mine().length;
   const names = (ids: readonly string[]) => data.workspaces().filter(item => !item.personal && ids.includes(item.id)).map(item => item.name);
