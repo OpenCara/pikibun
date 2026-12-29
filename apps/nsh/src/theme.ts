@@ -44,7 +44,7 @@ function mix(color: string, base: string, percent: number): string {
 }
 const wash = (color: string, percent: number) => `${color}${Math.round(255 * percent / 100).toString(16).padStart(2, "0")}`;
 
-function build({ scheme, colors: c, shadow }: ThemeTokens): Palette {
+export function paletteOf({ scheme, colors: c, shadow }: ThemeTokens): Palette {
   const tone = (color: string, percent = 40) => ({ text: color, background: wash(color, 12), border: mix(color, c.border, percent) });
   return {
     scheme,
@@ -68,9 +68,9 @@ function build({ scheme, colors: c, shadow }: ThemeTokens): Palette {
   };
 }
 
-const light = build(themes.light);
-const dark = build(themes.dark);
-const pikibun = build(themes.pikibun);
+const light = paletteOf(themes.light);
+const dark = paletteOf(themes.dark);
+const pikibun = paletteOf(themes.pikibun);
 
 export const themePreference = signal<ThemePreference>("system");
 

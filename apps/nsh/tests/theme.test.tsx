@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { fonts } from "../src/fonts";
-import { componentTheme } from "../src/theme";
+import { componentTheme, paletteOf } from "../src/theme";
 import { themes, type ColorToken } from "../src/tokens";
 
 function luminance(hex: string): number {
@@ -11,6 +11,11 @@ function luminance(hex: string): number {
 function contrast(one: string, other: string): number {
   const [dark, light] = [luminance(one), luminance(other)].sort((a, b) => a - b);
   return (light! + 0.05) / (dark! + 0.05);
+}
+
+function over(wash: string, surface: string): string {
+  const share = wash.length === 9 ? parseInt(wash.slice(7), 16) / 255 : 1;
+  return `#${[1, 3, 5].map(index => Math.round(parseInt(wash.slice(index, index + 2), 16) * share + parseInt(surface.slice(index, index + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
 }
 
 const surfaces: readonly ColorToken[] = ["background", "surface-sidebar", "surface1", "surface2", "surface3"];
@@ -24,6 +29,11 @@ describe("the light and dark themes", () => {
         ...read.filter(text => contrast(colors[text], colors[surface]) < 4.5),
         ...(contrast(colors["foreground-extra-muted"], colors[surface]) < 3 ? ["foreground-extra-muted"] : []),
       ].map(text => `${text} on ${surface}`));
+      expect(low).toEqual([]);
+    });
+    test(`${name}: a status reads on its own tint, whatever that is on`, () => {
+      const low = Object.entries(paletteOf(themes[name]).tones).flatMap(([tone, { text, background }]) => surfaces
+        .filter(surface => contrast(text, over(background, colors[surface])) < 4.5).map(surface => `${tone} on ${surface}`));
       expect(low).toEqual([]);
     });
     test(`${name}: a button's label reads on it, and a control stands out from the page`, () => {

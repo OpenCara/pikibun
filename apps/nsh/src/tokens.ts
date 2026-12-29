@@ -23,7 +23,7 @@ export const themes: Record<ThemeName, ThemeTokens> = {
       "interaction": "#1b17300d", "interaction-strong": "#1b17301a", "border": "#d0d3df", "border-accent": "#b3b7c8",
       "foreground": "#1b1730", "foreground-muted": "#575370", "foreground-extra-muted": "#706c88",
       "accent": "#1b1730", "accent-hover": "#38325a", "accent-foreground": "#fbfbfe",
-      "status-success": "#11603c", "status-warning": "#7a4f00", "status-danger": "#a8281a", "status-info": "#076a66", "status-merged": "#6340b8",
+      "status-success": "#11603c", "status-warning": "#754c00", "status-danger": "#9e2618", "status-info": "#065f5c", "status-merged": "#6340b8",
       "dot-success": "#2f9a63", "dot-warning": "#e0a000", "dot-danger": "#d2402c", "dot-running": "#0b8580", "code-background": "#eff0f6",
     },
     shadow: "0 10px 40px rgba(27, 23, 48, 0.16)",
