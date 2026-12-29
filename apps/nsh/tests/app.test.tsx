@@ -1,5 +1,6 @@
 import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 import { describe, expect, open, test } from "nsh/test";
+import { showWork } from "./stage";
 import { ORIGIN, server, signedIn, user, view, workspace } from "./fixtures";
 import { openWorkspacePage, openWorkspaces } from "./places";
 
@@ -287,6 +288,8 @@ describe("on a desktop", () => {
     expect(app.shows("id:new-start")).toBe(true);
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
+    expect(app.shows("id:session-panel")).toBe(false);
+    await showWork(app);
     await app.waitFor("id:session-panel");
     expect(app.shows("id:top-bar")).toBe(false);
     await app.press("id:header-back");
@@ -313,7 +316,7 @@ describe("on a desktop", () => {
     expect(app.shows("id:composer-aside")).toBe(true);
   });
 
-  test("a session opened on a narrow window gets its work beside it when the window widens, and tabs again when it narrows, with what was typed", async () => {
+  test("a session opened on a narrow window can show its work beside it when the window widens, and has tabs again when it narrows, with what was typed", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 500, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
@@ -321,7 +324,8 @@ describe("on a desktop", () => {
     expect(app.shows("id:stage-tab-chat")).toBe(true);
     expect(app.shows("id:session-panel")).toBe(false);
     await app.setViewport(1200, 800);
-    await app.waitFor("id:session-panel");
+    await app.waitFor("id:session-work");
+    expect(app.shows("id:session-panel")).toBe(false);
     expect(app.shows("id:stage-tab-chat")).toBe(false);
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
     await app.setViewport(500, 800);
@@ -424,6 +428,7 @@ describe("on a desktop", () => {
     await app.waitFor("id:new-work");
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
+    await showWork(app);
     await app.setColorScheme("dark");
     expect(app.shows("id:session-panel")).toBe(true);
     expect(app.shows("id:composer-input")).toBe(true);

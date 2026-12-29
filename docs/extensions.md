@@ -87,7 +87,7 @@ Pikibun's own tools are becoming extensions, one by one ([#163](https://github.c
 | `piki:feishu` | `source_read`, for Feishu / Lark sources |
 | `piki:tencent-docs` | `source_read`, for Tencent Docs sources |
 | `piki:sessions` | `sessions` |
-| `piki:workspace` | `workspace`: new workspaces start with it, and nothing answers it now; see [Workspace management](#workspace-management-pikiworkspace) |
+| `piki:workspace` | `workspace`: the agent reads and changes the workspace's settings and your profile when you ask; see [Workspace management](#workspace-management-pikiworkspace) |
 | `piki:memory` | `memory`, and the workspace's memory and instructions in every message: off until added; see [Workspace memory](#workspace-memory-pikimemory) |
 | `piki:room` | `room`: reads the workspace's [room](workspaces.md#the-room). On unless turned off, and offered only in a workspace that has a room |
 | `piki:artifacts` | `publish_artifact` |
@@ -153,11 +153,16 @@ An app with no web page (Blender's window, a game, a plotting window, an OpenGL 
 
 ## Workspace management: piki:workspace
 
-The `workspace` tool let the agent manage the workspace its session is in ("add acme/api", "make dan a collaborator", "allow pypi.org") as the person whose message it was working on, through a Pikibun server's own routes. **Nothing answers it now.** See [the design](design/workspace-tool.md) for what it did.
+The `workspace` tool lets the agent manage Pikibun's settings when you ask it to ("add an agent that reviews pull requests", "sign my commits as ada@example.com", "add acme/api", "allow pypi.org"). The session's host makes the change and signs it into the workspace's log as you. See [the design](design/workspace-tool.md).
 
-- **Still offered, and refused.** `piki:workspace` is still in a new workspace's [starter set](workspaces.md#what-a-new-workspace-starts-with), and only the owners' and admins' role groups have `workspace` by default, so their sessions are still offered the tool. The session's host refuses every call to it, reads included, saying that a session has no Pikibun server to ask for that and nothing else gives it yet. Nothing changes in the workspace.
-- **Manage the workspace yourself.** On its settings pages ([Workspaces and members](workspaces.md)), or on one of your hosts with `pikibun mesh`: `members`, `invite`, `role` and `rename`, `repositories` and `repository`, `network`, `setting`, and `extensions`, `extension`, `accept`, `disable` and `disallow` ([Hosts](hosts.md)). Each is a change you sign into the workspace's log, which its other members' devices fetch.
-- **Turn it off, if you like.** An owner or admin removes **Workspace management** under **Workspaces →** the workspace **→ Tools → Extensions**, and agents are no longer offered a tool that can't work. It is one of the extensions that are on only while listed.
+- **The workspace:** its name, [agents](workspaces.md#agents), session settings (tool output, models of sub-task sessions, prompt cache warming, packing, attachments, where the memory is kept), members' roles and tool groups, requests to join, repositories, extensions and network access.
+- **Your profile:** your name, the name and address your commits are made with, and your sessions' environment and instructions. In a [personal session](workspaces.md#your-private-workspace), which is in no workspace, this is all it does.
+- **Only for you, on your own host.** A host holds only its own person's key, so it changes something only for a message you sent yourself, in your own session, on a host of yours: not for another member's message, one from another session, or a schedule an agent wrote. A Read-only message changes nothing. Members read the workspace's settings with it on any host.
+- **With your role.** The workspace's settings take an owner or admin, as on its page, and nobody's own role changes from a session.
+- **What stays with a person:** adding an `npm:` or `git:` extension or another version of one, a new URL in `piki:context-files`, and turning off, removing or changing `piki:prompt-audit` or `cc-safety-net`; invitations; hosts and what they share; accounts, keys and lent credentials; and handing over or leaving a workspace. The agent says where to do it.
+- **Held agents.** A session of an [agent](workspaces.md#agents) held to some tools changes no agents, extensions, tool groups, roles or profile, and accepts no requests to join, which could give other sessions more than it has.
+- **Recorded.** Each change is in the session's **Activity**, with what it named and never the settings' values.
+- **Who has it.** New workspaces start with it. Only the owners' and admins' role groups have `workspace` by default. To turn it off, remove **Workspace management** under **Workspaces →** the workspace **→ Tools → Extensions**.
 
 ## Workspace memory: piki:memory
 

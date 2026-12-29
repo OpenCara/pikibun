@@ -157,7 +157,7 @@ To put a workspace out of the way without leaving it, choose **Hide** in its men
 
 ## Managing the workspace from a session
 
-The `workspace` tool of [Workspace management](extensions.md#workspace-management-pikiworkspace) (`piki:workspace`) had the Pikibun server read and change the workspace for a session's agent. A session's host has nothing to ask for that yet: new workspaces still start with the extension, and the tool is still offered to the agents of owners and admins, but every call to it is refused and changes nothing. Change the workspace on its page, or with `pikibun mesh` on a host (see [Hosts](hosts.md#starting-one-and-whose-it-is)).
+Ask the agent. With [Workspace management](extensions.md#workspace-management-pikiworkspace) (`piki:workspace`), which new workspaces start with, a session's agent reads the workspace's settings and, for a message you send yourself in your own session on your own host, changes them with your role: its agents, session settings, members' roles, repositories, extensions and network access. It changes your own profile the same way. Everything else is on the workspace's page, or `pikibun mesh` on a host (see [Hosts](hosts.md#starting-one-and-whose-it-is)).
 
 ## Your private workspace
 

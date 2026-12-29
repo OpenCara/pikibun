@@ -98,6 +98,15 @@ export function workspaceAgentValue(agent: Omit<WorkspaceAgent, "name">): Json {
   };
 }
 
+export function workspaceAgentChange(name: string, change: Readonly<Record<string, unknown>>): Json {
+  const { description, instructions, tools, runs } = change;
+  if (typeof instructions === "string" && bytes(instructions) > workspaceAgentLimits.instructionsBytes) throw new Error(`An agent's instructions are at most ${workspaceAgentLimits.instructionsBytes / 1024} KiB.`);
+  if (!Array.isArray(runs) || !runs.length || runs.length > workspaceAgentLimits.runs) throw new Error(`An agent runs on 1 to ${workspaceAgentLimits.runs} choices of a model, in order.`);
+  const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }), runs });
+  if (!agent) throw new Error(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
+  return workspaceAgentValue(agent);
+}
+
 export function workspaceAgents(settings: Readonly<Record<string, Json>>): WorkspaceAgent[] {
   return Object.entries(settings).flatMap(([key, value]) => (key.startsWith(AGENT_SETTING) ? parseWorkspaceAgent(key.slice(AGENT_SETTING.length), value) ?? [] : []))
     .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));

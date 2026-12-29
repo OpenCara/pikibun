@@ -109,6 +109,7 @@ import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
 import { HostRooms } from "./rooms.js";
+import { runWorkspaceTool } from "./workspace-tool.js";
 import { parseRoomMessage, parseRoomPage, roomHome, RoomRefusal, type MeshRoomAction, type RoomMessage } from "../../../../packages/shared/src/workspace-room.js";
 import { ROOM_EXTENSION, roomToolAsk, roomToolLimits, roomToolMessage, type RoomToolMessage } from "../../../../packages/shared/src/room-tool.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
@@ -1383,6 +1384,14 @@ export class MeshSessions {
     }
     if (route === "memory") return this.#memoryTool(session, followed, request);
     if (route === "room") return this.#roomTool(followed, request);
+    if (route === "workspace") {
+      return runWorkspaceTool({
+        logs: this.logs, now: this.#now, models: async () => await this.#runtime?.models() ?? [], followed: () => this.#workspace(session.workspace), ownWords: admission => this.#ownWords(admission),
+        sharePreferences: () => { void this.own.sharePreferences(); },
+        noted: (action, named) => this.#oneAtATime(session.id, async () => this.#saveRecord(session.id, this.#noted(await this.#record(session.id), me.person, "session.settings.changed", { change: action, ...named })))
+          .catch(error => this.#failures.report(`Session ${session.id}: noting a change its agent made to the settings failed`, error)),
+      }, session, request);
+    }
     const args = request.arguments && typeof request.arguments === "object" && !Array.isArray(request.arguments) ? request.arguments as Record<string, unknown> : {};
     const own = ownMcpRoute(route);
     if (own) {

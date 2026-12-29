@@ -29,6 +29,7 @@ export interface Stage {
   show: (tab: StageTabId) => void;
   open: (part: StagePartId) => void;
   talk: () => void;
+  hide: () => void;
   backs: PanelBacks;
 }
 
@@ -53,7 +54,7 @@ export function createStage(options: { session: Accessor<SessionRecord | null>; 
     part: () => parts()[tab()] ?? usual(tab()),
     setFull: value => full.set(value),
     show(next) {
-      if (next !== untracked(chosen) || !(untracked(working) || untracked(options.beside))) settle(next);
+      if (next !== untracked(chosen) || !untracked(working)) settle(next);
       chosen.set(next);
       working.set(true);
     },
@@ -64,7 +65,8 @@ export function createStage(options: { session: Accessor<SessionRecord | null>; 
       chosen.set(next);
       working.set(true);
     },
-    talk() { working.set(false); full.set(false); },
+    talk() { full.set(false); if (!untracked(options.beside)) working.set(false); },
+    hide() { full.set(false); working.set(false); },
     backs: createPanelBacks(),
   };
 }

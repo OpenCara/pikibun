@@ -61,7 +61,7 @@ import { parseFormerChoice, parseFormerSession, type FormerSession } from "../..
 import { parseAgentActivities } from "../../shared/src/mesh-agent-activity";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
 import {
-  agentSettingKey, namedWorkspaceAgent, parseWorkspaceAgent, validAgentName, workspaceAgentLimits, workspaceAgentNameRule, workspaceAgents, workspaceAgentValue, type ListedWorkspaceAgent, type NamedAgent, type WorkspaceAgentList,
+  agentSettingKey, namedWorkspaceAgent, validAgentName, workspaceAgentChange, workspaceAgentLimits, workspaceAgentNameRule, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type WorkspaceAgentList,
 } from "../../shared/src/workspace-agents";
 
 export * from "./mesh-names";
@@ -952,13 +952,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { agents: agents.filter((agent): agent is ListedWorkspaceAgent => agent !== undefined), admin: role === "owner" || role === "admin" };
   }
 
-  function agentSetting(name: string, body: Record<string, unknown>): ReturnType<typeof workspaceAgentValue> {
-    const { description, instructions, tools, runs } = body;
-    if (typeof instructions === "string" && new TextEncoder().encode(instructions).length > workspaceAgentLimits.instructionsBytes) throw invalid(`An agent's instructions are at most ${workspaceAgentLimits.instructionsBytes / 1024} KiB.`);
-    if (!Array.isArray(runs) || !runs.length || runs.length > workspaceAgentLimits.runs) throw invalid(`An agent runs on 1 to ${workspaceAgentLimits.runs} choices of a model, in order.`);
-    const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }), runs });
-    if (!agent) throw invalid(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
-    return workspaceAgentValue(agent);
+  function agentSetting(name: string, body: Record<string, unknown>): ReturnType<typeof workspaceAgentChange> {
+    try { return workspaceAgentChange(name, body); } catch (error) { throw invalid(error instanceof Error ? error.message : "That isn't an agent."); }
   }
 
   async function agentTaken(held: { id: string; state: WorkspaceLogState }, host: WorkspaceHost, agent: string): Promise<void> {
