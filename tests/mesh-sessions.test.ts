@@ -118,6 +118,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const requests: MeshRequest[] = [
     { type: "sessions", person, workspace },
     { type: "sessions", person, workspace, active: true },
+    { type: "sessions", person, workspace, active: true, agents: true, times: true },
     { type: "session-create", person, workspace, session, title: "Fix the parser", model: faux },
     { type: "session", person, session, action: "submit", body: true },
     { type: "session", person, session, action: "stop" },
@@ -126,7 +127,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   ];
   for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
   for (const invalid of [
-    { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 }, { type: "sessions", person, workspace, active: false },
+    { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 }, { type: "sessions", person, workspace, active: false }, { type: "sessions", person, workspace, times: false },
     { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
     { type: "session-create", person, workspace, session, title: "x", model: { provider: "../x", modelId: "m" } }, { type: "session-create", person, workspace, session, title: "a\nb", model: faux },
     { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "delete" }, { type: "session", person, session, action: "view", body: false },
@@ -138,6 +139,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   const answers: MeshResponse[] = [
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [fauxModel] },
     { type: "sessions", workspace, sessions: [{ ...summary, activity: "waiting" }], creates: true, models: [] },
+    { type: "sessions", workspace, sessions: [{ ...summary, activity: "done", activityAt: "2026-11-30T10:00:00.000Z" }], creates: true, models: [] },
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [], archived: 3 },
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "high" }, { ...fauxModel, modelId: "faux-2", thinkingLevels: ["off"] }] },
     { type: "session", status: 200, body: { submissionId: "x" } },
@@ -147,6 +149,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const invalid of [
     { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
     ...[-1, 1.5, "2"].map(archived => ({ type: "sessions", workspace, sessions: [], creates: true, models: [], archived })),
+    ...[{ activityAt: "2026-11-30T10:00:00.000Z" }, { activity: "done", activityAt: "yesterday" }, { activity: "done", activityAt: 7 }].map(extra => ({ type: "sessions", workspace, sessions: [{ ...summary, ...extra }], creates: true, models: [] })),
     ...["busy", "toString", 1, null].map(activity => ({ type: "sessions", workspace, sessions: [{ ...summary, activity }], creates: true, models: [] })),
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
     ...[{ thinkingLevels: [] }, { thinkingLevels: ["huge"] }, { thinkingLevels: ["low", "low"] }, { thinkingLevels: "high" }, { thinkingLevel: "huge" },
@@ -651,6 +654,7 @@ test("a session's host keeps its title, how it shows tool output, whether it is 
   const results = (view: SessionView) => view.entries.filter(entry => entry.role === "toolResult").map(entry => entry.text ?? "").join("\n");
   assert.match(results(full), /line 59 of a long file/);
   await until(listed, found => found[0]?.activity === "done", "the host keeping that the session is done");
+  assert.equal((await listed())[0]!.activityAt, undefined, "an app that doesn't ask for times isn't sent one it wouldn't understand");
   assert.equal((await said(b, "output", { toolOutput: "short" }))[0], 400);
   assert.deepEqual(await said(b, "output", { toolOutput: "brief" }), [200, { session: { ...made, title: "As the admin has it", brief: true, activity: "done" } }],
     "a session is listed with what it is doing");

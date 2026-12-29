@@ -194,6 +194,7 @@ interface KeptSession {
   archivedAt?: string;
   packedAt?: string;
   activity?: SessionActivity;
+  activityAt?: string;
   share?: { secret: string; createdAt: string };
   excerpts?: KeptExcerpt[];
   events: SessionEvent[];
@@ -227,7 +228,7 @@ interface KeptPull extends MeshSessionPull { repository: string; checkedAt: stri
 
 function listedPart(kept: KeptSession | undefined): string {
   if (!kept) return "";
-  return JSON.stringify([kept.title, kept.archivedAt, kept.packedAt, kept.brief, kept.pull?.url, kept.pull?.state, kept.parent, kept.archivedAt ? undefined : kept.activity]);
+  return JSON.stringify([kept.title, kept.archivedAt, kept.packedAt, kept.brief, kept.pull?.url, kept.pull?.state, kept.parent, kept.archivedAt ? undefined : [kept.activity, kept.activityAt]]);
 }
 
 const PULL_CHECK_MS = 5 * 60_000;
@@ -272,7 +273,7 @@ function keptSession(value: unknown): KeptSession {
   const excerpts = keptExcerpts(input.excerpts);
   if (excerpts.length) kept.excerpts = excerpts;
   if ((sessionActivities as readonly unknown[]).includes(input.activity)) kept.activity = input.activity as SessionActivity;
-  for (const key of ["archivedAt", "packedAt"] as const) {
+  for (const key of ["archivedAt", "packedAt", "activityAt"] as const) {
     const at = input[key];
     if (typeof at === "string" && at.length <= 40 && Number.isFinite(Date.parse(at))) kept[key] = at;
   }
@@ -1103,7 +1104,7 @@ export class MeshSessions {
   #keepActivity(session: HostedSession, activity: SessionActivity): void {
     void this.#oneAtATime(session.id, async () => {
       const now = await this.#record(session.id);
-      if (now.activity !== activity) await this.#saveRecord(session.id, { ...now, activity });
+      if (now.activity !== activity) await this.#saveRecord(session.id, { ...now, activity, activityAt: new Date(this.#now()).toISOString() });
     }).catch(error => this.#failures.report(`Session ${session.id}: keeping its activity failed`, error));
   }
 
@@ -2112,20 +2113,20 @@ export class MeshSessions {
     await this.review();
     await this.#enrolled(request.person, peer, asked);
     const asker = { person: request.person, device: peer, proven: () => asked.proven() };
-    if (request.type === "sessions") return this.#list(asker, request.workspace, asked, request.active === true, request.agents === true);
+    if (request.type === "sessions") return this.#list(asker, request.workspace, asked, { active: request.active === true, agents: request.agents === true, times: request.times === true });
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
     return this.#watch(asker, request, asked);
   }
 
-  async #summary(hosted: HostedSession, workspace: string, agents = false): Promise<MeshSessionSummary> {
+  async #summary(hosted: HostedSession, workspace: string, { agents = false, times = false }: { agents?: boolean; times?: boolean } = {}): Promise<MeshSessionSummary> {
     const kept = await this.#record(hosted.id);
     const scheduled = kept.archivedAt ? undefined : await this.#schedules.nextFor(hosted.id);
     return {
       id: hosted.id, workspace, owner: hosted.owner, title: plain(kept.title ?? hosted.title, 200, "Untitled session"), createdAt: hosted.createdAt, model: hosted.model,
       ...(kept.archivedAt ? { archived: true as const } : {}), ...(kept.packedAt ? { packed: true as const } : {}), ...(kept.brief ? { brief: true as const } : {}),
       ...(kept.pull ? { pull: { url: kept.pull.url, number: kept.pull.number, state: kept.pull.state } } : {}), ...(kept.parent ? { parent: kept.parent } : {}),
-      ...(scheduled ? { scheduled } : {}), ...(kept.activity && !kept.archivedAt ? { activity: kept.activity } : {}), ...(agents && hosted.agent ? { agent: hosted.agent.name } : {}),
+      ...(scheduled ? { scheduled } : {}), ...(kept.activity && !kept.archivedAt ? { activity: kept.activity, ...(times && kept.activityAt ? { activityAt: kept.activityAt } : {}) } : {}), ...(agents && hosted.agent ? { agent: hosted.agent.name } : {}),
     };
   }
 
@@ -2165,10 +2166,10 @@ export class MeshSessions {
   }
 
   async hosted(workspace: string): Promise<MeshSessionSummary[]> {
-    return (await this.#hosted(workspace, false)).sessions;
+    return (await this.#hosted(workspace, { active: false })).sessions;
   }
 
-  async #hosted(workspace: string, active: boolean, agents = false): Promise<{ id: string; sessions: MeshSessionSummary[]; archived: number }> {
+  async #hosted(workspace: string, { active, ...shown }: { active: boolean; agents?: boolean; times?: boolean }): Promise<{ id: string; sessions: MeshSessionSummary[]; archived: number }> {
     const followed = await this.#workspace(workspace);
     if (!followed) throw new MeshError(404, NO_WORKSPACE);
     const sessions: MeshSessionSummary[] = [];
@@ -2178,7 +2179,7 @@ export class MeshSessions {
       const kept = await this.#record(hosted.id);
       if (active && kept.archivedAt) { archived++; continue; }
       if (sessions.length >= meshLimits.sessions) continue;
-      sessions.push(await this.#summary(hosted, followed.id, agents));
+      sessions.push(await this.#summary(hosted, followed.id, shown));
       this.#lookAtPull(hosted, followed, kept);
     }
     return { id: followed.id, sessions, archived };
@@ -2348,15 +2349,15 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker & { device: string }, named: string, asked: MeshAsked, active: boolean, agents: boolean): Promise<MeshResponse> {
+  async #list(asker: Asker & { device: string }, named: string, asked: MeshAsked, wanted: { active: boolean; agents: boolean; times: boolean }): Promise<MeshResponse> {
     const workspace = await this.#reached(named, asker.person, asker.device);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
-    const { sessions, archived } = await this.#hosted(workspace.id, active, agents);
+    const { sessions, archived } = await this.#hosted(workspace.id, wanted);
     const creates = await this.#takes(asker.person, workspace);
     this.#allow(asker, workspace.id, LISTED);
     this.#listings.listed(asked.connection, asker.device, workspace.id);
-    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#modelsFor(asker.person, workspace) : [], ...(active ? { archived } : {}),
-      ...(agents ? { agents: true as const } : {}) };
+    return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#modelsFor(asker.person, workspace) : [], ...(wanted.active ? { archived } : {}),
+      ...(wanted.agents ? { agents: true as const } : {}) };
   }
 
   async #agentNamed(workspace: Followed, named: NamedAgent, model: { provider: string; modelId: string }): Promise<SessionAgent> {
@@ -2418,7 +2419,7 @@ export class MeshSessions {
     const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
     if (existing) {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
-      return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id, request.agent !== undefined) } };
+      return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id, { agents: request.agent !== undefined }) } };
     }
     if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
     if (!(await this.#modelsFor(asker.person, workspace)).some(model => model.provider === request.model.provider && model.modelId === request.model.modelId)) throw new MeshError(400, "This host offers no such model");
@@ -2487,7 +2488,7 @@ export class MeshSessions {
         ...(request.name ? { naming: true as const } : {}) }, asker.person, received ? "session.received" : request.fork ? "session.forked" : "session.created",
       received ? { from: request.from!.host, session: received.binding.session.id } : { ...(request.fork ? { from: request.fork.session } : {}), ...(agent ? { agent: `@${agent.name}` } : {}) })));
       this.#listings.changed(workspace.id);
-      return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id, request.agent !== undefined) } };
+      return { type: "session", status: 201, body: { session: await this.#summary(hosted, workspace.id, { agents: request.agent !== undefined }) } };
     } catch (error) {
       if (error instanceof RunnerError && error.status < 500) throw new MeshError(error.status, plain(error.message, 300, "The session couldn't be started"));
       throw error;

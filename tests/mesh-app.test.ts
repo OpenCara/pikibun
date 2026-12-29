@@ -2041,6 +2041,8 @@ test("an owner or admin names an agent of the workspace, and a member's session 
 
   const capable = async (door: App) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === shared.device)?.capabilities.workspaceAgents;
   assert.equal(await capable(bo), true);
+  const timed = await until(async () => (await bo.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id), found => found?.activity !== undefined, "the host saying what the session does");
+  assert.ok(Math.abs(Date.now() - Date.parse(timed!.activityAt!)) < 10 * 60_000, "and since when");
   const late = await app(t, "Late phone");
   await late.client.found();
   await late.client.join(await shared.logs.inviteCode(ws, "collaborator"));
@@ -2048,12 +2050,13 @@ test("an owner or admin names an agent of the workspace, and a member's session 
   const ask = late.client.endpoint.ask.bind(late.client.endpoint);
   const asked: unknown[] = [];
   late.client.endpoint.ask = ((...given: Parameters<typeof ask>) => {
-    const request = given[1] as { type: string; agents?: true; agent?: unknown };
+    const request = given[1] as { type: string; agents?: true; times?: true; agent?: unknown };
     asked.push(request);
     return request.agents || request.agent ? Promise.reject(new MeshError(400, "That request wasn't understood")) : ask(...given);
   }) as typeof ask;
   assert.equal(await capable(late), undefined, "a host from before agents says nothing of them");
-  assert.ok((await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.some(item => item.id === made.id), "and its sessions are still listed");
+  const untimed = (await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id);
+  assert.ok(untimed && untimed.activityAt === undefined, "and its sessions are still listed, without since when");
   await assert.rejects(post(late.api, "/api/sessions", { workspaceId: ws, modelId, title: "Too old", agent: "reviewer" }), refused(409, "connector_update_required", /older than the workspace's agents/),
     "nothing starts there as an agent it would run without its instructions and tools");
   assert.ok(!asked.some(request => (request as { type: string }).type === "session-create"));

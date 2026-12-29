@@ -188,7 +188,7 @@ const dayOf = (at: number): number => at - (at % DAY_MS);
 
 function lasting(answer: SettledAnswer): SettledAnswer {
   const { host: _host, ...rest } = answer;
-  return { ...rest, sessions: rest.sessions.map(({ activity: _activity, ...session }) => session) };
+  return { ...rest, sessions: rest.sessions.map(({ activity: _activity, activityAt: _activityAt, ...session }) => session) };
 }
 
 function refused(error: unknown): unknown {
@@ -402,6 +402,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   });
   const listsAll = new Map<string, number>();
   const listsAgents = new Map<string, number>();
+  const listsTimes = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
   const media = options.media ?? mediaStore();
@@ -524,7 +525,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean }): Promise<SessionListing | undefined> => {
+    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean; times?: boolean }): Promise<SessionListing | undefined> => {
       const refusedAt = refusals.get(device);
       if (refusedAt !== undefined && now() - refusedAt <= LISTS_ALL_MS) return undefined;
       try {
@@ -537,7 +538,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return undefined;
       }
     };
-    const known = await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
+    const known = await asks(listsTimes, { active, agents: true, times: true }) ?? await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
     if (known) return known;
     const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
     if (!active) return answer;
@@ -644,7 +645,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
       ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
-      ...(summary.activity ? { activity: summary.activity } : {}), ...(summary.agent ? { agent: summary.agent } : {}),
+      ...(summary.activity ? { activity: summary.activity } : {}), ...(summary.activityAt ? { activityAt: summary.activityAt } : {}), ...(summary.agent ? { agent: summary.agent } : {}),
     };
     records.set(name, made);
     return made;
