@@ -3,10 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { withSessionToolsListed, type WorkspaceExtension } from '../packages/shared/src/host-extensions.js';
-import { documentKindsOff, sessionToolsOff } from '../packages/shared/src/piki-extensions.js';
+import { documentKindsOff, sessionToolsOff as everyToolOff } from '../packages/shared/src/piki-extensions.js';
 
 const migrations = new URL('../apps/server/migrations/sqlite/', import.meta.url);
 const migration = '0058_session_tool_extensions.sql';
+const newer = ['room'];
+const sessionToolsOff = (extensions: Parameters<typeof everyToolOff>[0]) => [...everyToolOff(extensions)].filter(tool => !newer.includes(tool));
 
 const kept = ['piki:browser', 'piki:dotnet', 'piki:git', 'piki:go', 'piki:host-shell', 'piki:make', 'piki:node', 'piki:python', 'piki:rust',
   'piki:schedule', 'piki:sessions', 'piki:shell'];

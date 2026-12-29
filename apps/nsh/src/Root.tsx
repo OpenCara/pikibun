@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, safeArea, signal, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, safeArea, signal, Storage, untracked, View, windowSize } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";
 import { HomeUpdate } from "./components/AppUpdate";
@@ -10,7 +10,8 @@ import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRe
 import { auth, restore, session } from "./lib/auth";
 import { followNetwork } from "./lib/mesh";
 import { createNotificationDelivery } from "./lib/notifications";
-import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
+import { newSessionDraftId, readDraft } from "./lib/drafts";
+import { pageRead, pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { firstTab, isTabOf, revealSetting, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
@@ -33,6 +34,7 @@ import { layout, palette } from "./theme";
 import { Logo } from "./logo";
 import { IconButton, IdentityBadge, Loading, NavItem } from "./ui";
 
+const LAST_WORKSPACE_KEY = "pikibun.lastWorkspace";
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
 const SETTINGS_KEY = "mod+,";
@@ -227,6 +229,30 @@ function Shell() {
         homeWorkspace.set(top.workspaceId);
         select(null);
       }
+    });
+  });
+
+  let placed: string | undefined;
+  effect(() => {
+    const top = nav.routes().at(-1);
+    const shown = selected() ?? (top?.name === "session" ? top.id : null);
+    const place = room() ?? (top?.name === "room" ? top.workspaceId : shown ? data.sessions().find(item => item.id === shown)?.workspaceId : undefined);
+    if (!place || place === placed) return;
+    placed = place;
+    Storage.setItem(LAST_WORKSPACE_KEY, place).catch(() => undefined);
+  });
+  const last = signal<string | null | undefined>(undefined);
+  Storage.getItem(LAST_WORKSPACE_KEY).then(value => last.set(value ?? null), () => last.set(null));
+  let begun = false;
+  effect(() => {
+    const asked = last();
+    const workspaces = data.workspaces();
+    if (begun || asked === undefined || !pageRead() || data.workspacesLoading() || !windowSize().width) return;
+    begun = true;
+    untracked(() => {
+      if (!wide() || nav.routes().length > 1 || selected() || room() || homeKey() || pageRoute().name !== "home" || workspaces.some(item => readDraft(newSessionDraftId(item.id)))) return;
+      const first = workspaces.find(item => item.id === asked) ?? workspaces.find(item => !item.personal && !item.hidden);
+      if (first?.room) openRoom(first.id);
     });
   });
 

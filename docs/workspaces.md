@@ -87,14 +87,14 @@ A workspace has at most 50 agents. They are settings of its log, so a host that 
 
 ## The room
 
-A workspace's **room** is one conversation of all its members. **Room** is listed under the workspace in the sidebar once it has one.
+A workspace's **room** is one conversation of all its members, and the workspace's first page: once it has one, choosing the workspace in the sidebar opens it. Choosing it again folds its sessions, which are listed below **Room**. On a computer or in a browser, Pikibun opens on the room of the workspace you used last.
 
 An owner or admin starts it under **Settings → Workspaces →** the workspace **→ Overview → Room**, by choosing the host that keeps it: one of their own, or one [shared with the workspace](hosts.md#sharing-a-host). That host keeps every message, and its owner can read them. The room can be read and written only while that host is on. It can't be moved to another host yet, and it has no backup, so choose a host that stays on. **Close it** ends the room for everyone, and the same host has its messages again if you start it there again.
 
 - **Writing**: messages are Markdown. HTML and images in one show as text. From a message's menu, reply to it, copy it, or change or delete one of your own. Deleting takes its text away for everyone.
-- **Mentioning people**: type `@` and choose a name. Nobody is notified of it yet.
+- **Mentioning people**: type `@` and choose a name. They get a [notification](notifications.md), unless they turned **Mentions** off.
 - **Giving an agent a task**: mention one of the workspace's [agents](#agents), such as `@reviewer why does this fail?`. That starts a **thread**: a new session of yours, with your Git account, on the first of the agent's choices that can run. What you type shows which host that is. The first time a task of yours goes to someone else's host, the app asks whether you trust it. Mentioning two agents starts two threads. To write about an agent without giving it a task, leave out the `@`.
-- **What the agent is told**: your message, and the one it replies to. It sees nothing else of the room.
+- **What the agent is told**: your message, and the one it replies to. Where that refers to something else in the room, it can read more with its `room` tool: the latest messages, those around one, or a search. It can't write in the room. An agent held to some tools has it only if you pick **Read the workspace's room**, and so does a member in a [tool group](#tool-groups) made before the room.
 - **Threads**: each shows as a card under its message, with how it goes and, once it has finished, the start of its last reply. Opening the card opens the session. Continue there: a reply in the room doesn't reach the agent. Everyone in the workspace can open it, and [who may write in it](collaboration.md#visibility-and-session-roles) is as for any session.
 - **Not started**: if the app stopped or the host didn't answer, the card says so, and **Start** tries again. Only the person who wrote the message can.
 

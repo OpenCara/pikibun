@@ -5,6 +5,8 @@ The host that runs a session tells you when it needs you or is done, in your bro
 - **Waiting for you**: the agent waits for an approval, or sudo asks for your password.
 - **Finished**: the agent finished the message it was working on.
 - **Failed**: the agent stopped on an error.
+- **Mentions**: someone mentioned you in a workspace's [room](workspaces.md#the-room). The host that keeps the room tells
+  you.
 
 You hear about sessions you own, and about sessions you sent the latest message to in the last day (as long as you
 can still read them). Turning notifications on is up to each person, on each device.
@@ -27,8 +29,8 @@ can still read them). Turning notifications on is up to each person, on each dev
   pushes to the apps is built on the server's side; the apps don't use it yet
   ([the hub](design/mesh-hub.md#the-push-gateway-for-the-phone-apps)).
 
-Clicking or tapping a notification opens its session. A notification about the session you're looking at isn't shown
-again as a banner.
+Clicking or tapping a notification opens its session, or the room you were mentioned in. A notification about the
+session or room you're looking at isn't shown again as a banner.
 
 ## Where they come from
 
@@ -40,8 +42,9 @@ again as a banner.
   still shows what happened.
 
 Under **Notify me when**, choose which events you get, on every device. Your hosts keep the choice; one that was off
-when you changed it is given it the next time an app of yours opens this page. Turn off **Show session titles** to
-keep session titles off your lock screen. Notifications then only say what happened (*A session finished.*).
+when you changed it is given it the next time an app of yours opens this page. Turn off **Show details** to
+keep session titles, and who mentioned you with what they wrote, off your lock screen. Notifications then only say
+what happened (*A session finished.*).
 
 **Devices** lists the browsers your hosts push to. **Remove** stops one. Removing one of your devices from your
 identity stops its notifications too. **Send a test** sends a notification to all of them, and to your open apps.

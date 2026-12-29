@@ -89,6 +89,7 @@ Pikibun's own tools are becoming extensions, one by one ([#163](https://github.c
 | `piki:sessions` | `sessions` |
 | `piki:workspace` | `workspace`: new workspaces start with it, and nothing answers it now; see [Workspace management](#workspace-management-pikiworkspace) |
 | `piki:memory` | `memory`, and the workspace's memory and instructions in every message: off until added; see [Workspace memory](#workspace-memory-pikimemory) |
+| `piki:room` | `room`: reads the workspace's [room](workspaces.md#the-room). On unless turned off, and offered only in a workspace that has a room |
 | `piki:artifacts` | `publish_artifact` |
 | `piki:skills` | None: lists the worktree's skills for the model; see [Skills](#skills-pikiskills) |
 | `piki:files` | `identity`, `ls`, `read`, `grep`, `find`, `write`, `edit`, `move_file`, `copy_file`, `delete_file`: always on. The six with Pi's names take Pi's parameters and answer as Pi's own tools do, so an extension's `tool_call` and `tool_result` handlers for `read`, `write`, `edit`, `ls`, `grep` and `find` (`isToolCallEventType("write", event)`, `isReadToolResult`) match them. An extension's own tool with one of their names, or with their old names (`read_file`, `write_file`, `edit_file`, `list_files`, `search`), is left out |

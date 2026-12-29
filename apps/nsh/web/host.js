@@ -150,7 +150,7 @@ function showNotification(args) {
   if (typeof title !== "string" || typeof body !== "string" || typeof path !== "string" || !path.startsWith("/#/")) return false;
   const watching = Boolean(sessionId || workspaceId) && document.visibilityState === "visible" && document.hasFocus() && location.hash === path.slice(1);
   if (watching) return false;
-  const tag = typeof sessionId === "string" && sessionId ? `session:${sessionId}` : typeof id === "string" ? id : undefined;
+  const tag = typeof sessionId === "string" && sessionId ? `session:${sessionId}` : typeof workspaceId === "string" && workspaceId ? `room:${workspaceId}` : typeof id === "string" ? id : undefined;
   const shown = new Notification(title, { body, tag, icon: "/favicon.svg" });
   shown.onclick = () => {
     window.focus();

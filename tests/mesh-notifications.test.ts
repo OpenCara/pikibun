@@ -21,7 +21,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { decodeMeshCode, parseMeshRequest, type MeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
 import {
-  activityNotification, defaultNotificationPreferences, notificationText, notificationWanted, parseNotificationPreferences,
+  activityNotification, defaultNotificationPreferences, notificationPath, notificationText, notificationWanted, parseNotificationPreferences,
   type NotificationConfig, type NotificationDevice, type NotificationFeed, type NotificationPayload,
 } from "../packages/shared/src/notifications.js";
 import type { ModelDefinition, SessionRecord } from "../packages/shared/src/types.js";
@@ -143,6 +143,8 @@ test("what a session's activity tells of, in which words, and what a preference 
   assert.equal(activityNotification("working", "idle"), null, "a stopped run tells nobody");
   assert.deepEqual(notificationText("finished", true, { title: "Fix  the\nparser", workspace: "Team" }), { title: "Fix the parser", body: "Finished · Team" });
   assert.deepEqual(notificationText("finished", false, { title: "Fix the parser", workspace: "Team" }), { title: "Pikibun", body: "A session finished." });
+  assert.deepEqual(notificationText("mention", true, { title: "Ana", workspace: "Team", text: "Look  at\nthis" }), { title: "Ana mentioned you", body: "Team · Look at this" });
+  assert.equal(notificationPath({ workspaceId: "w/1" }), "/#/w/w%2F1/room");
   assert.deepEqual(notificationText("test", true), { title: "Pikibun", body: "Notifications work on this device." });
   assert.equal(notificationWanted("finished", { ...defaultNotificationPreferences, finished: false }), false);
   assert.equal(notificationWanted("test", { approvals: false, finished: false, failed: false, mentions: false, details: false }), true);
@@ -203,6 +205,74 @@ test("a host's Web Push is signed with its own key and readable only by the brow
   for (const refusedEndpoint of ["http://fcm.googleapis.com/x", "https://127.0.0.1/push", "https://push.example.com/x", "https://user:pw@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x"]) {
     assert.ok(!allowedPushEndpoint(refusedEndpoint), refusedEndpoint);
   }
+});
+
+test("someone a message in a room mentions is told by the room's host: in their feed, and in a browser with no Pikibun open, through their own host", sessions, async t => {
+  const boxPushes = pushService();
+  const laptop = await host(t, "Laptop");
+  await laptop.logs.set("name", "Ana");
+  const box = await host(t, "Bo's box", { push: boxPushes.send });
+  await box.logs.set("name", "Bo");
+  const ws = await laptop.logs.foundWorkspace("Team");
+  await box.logs.join(invitation(await laptop.logs.inviteCode(ws, "member")));
+  await until(() => laptop.logs.members(ws), found => found.length === 2, "Bo joining");
+  const [ana, bo] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone")]);
+  await ana.client.enrol(await laptop.logs.enrolCode());
+  await bo.client.enrol(await box.logs.enrolCode());
+  await until(async () => { await laptop.sync(); return laptop.logs.store.user(box.person); }, user => Boolean(user?.devices.find(device => device.key === box.device)?.address), "the laptop knowing where Bo's host is");
+  const room = `/api/workspaces/${ws}/room`;
+  const reaches = (from: App) => until(async () => { await from.client.sync(); return from.client.hosts(ws).catch(() => []); }, found => found.some(item => item.device === laptop.device && item.address), "an app knowing where the laptop is");
+  await reaches(ana);
+  await ana.api(room, { method: "PUT", body: { host: laptop.device } });
+  await until(async () => { await box.sync(); await bo.client.sync(); return bo.api<{ workspaces: { id: string; room?: true }[] }>("/api/workspaces"); }, found => found.workspaces.some(item => item.id === ws && item.room), "Bo's phone hearing of the room");
+  await reaches(bo);
+  const boBrowser = browser("https://updates.push.services.mozilla.com/wpush/v2/bo");
+  await post(bo.api, "/api/notifications/devices", boBrowser.subscription);
+  const feed = async (from: App, after: string) => (await from.api<NotificationFeed>(`/api/notifications/feed?after=${encodeURIComponent(after)}`)).notifications;
+  const cursors = { ana: (await ana.api<NotificationFeed>("/api/notifications/feed")).cursor, bo: (await bo.api<NotificationFeed>("/api/notifications/feed")).cursor };
+  const say = (text: string, people?: string[]) => post(ana.api, `${room}/messages`, { id: randomBytes(16).toString("base64url"), text, ...(people ? { people } : {}) });
+
+  await say("Nobody in particular");
+  await say("@Bo can you\nlook? token=abc123456789", [box.person, laptop.person]);
+  await until(async () => boxPushes.pushed.length, count => count === 1, "Bo's own host, told by the room's, pushing to his browser");
+  const told = boBrowser.read(boxPushes.pushed[0]!.body);
+  assert.deepEqual([told.kind, told.title, told.workspaceId, told.sessionId, told.path], ["mention", "Ana mentioned you", ws, undefined, `/#/w/${ws}/room`], "pressing it opens the room");
+  assert.match(told.body, /^Team · @Bo can you look\? /);
+  assert.ok(!told.body.includes("abc123456789") && told.body.includes("[redacted]"), "a secret in the message goes no further");
+  assert.deepEqual((await feed(bo, cursors.bo)).map(item => [item.kind, item.title, item.workspaceId]), [["mention", "Ana mentioned you", ws]], "and his open apps read it from the room's host");
+  assert.deepEqual(await feed(ana, cursors.ana), [], "one who mentions themselves is told nothing");
+
+  await bo.api("/api/notifications/preferences", { method: "PUT", body: { details: false } });
+  await say("@Bo again", [box.person]);
+  await until(async () => boxPushes.pushed.length, count => count === 2, "the second mention");
+  const quiet = boBrowser.read(boxPushes.pushed[1]!.body);
+  assert.deepEqual([quiet.title, quiet.body], ["Pikibun", "Someone mentioned you in a workspace's room."], "without details, neither who nor what");
+
+  await bo.api("/api/notifications/preferences", { method: "PUT", body: { mentions: false } });
+  type Said = { preferences: Record<string, unknown>; mentions?: unknown };
+  const config = async () => await box.sessions.notifications.perform("notify-config", undefined, box.device) as Said;
+  assert.deepEqual([Object.keys((await config()).preferences).sort(), (await config()).mentions], [["approvals", "details", "failed", "finished"], false], "the switch goes beside the others, which an older app parses strictly");
+  await box.sessions.notifications.perform("notify-preferences", { preferences: { approvals: true, finished: false, failed: true, details: false }, at: new Date(Date.now() + 1_000).toISOString() }, box.device);
+  assert.deepEqual([(await config()).preferences.finished, (await config()).mentions], [false, false], "an older app changes its own switches and leaves this one");
+  await say("@Bo once more", [box.person]);
+  await delay(1_000);
+  assert.equal(boxPushes.pushed.length, 2, "turned off, nothing is pushed");
+
+  const ask = bo.client.askOwn.bind(bo.client);
+  let refusals = 0;
+  bo.client.askOwn = (async (...given: Parameters<typeof ask>) => {
+    if (given[1] === "notify-preferences" && (given[2] as { mentions?: unknown }).mentions !== undefined) {
+      refusals++;
+      return { type: "session", status: 400, body: { error: "Preferences are which events to tell of" } };
+    }
+    return ask(...given);
+  }) as typeof ask;
+  await delay(1_100);
+  await bo.api("/api/notifications/preferences", { method: "PUT", body: { failed: false } });
+  assert.ok(refusals > 0 && (await config()).preferences.failed === false, "an older host is given what it knows");
+
+  const push = (body: Record<string, unknown>) => askNotifications(laptop.endpoint, laptop.person, box.address(), "push", { workspace: ws, title: "Ana", ...body }).then(answer => answer.status);
+  assert.deepEqual([await push({ kind: "mention", text: "Hi" }), await push({ kind: "mention" }), await push({ kind: "mention", text: "Hi", session: "s1" }), await push({ kind: "finished", text: "Hi", session: "s1" })], [200, 400, 400, 400]);
 });
 
 test("a session's host tells its owner and its latest sender: in their feeds, and by Web Push from its own key and from their own hosts", sessions, async t => {

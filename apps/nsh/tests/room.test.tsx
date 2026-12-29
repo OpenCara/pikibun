@@ -256,6 +256,74 @@ describe("a workspace's room", () => {
   });
 });
 
+describe("the first page of a workspace with a room", () => {
+  const two = [{ ...workspace, room: true, members: 2 }, { ...workspace, id: "w2", name: "Difference Engine", members: 2 }];
+  const listed = (workspaces: unknown[]) => ({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces } }, [`GET ${ORIGIN}/api/workspaces/w2/*`]: { status: 404, body: { error: "None" } } });
+  const start = (storage: Record<string, string> = {}, more: Record<string, unknown> = {}, workspaces: unknown[] = two, options: Record<string, unknown> = {}) =>
+    open("../TestApp.tsx", { storage: { ...signedIn, ...storage }, platform: "macos", width: 1200, height: 800, network: network({ ...listed(workspaces), ...more }), ...options });
+
+  test("is its room, when the app opens on the workspace used last", async () => {
+    const first = await start();
+    await first.waitFor("id:room-messages");
+    expect(first.storage()["pikibun.lastWorkspace"]).toBe("w1");
+    await first.press("id:new-session");
+    await first.waitFor("id:new-message");
+    expect(first.shows("id:room-messages")).toBe(false);
+    const other = await start({ "pikibun.lastWorkspace": "w2" });
+    await other.waitFor("id:new-message");
+    expect(other.shows("id:room-messages")).toBe(false);
+    const gone = await start({ "pikibun.lastWorkspace": "w9" }, {}, [{ ...two[0], hidden: true }, two[1]]);
+    await gone.waitFor("id:new-message");
+    expect(gone.shows("id:room-messages")).toBe(false);
+  });
+
+  test("is not put before the page an address names", async () => {
+    const page = (route: string) => ({ platform: "web", host: { handlers: { "page.route": route, "page.base": "", "page.setRoute": null, "page.open": null } } });
+    const named = await start({}, {}, two, page("#/s/s1"));
+    await named.waitFor("id:composer-input");
+    expect(named.shows("id:room-messages")).toBe(false);
+    const home = await start({}, {}, two, page("#/"));
+    await home.waitFor("id:room-messages");
+  });
+
+  test("is opened by its row in the sidebar, which folds it once it is shown", async () => {
+    const app = await start({ "pikibun.lastWorkspace": "w2" });
+    await app.waitFor("id:new-message");
+    await app.press("id:workspace-row-w1");
+    await app.waitFor("id:room-messages");
+    expect(app.shows("id:session-row-s1")).toBe(true);
+    await app.press("id:workspace-row-w1");
+    await app.waitUntil(() => !app.shows("id:session-row-s1"));
+    expect(app.shows("id:room-messages")).toBe(true);
+    const phone = await start({}, {}, two, { platform: "ios", width: 390, height: 844 });
+    await phone.waitFor("id:workspace-row-w1");
+    expect(phone.shows("id:room-messages")).toBe(false);
+    await phone.press("id:workspace-row-w1");
+    await phone.waitFor("id:room-messages");
+  });
+
+  test("tells an owner or admin of one without a room that they can start it, until told not to", async () => {
+    const alone = [{ ...two[1], id: "w1", name: "Analytical Engine" }];
+    const app = await start({}, {}, alone);
+    await app.waitFor("id:room-hint");
+    await app.press("id:room-hint-dismiss");
+    await app.waitUntil(() => !app.shows("id:room-hint"));
+    expect(JSON.parse(app.storage()["pikibun.roomHints"]!)).toEqual(["w1"]);
+    const told = await start({ "pikibun.roomHints": "[\"w1\"]" }, {}, alone);
+    await told.waitFor("id:new-message");
+    expect(told.shows("id:room-hint")).toBe(false);
+    for (const none of [{ ...alone[0], role: "member" }, { ...alone[0], members: 1 }]) {
+      const other = await start({}, {}, [none]);
+      await other.waitFor("id:new-message");
+      expect(other.shows("id:room-hint")).toBe(false);
+    }
+    const starts = await start({}, {}, alone);
+    await starts.waitFor("id:room-hint-start");
+    await starts.press("id:room-hint-start");
+    await starts.waitFor("id:workspace-room");
+  });
+});
+
 describe("a workspace's room in its settings", () => {
   test("is started by an owner or admin on a host they choose, and closed", async () => {
     let kept: unknown = null;

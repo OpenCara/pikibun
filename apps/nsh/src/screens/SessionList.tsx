@@ -184,6 +184,11 @@ export function SessionList(props: {
   const move = (id: string, step: number) => reorder(moveBy(untracked(() => orderOf(id)), id, step));
   const flip = (id: string) => (current: readonly string[]) => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const toggle = (id: string) => collapsed.update(flip(id));
+  const enter = (id: string) => {
+    if (!props.onRoom || props.roomId === id || !data.workspaces().find(item => item.id === id)?.room) return toggle(id);
+    collapsed.update(current => current.filter(item => item !== id));
+    props.onRoom(id);
+  };
   const { user } = untracked(session);
   const selectingIn = signal<string | null>(null);
   const picked = signal<ReadonlySet<string>>(new Set());
@@ -310,7 +315,7 @@ export function SessionList(props: {
                         <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
                           selecting={selectingIn() === (row() as Extract<Row, { kind: "workspace" }>).id} canSelect={selectableIn((row() as Extract<Row, { kind: "workspace" }>).id)}
                           onSelecting={toggleSelecting}
-                          onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
+                          onEnter={enter} onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
                           order={orderOf((row() as Extract<Row, { kind: "workspace" }>).id)} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
                           dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
                       }>
@@ -390,7 +395,7 @@ interface WorkspaceDrag {
 }
 
 function WorkspaceRow(props: {
-  row: Extract<Row, { kind: "workspace" }>; collapsed: boolean; onToggle: (id: string) => void; onToggleArchived: (id: string) => void;
+  row: Extract<Row, { kind: "workspace" }>; collapsed: boolean; onEnter: (id: string) => void; onToggle: (id: string) => void; onToggleArchived: (id: string) => void;
   selecting: boolean; canSelect: boolean; onSelecting: (id: string) => void;
   onHide: (id: string, hidden: boolean) => void; compact?: boolean;
   onNewIn?: (workspaceId: string) => void; onSettings?: (workspaceId: string) => void; action: Action;
@@ -436,7 +441,7 @@ function WorkspaceRow(props: {
         <If when={props.dropLine}>
           <View testID="workspace-drop-line" style={{ position: "absolute", top: -5, left: 0, right: 0, height: 2, borderRadius: 1, backgroundColor: palette().tones.info.text }} />
         </If>
-        <BaseButton testID={`workspace-row-${props.row.id}`} accessibilityLabel={props.row.title} selected={!props.collapsed} onPress={rowPress(() => props.onToggle(props.row.id))}
+        <BaseButton testID={`workspace-row-${props.row.id}`} accessibilityLabel={props.row.title} selected={!props.collapsed} onPress={rowPress(() => props.onEnter(props.row.id))}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: props.compact ? 34 : 44, paddingHorizontal: 8, paddingVertical: 6,
             borderRadius: radius.medium }}
           hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
