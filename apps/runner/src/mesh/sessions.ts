@@ -3129,6 +3129,7 @@ export class MeshSessions {
     this.#stopping.abort();
     this.#listings.close();
     this.#roomReaders.close();
+    await this.#rooms.close();
     if (this.#sweeping) clearInterval(this.#sweeping);
     if (this.#scheduling) clearInterval(this.#scheduling);
     await this.namings();
