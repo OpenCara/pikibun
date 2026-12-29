@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
+import { openWorkspaces } from "./places";
 
 const personal = { id: "w0", name: "Private", ownerId: "u1", role: "owner", personal: true };
 const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
@@ -23,11 +24,17 @@ const network = (put: (request: Request, count: number) => Record<string, unknow
 type App = Awaited<ReturnType<typeof open>>;
 const orders = (app: App) => app.requests().filter(item => item.method === "PUT" && item.url === `${ORIGIN}/api/workspaces/order`)
   .map(item => JSON.parse(item.body ?? "{}").workspaceIds as string[]);
-const sidebar = (app: App) => app.texts().filter(item => listed.some(entry => entry.name === item)).slice(0, listed.length);
+const after = (app: App) => { const texts = app.texts(); return texts.slice(texts.indexOf("New workspace") + 1); };
+const sidebar = (app: App) => after(app).filter(item => listed.some(entry => entry.name === item)).slice(0, listed.length);
+const list = async (options: Parameters<typeof open>[1]) => {
+  const app = await open("../TestApp.tsx", options);
+  await openWorkspaces(app);
+  return app;
+};
 
 describe("reordering workspaces", () => {
-  test("a workspace's row dragged in the sidebar moves it, and the private workspace stays first", async () => {
-    const app = await open("../TestApp.tsx", { network: network(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+  test("a workspace's row dragged in the list moves it, and the private workspace stays first", async () => {
+    const app = await list({ network: network(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("id:workspace-row-w3");
     expect(sidebar(app)).toEqual(["Private", "Analytical Engine", "Difference Engine", "Jacquard Loom"]);
 
@@ -46,11 +53,11 @@ describe("reordering workspaces", () => {
     expect(sidebar(app)[0]).toBe("Private");
   });
 
-  test("a workspace dropped between two others lands there, after the sidebar's rows changed and after a first move", async () => {
+  test("a workspace dropped between two others lands there, after the list's rows changed and after a first move", async () => {
     const numbers = [1, 2, 3, 4, 5, 6, 7, 8];
     const many = [personal, ...numbers.map(n => ({ id: `w${n}`, name: `Workspace ${n}`, ownerId: "u1", role: "owner" }))];
     const sessions = numbers.flatMap(n => [1, 2, 3].map(k => ({ ...sessionRecord, id: `s${n}-${k}`, workspaceId: `w${n}`, title: `Session ${n}.${k}` })));
-    const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1280, height: 600, network: server({
+    const app = await list({ storage: signedIn, platform: "macos", width: 1280, height: 600, network: server({
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: many } },
       [`GET ${ORIGIN}/api/sessions`]: { body: { sessions } },
       [`PUT ${ORIGIN}/api/workspaces/order`]: (request: Request) => ({
@@ -59,14 +66,15 @@ describe("reordering workspaces", () => {
     await app.waitFor("id:workspace-row-w1");
     for (const n of numbers) {
       await app.waitFor(`id:workspace-row-w${n}`);
-      await app.press(`id:workspace-row-w${n}`);
+      await app.press(`id:workspace-options-w${n}`);
+      await app.press(`id:workspace-fold-w${n}`);
     }
     await app.waitFor("id:workspace-row-w8");
 
     await app.drag("id:workspace-row-w8", { y: -110 });
     await app.waitUntil(() => orders(app).length === 1);
     expect(orders(app)[0]).toEqual(["w1", "w2", "w3", "w4", "w5", "w8", "w6", "w7"]);
-    await app.waitUntil(() => app.texts().indexOf("Workspace 8") < app.texts().indexOf("Workspace 6"));
+    await app.waitUntil(() => after(app).indexOf("Workspace 8") < after(app).indexOf("Workspace 6"));
 
     await app.drag("id:workspace-row-w1", { y: 100 });
     await app.waitUntil(() => orders(app).length === 2);
@@ -74,7 +82,7 @@ describe("reordering workspaces", () => {
   });
 
   test("its menu moves it up or down, and the private workspace's has neither", async () => {
-    const app = await open("../TestApp.tsx", { network: network(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    const app = await list({ network: network(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("id:workspace-options-w1");
     await app.press("id:workspace-options-w1");
     await app.waitFor("id:workspace-move-down-w1");
@@ -91,7 +99,7 @@ describe("reordering workspaces", () => {
   });
 
   test("a second move while the first is still saving wins, whichever answer comes last", async () => {
-    const app = await open("../TestApp.tsx", { network: network((request, count) => ({ ...saved(request), ...(count === 1 ? { delay: 600 } : {}) })),
+    const app = await list({ network: network((request, count) => ({ ...saved(request), ...(count === 1 ? { delay: 600 } : {}) })),
       storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("id:workspace-options-w1");
     await app.press("id:workspace-options-w1");
@@ -106,8 +114,8 @@ describe("reordering workspaces", () => {
     expect(sidebar(app)).toEqual(["Private", "Difference Engine", "Jacquard Loom", "Analytical Engine"]);
   });
 
-  test("a move the server refuses says why, and the sidebar goes back to the order it has", async () => {
-    const app = await open("../TestApp.tsx", { network: network(() => ({ status: 500, body: { error: "Could not save the order.", code: "internal" } })),
+  test("a move the server refuses says why, and the list goes back to the order it has", async () => {
+    const app = await list({ network: network(() => ({ status: 500, body: { error: "Could not save the order.", code: "internal" } })),
       storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("id:workspace-options-w1");
     await app.press("id:workspace-options-w1");
@@ -117,7 +125,7 @@ describe("reordering workspaces", () => {
   });
 
   test("a refused move that a later move already replaced says nothing once the later one is saved", async () => {
-    const app = await open("../TestApp.tsx", { network: network((request, count) => (count === 1 ? { status: 500, body: { error: "Could not save the order.", code: "internal" }, delay: 400 } : saved(request))),
+    const app = await list({ network: network((request, count) => (count === 1 ? { status: 500, body: { error: "Could not save the order.", code: "internal" }, delay: 400 } : saved(request))),
       storage: signedIn, platform: "macos", width: 1280, height: 820 });
     await app.waitFor("id:workspace-options-w1");
     await app.press("id:workspace-options-w1");
@@ -131,7 +139,7 @@ describe("reordering workspaces", () => {
   });
 
   test("on a phone, a workspace moves by its grip, and the private workspace has none", async () => {
-    const app = await open("../TestApp.tsx", { network: network(), storage: signedIn });
+    const app = await list({ network: network(), storage: signedIn });
     await app.waitFor("id:workspace-drag-w1");
     expect(app.shows("id:workspace-drag-w0")).toBe(false);
     await app.drag("id:workspace-drag-w1", { y: 500 });
@@ -169,34 +177,34 @@ describe("hiding workspaces", () => {
   };
   const desktop = { storage: signedIn, platform: "macos" as const, width: 1280, height: 820 };
 
-  test("a workspace hidden from its menu leaves the sidebar, and the hidden row shows it again to bring it back", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding(), ...desktop });
+  test("a workspace hidden from its menu leaves the list and the top bar, and the hidden row shows it again to bring it back", async () => {
+    const app = await list({ network: hiding(), ...desktop });
     await app.waitFor("id:workspace-options-w3");
-    expect(app.shows("id:sidebar-hidden-workspaces")).toBe(false);
+    expect(app.shows("id:hidden-workspaces")).toBe(false);
     await app.press("id:workspace-options-w3");
     await app.press("id:workspace-hide-w3");
     await app.waitUntil(() => !app.shows("id:workspace-row-w3"));
     expect(hides(app)).toEqual([{ id: "w3", hidden: true }]);
     expect(app.shows("text:Weave the pattern")).toBe(false);
-    await app.waitFor("id:sidebar-hidden-workspaces");
+    await app.waitFor("id:hidden-workspaces");
     expect(app.shows("text:Hidden workspaces")).toBe(true);
 
-    await app.press("id:sidebar-hidden-workspaces");
+    await app.press("id:hidden-workspaces");
     await app.waitFor("id:workspace-row-w3");
     await app.press("id:workspace-options-w3");
     await app.press("id:workspace-hide-w3");
     await app.waitUntil(() => hides(app).length === 2);
     expect(hides(app)[1]).toEqual({ id: "w3", hidden: false });
-    await app.waitUntil(() => !app.shows("id:sidebar-hidden-workspaces"));
+    await app.waitUntil(() => !app.shows("id:hidden-workspaces"));
     expect(app.shows("id:workspace-row-w3")).toBe(true);
   });
 
   test("expanded hidden workspaces are listed under the hidden row, and move only among themselves", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding(["w1", "w2"]), ...desktop });
-    await app.waitFor("id:sidebar-hidden-workspaces");
-    await app.press("id:sidebar-hidden-workspaces");
+    const app = await list({ network: hiding(["w1", "w2"]), ...desktop });
+    await app.waitFor("id:hidden-workspaces");
+    await app.press("id:hidden-workspaces");
     await app.waitFor("id:workspace-row-w1");
-    const placed = () => app.texts().filter(item => item === "Hidden workspaces" || listed.some(entry => entry.name === item));
+    const placed = () => after(app).filter(item => item === "Hidden workspaces" || listed.some(entry => entry.name === item));
     expect(placed().slice(0, 5)).toEqual(["Private", "Jacquard Loom", "Hidden workspaces", "Analytical Engine", "Difference Engine"]);
 
     await app.press("id:workspace-options-w3");
@@ -215,8 +223,8 @@ describe("hiding workspaces", () => {
   });
 
   test("the private workspace can't be hidden, and search still finds a hidden workspace's sessions", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding(["w3"]), ...desktop });
-    await app.waitFor("id:sidebar-hidden-workspaces");
+    const app = await list({ network: hiding(["w3"]), ...desktop });
+    await app.waitFor("id:hidden-workspaces");
     expect(app.shows("id:workspace-row-w3")).toBe(false);
     await app.press("id:workspace-options-w0");
     await app.waitFor("id:workspace-copy-id-w0");
@@ -225,11 +233,11 @@ describe("hiding workspaces", () => {
 
     await app.type("id:session-search", "weave");
     await app.waitFor("text:Weave the pattern");
-    expect(app.shows("id:sidebar-hidden-workspaces")).toBe(false);
+    expect(app.shows("id:hidden-workspaces")).toBe(false);
   });
 
   test("moving a workspace past a hidden one keeps the hidden one's place in the saved order", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding(["w2"]), ...desktop });
+    const app = await list({ network: hiding(["w2"]), ...desktop });
     await app.waitFor("id:workspace-options-w1");
     expect(sidebar(app).slice(0, 3)).toEqual(["Private", "Analytical Engine", "Jacquard Loom"]);
     expect(app.shows("id:workspace-row-w2")).toBe(false);
@@ -240,7 +248,7 @@ describe("hiding workspaces", () => {
   });
 
   test("a hide made while a move is saving waits for it, and keeps both the move and the hide", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding([], undefined, 600), ...desktop });
+    const app = await list({ network: hiding([], undefined, 600), ...desktop });
     await app.waitFor("id:workspace-options-w1");
     await app.press("id:workspace-options-w1");
     await app.press("id:workspace-move-down-w1");
@@ -254,16 +262,16 @@ describe("hiding workspaces", () => {
     expect(orders(app)).toEqual([["w2", "w1", "w3"]]);
     expect(sidebar(app).slice(0, 3)).toEqual(["Private", "Difference Engine", "Analytical Engine"]);
     expect(app.shows("id:workspace-row-w3")).toBe(false);
-    expect(app.shows("id:sidebar-hidden-workspaces")).toBe(true);
+    expect(app.shows("id:hidden-workspaces")).toBe(true);
   });
 
   test("a hide the server refuses says why, and the workspace comes back", async () => {
-    const app = await open("../TestApp.tsx", { network: hiding([], () => ({ status: 500, body: { error: "Could not hide it.", code: "internal" } })), ...desktop });
+    const app = await list({ network: hiding([], () => ({ status: 500, body: { error: "Could not hide it.", code: "internal" } })), ...desktop });
     await app.waitFor("id:workspace-options-w2");
     await app.press("id:workspace-options-w2");
     await app.press("id:workspace-hide-w2");
     await app.waitFor("id:workspace-order-feedback");
     await app.waitFor("id:workspace-row-w2");
-    expect(app.shows("id:sidebar-hidden-workspaces")).toBe(false);
+    expect(app.shows("id:hidden-workspaces")).toBe(false);
   });
 });

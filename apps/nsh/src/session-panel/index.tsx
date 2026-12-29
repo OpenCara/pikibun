@@ -1,13 +1,12 @@
-import { Text, View, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { View, type JSX } from "nsh";
 import { segment, type ConnectorInfo } from "../shared";
 import { createUsername } from "../lib/people";
 import { relativeTime } from "../lib/format";
 import { createResource } from "../lib/resource";
 import type { SessionActions } from "../lib/session-actions";
 import { withUsernames, type Person } from "../../../../packages/client/src/usernames";
-import { palette, radius, text, weight } from "../theme";
-import { Button, CollapsibleRow, EmptyState, IconButton, ResourceState, Section, Segmented, Value } from "../ui";
+import { palette, radius } from "../theme";
+import { Button, CollapsibleRow, EmptyState, IconButton, ResourceState, Section, Segmented, TabButton, Value } from "../ui";
 import { App } from "./App";
 import { Artifacts } from "./Artifacts";
 import { Browser } from "./Browser";
@@ -77,22 +76,12 @@ export const stageTabs: readonly { id: StageTabId; label: string; parts: readonl
   { id: "details", label: "Details", parts: [{ id: "details", label: "About" }, { id: "schedules", label: "Schedules" }, { id: "activity", label: "Activity" }] },
 ];
 
-function Tab(props: { id: string; label: string; selected: boolean; onPress: () => void }) {
-  return (
-    <BaseButton role="tab" testID={`stage-tab-${props.id}`} accessibilityLabel={props.label} selected={props.selected} onPress={props.onPress}
-      style={{ height: 44, justifyContent: "center", paddingHorizontal: 10, borderBottomWidth: 2, borderColor: props.selected ? palette().text : "transparent" }}
-      hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
-      <Text style={{ numberOfLines: 1, fontSize: text.body, fontWeight: props.selected ? weight.semibold : weight.normal, color: props.selected ? palette().text : palette().muted }}>{props.label}</Text>
-    </BaseButton>
-  );
-}
-
 export function StageTabs(props: { stage: Stage; chat?: boolean; expandable?: boolean }) {
   return (
     <View testID="stage-tabs" role="tablist" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 6, borderBottomWidth: 1, borderColor: palette().border }}>
-      <If when={props.chat}><Tab id="chat" label="Chat" selected={!props.stage.working()} onPress={props.stage.talk} /></If>
+      <If when={props.chat}><TabButton testID="stage-tab-chat" label="Chat" selected={!props.stage.working()} onPress={props.stage.talk} /></If>
       <Each of={stageTabs} key={tab => tab.id}>
-        {tab => <Tab id={tab().id} label={tab().label} selected={(!props.chat || props.stage.working()) && props.stage.tab() === tab().id} onPress={() => props.stage.show(tab().id)} />}
+        {tab => <TabButton testID={`stage-tab-${tab().id}`} label={tab().label} selected={(!props.chat || props.stage.working()) && props.stage.tab() === tab().id} onPress={() => props.stage.show(tab().id)} />}
       </Each>
       <View style={{ flex: 1 }} />
       <If when={props.expandable}>

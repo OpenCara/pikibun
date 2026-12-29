@@ -3,6 +3,9 @@
 
   "nav.new_session": { "en": "New session", "zh": "新建会话", "zh-Hant": "新增工作階段", "ja": "新しいセッション", "ko": "새 세션" },
   "nav.work": { "en": "Work", "zh": "工作", "zh-Hant": "工作", "ja": "ワーク", "ko": "작업" },
+  "nav.workspaces": { "en": "Workspaces", "zh": "工作区", "zh-Hant": "工作區", "ja": "ワークスペース", "ko": "워크스페이스" },
+  "nav.all_workspaces": { "en": "All workspaces and sessions", "zh": "所有工作区和会话", "zh-Hant": "所有工作區和工作階段", "ja": "すべてのワークスペースとセッション", "ko": "모든 워크스페이스와 세션" },
+  "nav.find": { "en": "Find anything", "zh": "查找", "zh-Hant": "尋找", "ja": "検索", "ko": "찾기" },
   "nav.sessions": { "en": "Sessions", "zh": "会话", "zh-Hant": "工作階段", "ja": "セッション", "ko": "세션" },
   "nav.all_sessions": { "en": "All sessions", "zh": "所有会话", "zh-Hant": "所有工作階段", "ja": "すべてのセッション", "ko": "모든 세션" },
   "nav.open_session": { "en": "Open a session", "zh": "打开会话", "zh-Hant": "開啟工作階段", "ja": "セッションを開く", "ko": "세션 열기" },

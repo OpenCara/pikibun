@@ -12,9 +12,8 @@ const bodies = (app: App, method: string, path: string) => (app.requests() as As
 const wide = { storage: signedIn, platform: "macos" as const, width: 1360, height: 900 };
 const start = async (more?: Record<string, unknown>, options: Record<string, unknown> = {}) => {
   const app = await open("../TestApp.tsx", { ...wide, network: atWork(more), ...options });
-  await app.waitFor("id:turn-session:s4");
-  if (!app.shows("id:turn-open-s1")) await app.press("id:your-turn-more");
-  await app.press("id:turn-open-s1");
+  await app.waitFor("id:session-row-s1");
+  await app.press("id:session-row-s1");
   await app.waitFor("id:composer-input");
   return app;
 };

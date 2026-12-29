@@ -15,7 +15,7 @@ import type { WorkspaceAgentList } from "../../../../packages/shared/src/workspa
 import type { AssignableWorkspaceRole } from "../../../../packages/shared/src/types";
 import { pullRequestStateLabels, segment, shortId, type WaitingOffer, type WaitingOfferKind, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
-import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker } from "../ui";
+import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker, RowMenu, swipesRows } from "../ui";
 import { Composer } from "./Composer";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "./PullRequest";
 import type { SessionMenu } from "./SessionMenu";
@@ -66,7 +66,7 @@ export function YourTurnList(props: TurnListProps) {
       <Each of={shown()} key={item => item.key}>
         {(item, index) => (
           <View testID={`turn-${item().key}`} style={{ borderTopWidth: index() ? 1 : 0, borderColor: palette().border, paddingVertical: 14, paddingHorizontal: phoneWidth() ? 14 : 18 }}>
-            <If when={item().kind === "session" ? item() as Of<"session"> : null}>{found => <SessionTurn menu={props.menu} now={props.now} openSession={props.openSession} openRoom={props.openRoom} go={props.go} asideBusy={setting.busy()} putAside={putAside} item={found()} />}</If>
+            <If when={item().kind === "session" ? item() as Of<"session"> : null}>{found => <RowMenu items={() => props.menu.items(found().session)} testID={`session-menu-${found().session.id}`} detached={swipesRows}><View><SessionTurn menu={props.menu} now={props.now} openSession={props.openSession} openRoom={props.openRoom} go={props.go} asideBusy={setting.busy()} putAside={putAside} item={found()} /></View></RowMenu>}</If>
             <If when={item().kind === "mention" ? item() as Of<"mention"> : null}>{found => <MentionTurn menu={props.menu} now={props.now} openSession={props.openSession} openRoom={props.openRoom} go={props.go} asideBusy={setting.busy()} putAside={putAside} item={found()} />}</If>
             <If when={item().kind === "request" ? item() as Of<"request"> : null}>{found => <RequestTurn menu={props.menu} now={props.now} openSession={props.openSession} openRoom={props.openRoom} go={props.go} asideBusy={setting.busy()} putAside={putAside} item={found()} />}</If>
             <If when={item().kind === "offer" ? item() as Of<"offer"> : null}>{found => <OfferTurn menu={props.menu} now={props.now} openSession={props.openSession} openRoom={props.openRoom} go={props.go} asideBusy={setting.busy()} putAside={putAside} item={found()} />}</If>

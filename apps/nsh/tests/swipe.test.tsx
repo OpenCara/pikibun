@@ -1,10 +1,15 @@
 import { describe, expect, open, test } from "nsh/test";
 import { swipeRest } from "../src/ui";
 import { ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
+import { openWorkspaces } from "./places";
 
 const asked = (app: { requests(): { method: string; url: string }[] }, method: string, url: string) => app.requests().some(item => item.method === method && item.url === url);
 
-const phone = (overrides: Record<string, unknown> = {}) => open("../TestApp.tsx", { network: server(overrides), storage: signedIn });
+const phone = async (overrides: Record<string, unknown> = {}) => {
+  const app = await open("../TestApp.tsx", { network: server(overrides), storage: signedIn });
+  await openWorkspaces(app);
+  return app;
+};
 
 const second = { ...sessionRecord, id: "s3", title: "Tidy the README", createdAt: "2026-11-06T08:00:00.000Z" };
 const twoSessions = { [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, second] } } };
@@ -114,6 +119,16 @@ describe("swiping a session's row on a phone", () => {
     await app.drag("id:session-row-s3", { x: 160 });
     await app.waitFor("id:swipe-copy-link-s3");
     await app.waitUntil(() => !app.shows("id:swipe-more-s1"));
+  });
+
+  test("shows the same on a row at rest in Work", async () => {
+    const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [{ ...sessionRecord, activity: "idle" }] } } }), storage: signedIn });
+    await app.waitFor("id:session-row-s1");
+    await app.drag("id:session-row-s1", { x: -160 });
+    await app.waitFor("id:swipe-archive-s1");
+    await app.press("id:session-row-s1");
+    await app.waitUntil(() => !app.shows("id:swipe-more-s1"));
+    expect(app.shows("id:session-actions")).toBe(false);
   });
 
   test("a vertical drag scrolls the list rather than sliding the row, and closes the row open", async () => {

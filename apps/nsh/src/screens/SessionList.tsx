@@ -208,8 +208,9 @@ export function SessionList(props: {
           <IconButton testID="session-list-select-cancel" icon="x" label="Stop selecting" size={28} disabled={menu.action.busy()} onPress={stopSelecting} />
         </View>
       </If>
+      <View testID="workspaces-page" style={{ flex: 1, width: "100%", maxWidth: 860, alignSelf: "center" }}>
       <List each={rows()} keyExtractor={row => row.key} testID="session-list" style={{ flex: 1 }} estimatedItemSize={props.compact ? 40 : 52} refreshing={refreshing()} onRefresh={pullToRefresh}
-        contentStyle={{ paddingBottom: 32, width: "100%", maxWidth: 820, alignSelf: "center" }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
+        contentStyle={{ paddingBottom: 32 }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
         header={() => (
           <View style={{ gap: 8, paddingHorizontal: inset(), paddingTop: 4, paddingBottom: 8 }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
@@ -285,6 +286,7 @@ export function SessionList(props: {
           </View>
         )}
       </List>
+      </View>
       <RenameSheet open={menu.renaming() !== null} title={menu.renaming()?.title ?? ""} busy={menu.action.busy()} error={menu.action.error()}
         onClose={menu.closeRename} onSave={menu.rename} />
     </If>

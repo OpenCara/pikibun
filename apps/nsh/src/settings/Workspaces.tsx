@@ -203,12 +203,12 @@ function Presets(props: { workspace: Workspace }) {
   );
 }
 
-function Setup(props: { workspace: Workspace; admin: boolean; sourceCount: number | null; go: SectionProps["go"]; addSource: () => void }) {
+function Setup(props: { workspace: Workspace; admin: boolean; sourceCount: number | null; go: SectionProps["go"] }) {
   const data = useAppData();
   const { user } = untracked(session);
   const connectors = createConnections(() => `/api/workspaces/${segment(props.workspace.id)}/connectors`);
   const steps = () => [
-    { label: "Add a source", done: (props.sourceCount ?? 0) > 0, hint: props.admin ? undefined : "An owner or admin does this", go: props.admin ? props.addSource : undefined },
+    { label: "Add a source", done: (props.sourceCount ?? 0) > 0, hint: props.admin ? undefined : "An owner or admin does this", go: props.admin ? () => props.go({ name: "workspace", workspaceId: props.workspace.id, tab: "tools", part: "sources" }) : undefined },
     { label: "Pair a host", done: (connectors.data()?.connectors ?? []).some(connector => !connector.revokedAt && connector.online && (connector.ownerId === user.id || connector.workspaceIds.includes(props.workspace.id))),
       go: () => props.go({ name: "settings", section: "hosts" }) },
     { label: "Start a session", done: data.sessions().some(item => item.workspaceId === props.workspace.id), go: () => props.go({ name: "new", workspaceId: props.workspace.id }) },

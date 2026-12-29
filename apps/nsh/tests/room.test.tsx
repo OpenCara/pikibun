@@ -2,6 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { againRoom, changedRoom, followsOn, latestRoom, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, keptRoom } from "../src/lib/room";
 import { threadStatus } from "../src/screens/Room";
 import { host, ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
+import { openWorkspacePage, openWorkspaces } from "./places";
 
 const key = (letter: string) => letter.repeat(43);
 const id = (letter: string) => letter.repeat(22);
@@ -37,7 +38,7 @@ const network = (more: Record<string, unknown> = {}, info: Record<string, unknow
 
 async function room(more?: Record<string, unknown>, info?: Record<string, unknown>, storage: Record<string, string> = {}): Promise<App> {
   const app = await open("../TestApp.tsx", { storage: { ...signedIn, ...storage }, platform: "macos", width: 1200, height: 800, network: network(more, info) });
-  await app.press("id:workspace-room-w1");
+  await openWorkspacePage(app, "room");
   await app.waitFor("id:room-messages");
   return app;
 }
@@ -253,7 +254,7 @@ describe("a workspace's room", () => {
 
   test("says whose host is off when it can't be read", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ROOM}/messages`]: { status: 502, body: { error: "It can't be reached." } } }) });
-    await app.press("id:workspace-room-w1");
+    await openWorkspacePage(app, "room");
     await app.waitFor("id:room-away");
     expect(app.texts().join(" ")).toContain("It can't be reached. desk, Grace Hopper's host, keeps this room");
   });
@@ -266,7 +267,7 @@ describe("a workspace's room", () => {
     const storage = first.storage();
     let answer: (value: unknown) => void = () => undefined;
     const off = await open("../TestApp.tsx", { storage, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ROOM}/messages`]: () => new Promise(done => { answer = done; }) }) });
-    await off.press("id:workspace-room-w1");
+    await openWorkspacePage(off, "room");
     await off.waitFor("text:Grace Hopper");
     await off.waitFor("id:room-checking");
     expect(off.texts().filter(item => item === "Can't tell now").length).toBe(2);
@@ -285,7 +286,7 @@ describe("a workspace's room", () => {
 
   test("is a page of its own on a phone, with a way back", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, width: 390, height: 844, network: network() });
-    await app.press("id:workspace-room-w1");
+    await openWorkspacePage(app, "room");
     await app.waitFor("id:room-input");
     await app.waitFor("text:The cookie is read too early.");
   });
@@ -360,7 +361,7 @@ describe("a workspace's room in its settings", () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 900, network: network({
       [`GET ${ROOM}`]: info, [`PUT ${ROOM}`]: (request: Asked) => { kept = JSON.parse(request.body!).host ? home : null; return info(); },
     }) });
-    await app.press("id:workspace-room-w1");
+    await openWorkspacePage(app, "room");
     await app.waitFor("text:Analytical Engine has no room yet");
     await app.press("id:room-choose-host");
     await app.waitFor(`id:workspace-room-choose-${key("b")}`);
@@ -408,7 +409,7 @@ describe("a workspace's room in its settings", () => {
 
   test("isn't offered to members to start", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 900, network: network({ [`GET ${ROOM}`]: { body: { home: null, posts: true, manages: false, choices: [] } } }) });
-    await app.press("id:workspace-room-w1");
+    await openWorkspacePage(app, "room");
     await app.waitFor("text:Analytical Engine has no room yet");
     expect(app.shows("id:room-choose-host")).toBe(false);
   });
