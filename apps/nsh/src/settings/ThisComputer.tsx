@@ -34,18 +34,10 @@ setAppIdentity({
   enrolCode: async () => (await untracked(session).api<{ code: string }>("/api/me/devices/codes", { method: "POST", body: { enrols: "device" } })).code,
 });
 
-export function ThisComputer(props: SectionProps) {
-  return (
-    <View testID="settings-desktop" style={{ flex: 1 }}>
-      <LocalHostsPanel id={props.id} go={props.go} />
-    </View>
-  );
-}
-
 export function LocalHostsPanel(props: { id?: string; go?: SectionProps["go"] }) {
   const opened = signal(props.id);
   const open = (id?: string) => {
-    if (props.go) props.go({ name: "settings", section: "desktop", ...(id ? { id } : {}) });
+    if (props.go) props.go({ name: "machines", tab: "here", ...(id ? { id } : {}) });
     else opened.set(id);
   };
   return (
@@ -329,7 +321,7 @@ function AddHostSection(props: { cancel?: () => void; added: () => void }) {
       finished = true;
       props.added();
       await hosts.add(target);
-    }, `${hostName} is starting. It appears under Settings › Hosts, as one of your devices, once it is online.`);
+    }, `${hostName} is starting. It appears under Machines, as one of your devices, once it is online.`);
   }
   return (
     <>
@@ -419,8 +411,8 @@ function HostPage(props: { id: string; back: () => void; go?: SectionProps["go"]
         <Button small variant="ghost" icon="chevron-left" label="Local hosts" testID="local-hosts-back" onPress={props.back} />
         <View style={{ flex: 1 }} />
         <If when={props.go && host()?.device()}>
-          {device => <Button small variant="outline" icon="server" label="In Hosts" testID="local-host-open-in-hosts"
-            onPress={() => props.go!({ name: "settings", section: "hosts", id: device() })} />}
+          {device => <Button small variant="outline" icon="server" label="In Machines" testID="local-host-open-in-hosts"
+            onPress={() => props.go!({ name: "machine", id: device() })} />}
         </If>
       </View>
       <If when={host()} else={<Section title="Host"><Row title={loaded() ? `${computerTitle} has no such host` : "Loading…"} hint={loaded() ? "It may have been removed." : undefined} /></Section>}>
@@ -779,7 +771,7 @@ function HostActivitySection(props: { host: LocalHost; removed: () => void }) {
   const remove = () => void action.run(async () => {
     const sure = await confirm({
       title: `Remove ${host.name()}?`,
-      message: `${computerTitle} stops this host and forgets it here. It stays one of your devices, offline, until you remove it under Settings › Profile › Devices, and its sessions' files stay in its folder.`,
+      message: `${computerTitle} stops this host and forgets it here. It stays one of your devices, offline, until you remove it under You › Devices, and its sessions' files stay in its folder.`,
       confirmLabel: "Remove",
       destructive: true,
     });

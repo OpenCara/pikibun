@@ -117,7 +117,7 @@ the person that says where it is reached and showing each key once with the host
 the first host the person trusts, or the first that is up. `GET`, `PUT` and `DELETE
 /api/workspaces/:workspace/model-keys/:key` list what is lent to a workspace, lend a key and take it back.
 
-**Settings → Profile → Accounts → Models** lists them, adds one (a provider, the key, a name and, optionally, the
+**You → Accounts → Models** lists them, adds one (a provider, the key, a name and, optionally, the
 models), forgets one, and lends one to a workspace or takes it back; a subscription offers no **Lend**.
 
 ```

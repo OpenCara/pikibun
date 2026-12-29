@@ -28,7 +28,7 @@ test("a compaction failure says what happened and that retrying as before won't 
   assert.match(text, /connector has a pi-durable before 1\.12, updating it/);
   assert.match(text, /reserveTokens/);
   assert.doesNotMatch(compactionFailureText("no_text"), /reserveTokens/, "the reserve never limited anything but the summary's length");
-  assert.match(text, /Settings → Hosts → the host → Setup → Advanced settings → Compaction/);
+  assert.match(text, /Machines → the host → Setup → Advanced settings → Compaction/);
   assert.doesNotMatch(compactionFailureText("token_limit", { advice: false }), /reasoning level/);
 });
 

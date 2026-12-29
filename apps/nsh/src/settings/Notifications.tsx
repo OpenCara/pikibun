@@ -7,7 +7,6 @@ import { currentDeviceId, deviceSupport, disableNotifications, enableNotificatio
 import { createAction, createResource } from "../lib/resource";
 import { CheckControl } from "../form";
 import { Badge, Button, CardBody, Feedback, Note, ResourceState, Row, Section } from "../ui";
-import { SectionPage, type SectionProps } from "./parts";
 
 const events: { key: keyof NotificationPreferences; title: string; hint: string }[] = [
   { key: "finished", title: "Finished", hint: "A session's agent finished the message it was working on" },
@@ -36,7 +35,7 @@ const blockedHints = {
   browser: "This browser blocks notifications from Pikibun. Allow them in the site's settings (the icon beside the address).",
 };
 
-export function Notifications(_props: SectionProps) {
+export function Notifications() {
   const { user } = untracked(session);
   const config = createResource<NotificationConfig>(() => "/api/notifications/config");
   const preferences = createAction();
@@ -82,8 +81,8 @@ export function Notifications(_props: SectionProps) {
     }, "Sent. It should appear on each device with notifications on within a few seconds.");
   }
   return (
-    <SectionPage testID="settings-notifications">
-      <Section title="This device" info={<View style={{ gap: 8 }}>
+    <>
+      <Section title="Notifications" testID="settings-notifications" info={<View style={{ gap: 8 }}>
         <Note>The host that runs a session tells you when it waits for you, finishes or fails: sessions you own, and those you sent the latest message to. The host that keeps a workspace's room tells you when someone mentions you in it.</Note>
         <Note>Turn notifications on in each browser or app where you want them. One of your own hosts pushes to your browsers through their push service (Google's, Mozilla's, Apple's or Microsoft's), encrypted so that only your browser can read them. The apps ask the hosts for them while they're open.</Note>
         <Note>Nothing pushes to the iPhone and iPad app while it's closed: that needs a sender with the project's key for Apple's push service, which no host has.</Note>
@@ -113,7 +112,7 @@ export function Notifications(_props: SectionProps) {
         </ResourceState>
         <If when={preferences.error()}><CardBody><Feedback error={preferences.error()} /></CardBody></If>
       </Section>
-      <Section title="Devices" info="The browsers your hosts push your notifications to, even when Pikibun isn't open. Removing one of your devices stops its notifications."
+      <Section title="Devices that get notifications" info="The browsers your hosts push your notifications to, even when Pikibun isn't open. Removing one of your devices stops its notifications."
         action={<Button small variant="outline" icon="bell" label="Send a test" disabled={devices.busy()} onPress={sendTest} />}>
         <If when={config.data()?.devices.length} else={<Row title="No devices yet" hint={support()?.kind === "unsupported" ? "Turn notifications on in Pikibun on the web, or in a browser" : "Turn notifications on above"} />}>
           <Each of={config.data()?.devices ?? []} key={item => item.id}>
@@ -126,6 +125,6 @@ export function Notifications(_props: SectionProps) {
         </If>
         <If when={devices.error() || devices.notice()}><CardBody><Feedback error={devices.error()} notice={devices.notice()} /></CardBody></If>
       </Section>
-    </SectionPage>
+    </>
   );
 }

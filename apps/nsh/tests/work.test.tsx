@@ -65,8 +65,8 @@ describe("Work", () => {
     await app.waitFor("id:session-row-s1");
     expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { s1: done.activityAt } });
     sessions = [{ ...done, activityAt: ago(1) }, failed];
-    await app.press("id:open-settings");
-    await app.press("id:settings-back");
+    await app.press("id:open-you");
+    await app.press("id:open-work");
     const again = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions } }, [`GET ${ORIGIN}/api/me/preferences`]: { body: { preferences: { aside: { s1: done.activityAt, s5: failed.activityAt } } } } });
     await again.waitFor("id:turn-session:s1");
     await again.waitUntil(() => !again.shows("id:turn-session:s5"));

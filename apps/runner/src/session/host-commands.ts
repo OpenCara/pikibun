@@ -4,10 +4,10 @@ import type { AuthorizationResult, HostCommandLevel, Operation, Permission } fro
 import { RunnerError } from "../protocol.js";
 
 export const HOST_COMMANDS_RULE = "runs on the host's own machine, outside the sandbox: only in sessions of the host's owner and of members they granted host "
-  + "commands (Settings → Hosts → the host → Host command access), for messages of theirs. Nothing ran.";
+  + "commands (Machines → the host → Host command access), for messages of theirs. Nothing ran.";
 
 export const ACCOUNT_COMMANDS_ON_HOST_RULE = "here: on the host's own machine, with its user's own sign-in, it runs only in sessions of the host's owner and of members "
-  + "they granted host commands (Settings → Hosts → the host → Host command access), for messages of theirs. Nothing ran.";
+  + "they granted host commands (Machines → the host → Host command access), for messages of theirs. Nothing ran.";
 
 export interface HostCommandPolicyOptions {
   ownerId: string;
@@ -75,7 +75,7 @@ export class HostCommandPolicy {
     if (!this.options.hostSession) return;
     if (this.options.connectorOwnerId === this.options.ownerId) return;
     if (!(await this.options.hostConfig()).hostSessions) {
-      throw new RunnerError(403, "This host no longer runs members' sessions directly on it: its owner turned that off in Pikibun (Settings → Hosts → the host → Configuration). "
+      throw new RunnerError(403, "This host no longer runs members' sessions directly on it: its owner turned that off in Pikibun (Machines → the host → Configuration). "
         + "Nothing ran. Start a new session to work in the sandbox.");
     }
     const result = await this.options.authorize(this.options.ownerId, "write", true, true);

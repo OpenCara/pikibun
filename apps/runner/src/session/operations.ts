@@ -235,7 +235,7 @@ export class SessionOperations {
 
   async #hostAuthorization(remote: string, signal?: AbortSignal): Promise<string> {
     const { binding, config } = this.options;
-    if (!config.hostGitCredential) throw new PushError("This host does not push with its Git credentials; its owner can turn them on in Pikibun (Settings → Hosts → the host → Configuration)");
+    if (!config.hostGitCredential) throw new PushError("This host does not push with its Git credentials; its owner can turn them on in Pikibun (Machines → the host → Configuration)");
     if (binding.session.connectorOwnerId !== binding.owner.id) throw new PushError("Only the host's owner can push with its Git credentials");
     try {
       return await config.hostGitCredential(remote, signal);

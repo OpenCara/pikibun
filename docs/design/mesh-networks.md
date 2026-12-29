@@ -44,9 +44,9 @@ device's `MeshLogs`, behind `/api/workspaces/:workspace/network…`).
 
 - **Network → Network**: the network's ID; its members' devices, each with its state, and for a host whether it
   answers and how it is reached (its network, direct or through a relay, from what the workspace's hosts report as
-  **Settings → Hosts** does); and for owners and admins each device's actions and the requests to join.
+  **Machines** does); and for owners and admins each device's actions and the requests to join.
   **Overview → Members** invites, changes roles and removes members, as before. Every host of every member, and how
-  each is reached, is under **Settings → Hosts**, so no other screen lists the networks together.
+  each is reached, is under **Machines**, so no other screen lists the networks together.
 - **On a host without the app**, the command line: `pikibun mesh peers`, `peer`, `requests`, `link`, `admit` and
   `refuse`, each a `console` command of [the command line's channel](mesh-hosts.md#the-command-line-and-a-running-host)
   where the host runs, so that its own endpoint signs and tells.

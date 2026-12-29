@@ -11,7 +11,8 @@ Settings changed alongside, after two apps of the same kind: [Paseo](https://git
 > **Being replaced.** [The app, designed again](redesign.md) replaces this layout step by step. The home is
 > [Work](redesign.md#built-step-2-work) now, and the sidebar has a row that leads to it. [A session's
 > page](redesign.md#built-step-3-the-session) has no sidebar, and its panel became four tabs beside the conversation. [A bar at
-> the top](redesign.md#built-step-4-a-workspaces-page) replaced the sidebar, and each workspace has a page.
+> the top](redesign.md#built-step-4-a-workspaces-page) replaced the sidebar, and each workspace has a page. [Machines and a person's own
+> pages](redesign.md#built-step-5-machines-and-a-persons-own-pages) replaced Settings. What is below is how it was.
 
 ## What the two apps do
 

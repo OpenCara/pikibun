@@ -403,7 +403,7 @@ A screen learns of any of it through `onChange`, as before.
   ([`sessions-changed`](mesh-sessions.md#what-a-request-names)).
 - **Host lists wait two seconds for a host too, and ask every workspace at once.** `GET /api/connectors`, a
   workspace's connectors and its models waited the whole eight seconds for each host, one workspace after another,
-  so one host that was off held Settings → Hosts back eight seconds for each workspace it served, and New session's
+  so one host that was off held Machines back eight seconds for each workspace it served, and New session's
   host picker eight. A host that hasn't answered by then is shown as it last answered, or, where it never has,
   as `asking` ("Checking…", not online yet), and the next poll shows its answer. The models list names such hosts
   (`asking`); New session keeps offering them with the models they last answered, asks again every two seconds
@@ -411,8 +411,8 @@ A screen learns of any of it through `onChange`, as before.
   a `sessions` without `active` with a 400 is asked with it again ten minutes later, in case it was updated.
 - **A host list asks again every two seconds while a host in it is Checking, and doesn't wait on a description.**
   The models list did, but the host list it is shown with asked every ten seconds, so New session said "Checking"
-  and its host picker, like Settings → Hosts, waited up to ten seconds for a host that had long answered. Every
-  host list (New session's, Settings → Hosts, a workspace's hosts) now asks again every two seconds while one of
+  and its host picker, like Machines, waited up to ten seconds for a host that had long answered. Every
+  host list (New session's, Machines, a workspace's hosts) now asks again every two seconds while one of
   its hosts is `asking`. A list also waited for each of one's own hosts to describe itself (its config, models,
   hardware) after the two seconds for its sessions, up to four more for a host that is off: the description is now
   asked for at the same time as the sessions, and a host list waits for it no longer than the same two seconds,
@@ -422,7 +422,7 @@ A screen learns of any of it through `onChange`, as before.
 - **A host found unreachable is asked again once it is reached.** The door kept a host's `unreachable` answer
   thirty seconds, and nothing told the session list when the host came back: at start, before the connection to a host
   was up, its sessions stayed out of the list for up to a minute (the list's poll could land just inside those thirty
-  seconds), while Settings → Hosts showed the host online from its description. Now such an answer is kept 20 seconds
+  seconds), while Machines showed the host online from its description. Now such an answer is kept 20 seconds
   at most, and no longer once this device reaches the host (`reaches` of the endpoint), which it didn't when it
   asked; a change of the logs (a host's new address) drops it too. A host that answers again after it didn't, to any
   list (the hosts page's, the models'), tells the session list to ask again, as a late answer does. A late answer

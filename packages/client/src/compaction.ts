@@ -16,5 +16,5 @@ export function compactionFailureText(failure: CompactionFailure, options: { adv
   const advice = `${cause} Retrying at the same reasoning level will likely fail the same way: send the next message with a lower reasoning level, or continue in a new session.`;
   if (failure !== "token_limit") return advice;
   return `${advice} If the host's connector has a pi-durable before 1.12, updating it lets the summary be as long as the model allows. Until then, the host's owner or an admin can `
-    + "raise this model's reserve tokens under Settings → Hosts → the host → Setup → Advanced settings → Compaction (Pi's compaction.reserveTokens).";
+    + "raise this model's reserve tokens under Machines → the host → Setup → Advanced settings → Compaction (Pi's compaction.reserveTokens).";
 }

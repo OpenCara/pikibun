@@ -142,7 +142,7 @@ const PACK_SWEEP_MS = 3_600_000;
 const THROUGH_MS = 5 * 60_000;
 const THROUGH_TIMEOUT = 20_000;
 const HOST_GIT_MS = 60_000;
-const noCredential = (host: string): string => `This host holds no credential for ${host}: its person adds one with "pikibun mesh credential" (or Settings → Profile → Git accounts), or turns on its Git credentials (Settings → Hosts → this host → Configuration) to use the ones Git on it has, such as after gh auth setup-git`;
+const noCredential = (host: string): string => `This host holds no credential for ${host}: its person adds one with "pikibun mesh credential" (or You → Accounts), or turns on its Git credentials (Machines → this host → Configuration) to use the ones Git on it has, such as after gh auth setup-git`;
 const NOT_THROUGH_HERE = "This host uses no credential of its person's for that";
 const PACKED_AT_ONCE = 10;
 const DAY_MS = 86_400_000;
@@ -162,7 +162,7 @@ const SCHEDULE_RETRY_FOR_MS = 60 * 60_000;
 const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Workspaces → the workspace → Agents → Memory → Database), and an owner or admin chooses it";
 const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
-const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
+const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Machines, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
 const OWN_BACKUPS: readonly MeshOwnAction[] = ["backups", "backup-take", "backup-hand", "backup-remove", "backup-keys", "host-storage"];
 const OWN_MCP: readonly MeshOwnAction[] = ["mcp", "mcp-add", "mcp-remove", "mcp-discover", "mcp-read-only", "mcp-use", "mcp-sign-in", "mcp-sign-in-finish"];
 const OWN_SOURCES: readonly MeshOwnAction[] = ["sources", "source-connect", "source-remove", "source-resolve", "source-sign-in", "source-sign-in-finish"];
@@ -1790,8 +1790,8 @@ export class MeshSessions {
     const me = await this.logs.me();
     if (!address || !this.endpoint) {
       const advice = session.owner !== me.person ? "" : trustsHost(me.state, this.logs.device)
-        ? `. This host keeps none for it, and no other host you trust has passed it one: trust the host that keeps one too (Settings → Profile → Accounts, or pikibun mesh trust HOST), or give this one a token (pikibun mesh credential ${repository.host})`
-        : `. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one (Settings → Profile → Accounts, or pikibun mesh trust), or give it one (pikibun mesh credential ${repository.host})`;
+        ? `. This host keeps none for it, and no other host you trust has passed it one: trust the host that keeps one too (You → Accounts, or pikibun mesh trust HOST), or give this one a token (pikibun mesh credential ${repository.host})`
+        : `. This host keeps none for it, and your other hosts pass theirs only to hosts you trust with your tokens: trust this one (You → Accounts, or pikibun mesh trust), or give it one (pikibun mesh credential ${repository.host})`;
       throw new RunnerError(403, `No host that is up keeps a credential this session may use for ${repository.host}${advice}`);
     }
     const body = request.body instanceof Uint8Array ? request.body : meshBody(request.body);

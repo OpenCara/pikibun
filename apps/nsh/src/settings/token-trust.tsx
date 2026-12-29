@@ -80,7 +80,7 @@ export function TokenHostsGroup(props: { hosts: TokenHost[]; changed: () => void
       <GroupTitle>Hosts that keep your tokens</GroupTitle>
       <Card>
         <If when={props.hosts.length} else={<Row testID="token-hosts-empty" leading={<Icon name="server" size={16} color={palette().muted} />} title="No hosts of yours"
-          hint="Your tokens and keys are kept by your hosts: pair one under Hosts" />}>
+          hint="Your tokens and keys are kept by your hosts: add one under Machines" />}>
           <Each of={props.hosts} key={host => host.id}>
             {host => (
               <Row testID={`token-host-${host().id}`} leading={<Icon name="server" size={16} color={palette().muted} />} title={host().name} hint={tokenTrustHint(host())}

@@ -248,10 +248,10 @@ describe("on a phone", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions/s1/submit`).options?.access).toBeUndefined();
   });
 
-  test("a bar at its foot leads to Work, the workspaces and the settings, and its header to finding things and a new session", async () => {
+  test("a bar at its foot leads to Work, the workspaces, the machines and the person's own pages, and its header to finding things and a new session", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
-    for (const id of ["open-commands", "new-session", "open-work", "open-workspaces", "open-settings"]) expect(app.shows(`id:${id}`)).toBe(true);
+    for (const id of ["open-commands", "new-session", "open-work", "open-workspaces", "open-machines", "open-you"]) expect(app.shows(`id:${id}`)).toBe(true);
     await app.press("id:open-workspaces");
     await app.waitFor("id:workspaces-page");
     await app.press("id:workspace-row-w1");
@@ -344,23 +344,20 @@ describe("on a desktop", () => {
     expect(app.value("id:new-message")).toBe("");
   });
 
-  test("settings take the window, switch sections in place under the section's title, and Back to app leaves them for the session they were opened over", async () => {
+  test("your own pages opened from a session are a page over it, whose tabs switch in place, and Back leads to the session", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.keyboard.press("mod+,");
-    await app.waitFor("id:settings-sidebar");
+    await app.waitFor("id:you-page");
     expect(app.shows("id:top-bar")).toBe(false);
-    expect(app.shows("id:header-back")).toBe(false);
-    await app.press("id:settings-section-appearance");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:appearance-scheme");
-    expect(app.texts()).toContain("Appearance");
-    expect(app.texts()).toContain("This Mac");
-    await app.press("id:settings-section-profile");
+    await app.press("id:you-tabs-profile");
     await app.waitFor("id:profile-display-name");
-    await app.press("id:settings-back");
+    await app.press("id:header-back >> nth=0");
     await app.waitFor("id:session-header");
-    await app.waitUntil(() => !app.shows("id:settings-sections"));
+    await app.waitUntil(() => !app.shows("id:you-page"));
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
   });
 
@@ -418,7 +415,8 @@ describe("on a desktop", () => {
     await app.keyboard.press("mod+shift+o");
     await app.waitFor("id:new-work");
     await app.keyboard.press("mod+,");
-    await app.waitFor("id:settings-sidebar");
+    await app.waitFor("id:you-page");
+    expect(app.shows("id:top-bar")).toBe(true);
   });
 
   test("keeps its layout through an appearance change", async () => {

@@ -55,7 +55,7 @@ Two things were wrong, and are fixed:
    address in `198.18.0.0/15` (Clash, mihomo, sing-box, Surge or a TUN mode), which the MCP transport refused as not
    public, so all five failed before anything was asked. The transport now does what a session's egress proxy and
    Git LFS do: a *name* that resolves to fake-IP addresses is reached once the host's owner trusts that proxy
-   (`fakeIpTunnels`, **Settings → Hosts →** the host **→ Configuration → Advanced → Fake-IP proxy**), and refused, saying where
+   (`fakeIpTunnels`, **Machines →** the host **→ Configuration → Advanced → Fake-IP proxy**), and refused, saying where
    to turn it on, until then. A bare fake-IP address, and fake-IP answers mixed with a private one, stay refused.
    The proxy then decides where the connection goes, which Pikibun can't check: that is what trusting it means.
    The setting itself had gone from the app on the mesh: the app's door never said a host offers it, so the page
@@ -103,7 +103,7 @@ session, a Read-only message changing nothing. Notifications of an answer come b
 host to the asking one (`notify`), which the asking host takes only for a message it sent.
 
 A session an agent starts on another host runs in that host's sandbox, as on its own. In the app, **Trust with your
-account** on another member's host (Settings → Hosts) writes that `served.` setting; it asked the mesh's door for
+account** on another member's host (Machines) writes that `served.` setting; it asked the mesh's door for
 the person's own hosts' trust before, which refused every host that wasn't theirs.
 
 ## Phase 3: a workspace's database, with its memory in it

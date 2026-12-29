@@ -38,7 +38,7 @@ pikibun mesh relays Team http://192.168.1.5:3340 --local # a relay on your own n
 
 **Settings → Relays** shows the relays this device uses now and the workspaces that name them, and lists the hosts it reaches through a relay, and which. It chooses nothing.
 
-**Settings → Hosts** says, for each connected host, whether it is reached directly or through a relay, and names the relay: `Relay through relay.pikibun.com (Pikibun's, public)`, `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)`, `Relay through relay.example.com (private)`. Where any of your hosts is reached through one of iroh's public relays, a note under the list says so.
+**Machines** says, for each connected host, whether it is reached directly or through a relay, and names the relay: `Relay through relay.pikibun.com (Pikibun's, public)`, `Relay through euc1-1.relay.n0.iroh.link (iroh's, public)`, `Relay through relay.example.com (private)`. Where any of your hosts is reached through one of iroh's public relays, a note under the list says so.
 
 - **Before workspaces named relays**, each device chose its own: a host with `--relay` or `PIKIBUN_MESH_RELAYS`, a local host on its page, an app or a browser under **Settings → Relays**. Those choices are ignored now, and the app forgets the one it kept. A host given relays that way still starts, and says that they are ignored. `--relay none` (or `PIKIBUN_MESH_RELAYS=none`), for no relay at all where no workspace names any, is still taken, for tests and for networks with no way out.
 

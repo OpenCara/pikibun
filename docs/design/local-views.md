@@ -7,7 +7,7 @@ Status: implemented, for the desktop apps' [host](../desktop/host.md) mode.
 ## What it does
 
 The server relays every read of a session to its host (see [How it works](../how-it-works.md)). When the desktop app
-also runs the host, as **Settings → This Mac → Local hosts**, that is a round trip from the app to the server and back to the same
+also runs the host, as **Machines → This Mac**, that is a round trip from the app to the server and back to the same
 computer, and a session running a few centimetres away can't be followed at all while the server can't be reached.
 
 So the desktop app reads a session that its own host runs **from that host first**:

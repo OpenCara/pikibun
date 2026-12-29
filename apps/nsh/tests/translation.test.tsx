@@ -89,8 +89,8 @@ describe("the translation settings", () => {
       [`GET ${ORIGIN}/api/me/preferences`]: () => ({ body: { preferences: translation ? { translation } : {} } }),
       [`PUT ${ORIGIN}/api/me/preferences`]: (request: Asked) => { ({ translation } = JSON.parse(request.body ?? "{}")); return { body: { preferences: { translation } } }; },
     });
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-appearance");
+    await app.press("id:open-you");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:translation-model");
     await app.waitUntil(() => app.requests().some(item => item.url === `${ORIGIN}/api/workspaces/w1/models`));
     await app.press("id:translation-model");
@@ -107,17 +107,16 @@ describe("the translation settings", () => {
 
   test("are found by searching the settings", async () => {
     const app = await desktop();
-    await app.press("id:open-settings");
-    await app.waitFor("id:settings-search");
-    await app.type("id:settings-search", "translate messages");
-    await app.submit("id:settings-search");
+    await app.press("id:open-commands");
+    await app.type("id:palette-input", "translation model");
+    await app.press("id:palette-setting-you-preferences-translation-model");
     await app.waitFor("id:translation-model");
   });
 
   test("warn when no host offers the chosen model", async () => {
     const app = await desktop();
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-appearance");
+    await app.press("id:open-you");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:translation-model-missing");
   });
 });

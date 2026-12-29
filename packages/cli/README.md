@@ -54,7 +54,7 @@ Run `npx pikibun connect --help` for all options.
 
 ### From the Pikibun app
 
-The Pikibun app for macOS, Windows and Linux hosts sessions without a terminal: **Settings → This Mac → Local hosts** (This Computer elsewhere) starts this computer as one of your hosts, or several (on Windows, in its own sandbox or in WSL2), enrolled as your devices in one step, and signs Pi in to a provider. It runs this package's command: where it's missing or too old, the page's **Install pikibun** button installs it from npm into the app's own folder (Node.js 24 or newer needed). Or install it once, globally, yourself; the app runs that one where it has no copy of its own:
+The Pikibun app for macOS, Windows and Linux hosts sessions without a terminal: **Machines → This Mac** (This Computer elsewhere) starts this computer as one of your hosts, or several (on Windows, in its own sandbox or in WSL2), enrolled as your devices in one step, and signs Pi in to a provider. It runs this package's command: where it's missing or too old, the page's **Install pikibun** button installs it from npm into the app's own folder (Node.js 24 or newer needed). Or install it once, globally, yourself; the app runs that one where it has no copy of its own:
 
 ```sh
 npm install -g pikibun@latest
@@ -74,7 +74,7 @@ The host offers the models matched by `enabledModels` in Pi's `settings.json` (t
 
 ## This host's settings
 
-How the host runs sessions is its own, in a file in its state directory. `pikibun mesh host` shows the settings and `pikibun mesh host NAME VALUE` changes one (the value is JSON); the app's **Settings → Hosts →** the host **→ Configuration** does the same from any of your devices. Sessions pick up a change within a minute.
+How the host runs sessions is its own, in a file in its state directory. `pikibun mesh host` shows the settings and `pikibun mesh host NAME VALUE` changes one (the value is JSON); the app's **Machines →** the host **→ Configuration** does the same from any of your devices. Sessions pick up a change within a minute.
 
 - `commandTimeoutSeconds`: how long a command (what `git`, `node`, `python` and the other program tools run) may run, from 30 seconds to an hour (the default); `commandTimeoutUnlimited` lifts it.
 - `gpu`: sandboxed commands get the host's GPU render device for offscreen rendering and compute.

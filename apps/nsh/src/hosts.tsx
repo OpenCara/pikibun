@@ -1,7 +1,7 @@
 import { computed, View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
-import { meshLinkMethod, meshLinkSummary, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
+import { meshLinkMethod, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
 import { irohRelay, pikibunRelay, relayDescription } from "../../../packages/shared/src/mesh-relays";
 import type { PageRoute } from "./lib/page";
 import { FAKE_IP_RANGE, fakeIpReach } from "./lib/fake-ip";
@@ -33,7 +33,7 @@ export function hostState(connector: ConnectorInfo): HostState {
 
 export function hostTone(connector: ConnectorInfo): Tone {
   const state = hostState(connector);
-  return state === "Online" ? "success" : state === "Unsandboxed" ? "danger" : "warning";
+  return state === "Online" ? "success" : state === "Unsandboxed" ? "danger" : "neutral";
 }
 
 export function ConnectionStatus(props: { connector: ConnectorInfo }) {
@@ -42,11 +42,6 @@ export function ConnectionStatus(props: { connector: ConnectorInfo }) {
 
 export function hostLink(connector: ConnectorInfo): MeshLink | undefined {
   return connector.online ? (connector as Partial<MeshHost>).mesh?.link : undefined;
-}
-
-export function linkHint(connector: ConnectorInfo): string {
-  const link = hostLink(connector);
-  return link ? `${meshLinkSummary(link)} · ` : "";
 }
 
 const networkPlaces: Record<Exclude<MeshNetwork, "internet">, string> = { local: "this computer", lan: "a local network", tailscale: "a Tailscale network", zerotier: "a ZeroTier network" };
@@ -97,7 +92,7 @@ export function PublicRelayNote(props: { connectors: readonly ConnectorInfo[]; g
             <Note>{`${listed()} ${relayed().length === 1 ? "is" : "are"} reached through iroh's public relays, which learn which of your devices talk to which, and when. A workspace's owners and admins choose the relays every device of its members uses, under Workspaces → the workspace → Network → Relays.`}</Note>
           </View>
           <If when={props.go && !props.here}>
-            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "settings", section: "profile", tab: "network" })} />
+            <Button small variant="ghost" icon="globe" label="Relays" testID="public-relay-settings" onPress={() => props.go?.({ name: "machines", tab: "network" })} />
           </If>
         </View>
       </CardBody>

@@ -350,7 +350,7 @@ Step 7 gathers what had no step of its own. Its parts, proposed here:
 |---|---|
 | 7a | A person's backup: one file, sealed with a passphrase on the device that makes it, holding their ID, their recovery code, their log, and the logs of their workspaces with their members' own; restored on a new host, which the recovery code enrols with no other device online (decision 13, the half its owner keeps) |
 | 7b | The account that keeps it: the account service stores one sealed file per account, which it can't open (decision 13, the other half) |
-| 7c | The app: making a backup and restoring one, on its first screen and in Settings → Profile, as a file or in the account; and a person's private preferences, which go between their own devices and into the backup |
+| 7c | The app: making a backup and restoring one, on its first screen and in You → Devices, as a file or in the account; and a person's private preferences, which go between their own devices and into the backup |
 | 7d | Relays of our own: a host with a public address, a domain name and a certificate serves iroh's relay beside its endpoint, for its workspaces' devices, and names it in its address (decision 9); and `relay.pikibun.com` served |
 | 7e | Exports: a session's, from its host, and a workspace's, from its log and what its members' hosts keep of it |
 | 7f | Whatever the [open questions](#open-questions) settle on: notifications pushed to a phone, incoming webhooks, share links |
@@ -505,7 +505,7 @@ it.
 - **Step 7, exports**: a session's, made by its host for whoever may read it, and a workspace's, made on the device
   that asks from its log and its hosts' lists, which `pikibun mesh import` founds a copy from
   (`pikibun mesh export`, and **Export** in the app; [Exports](mesh-exports.md)).
-- **Step 7, the app's backups and private preferences**: a backup made under Settings › Profile and restored on the
+- **Step 7, the app's backups and private preferences**: a backup made under You › Devices and restored on the
   app's first screen, and a person's theme, language and list of workspaces passed between their own devices by
   their own hosts, in no log, and kept in their backup ([Backups in the app](mesh-preferences.md)).
 - **Step 7, relays of our own**: a host with a public address serves iroh's relay beside its endpoint, for the

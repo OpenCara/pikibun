@@ -218,7 +218,7 @@ describe("the chat box's slash commands", () => {
     await app.waitFor("id:chat-model");
     await app.type("id:composer-input", "/settings");
     await app.submit("id:composer-input");
-    await app.waitFor("id:settings-sections");
+    await app.waitFor("id:you-page");
     expect(sent(app, "POST", "/api/sessions/s1/submit")).toHaveLength(0);
   });
 

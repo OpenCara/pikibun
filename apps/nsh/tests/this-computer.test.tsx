@@ -707,12 +707,12 @@ describe("Local hosts", () => {
     await unreadable.app.waitUntil(() => unreadable.app.texts().filter(text => text.includes("This host's key and logs could not be read.")).length >= 2);
     expect(unreadable.sent().some(line => line.startsWith("{\"type\":\"start\""))).toBe(false);
   });
-  test("a host's page here opens its page under Hosts, by the device it is, once it is someone's", async () => {
+  test("a host's page here opens its page under Machines, by the device it is, once it is someone's", async () => {
     const saved = { [HOSTS_KEY]: JSON.stringify([{ id: "default", name: "My Mac", sandbox: "none" }]) };
     const { app, sent } = await openPanel({ enrolled: MINE, id: "default", routes: true }, saved);
     await app.waitFor("id:local-host-open-in-hosts");
     await app.press("id:local-host-open-in-hosts");
-    await app.waitUntil(() => sent().includes(`go ${JSON.stringify({ name: "settings", section: "hosts", id: "d9" })}`));
+    await app.waitUntil(() => sent().includes(`go ${JSON.stringify({ name: "machine", id: "d9" })}`));
 
     const nobodys = await openPanel({ id: "default", routes: true }, saved);
     await nobodys.app.waitFor("id:this-computer-start");
@@ -785,7 +785,7 @@ describe("Local hosts", () => {
     expect(app.shows("id:local-host-a1b2c3d4")).toBe(false);
     expect(app.texts().some(text => /^hosts: (nobody|person-ada)=stopped$/.test(text))).toBe(true);
     expect((JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string }[]).map(item => item.id)).toEqual(["default"]);
-    expect(app.dialogs().at(-1)?.message).toMatch(/stays one of your devices, offline, until you remove it under Settings › Profile › Devices/);
+    expect(app.dialogs().at(-1)?.message).toMatch(/stays one of your devices, offline, until you remove it under You › Devices/);
     await app.press("id:local-host-open-default");
     await app.waitFor("id:this-computer-start");
     expect(app.shows("id:this-computer-remove")).toBe(false);
@@ -1159,31 +1159,20 @@ describe("Local hosts on Windows", () => {
   });
 });
 
-describe("Settings", () => {
-  test("puts the person's settings and this device's in two sets, with Local hosts in the desktop builds only", async () => {
+describe("Machines", () => {
+  test("has a tab for this computer in the desktop builds only", async () => {
     const mac = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
-    await mac.waitFor("id:session-row-s1");
-    await mac.press("id:open-settings");
-    await mac.waitFor("id:settings-section-desktop");
-    expect(mac.shows("id:settings-group-title-server")).toBe(true);
-    expect(mac.shows("text:Ada Lovelace")).toBe(true);
-    expect(mac.shows("text:pikibun.test")).toBe(false);
+    await mac.press("id:open-machines");
+    await mac.waitFor("id:machines-tabs-here");
     expect(mac.shows("text:This Mac")).toBe(true);
-    expect(mac.shows("text:Local hosts")).toBe(true);
-    for (const id of ["profile", "notifications", "hosts", "appearance"]) expect(mac.shows(`id:settings-section-${id}`)).toBe(true);
-    expect(mac.shows("id:settings-group-device")).toBe(true);
-    await mac.press("id:settings-section-desktop");
-    await mac.waitFor("id:settings-desktop");
+    await mac.press("id:machines-tabs-here");
     await mac.waitFor("id:this-computer-hosts");
     expect(mac.shows("id:local-hosts-wait")).toBe(false);
-    expect(mac.layout("id:settings-this-computer")).toMatchObject({ width: 1000, height: 772, hidden: false, clipped: false });
+    expect(mac.layout("id:settings-this-computer")).toMatchObject({ width: 1280, hidden: false, clipped: false });
     expect(mac.layout("id:this-computer-hosts")).toMatchObject({ hidden: false, clipped: false });
     const phone = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });
-    await phone.waitFor("id:session-row-s1");
-    await phone.press("id:open-settings");
-    await phone.waitFor("id:settings-section-profile");
-    expect(phone.shows("id:settings-section-desktop")).toBe(false);
-    expect(phone.shows("id:settings-section-appearance")).toBe(true);
-    expect(phone.shows("text:This device")).toBe(true);
+    await phone.press("id:open-machines");
+    await phone.waitFor("id:machines-tabs-network");
+    expect(phone.shows("id:machines-tabs-here")).toBe(false);
   });
 });

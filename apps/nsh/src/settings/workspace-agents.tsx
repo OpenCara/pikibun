@@ -171,7 +171,7 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
               </View>
             )}
           </Each>
-          <If when={!offered().size}><Small>No host here offers a model yet: share one with this workspace under Settings › Hosts.</Small></If>
+          <If when={!offered().size}><Small>No host here offers a model yet: share one with this workspace under Machines.</Small></If>
           <View style={{ flexDirection: "row" }}>
             <Button small variant="outline" icon="plus" label="Add a fallback" testID="agent-run-add" disabled={action.busy() || runs().length >= workspaceAgentLimits.runs} onPress={() => runs.update(current => [...current, draft()])} />
           </View>

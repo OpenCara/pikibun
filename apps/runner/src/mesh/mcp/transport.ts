@@ -30,7 +30,7 @@ const systemLookup: AddressLookup = (host, callback) => dnsLookup(host, { all: t
 
 export type FakeIpTrust = () => Promise<boolean>;
 
-export const FAKE_IP_SETTING = 'Settings → Hosts → the host → Configuration → Fake-IP proxy';
+export const FAKE_IP_SETTING = 'Machines → the host → Configuration → Fake-IP proxy';
 
 async function trusts(trust: FakeIpTrust | undefined): Promise<boolean> {
   try { return await trust?.() === true; } catch { return false; }

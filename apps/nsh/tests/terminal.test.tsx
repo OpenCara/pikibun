@@ -20,8 +20,8 @@ const screen = (drawn: Cells) => drawn.rows.map(row => row.map(cell => cell.symb
 async function openAppearance() {
   const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "linux", width: 1280, height: 2400 });
   await app.waitFor("id:session-row-s1");
-  await app.press("id:open-settings");
-  await app.press("id:settings-section-appearance");
+  await app.press("id:open-you");
+  await app.press("id:you-tabs-preferences");
   await app.waitFor("id:app-platform");
   const terminal = app.texts().some(text => text.endsWith("· terminal"));
   return { app, terminal };
@@ -68,8 +68,8 @@ describe("Pikibun in a terminal (nsh test tests/terminal.test.tsx --target tui),
     await app.press("id:header-back");
     await app.waitFor("id:new-start");
     await cells(app, "new-session");
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-appearance");
+    await app.press("id:open-you");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:app-platform");
     await cells(app, "settings");
     const dark = await app.setColorScheme("dark").then(() => true, (error: { code?: string }) => {

@@ -6,7 +6,7 @@ A member signs in to a service once, in their profile, and brings that sign-in t
 of signing in again in each workspace or having one person's account shared by everyone. This document covers remote
 MCP servers, the first kind of service that works this way. Git accounts (`git_credentials`, the GitHub sign-in) and
 document accounts (`source_accounts`) were already per member: a session reads with its owner's own account. They stay
-as they are and are listed in the same place, **Settings → Profile → Connected accounts**.
+as they are and are listed in the same place, **You → Accounts**.
 
 ## The model
 
@@ -63,8 +63,8 @@ connection it used, so owners and admins still see what ran with whose account e
 
 Bringing a connection serves only its member's own requests. A member can also **share** a connection with a whole
 workspace, so that every member's requests there call the server with that one account, as a workspace's own sign-in
-would, without anyone typing its secret into the workspace. It is managed beside the connection, in **Settings →
-Profile → Accounts**, which lists each of the member's connections with the workspaces they could share it with and
+would, without anyone typing its secret into the workspace. It is managed beside the connection, in **You →
+Accounts**, which lists each of the member's connections with the workspaces they could share it with and
 a switch for each, and from the workspace, on its **Tools** tab, where **Share one of mine** offers the member's
 own connections to that workspace (the old **MCP sharing** section's address opens Accounts).
 

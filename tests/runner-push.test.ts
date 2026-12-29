@@ -275,7 +275,7 @@ test("pushes with the host's Git credentials run only in its owner's sessions wh
   delete config.hostGitCredential;
   const off = await run("host-off", "test:alice");
   assert.equal(off.status, "failed");
-  assert.match(off.result ?? "", /turn them on in Pikibun \(Settings → Hosts → the host → Configuration\)/);
+  assert.match(off.result ?? "", /turn them on in Pikibun \(Machines → the host → Configuration\)/);
   assert.deepEqual(completions.map(item => [item.approvalId, item.outcome]), [[own.id, "pushed"], [shared.id, "failed"], [off.id, "failed"]]);
   for (const branch of ["shared", "off"]) assert.equal(spawnSync("git", ["--git-dir", bare, "rev-parse", "--verify", "-q", `refs/heads/${branch}`]).status, 1);
 });

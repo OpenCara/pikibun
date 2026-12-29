@@ -287,16 +287,16 @@ The table has 304 names. 226 are ones the app asked a Pikibun server: 55 are now
 | All sessions, and opening one by its ID | The hosts' lists. An ID means a session on one host; the app looks for it among the hosts of its workspaces |
 | A shared session, for someone who is no member (`#/shared/…`) | Waits: [an open question](mesh.md#open-questions) |
 | Joining a workspace by a link (`#/join/…`) | Joining by a code, pasted or opened as a link |
-| Settings › Profile | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. **Backup**: a file sealed on the device ([backups in the app](mesh-preferences.md#making-a-backup-in-the-app)); kept in an account through one of the person's hosts that is signed in to one ([from the app](mesh-account-backup.md#from-the-app)); the app itself signs in to none. **Models**: the person's own keys for model providers, kept by their trusted hosts and lent to a workspace from there ([model keys](mesh-model-keys.md#from-a-persons-devices)). Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
+| You | The person's name: their log. **Devices**, with a code that enrols another, in place of **Signed-in apps** and **Sign in an app**: their log. The recovery code. **Backup**: a file sealed on the device ([backups in the app](mesh-preferences.md#making-a-backup-in-the-app)); kept in an account through one of the person's hosts that is signed in to one ([from the app](mesh-account-backup.md#from-the-app)); the app itself signs in to none. **Models**: the person's own keys for model providers, kept by their trusted hosts and lent to a workspace from there ([model keys](mesh-model-keys.md#from-a-persons-devices)). Git accounts: tokens kept by the person's own hosts and asked of them ([from a person's devices](mesh-credentials.md#from-a-persons-devices)); signing in to GitHub by a device code: gone. The name and address a person commits with: settings of their log. Document accounts and MCP connections: kept by the person's own hosts and asked of them ([connections](mesh-connections.md)), with fewer fields than these screens were written for. Environment variables: [not built](mesh.md#what-went-with-the-pikibun-server). Requests to join: gone |
 | Settings › Password | Gone |
-| Settings › Notifications, and showing them | The preferences and the browsers told: kept by the person's own hosts. Showing them: the feeds of the hosts that run the sessions, and Web Push from the person's own hosts ([notifications](mesh-notifications.md)). The iPhone app's pushes while closed: not built |
-| Settings › Hosts | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |
+| You › Preferences, and showing them | The preferences and the browsers told: kept by the person's own hosts. Showing them: the feeds of the hosts that run the sessions, and Web Push from the person's own hosts ([notifications](mesh-notifications.md)). The iPhone app's pushes while closed: not built |
+| Machines | The list: the logs (the devices of kind `host` of this person and of their workspaces' members). Pairing a host by a code from a Pikibun server: gone; a host is enrolled with `pikibun mesh enrol`. Sharing a host with a workspace: [an offer in that workspace's log](mesh-offers.md#a-shared-host), which waits there for an owner or admin unless the person is one. Trusting one of one's own hosts with one's tokens: a setting of the person's log ([the hosts a person trusts](mesh-credentials.md#the-hosts-a-person-trusts)); nobody's token goes to another person's host. A person's own host's configuration, compaction, models and host command access: [the host's own, asked of it](mesh-host-settings.md). Its admins, its extensions and renaming it: not built |
 | A workspace's page | The list, founding one, its name, its members and their roles, inviting by a code, leaving, handing it over, and its tool groups, its repositories, its network policy, what its members offer it, its extensions, the accounts lent to it, and its settings for transcripts, attached files, cache warming, automatic packing and the sessions that sessions start: the logs. Deleting and restoring, the invite link, requests to join, adding a member by an ID, push identities and GitHub reach: gone. Sources and MCP servers: what members lend it, from its log ([connections](mesh-connections.md)); adding one as its owner did on a Pikibun server is not built. **Data export**: [made on this device](mesh-exports.md#a-workspaces-export) from its log and its hosts' lists, for every member. The database, build caches, memory, schedules and presets: [not built](mesh.md#what-went-with-the-pikibun-server) |
 | Settings › Sharing MCP servers | On the workspace's **Tools** tab: the servers its members lend it, which its owners and admins answer, from its log; lending one, through the host of the person's that keeps it ([the design](mesh-connections.md#lending-one)) |
 | Settings › Administration | Gone: nobody administers a mesh |
 | Settings › Local hosts (the desktop builds) | A host this app starts is [enrolled as one of the app's person's devices](mesh-host-alone.md#the-apps-host), by a code the app makes, and says whose device it is. One that is another identity's device isn't started. Pairing with a Pikibun server: gone |
 | Settings › Self host (the desktop builds) | Gone with what it ran: a Pikibun server on this computer |
-| Settings › Appearance | The theme and the language are the person's [private preferences](mesh-preferences.md#a-persons-private-preferences): kept on the device and passed to their other devices through their own hosts |
+| You › Preferences | The theme and the language are the person's [private preferences](mesh-preferences.md#a-persons-private-preferences): kept on the device and passed to their other devices through their own hosts |
 | The app's own updates, the command palette | As they were: none of them asked a Pikibun server |
 
 ## In place of signing in
@@ -316,7 +316,7 @@ nothing else:
 - **Restore from a backup**, in the native and terminal builds: a file a backup was saved as, and its passphrase
   ([restoring on the first screen](mesh-preferences.md#restoring-one-on-the-first-screen)).
 
-Under **Settings › Profile**, **Devices** lists the person's devices from their log, shows a code that enrols
+**You › Devices** lists the person's devices from their log, shows a code that enrols
 another (as text, a link and a QR code, for fifteen minutes and one use), and removes one. A device removes only
 the ones enrolled after it ([a person's log](mesh-log.md#a-persons-log)), and the list says so where it can't.
 
@@ -458,9 +458,9 @@ screens were written for.
 - **The first screen** (`screens/Enrol.tsx`): enrolling by a code pasted or opened as a link, founding a person
   where the device may, the recovery code shown once and the reminder until it is forgotten on the device, and
   restoring from a backup ([part 7c](mesh-preferences.md)).
-- **A backup** under Settings › Profile, and the person's private preferences between their devices
+- **A backup** under You › Devices, and the person's private preferences between their devices
   ([part 7c](mesh-preferences.md)).
-- **Devices and the recovery code** under Settings › Profile, with a code that enrols another device as text, a
+- **Devices and the recovery code** under You › Devices, with a code that enrols another device as text, a
   link and a QR code.
 - **Workspaces**: the list, founding, the name, members with their roles, inviting by a code and joining by one,
   leaving, handing over, and choosing a successor to follow.
@@ -507,7 +507,7 @@ screens were written for.
   with a `mesh.json` and a Content-Security-Policy that names the relay (`script-src 'self' 'wasm-unsafe-eval'`,
   `connect-src` with the relay's `http://` and `ws://` addresses, `img-src 'self' blob: data:`). The page asks whose
   device it is; a link (`#/enrol/…`) enrols it as a `browser` device, which the host's person's log then lists,
-  and the person's workspace shows; settings follow the address and Back leaves them; Settings › Profile lists the
+  and the person's workspace shows; settings follow the address and Back leaves them; You › Devices lists the
   host among the person's devices; the page opened again is the same device; a session started from the page runs
   on the host and its model's answer arrives by the watch; files picked and dropped are attached; the service
   worker is served; and the browser reports no error and no violation of the policy. Run on a developer's computer
@@ -520,7 +520,7 @@ screens were written for.
 ### Not checked, not built
 
 - **The door under the app's screens.** The app's tests stand in for the mesh above the door, so no test runs a
-  screen against a real host but the web build's, which goes through enrolling, the home, Settings › Profile and one
+  screen against a real host but the web build's, which goes through enrolling, the home, You › Devices and one
   session.
 - **The app against a Pikibun server on a developer's computer** (`pnpm test:client-live`, `pnpm dev:native`) is
   deleted. `pnpm dev:host` starts a host to point a development build at.
@@ -536,7 +536,7 @@ screens were written for.
 - **The app itself in a window, on a phone, or on any system but Linux.** There it was built and, for the terminal
   app, started; nothing enrolled it. [The module's own proof](mesh-native.md#what-was-run-and-where) ran on more.
 - **The session list's hosts.** A host that can't be reached is named where a new session chooses its host and
-  under Settings › Hosts, not yet in the sidebar beside its workspace's sessions.
+  under Machines, not yet in the list beside its workspace's sessions.
 - **Screens that still ask for what is gone or waits** show the door's sentence as an error where their content
   was, rather than one calm line: a host's admins and extensions, a workspace's database, memory, build caches and
   schedules, and the session panel's Review tab. None of those screens was removed.

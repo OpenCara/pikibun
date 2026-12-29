@@ -81,7 +81,7 @@ The app has no HTTP client of its own on Native Shell ([as for claims](mesh-clai
 person's hosts for what needs one. So it doesn't sign in to the account itself: one of the person's hosts does,
 with `pikibun mesh account sign-in`, and the app works through it.
 
-- **Settings → Profile → Backup** asks each of the person's hosts whether it is signed in (`account`, one of a host's
+- **You → Devices → Backup** asks each of the person's hosts whether it is signed in (`account`, one of a host's
   own requests, which it answers for its own person's devices alone), and names the first that is, the account and
   the backup it keeps. A host that is signed in says so even where the service doesn't answer about the backup, with
   why, so that a slow or failing service never reads as no account, and the app then keeps nothing there until it

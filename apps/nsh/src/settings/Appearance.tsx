@@ -7,7 +7,6 @@ import { inTerminal } from "../lib/terminal";
 import { themePreference, type ThemePreference } from "../theme";
 import { AppUpdateRows } from "../components/AppUpdate";
 import { Note, Row, Section, Segmented } from "../ui";
-import { SectionPage, type SectionProps } from "./parts";
 import { TranslationSettings } from "./translation";
 
 const KEY = "pikibun.appearance";
@@ -41,13 +40,13 @@ export const appearanceAppliers: PreferenceAppliers = {
   },
 };
 
-export function Appearance(_props: SectionProps) {
+export function Appearance() {
   const languageOptions = (): { value: LanguagePreference; label: string }[] => [
     { value: "system", label: t("appearance.system") },
     ...languages.map(language => ({ value: language.value, label: language.label })),
   ];
   return (
-    <SectionPage testID="settings-appearance">
+    <>
       <Section title={t("appearance.theme")}>
         <Row title={t("appearance.color_theme")} hint={t("appearance.color_theme_hint")}
           trailing={<Segmented testID="appearance-scheme" value={themePreference()} onChange={value => chooseTheme(value)}
@@ -63,10 +62,15 @@ export function Appearance(_props: SectionProps) {
       </Section>
       <TranslationSettings />
       <Note testID="appearance-shared">The theme, the language and how messages are translated are your private preferences: they go to your other devices through your own hosts, and into your backup, and nobody else sees them.</Note>
-      <Section title="This app" testID="appearance-this-app">
-        <AppUpdateRows />
-        <Row testID="app-platform" title="Platform" trailing={`${platform.os} ${platform.version} · ${inTerminal ? "terminal" : platform.desktop ? "desktop" : platform.idiom}`} />
-      </Section>
-    </SectionPage>
+    </>
+  );
+}
+
+export function ThisApp() {
+  return (
+    <Section title="This app" testID="appearance-this-app">
+      <AppUpdateRows />
+      <Row testID="app-platform" title="Platform" trailing={`${platform.os} ${platform.version} · ${inTerminal ? "terminal" : platform.desktop ? "desktop" : platform.idiom}`} />
+    </Section>
   );
 }

@@ -124,7 +124,7 @@ storage file. It signs in with a code, as the desktop and phone apps do, and nam
 `apps/nsh/src/lib/terminal.ts` exports `inTerminal`, read where the terminal needs its own behavior:
 
 - **Updates come from npm.** The app's own updater downloads and swaps in the desktop packages, which a terminal app
-  doesn't run from, so it isn't offered (`AppUpdater.offered`); Settings → Profile → This app says how npm updates it
+  doesn't run from, so it isn't offered (`AppUpdater.offered`); You → Preferences → This app says how npm updates it
   (`app-update-npm`).
 - **Web views.** Native Shell draws no `WebView` in a terminal, and reports no error for it either: artifacts show their
   source, as where web views are unavailable, and the session's app (its tunnel) offers to open it in the browser.

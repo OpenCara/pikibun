@@ -13,12 +13,12 @@ can still read them). Turning notifications on is up to each person, on each dev
 
 ## Turning them on
 
-- **Web**: **Settings → Notifications → Notifications on this device**. The browser asks for permission first. In
+- **Web**: **You → Preferences → Notifications on this device**. The browser asks for permission first. In
   browsers with Web Push (Chrome, Edge, Firefox, and Safari on macOS), notifications arrive even when no Pikibun tab is
   open, pushed by one of your own hosts while it is on. In other browsers, they arrive while a Pikibun tab is open.
   On iPhone and iPad, Safari allows Web Push only for a site added to the Home Screen: that is how a phone is told
   while Pikibun is closed.
-- **Desktop and mobile apps**: **Settings → Notifications → Notifications on this device**. The system asks for
+- **Desktop and mobile apps**: **You → Preferences → Notifications on this device**. The system asks for
   permission first (on Windows and Linux there is no prompt). The app shows them while it's open, in front or behind
   other windows, by asking the hosts that run your sessions every 20 seconds. Phones pause an app in the background,
   so there they arrive once you're back in it.

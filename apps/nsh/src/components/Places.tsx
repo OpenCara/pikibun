@@ -10,7 +10,7 @@ import { shortId } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { DropdownMenu, IconButton, IdentityBadge, TurnCount, TurnDot } from "../ui";
 
-export type Place = { name: "work" } | { name: "workspaces" } | { name: "workspace"; id: string };
+export type Place = { name: "work" } | { name: "workspaces" } | { name: "workspace"; id: string } | { name: "machines" } | { name: "machine"; id: string } | { name: "you" };
 
 export interface PlacesProps {
   place: Place;
@@ -20,9 +20,12 @@ export interface PlacesProps {
   onNewWorkspace: () => void;
   onNew: () => void;
   onCommands: () => void;
-  onSettings: (section?: string) => void;
-  keys: { create: string; commands: string; settings: string };
+  onMachines: () => void;
+  onYou: () => void;
+  keys: { create: string; commands: string; you: string };
 }
+
+const onMachines = (place: Place) => place.name === "machines" || place.name === "machine";
 
 export function shownWorkspaces<T extends { id: string }>(all: readonly T[], room: number, current: string | undefined): { shown: T[]; more: T[] } {
   const shown = all.slice(0, room);
@@ -57,6 +60,7 @@ export function TopBar(props: PlacesProps) {
       style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 52, paddingTop: safeArea().top, paddingLeft: 16, paddingRight: 12, backgroundColor: palette().sidebar, borderBottomWidth: 1, borderColor: palette().border }}>
       <View style={{ paddingRight: 8 }}><Logo size={22} /></View>
       <PlaceButton testID="open-work" countID="work-count" label={t("nav.work")} active={props.place.name === "work"} count={work.count()} onPress={props.onWork} />
+      <PlaceButton testID="open-machines" label={t("nav.machines")} active={onMachines(props.place)} onPress={props.onMachines} />
       <View style={{ width: 1, height: 20, marginHorizontal: 6, backgroundColor: palette().border }} />
       <Each of={spaces().shown} key={item => item.id}>
         {item => <PlaceButton testID={`place-${item().id}`} label={item().name} active={current() === item().id} waits={waits(item().id)} onPress={() => props.onWorkspace(item().id)} />}
@@ -71,9 +75,8 @@ export function TopBar(props: PlacesProps) {
       <View style={{ flex: 1 }} />
       <IconButton testID="new-session" icon="compose" label={t("nav.new_session")} shortcut={props.keys.create} onPress={props.onNew} />
       <IconButton testID="open-commands" icon="search" label={t("nav.find")} shortcut={props.keys.commands} onPress={props.onCommands} />
-      <IconButton testID="open-settings" icon="settings" label={t("nav.settings")} shortcut={props.keys.settings} onPress={() => props.onSettings()} />
-      <BaseButton testID="open-profile" accessibilityLabel={user().displayName || shortId(user().id)} onPress={() => props.onSettings("profile")}
-        style={{ padding: 4, marginLeft: 4, borderRadius: radius.medium }} hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
+      <BaseButton testID="open-you" accessibilityLabel={`${user().displayName || shortId(user().id)}: ${t("nav.you")}, ${t("nav.settings")}`} selected={props.place.name === "you"} onPress={props.onYou}
+        style={{ padding: 4, marginLeft: 4, borderRadius: radius.medium, backgroundColor: props.place.name === "you" ? palette().selection : "transparent" }} hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
         <IdentityBadge name={user().displayName || "?"} id={user().id} size={24} />
       </BaseButton>
     </View>
@@ -100,7 +103,8 @@ export function BottomBar(props: PlacesProps) {
     <View testID="bottom-bar" role="tablist" style={{ flexDirection: "row", paddingBottom: safeArea().bottom, backgroundColor: palette().sidebar, borderTopWidth: 1, borderColor: palette().border }}>
       <BottomItem testID="open-work" icon="list" label={t("nav.work")} active={props.place.name === "work"} count={work.count()} onPress={props.onWork} />
       <BottomItem testID="open-workspaces" icon="users" label={t("nav.workspaces")} active={props.place.name === "workspaces"} onPress={props.onWorkspaces} />
-      <BottomItem testID="open-settings" icon="settings" label={t("nav.settings")} active={false} onPress={() => props.onSettings()} />
+      <BottomItem testID="open-machines" icon="server" label={t("nav.machines")} active={onMachines(props.place)} onPress={props.onMachines} />
+      <BottomItem testID="open-you" icon="user" label={t("nav.you")} active={props.place.name === "you"} onPress={props.onYou} />
     </View>
   );
 }

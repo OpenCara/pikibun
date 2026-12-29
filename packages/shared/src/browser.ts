@@ -232,9 +232,9 @@ const browserUnavailableTexts: Readonly<Record<BrowserUnavailableReason, string>
   "on-host": "This session runs on its host itself, a Windows machine, where the browser doesn't run yet: it runs on Linux and macOS hosts.",
   sandbox: "This host's sandbox can't run the browser yet: it runs in the Linux sandbox, and in sessions that run on a Linux or macOS host itself.",
   off: "This host's owner turned the browser off for its sessions.",
-  missing: "This host has no Chromium for the browser. Its owner can find one installed there, give its path or download one, under Settings → Hosts → the host → Extensions.",
+  missing: "This host has no Chromium for the browser. Its owner can find one installed there, give its path or download one, under Machines → the host → Extensions.",
   downloading: "This host is downloading Chromium for the browser: the tool is offered once it is ready, within a few minutes.",
-  failed: "This host couldn't download Chromium for the browser. It tries again later; its owner can see why, or set one up another way, under Settings → Hosts → the host → Extensions.",
+  failed: "This host couldn't download Chromium for the browser. It tries again later; its owner can see why, or set one up another way, under Machines → the host → Extensions.",
 });
 
 export function browserUnavailableText(reason: string): string {

@@ -171,7 +171,7 @@ writer rule, and leaves the cache out otherwise: no cache is slower, and never w
 made after the answer still takes that connector's 30 seconds to apply. A connector with this change talking to a
 Pikibun server from before it is refused (the older server takes `{ sessionId }` alone), so it mounts nothing until
 the server is updated. An answer without `access`, or with a value the connector doesn't know, is read as `read`. Connectors advertise `buildCaches: true`; the Pikibun server sends the host setting only to those, and
-**Settings → Hosts** says a host must update to offer it.
+**Machines** says a host must update to offer it.
 
 ## Mounting
 

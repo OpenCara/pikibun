@@ -296,7 +296,7 @@ test("pikibun connect asks nothing, says that it serves the mesh and whose devic
   await until(() => Promise.resolve(lines), found => found.some(line => line.startsWith("It is a device of person ")), "the host saying whose device it is", 1200);
   assert.ok(lines.includes(SERVING), lines.join("\n"));
   assert.ok(lines.some(line => line.startsWith("Mesh endpoint: device ")) && lines.some(line => /recovery code/.test(line)), lines.join("\n"));
-  assert.ok(!lines.some(line => /Pairing code|Local connector: (connecting|connected)|Settings > Hosts/.test(line)), `it asked for no pairing and connected to nothing:\n${lines.join("\n")}`);
+  assert.ok(!lines.some(line => /Pairing code|Local connector: (connecting|connected)|Machines/.test(line)), `it asked for no pairing and connected to nothing:\n${lines.join("\n")}`);
   assert.match(await run(stateDir, "status"), /One of the devices of person [A-Za-z0-9_-]{43}\n[^]*\nRunning as process \d+/);
   await assert.rejects(stat(join(home, ".local", "share", "pikibun", "server")), /ENOENT/, "it started no Pikibun of this computer's own either");
   child.kill("SIGTERM");

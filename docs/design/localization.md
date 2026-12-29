@@ -1,7 +1,7 @@
 # Design: the app in several languages
 
 Status: implemented for the app's frame (navigation, page titles, the command palette's own commands, the settings
-sections and **Appearance**) and its dates and relative times; the other screens still show English, and move to
+tabs of a person's own pages and of Machines, and **You → Preferences**) and its dates and relative times; the other screens still show English, and move to
 translations one screen at a time.
 
 ## What it uses
@@ -21,7 +21,7 @@ recommend, rather than a library of its own:
 ## Which language shows
 
 By default, the first of the device's preferred languages the app has, or a shorter tag of it, then English. Under
-**Settings → Appearance → Display language**, a person picks one: `setLocale` shows it at once, and
+**You → Preferences → Display language**, a person picks one: `setLocale` shows it at once, and
 `pikibun.language` in `Storage` keeps it, read again at start beside the theme (`apps/nsh/src/lib/language.ts`).
 **System** removes it and follows the device again. The choice is one of the person's private preferences, so it
 goes to their other devices too ([private preferences](mesh-preferences.md#a-persons-private-preferences)).
@@ -47,7 +47,7 @@ have.
 `tests/app-translations.test.ts` checks that every key has a text in each of the five languages with the same
 `%{name}` patterns as English, that every key the app asks `t` for exists, and that every key is still asked for.
 `apps/nsh/tests/language.test.tsx` and the language test in `routes.test.tsx` check the times in each language, the
-device's language, the choice in **Appearance**, and that it is kept.
+device's language, the choice in **You → Preferences**, and that it is kept.
 
 ## Adding a language or a screen
 

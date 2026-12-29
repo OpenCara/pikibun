@@ -54,7 +54,7 @@ A device is enrolled in its person's log with a name, which no operation changes
 setting is missing or isn't a name (1 to 100 characters, no control characters). A setting rather than an operation
 of its own, so a device of an older release keeps the log valid and only shows the old name.
 
-- **From any of the person's devices**: Settings › Hosts' **Rename** (`PATCH /api/connectors/:host`, for one of
+- **From any of the person's devices**: Machines' **Rename** (`PATCH /api/connectors/:host`, for one of
   the person's own hosts), and the app's **Local hosts** page, which renames the host there and, once the host is
   one of the person's devices, in the log at once.
 - **By starting the host under a new name**: a host keeps the name it was last started with in `mesh/name.json`;
@@ -91,7 +91,7 @@ refused, unless that person granted them:
 - It counts only while the host is shared with that workspace by an accepted offer, and for a member who isn't a
   viewer. The host looks at its grants each time a session asks whether a host command may run, so a grant that
   ended, was removed, or whose host stopped being shared stops counting at the next command.
-- Only the host's own person grants and removes them: from the app's Settings › Hosts, which asks the host, or
+- Only the host's own person grants and removes them: from the app's Machines, which asks the host, or
   with `pikibun mesh host-commands WORKSPACE [MEMBER]` on the host.
 
 **Proposed**: that grants are the host's own and unsigned. Nobody but the host decides by them, so they need no
@@ -103,7 +103,7 @@ log; a member can't see from their own device why a host refuses them, and is to
   [credentials](mesh-credentials.md#from-a-persons-devices)) that the host answers only for a device its person's
   log lists: `host` (the settings, the models with the ones turned off, its platform, sandbox, version and
   hardware), `host-config` (some settings, checked as a whole before any is kept), `host-model`, and
-  `host-directories` (the folders of one path, never the host's own state). The app's Settings › Hosts page asks by
+  `host-directories` (the folders of one path, never the host's own state). The app's Machines page asks by
   the names it had: the list carries a person's own hosts' settings, and `PATCH …/config`, `PATCH …/models` and
   `GET …/directories` go to the host.
 - **On the host**: `pikibun mesh host` shows them, `pikibun mesh host NAME VALUE` changes one, and

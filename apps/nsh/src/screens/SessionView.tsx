@@ -349,7 +349,7 @@ export function SessionView(props: {
         <If when={archived() || live.session()?.frozen || live.session()?.cloneUnavailable || offlineHost() || (live.error() && !startFailed())}>
           <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <If when={offlineHost()}>
-              {offline => <OfflineHostBanner host={offline()} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
+              {offline => <OfflineHostBanner host={offline()} openSettings={() => props.go({ name: "machines", tab: "here" })} />}
             </If>
             <If when={live.session()?.frozen && !archived()}>
               <Banner testID="session-frozen" title="Read-only">
@@ -732,7 +732,7 @@ function Conversation(props: {
   }
 
   const translations = createTranslations({ sessionId: props.id, allowed: () => view().translates === true && canWrite() && !readOnly(),
-    models: () => props.host()?.models ?? [], openSettings: () => props.go({ name: "settings", section: "appearance" }) });
+    models: () => props.host()?.models ?? [], openSettings: () => props.go({ name: "you", tab: "preferences" }) });
 
   const hostedCommands = computed(() => hostCommands(view().commands));
   const hostModels = () => (props.host()?.capabilities.chatOptions ? props.host()!.models : []);
@@ -876,7 +876,7 @@ function Conversation(props: {
         return void copying.run(() => writeClipboard(copyText(reply)), "Reply copied").then(copied => { if (copied) ran(); });
       }
       case "session": ran(); return props.onDetails();
-      case "settings": ran(); return props.go({ name: "settings" });
+      case "settings": ran(); return props.go({ name: "you" });
     }
   }
 

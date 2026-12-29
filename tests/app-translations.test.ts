@@ -40,8 +40,6 @@ test('every key the app asks for is translated, and every translation is asked f
   for (const path of sources(join(app, 'src'))) {
     for (const match of readFileSync(path, 'utf8').matchAll(/\bt\(\s*["'`]([\w.-]+)["'`]/g)) asked.add(match[1]!);
   }
-  const index = readFileSync(join(app, 'src/settings/index.tsx'), 'utf8');
-  for (const match of index.matchAll(/\{ id: "([\w-]+)", icon:/g)) asked.add(`settings.section.${match[1]}`);
   assert.deepEqual([...asked].filter(key => !keys.has(key)).sort(), []);
   assert.deepEqual([...keys].filter(key => !asked.has(key)).sort(), []);
 });

@@ -131,7 +131,7 @@ both, so its person can see afterwards that an agent left the sandbox or crossed
   before; one with a `hostEnvironment` it doesn't know is dropped when the file is read, as any entry it can't read.
 - **Where it is read.** `pikibun mesh allowed --all` lists every entry the ledger keeps, most recent first, each
   with its fields, before the entries the logs refuse; without `--all` it lists only those, as before. The app lists
-  what agents did on the host's page (**Settings → Hosts →** the host **→ What agents did here**, for the host's
+  what agents did on the host's page (**Machines →** the host **→ What agents did here**, for the host's
   own person, in the app and not in a browser): each session an agent started that runs directly on the host or in
   another workspace than the asking session's, and each reach into another workspace, at most 200 of the last seven
   days, as a line such as "An agent in Team's session “Fix the parser” read the session “Notes” of Personal". The
@@ -171,7 +171,7 @@ Pikibun server (`between` in `packages/shared/src/mesh.ts`; `apps/runner/src/mes
   through (each with its host), whether it is Read-only, whether the asking session runs in a sandbox, whether a
   person sent the message and whether it goes to the session that started the asking one (`toParent`). The host asked answers only where the person's log
   lists the asking host as one of their devices, or says `served.<asking host>`: what **Trust with your account**
-  on another member's host (Settings → Hosts), and `pikibun mesh serve`, write. Where it doesn't, the asking host
+  on another member's host (Machines), and `pikibun mesh serve`, write. Where it doesn't, the asking host
   says so before asking anyone. Then it decides each action as for that person's own device.
 - **Messages and their notifications.** The host asked keeps a message it delivered from another host as it keeps
   its own, with where it came from, so `wait` and a read with `message_id` find it, and so its chain bounds what the

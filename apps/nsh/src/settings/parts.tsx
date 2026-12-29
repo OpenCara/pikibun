@@ -1,7 +1,7 @@
 import { effect, Scroll, signal, Text, untracked, View, type JSX, type Signal } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { PageRoute } from "../lib/page";
-import { takeRevealed } from "../lib/settings-tabs";
+import { takeRevealed } from "../lib/own-tabs";
 import { Icon } from "../icons";
 import { layout, palette, radius, text } from "../theme";
 import type { Action } from "../lib/resource";

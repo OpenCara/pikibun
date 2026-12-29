@@ -1324,7 +1324,7 @@ export class LocalHosts implements HostOwner {
   async remove(id: string): Promise<Outcome> {
     const host = untracked(this.list).find(item => item.id === id);
     if (!host) return { ok: false, error: `${computerTitle} has no such host.` };
-    if (!host.stateDir) return { ok: false, error: "This host is the command line's (pikibun connect's) too: stop it here. To take it out of your devices, remove it under Settings › Profile › Devices." };
+    if (!host.stateDir) return { ok: false, error: "This host is the command line's (pikibun connect's) too: stop it here. To take it out of your devices, remove it under You › Devices." };
     const stopped = await host.stop();
     if (!stopped.ok) return stopped;
     this.list.update(list => list.filter(item => item !== host));

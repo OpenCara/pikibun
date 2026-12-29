@@ -1,8 +1,8 @@
 # The app, designed again
 
-Status: **the direction is decided**, and it is built in [steps](#steps), a pull request each. Step 1, colours and type, is
-[built](#built-step-1-colours-and-type), and so are step 2, [Work](#built-step-2-work), step 3, [the session](#built-step-3-the-session), and step 4, [a workspace's
-page](#built-step-4-a-workspaces-page). Until a step is built, the app works as [the layout note](app-layout.md) says.
+Status: **built**, in [steps](#steps), a pull request each: [colours and type](#built-step-1-colours-and-type), [Work](#built-step-2-work),
+[the session](#built-step-3-the-session), [a workspace's page](#built-step-4-a-workspaces-page), and [Machines and a person's own
+pages](#built-step-5-machines-and-a-persons-own-pages). [The layout note](app-layout.md) says how the app was before.
 
 ## What it is built around
 
@@ -149,6 +149,41 @@ terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Li
 Checked in the app's tests, a terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android
 and iOS apps.
 
+## Built: step 5, Machines and a person's own pages
+
+**Settings are gone as a place.** They were a window over the app with a list of sections, sorted by where each was kept.
+A setting is looked for by what it is about, so each is now beside that:
+
+| It was under | Now |
+|---|---|
+| Hosts, and a host's page | **Machines**, a place in the bars, and a machine's page |
+| Profile → Network, and Relays | **Machines → Network** |
+| Profile → Your hosts' defaults | **Machines → Defaults** |
+| This Mac → Local hosts | **Machines → This Mac**, in the desktop apps |
+| Profile, Devices, Accounts | **You**, behind the person's picture, a tab each |
+| Profile → Your sessions, Your skills, Templates | **You → Sessions** |
+| Appearance, Notifications | **You → Preferences** |
+| The settings' own search | The command palette, which finds a setting by its name and opens it, folded or not |
+
+- **Machines says what runs where, on whose** (`src/screens/Machines.tsx`). A row has the machine and how it is reached, the
+  sessions that wait or work on it, and whose it is, whom it is shared with and what it offers. One that is off says how many
+  sessions sleep on it, and one that keeps a room says to leave it on.
+- **A machine that members share is one row**, however many workspaces it is shared with, and has a page of its own, which
+  asks only what its workspaces' logs and the machine tell every member. Trusting it with one's account is there, since it is
+  decided for one machine at a time. It was in the list before, behind a fold.
+- **"Machine" is the place, and "host" stays the word for a machine that runs Pikibun**, in its settings, on the command line
+  and in the docs. Every host is a machine, and a person looks for "my Mac", not for a role it has.
+- **Yellow no longer means that a host is off.** That is grey: it is a fact, and waits for nobody.
+- **From a session, one's own pages and Machines open over it**, so Back leads to the session. From anywhere else they are
+  places, as Work is.
+- **What everyone reads is apart from what only one's own hosts read.** The name and what commits are made with are on Profile,
+  and the environment and instructions on Sessions, each saved for itself. One **Save** wrote both before.
+- **Old addresses still work** (`#/settings/hosts/<id>/<tab>`, `#/settings/profile/devices` and the rest). A notification's link
+  still says `#/settings/notifications`, which an app from before this step knows too.
+
+Checked in the app's tests, a terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android
+and iOS apps.
+
 ## Steps
 
 | Step | What |
@@ -160,6 +195,9 @@ and iOS apps.
 | 5 | Machines, and a person's own pages |
 
 ## Left out
+
+- **A page for each other person**, with the machines they share and the sessions of theirs one can open. Each of these is
+  shown where it is used: in a workspace's People, in Machines, and in Work.
 
 - **A strip of the day beside each session**, saying when it worked and when it waited. A host says when a session's
   activity last changed, and keeps none of the changes before it.

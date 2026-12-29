@@ -407,7 +407,7 @@ function notEnrolled(self) {
   } }, code, el("div", {}, el("button", { class: "primary", type: "submit", disabled: state.busy }, state.busy ? "Enrolling…" : "Enrol the console")));
   return el("div", { class: "card" },
     el("h2", {}, "Add this server to your mesh"),
-    el("p", { class: "muted" }, "The console joins your identity as a device, like a phone that never sleeps: it keeps your logs, checks which hosts answer and shows them here. It decides nothing for your hosts. On a host of yours, run ", el("span", { class: "mono" }, "pikibun mesh enrol"), " (or Settings › Profile › Enrol a device in the app), and paste the code it shows. The app manages each workspace on its page too."),
+    el("p", { class: "muted" }, "The console joins your identity as a device, like a phone that never sleeps: it keeps your logs, checks which hosts answer and shows them here. It decides nothing for your hosts. On a host of yours, run ", el("span", { class: "mono" }, "pikibun mesh enrol"), " (or You › Devices › Enrol a device in the app), and paste the code it shows. The app manages each workspace on its page too."),
     form, feedback(),
     el("p", { class: "small muted" }, "This console's device key: ", el("span", { class: "mono" }, self.device)));
 }

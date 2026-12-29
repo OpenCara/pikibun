@@ -61,7 +61,7 @@ comes only from the person's own hosts, which already sign anything for them, so
 | `DELETE /api/me/templates/:template` | Removes it on every host that answers |
 | `POST /api/workspaces` with `template` | Fetches the template from a host and founds the new workspace on the device as a copy of it |
 
-In the app: **Settings › Profile › Workspace templates** lists them, saves a workspace as one, and removes one once
+In the app: **You › Sessions › Workspace templates** lists them, saves a workspace as one, and removes one once
 confirmed. **New workspace** offers each beside the presets under **Starts as**, and says what it carries.
 
 ```
