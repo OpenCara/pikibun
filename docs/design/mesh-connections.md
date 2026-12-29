@@ -136,8 +136,12 @@ on, so servers kept before it existed reach no session by themselves.
   refuses a call whose message it recorded as its own ([who sent a message](mesh-between-sessions.md), #886), but for
   the run of a session's schedule whose prompt its owner wrote. A schedule is marked so (`ownWords` in
   `mesh/schedules.json`) when it is made, or its prompt is changed, in the app or by the `schedule` tool in a message
-  the owner sent themselves. A change of its prompt or access in any other message takes the mark away; pausing it or
-  changing when it runs doesn't. The admissions of such runs are kept beside the schedules (`ownRuns`, the last
+  the owner sent themselves; saving it in the app marks it with its prompt as it is, since the owner sees it there. A
+  change of its prompt, its access or whether it runs in the session or a new one, in any other message, takes the
+  mark away: moved into the session, it would run after what that message left there. Pausing it or changing when it
+  runs doesn't. A run someone else starts (an owner or admin of the workspace, with **Run now**) isn't the owner's.
+  A message the host submits itself never steers a run at work (`unattended`, `steersInto`): it would act with the
+  reach of the owner's own message. The admissions of such runs are kept beside the schedules (`ownRuns`, the last
   2,000), written before each is submitted; a run that isn't among them is refused, and so are a schedule from before
   the mark, until its owner saves it again, and a workspace's schedule: its prompt comes from the workspace's
   database, which another member's host may keep, so this host can't tell who wrote it. A server lent to the

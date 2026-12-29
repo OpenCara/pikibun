@@ -62,6 +62,8 @@ interface Store { schedules: Kept[]; started: Started[]; ownRuns: string[] }
 export type ScheduleFields = Partial<Record<"name" | "cron" | "timeZone" | "content" | "access" | "runIn" | "oneShot" | "modelId" | "thinkingLevel" | "enabled", unknown>>;
 export const scheduleFieldNames: readonly (keyof ScheduleFields)[] = ["name", "cron", "timeZone", "content", "access", "runIn", "oneShot", "modelId", "thinkingLevel", "enabled"];
 
+export type ScheduleWords = "saved" | "asked" | "relayed";
+
 export interface ScheduleListing { schedules: Schedule[]; canManage: boolean; canCreate: boolean; models: ScheduleModelChoice[]; childModels: boolean }
 
 const stamp = (value: unknown): value is string => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
@@ -232,15 +234,15 @@ export class HostSchedules {
     return (await this.#read()).ownRuns.includes(admission);
   }
 
-  async #submit(schedule: Kept, session: HostedSession, input: Parameters<BetweenHost["submit"]>[3]): Promise<string> {
-    if (schedule.ownWords) {
+  async #submit(schedule: Kept, session: HostedSession, own: boolean, input: Parameters<BetweenHost["submit"]>[3]): Promise<string> {
+    if (own && schedule.ownWords) {
       const run = this.host.admission(session.id, schedule.owner, input.requestId);
       await this.#serial(async store => this.#write({ ...store, ownRuns: [...store.ownRuns.filter(item => item !== run), run].slice(-OWN_RUNS) }));
     }
     return (await this.host.submit(session, schedule.owner, "submit", input)).submissionId;
   }
 
-  async create(session: HostedSession, person: string, input: ScheduleFields, gated: boolean, attended: boolean): Promise<Schedule> {
+  async create(session: HostedSession, person: string, input: ScheduleFields, gated: boolean, words: ScheduleWords): Promise<Schedule> {
     const open = await this.#open(session, person);
     if (!open.owner) throw new RunnerError(403, "Only the session's owner schedules prompts in it, while it isn't archived.");
     const fields = this.#fields(input);
@@ -257,7 +259,7 @@ export class HostSchedules {
     const timeZone = fields.timeZone ?? "UTC";
     const enabled = fields.enabled ?? true;
     const made: Kept = {
-      id: randomBytes(12).toString("base64url"), workspace: open.workspace, session: child ? null : session.id, ...(child ? { origin: session.id } : {}), owner: person, createdBy: person, ...(attended ? { ownWords: true as const } : {}),
+      id: randomBytes(12).toString("base64url"), workspace: open.workspace, session: child ? null : session.id, ...(child ? { origin: session.id } : {}), owner: person, createdBy: person, ...(words === "relayed" ? {} : { ownWords: true as const }),
       name: fields.name ?? (fields.content.trim().split("\n")[0]!.slice(0, 80) || "Scheduled prompt"), cron: fields.cron, timeZone, content: fields.content, access: fields.access ?? "auto",
       oneShot: fields.oneShot ?? true, ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}), enabled, nextRunAt: enabled ? this.#next(fields.cron, timeZone, now) : null,
       lastRunAt: null, lastSubmissionId: null, lastSessionId: null, lastError: null, createdAt: at, updatedAt: at,
@@ -286,7 +288,7 @@ export class HostSchedules {
     return found;
   }
 
-  async update(session: HostedSession, person: string, id: string, input: ScheduleFields, gated: boolean, attended: boolean): Promise<Schedule> {
+  async update(session: HostedSession, person: string, id: string, input: ScheduleFields, gated: boolean, words: ScheduleWords): Promise<Schedule> {
     const fields = this.#fields(input);
     if (!Object.keys(fields).length) throw new RunnerError(400, "An update changes at least one field.");
     const current = await this.#managed(session, person, id, Object.keys(fields).some(key => key !== "enabled"));
@@ -296,8 +298,6 @@ export class HostSchedules {
       ...(fields.enabled !== undefined ? { enabled: fields.enabled } : {}), updatedAt: new Date(this.host.now()).toISOString() };
     if (fields.model !== undefined) { if (fields.model === null) delete next.model; else next.model = fields.model; }
     if (fields.thinkingLevel !== undefined) { if (fields.thinkingLevel === null) delete next.thinkingLevel; else next.thinkingLevel = fields.thinkingLevel; }
-    if (attended && fields.content !== undefined) next.ownWords = true;
-    if (!attended && (next.content !== current.content || next.access !== current.access)) delete next.ownWords;
     const runIn = fields.runIn ?? (current.session === null ? "child" : "session");
     if (runIn === "child" && current.session !== null) { next.origin = current.session; next.session = null; }
     if (runIn === "session" && current.session === null) {
@@ -305,6 +305,10 @@ export class HostSchedules {
       next.session = session.id;
       delete next.origin;
     }
+    const reworded = next.content !== current.content;
+    if (words === "relayed") {
+      if (reworded || next.access !== current.access || next.session !== current.session) delete next.ownWords;
+    } else if (reworded || (words === "saved" && fields.content !== undefined)) next.ownWords = true;
     if (next.session !== null) {
       if ((fields.model !== undefined && fields.model !== null) || (fields.thinkingLevel !== undefined && fields.thinkingLevel !== null)) {
         throw new RunnerError(400, "A model and reasoning level choose what each run in a new session starts on: run it in a new session, or leave them out.");
@@ -338,7 +342,7 @@ export class HostSchedules {
   async runNow(session: HostedSession, person: string, id: string): Promise<{ submissionId: string; startedSessionId?: string }> {
     const current = await this.#managed(session, person, id, false);
     const at = this.host.now();
-    const sent = await this.#send(current, at);
+    const sent = await this.#send(current, at, person === current.owner);
     await this.#serial(async store => this.#write({
       ...store,
       schedules: store.schedules.map(item => (item.id === current.id ? { ...item, lastRunAt: new Date(at).toISOString(), lastSubmissionId: sent.submissionId, lastSessionId: sent.startedSessionId ?? null, lastError: sent.fallback ?? null } : item)),
@@ -370,8 +374,8 @@ export class HostSchedules {
       }
     }
     if (inWorkspace) return this.#workspaceTool(session, person, action, scheduleId, fields);
-    const attended = !await this.host.unattended(request.admissionId);
-    if (action === "create") return { schedule: await this.create(session, person, fields, true, attended) };
+    const words: ScheduleWords = await this.host.unattended(request.admissionId) ? "relayed" : "asked";
+    if (action === "create") return { schedule: await this.create(session, person, fields, true, words) };
     const here = (await this.#read()).schedules.some(item => item.id === scheduleId && item.workspace === open.workspace
       && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));
     if (!here && this.host.database && fields.runIn === undefined) {
@@ -386,7 +390,7 @@ export class HostSchedules {
     if (action === "delete") return { deleted: await this.remove(home, person, scheduleId!) };
     const agent = handsOn(session.agent);
     if (agent && home.id !== session.id) throw new RunnerError(403, handOnRefusal(agent, "it changes no schedule another session made, whose runs may have other tools"));
-    return { schedule: await this.update(home, person, scheduleId!, fields, true, attended) };
+    return { schedule: await this.update(home, person, scheduleId!, fields, true, words) };
   }
 
   async #workspaceTool(session: HostedSession, person: string, action: "create" | "update" | "delete", scheduleId: string | undefined, input: ScheduleFields): Promise<ScheduleToolResult> {
@@ -425,7 +429,7 @@ export class HostSchedules {
     return { workspaceSchedule: put.schedule };
   }
 
-  async #send(schedule: Kept, at: number): Promise<{ submissionId: string; startedSessionId?: string; fallback?: string }> {
+  async #send(schedule: Kept, at: number, own: boolean): Promise<{ submissionId: string; startedSessionId?: string; fallback?: string }> {
     const options = schedule.access === "read" ? { access: "read" as const } : {};
     const requestId = `schedule:${schedule.id}:${at}`;
     if (schedule.session !== null) {
@@ -433,7 +437,7 @@ export class HostSchedules {
       if (!target || (await this.host.kept(target)).archived) throw new RunnerError(410, "its session is gone or archived");
       if (!hasPermission(await this.host.permissions(schedule.owner, target), "write")) throw new RunnerError(403, "its owner can no longer write to the session");
       if ((await this.host.view(target, false)).busy) throw new RunnerError(409, "session_busy");
-      return { submissionId: await this.#submit(schedule, target, { content: schedule.content, requestId, ...(Object.keys(options).length ? { options } : {}) }) };
+      return { submissionId: await this.#submit(schedule, target, own, { content: schedule.content, requestId, ...(Object.keys(options).length ? { options } : {}) }) };
     }
     const origin = schedule.origin ? await this.host.session(schedule.origin) : undefined;
     if (!origin) throw new RunnerError(410, "the session it was made in is gone from this host");
@@ -456,7 +460,7 @@ export class HostSchedules {
     const thinkingLevel = gated ? current?.thinkingLevel : schedule.thinkingLevel ?? (chosen ? undefined : current?.thinkingLevel);
     const child = await this.host.start(origin, schedule.owner, { title: `${schedule.name} · ${runLabel(at, schedule.timeZone)}`.slice(0, 200), model: { provider: model.provider, modelId: model.modelId } });
     try {
-      const submissionId = await this.#submit(schedule, child, { content: schedule.content, requestId, ...(Object.keys(options).length || thinkingLevel ? { options: { ...options, ...(thinkingLevel ? { thinkingLevel } : {}) } } : {}) });
+      const submissionId = await this.#submit(schedule, child, own, { content: schedule.content, requestId, ...(Object.keys(options).length || thinkingLevel ? { options: { ...options, ...(thinkingLevel ? { thinkingLevel } : {}) } } : {}) });
       return { submissionId, startedSessionId: child.id, ...(fallback ? { fallback } : {}) };
     } catch (error) {
       await this.host.archive(child, schedule.owner).catch(() => undefined);
@@ -484,7 +488,7 @@ export class HostSchedules {
         if (!claimed) continue;
         let outcome: { submissionId?: string; startedSessionId?: string; error?: string; pause?: boolean };
         try {
-          const sent = await this.#send(schedule, now);
+          const sent = await this.#send(schedule, now, true);
           outcome = { submissionId: sent.submissionId, ...(sent.startedSessionId ? { startedSessionId: sent.startedSessionId } : {}), ...(sent.fallback ? { error: sent.fallback } : {}) };
           ran++;
         } catch (error) {

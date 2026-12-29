@@ -712,6 +712,7 @@ export interface SubmitInput {
   content: string;
   requestId: string;
   admissionId?: string;
+  unattended?: true;
   options?: ChatOptions;
   images?: ChatImage[];
 }

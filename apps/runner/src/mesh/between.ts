@@ -137,7 +137,7 @@ export interface BetweenHost {
   permissions(person: string, session: HostedSession): Promise<Permission[]>;
   kept(session: HostedSession): Promise<BetweenSession>;
   view(session: HostedSession, writes: boolean): Promise<SessionView>;
-  submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel } }): Promise<SubmitResult>;
+  submit(session: HostedSession, person: string, mode: "ask" | "submit", input: { content: string; requestId: string; options?: { access?: AccessMode; thinkingLevel?: ThinkingLevel }; unattended?: true }): Promise<SubmitResult>;
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
   start(origin: { id: string; workspace: string; title?: string }, person: string,
@@ -322,8 +322,9 @@ export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs:
     ...host,
     unattended: admission => runs.has(admission),
     submit: async (session, person, mode, input) => {
-      if (mode === "submit") await runs.add(host.admission(session.id, person, input.requestId));
-      return host.submit(session, person, mode, input);
+      if (mode !== "submit") return host.submit(session, person, mode, input);
+      await runs.add(host.admission(session.id, person, input.requestId));
+      return host.submit(session, person, mode, { ...input, unattended: true });
     },
   };
 }

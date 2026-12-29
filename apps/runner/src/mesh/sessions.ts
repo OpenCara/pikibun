@@ -1379,7 +1379,7 @@ export class MeshSessions {
       if (session.owner !== me.person || request.actorId !== session.owner) throw new RunnerError(403, "A person's own MCP servers run only for their own messages, in their own sessions. Nothing ran");
       if (!await this.#ownWords(request.admissionId)) {
         throw new RunnerError(403, "This MCP server is the session owner's own and isn't lent to this workspace, so it runs only for messages they send and for schedules of a session whose prompt they wrote: "
-          + "not for a message from another session, a workspace's schedule, or a schedule an agent wrote on such a message. They can ask for it in a message of their own, save the session's schedule again themselves, or lend the server to the workspace. Nothing ran");
+          + "not for a message from another session, a workspace's schedule, or a schedule an agent wrote on such a message or someone else ran. They can ask for it in a message of their own once this work is done, save the session's schedule again themselves, or lend the server to the workspace. Nothing ran");
       }
       const here = await this.mcp.get(own.id);
       if (here && !here.ownSessions) throw new RunnerError(403, `Your sessions no longer use ${here.name}. Nothing ran`);
@@ -2578,8 +2578,8 @@ export class MeshSessions {
       const op = input?.op;
       const fields = input?.fields && typeof input.fields === "object" && !Array.isArray(input.fields) ? input.fields as ScheduleFields : {};
       if (!input || !only("op", "id", "fields") || (op !== "create" && (typeof input.id !== "string" || input.id.length > 64))) throw new RunnerError(400, "Invalid schedule request");
-      if (op === "create") return { schedule: await this.#schedules.create(hosted, asker.person, fields, false, true) };
-      if (op === "update") return { schedule: await this.#schedules.update(hosted, asker.person, input.id as string, fields, false, true) };
+      if (op === "create") return { schedule: await this.#schedules.create(hosted, asker.person, fields, false, "saved") };
+      if (op === "update") return { schedule: await this.#schedules.update(hosted, asker.person, input.id as string, fields, false, "saved") };
       if (op === "delete") return { deleted: await this.#schedules.remove(hosted, asker.person, input.id as string) };
       if (op === "run") return this.#schedules.runNow(hosted, asker.person, input.id as string);
       throw new RunnerError(400, "Invalid schedule request");

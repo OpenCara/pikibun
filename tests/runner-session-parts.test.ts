@@ -1167,6 +1167,7 @@ test("run queue: only the running sender's next shared message, with the same op
   assert.equal(steers({}), "r1");
   assert.equal(steers({ initiatedBy: "github:3" }), undefined, "someone else's message waits");
   assert.equal(steers({ mode: "ask" }), undefined, "a side ask waits");
+  assert.equal(steers({ unattended: true }), undefined, "a message the host submitted itself waits, so it never works with a person's own message's reach");
   assert.equal(steers({ options: { access: "read" } }), undefined, "other options wait");
   assert.equal(steers({ options: undefined }), undefined);
   assert.equal(steers({ conversationId: 2 }), undefined, "another conversation waits");

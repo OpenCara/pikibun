@@ -616,6 +616,17 @@ test("a person's own MCP server runs for their messages and the schedules they w
   await run(own.id);
   await shows(/echo: rewritten/);
 
+  const { schedule: apart } = await act<{ schedule: { id: string } }>(laptop, "schedule", { op: "create", fields: { cron, content: call("apart"), runIn: "child" } });
+  await byAgent(relay, { action: "update", scheduleId: apart.id, runIn: "session" });
+  await run(apart.id);
+  await refusals(3);
+  await byAgent(typed, { action: "update", scheduleId: apart.id, content: call("apart"), name: "Renamed" });
+  await run(apart.id);
+  await refusals(4);
+  await act(bo, "schedule", { op: "run", id: own.id });
+  await refusals(5);
+  assert.equal(echoed().length, 5, "nor one such a message moved into the session, though the owner had it renamed since, nor one another member runs");
+
   await ana.sessions.lendMcp(ws, "Notes", true);
   assert.deepEqual(await ask(`mcp/notes/${key}`, relay, "relayed, lent"), { result: "echo: relayed, lent" });
   await run(planted);
