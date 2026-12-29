@@ -269,7 +269,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     if (loading() || !modelList() || !connectors()) return null;
     if (!hosts().length) {
       return { tone: "info", title: "No host takes sessions from you here yet", text: "Enrol a host of your own as one of your devices, or ask a member to share theirs with this workspace under Settings › Hosts, and an owner or admin to accept it.",
-        action: settings({ name: "settings", section: "hosts" }, "Hosts", "new-pair-host") };
+        action: settings({ name: "machines" }, "Machines", "new-pair-host") };
     }
     const chosen = agentChoice();
     if (chosen && !("host" in chosen)) {

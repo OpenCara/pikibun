@@ -68,7 +68,7 @@ describe("the command palette", () => {
     await app.waitFor("id:palette-input");
     await app.type("id:palette-input", "dark");
     await app.waitFor("id:palette-session-s3");
-    expect(app.shows("id:palette-command-settings-appearance")).toBe(true);
+    expect(app.shows("id:palette-setting-you-preferences-dark-mode")).toBe(true);
     expect(app.shows("id:palette-command-session-rename")).toBe(false);
     await app.press("id:palette-session-s3");
     await app.waitFor("id:command-palette", { state: "gone" });
@@ -191,16 +191,16 @@ describe("the command palette", () => {
     expect(app.value("id:composer-input")).toBe("Hello");
   });
 
-  test("without a session open, only the global commands are offered, and a settings section opens", async () => {
+  test("without a session open, only the global commands are offered, and one of the person's own pages opens", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server(threeSessions) });
     await app.waitFor("id:top-bar");
     await app.press("id:open-commands");
     await app.waitFor("id:palette-command-new-session");
     expect(app.shows("id:palette-command-session-rename")).toBe(false);
-    await app.type("id:palette-input", "appear");
-    await app.waitFor("id:palette-command-settings-appearance");
+    await app.type("id:palette-input", "prefer");
+    await app.waitFor("id:palette-command-you-preferences");
     await app.submit("id:palette-input");
-    await app.waitFor("id:settings-sections");
+    await app.waitFor("id:you-tab-preferences");
   });
 
   test("a session's link or ID pasted into it opens that session, and Open a session by ID… asks for one, checking access first where the list hasn't it", async () => {

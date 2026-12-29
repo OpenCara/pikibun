@@ -40,8 +40,8 @@ export function ProfileNetwork(props: { go: SectionProps["go"] }) {
       </View>}>
         <Row title="Network ID" hint={user().id} hintTestID="profile-network-id" selectableHint trailing={<CopyButton value={user().id} label="Copy ID" />} />
         <Row testID="profile-network-summary" title="Your hosts"
-          hint={!devices.data() ? "Checking…" : !hosts().length ? "None yet: pair one under Hosts" : `${online()} of ${hosts().length} reached from this device`}
-          trailing={<Button small variant="ghost" icon="server" label="Hosts" testID="profile-network-hosts" onPress={() => props.go({ name: "settings", section: "hosts" })} />} />
+          hint={!devices.data() ? "Checking…" : !hosts().length ? "None yet: add one under Machines" : `${online()} of ${hosts().length} reached from this device`}
+          trailing={<Button small variant="ghost" icon="server" label="Machines" testID="profile-network-hosts" onPress={() => props.go({ name: "machines", tab: "machines" })} />} />
         <ResourceState inline loading={devices.loading() && !devices.data()} error={devices.error()} retry={devices.refresh}>
           <Each of={devices.data()?.devices ?? []} key={device => device.id}>
             {device => (

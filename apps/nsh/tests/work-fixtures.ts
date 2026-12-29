@@ -1,4 +1,4 @@
-import { ORIGIN, server, sessionRecord, view, workspace } from "./fixtures";
+import { host, ORIGIN, server, sessionRecord, view, workspace } from "./fixtures";
 
 const now = Date.now();
 export const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -38,5 +38,18 @@ export const atWork = (more: Record<string, unknown> = {}) => everything({
   [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...unopened, viewable: true } } },
   [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, approvals: [], busy: false, queue: [], activity: "done", stoppable: false }, revision: "r1" } },
   [`GET ${ORIGIN}/api/sessions/s1/changes*`]: { body: { changes } },
+  ...more,
+});
+
+const studio = { ...host, id: "c1", name: "studio-mac", role: "owner", workspaceIds: ["w1", "w2"], connectedWorkspaceIds: ["w1", "w2"], mesh: { state: "listed", creates: true, link: { method: "direct", network: "lan", rttMs: 3 } } };
+const attic = { ...host, id: "c2", name: "attic-mini", role: "owner", online: false, workspaceIds: [], connectedWorkspaceIds: [], models: [{ provider: "openai", modelId: "gpt", name: "GPT" }] };
+const desk = { ...host, id: "c3", name: "desk", ownerId: "u2", ownerName: "Grace Hopper", workspaceIds: ["w1", "w2"], models: [{ provider: "qwen", modelId: "coder", name: "Qwen Coder" }] };
+export const machines = (more: Record<string, unknown> = {}) => everything({
+  [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, room: true }, team] } },
+  [`GET ${ORIGIN}/api/workspaces/w1/room`]: { body: { home: { device: "c1", name: "studio-mac", owner: "u1", yours: true }, posts: true, manages: true, choices: [] } },
+  [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [{ ...done, connectorId: "c1" }, { ...working, connectorId: "c1" }, { ...failed, connectorId: "c2" }, { ...theirs, connectorId: "c3" }] } },
+  [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [studio, attic] } },
+  [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [studio, desk] } },
+  [`GET ${ORIGIN}/api/workspaces/w2/connectors`]: { body: { connectors: [studio, desk] } },
   ...more,
 });

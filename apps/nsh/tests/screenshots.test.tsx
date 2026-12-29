@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { ORIGIN, server, signedIn, workspace } from "./fixtures";
-import { atWork, everything, team } from "./work-fixtures";
+import { atWork, everything, machines, team } from "./work-fixtures";
 
 const out = ".nsh/screenshots";
 
@@ -39,11 +39,39 @@ test("desktop, light and dark", async () => {
   await app.press("id:header-back");
   await app.waitFor("id:new-start");
   await shot(app, "desktop-dark-new-session");
-  await app.press("id:open-settings");
-  await app.waitFor("id:settings-header");
-  await shot(app, "desktop-dark-settings");
+  await app.press("id:open-you");
+  await app.waitFor("id:profile-display-name");
+  await shot(app, "desktop-you-dark");
+  await app.press("id:you-tabs-preferences");
+  await app.waitFor("id:notify-finished");
   await app.setColorScheme("light");
-  await shot(app, "desktop-settings");
+  await shot(app, "desktop-you-preferences");
+});
+
+test("machines, on a desktop and a phone", async () => {
+  const app = await open("../TestApp.tsx", { network: machines(), storage: signedIn, platform: "macos", width: 1360, height: 900 });
+  await app.press("id:open-machines");
+  await app.waitFor("id:host-row-c3");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-machines");
+  await app.press("id:host-row-c1");
+  await app.waitFor("id:host-session-s1");
+  await app.setColorScheme("dark");
+  await shot(app, "desktop-machine-dark");
+  app.dispose();
+
+  const phone = await open("../TestApp.tsx", { network: machines(), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
+  await phone.press("id:open-machines");
+  await phone.waitFor("id:host-row-c3");
+  await phone.setColorScheme("light");
+  await shot(phone, "phone-machines");
+  await phone.press("id:host-row-c3");
+  await phone.waitFor("id:shared-host");
+  await shot(phone, "phone-machine-shared");
+  await phone.press("id:header-back");
+  await phone.press("id:open-you");
+  await phone.waitFor("id:profile-display-name");
+  await shot(phone, "phone-you");
 });
 
 test("work, on a desktop and a phone", async () => {

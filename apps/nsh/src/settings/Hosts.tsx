@@ -1,18 +1,18 @@
 import { signal, Text, untracked, View, type JSX } from "nsh";
 import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
-import { modelKey, segment, type MeshHost, type MeshOfferState, type Workspace } from "../shared";
+import { modelKey, segment, type MeshHost, type MeshOfferState } from "../shared";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
-import { hostTabs, type HostTab } from "../lib/settings-tabs";
+import { hostTabs, type HostTab } from "../lib/own-tabs";
 import { computerTitle, hostsHere, localHosts } from "../lib/this-computer";
 import { palette, text, weight } from "../theme";
-import { ConnectionStatus, createConnections, HostCapabilities, HostLinkRows, hostTone, linkHint, PublicRelayNote } from "../hosts";
+import { ConnectionStatus, createConnections, HostCapabilities, HostLinkRows, hostTone } from "../hosts";
 import { CheckControl, Field, TextField } from "../form";
 import {
-  Badge, Banner, Button, CardBody, CollapsibleRow, confirm, CopyField, EmptyState, Feedback, FormSheet, Note, ResourceState, Row, Section, Small, StatusDot,
+  Badge, Banner, Button, CardBody, confirm, CopyField, EmptyState, Feedback, FormSheet, Note, ResourceState, Row, Section, Small, StatusDot,
 } from "../ui";
 import { Card } from "./accounts";
 import { HostAdminsSection, HostCommandGrantsSection, HostCompactionSection, HostConfigSection, ModelsSection } from "./host-sections";
@@ -20,75 +20,29 @@ import { HostExtensionsSection } from "./host-extensions";
 import { HostFormerSessionsSection } from "./host-former";
 import { HostAgentActivitySection } from "./host-agents";
 import { BROWSER_ONLY, BROWSER_TRUST, BrowserOnlyNote, confirmWhere, HostTokenTrustSection } from "./token-trust";
-import { NearbyHosts } from "../components/NearbyHosts";
+import { createSharedHosts, MachineWork, SharedHostsWatch, type SharedHost } from "../components/MachineWork";
 import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
-import { createTab, TabbedPage } from "./tabs";
+import { TabbedPage } from "./tabs";
 
-const hostsInfo = "Hosts are the Pis you pair. A paired host is yours, not a workspace's: it runs a dedicated app runtime you can use in every workspace you belong to, and stays private to you until you share it with one. Whoever operates a host sees the prompts and repository files processed on it, including private source, but never receives a GitHub token. Model credentials stay in Pi on the host. A connected host's row says which network this device reaches it on (this computer, a LAN, Tailscale, ZeroTier or the internet) and how: directly, or through a relay, which it names and marks as public (Pikibun's or iroh's) or private. Status refreshes every 10 seconds.";
-
-const count = (value: number, singular: string, plural: string) => `${value} ${value === 1 ? singular : plural}`;
-const modelCount = (connector: ConnectorInfo) => {
-  const disabled = connector.disabledModels?.length ?? 0;
-  return `${count(connector.models.length, "model", "models")}${disabled ? `, ${disabled} disabled` : ""}`;
-};
-
-export function Hosts(props: SectionProps) {
-  const resource = createConnections(() => "/api/connectors");
-  return (
-    <If when={!props.id}
-      else={<HostDetail id={props.id!} connectors={resource.data()?.connectors ?? null} loading={resource.loading()} error={resource.error()} refresh={resource.refresh} go={props.go} />}>
-      <HostList connectors={resource.data()?.connectors ?? []} loading={resource.loading() && !resource.data()} error={resource.error()} refresh={resource.refresh} go={props.go} />
-    </If>
-  );
-}
-
-function HostList(props: { connectors: ConnectorInfo[]; loading: boolean; error: string; refresh: () => void; go: SectionProps["go"] }) {
-  const pairing = signal(false);
-  const empty = () => !props.loading && !props.error && !props.connectors.length;
-  return (
-    <SectionPage testID="settings-hosts">
-      <Section title="Hosts" info={hostsInfo} bare={empty()}
-        action={props.connectors.length ? <Button small variant="outline" icon="plus" label="Pair a host" testID="pair-host" onPress={() => pairing.set(true)} /> : undefined}>
-        <ResourceState inline loading={props.loading} error={props.error} retry={props.refresh}>
-          <If when={!empty()} else={<EmptyState title="No hosts yet" action={<Button variant="primary" icon="plus" label="Pair a host" testID="pair-host" onPress={() => pairing.set(true)} />} />}>
-            <Each of={props.connectors} key={connector => connector.id}>
-              {connector => (
-                <Row testID={`host-row-${connector().id}`} leading={<StatusDot tone={hostTone(connector())} />} title={connector().name} chevron
-                  hint={`${connector().role === "admin" ? `${connector().ownerName}'s host, you are an admin · ` : ""}${linkHint(connector())}${modelCount(connector())} · ${connector().workspaceIds.length ? `Shared with ${count(connector().workspaceIds.length, "workspace", "workspaces")}` : "Private"}`}
-                  trailing={<ConnectionStatus connector={connector()} />}
-                  onPress={() => props.go({ name: "settings", section: "hosts", id: connector().id })} />
-              )}
-            </Each>
-          </If>
-        </ResourceState>
-        <PublicRelayNote connectors={props.connectors} go={props.go} />
-      </Section>
-      <If when={session().mesh.nearby && session().mesh.addHost}>
-        <Section title="On this network" testID="hosts-nearby" info="Hosts that answer on this device's networks: its Wi-Fi or LAN, and the Tailscale and ZeroTier networks it is on. Yours are reached directly where they are found, before their relay.">
-          <View style={{ padding: 2 }}>
-            <NearbyHosts mesh={session().mesh} mode="add" connect={(host, token) => session().mesh.addHost!(host.address, token).then(() => undefined)} connected={() => props.refresh()} />
-          </View>
-        </Section>
-      </If>
-      <SharedWithYou />
-      <PairHostSheet open={pairing()} onClose={() => pairing.set(false)} refresh={props.refresh} go={props.go} />
-    </SectionPage>
-  );
-}
-
-const sharedInfo = <View style={{ gap: 8 }}>
+export const sharedInfo = <View style={{ gap: 8 }}>
   <Note>Hosts other members shared into your workspaces. You can run your own sessions on them; their operator sees your prompts and repository files. Agents, session permissions and its owner's credentials are not shared.</Note>
   <Note>Some things act with your own account: pushes, where a workspace's push access uses the session owner's account, and gh, glab and az writes (pull requests, comments, merges). They work in your sessions on your own hosts, and on a host here only once you trust it with your account. It starts off, and only you choose it, for each host.</Note>
   <Note>A host you trust also acts for you on the workspace's other hosts: an agent working on your message there lists, reads, messages and starts your sessions on them, with exactly your permissions.</Note>
   <Note>A host you trust receives your token. Its owner can read it while it is valid and act as you anywhere your account reaches, not only in the workspace's repositories. Pikibun resets a GitHub sign-in's token after each push, but tokens for gh writes, and other providers' tokens, stay valid. Trust only hosts whose owners you trust.</Note>
 </View>;
 
-type Trust = {
-  trusted: (connectorId: string) => boolean; browserOnly: (connectorId: string) => boolean; busy: () => boolean; browser: boolean;
-  change: (connector: ConnectorInfo, on: boolean, asked?: boolean) => void;
-};
+export interface Trust {
+  trusted: (connectorId: string) => boolean;
+  browserOnly: (connectorId: string) => boolean;
+  anyBrowserOnly: () => boolean;
+  busy: () => boolean;
+  browser: boolean;
+  error: () => string;
+  notice: () => string;
+  change: (connector: ConnectorInfo, on: boolean, asked?: boolean) => Promise<void>;
+}
 
-const BROWSER_ONLY_SERVED = "Since the connector 0.66.0, your hosts no longer count a browser's choice of the hosts you trust with your account: only the app or one of your hosts makes it. Until you confirm it, your sessions on a host that only a browser trusted with your account push and write with no account of yours.";
+export const BROWSER_ONLY_SERVED = "Since the connector 0.66.0, your hosts no longer count a browser's choice of the hosts you trust with your account: only the app or one of your hosts makes it. Until you confirm it, your sessions on a host that only a browser trusted with your account push and write with no account of yours.";
 
 function servedHint(trust: Trust, connector: ConnectorInfo): string {
   if (trust.trusted(connector.id)) return `Your sessions here push and write with your account${trust.browser ? ` · ${BROWSER_TRUST}` : ""}`;
@@ -96,16 +50,18 @@ function servedHint(trust: Trust, connector: ConnectorInfo): string {
   return `Off: your account's tokens never reach this host${trust.browser ? ` · ${BROWSER_TRUST}` : ""}`;
 }
 
-function SharedWithYou() {
-  const data = useAppData();
+export function createTrust(): Trust {
   const trusted = createResource<TrustedHostsResponse>(() => "/api/served-hosts");
   const action = createAction();
   const browser = untracked(session).mesh.kind === "browser";
   const trust: Trust = {
     trusted: connectorId => (trusted.data()?.hosts ?? []).some(host => host.connectorId === connectorId),
     browserOnly: connectorId => (trusted.data()?.browserOnly ?? []).some(host => host.connectorId === connectorId),
+    anyBrowserOnly: () => (trusted.data()?.browserOnly ?? []).length > 0,
     busy: () => action.busy() || !trusted.data() || browser,
     browser,
+    error: () => trusted.error() || action.error(),
+    notice: () => action.notice(),
     async change(connector, on, asked = true) {
       if (action.busy() || on === trust.trusted(connector.id)) return;
       if (on && asked && !await confirm({ title: `Trust ${connector.name} with your account?`, confirmLabel: "Trust host", destructive: true,
@@ -116,86 +72,113 @@ function SharedWithYou() {
       }, on ? `Your sessions on ${connector.name} now push and write with your account.` : `${connector.name} no longer receives your account's tokens.`);
     },
   };
+  return trust;
+}
+
+function SharedMachine(props: { host: SharedHost; openSession: (id: string) => void; back?: JSX.Element }) {
+  const trust = createTrust();
+  const connector = () => props.host.connector;
   return (
-    <Section title="Shared with you" testID="hosts-shared" info={sharedInfo}>
-      <If when={data.workspaces().some(workspace => !workspace.personal)} else={<Row title="Nothing shared with you" hint="Hosts members share into your workspaces appear here" />}>
-        <Each of={data.workspaces().filter(workspace => !workspace.personal)} key={workspace => workspace.id}>{workspace => <WorkspaceSharedHosts workspace={workspace()} trust={trust} />}</Each>
-      </If>
-      <If when={(trusted.data()?.browserOnly ?? []).length > 0}><BrowserOnlyNote testID="hosts-shared-browser-only" text={BROWSER_ONLY_SERVED} /></If>
-      <If when={trusted.error() || action.error() || action.notice()}><CardBody><Feedback error={trusted.error() || action.error()} notice={action.notice()} /></CardBody></If>
-    </Section>
+    <SectionPage testID="shared-host">
+      <View style={{ gap: 10 }}>
+        {props.back}
+        <MachineTitle connector={connector()} />
+        <Small testID="shared-host-whose">{`${connector().ownerName} runs it, and only ${connector().ownerName} changes its settings. It is shared with ${props.host.workspaces.join(", ")}.`}</Small>
+      </View>
+      <MachineWork connector={connector()} openSession={props.openSession} />
+      <Section title="Your account" testID="host-trust" info={sharedInfo}>
+        <Row title="Trust with my account" testID={`host-trust-${connector().id}`} hint={servedHint(trust, connector())}
+          trailing={<If when={!trust.browser && !trust.trusted(connector().id) && trust.browserOnly(connector().id)}
+            else={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={trust.trusted(connector().id)}
+              disabled={trust.busy()} onChange={value => void trust.change(connector(), value)} />}>
+            <Button small variant="primary" icon="check" label="Confirm" testID={`host-trust-confirm-${connector().id}`} disabled={trust.busy()}
+              onPress={() => void trust.change(connector(), true, false)} />
+          </If>} />
+        <If when={trust.browserOnly(connector().id)}><BrowserOnlyNote testID="host-trust-browser-only" text={BROWSER_ONLY_SERVED} /></If>
+        <If when={trust.error() || trust.notice()}><CardBody><Feedback error={trust.error()} notice={trust.notice()} /></CardBody></If>
+      </Section>
+      <Section title="Connection" bare>
+        <View style={{ gap: 8 }}>
+          <Card>
+            <Row title="Status" trailing={<ConnectionStatus connector={connector()} />} />
+            <HostLinkRows connector={connector()} />
+          </Card>
+          <HostCapabilities connector={connector()} />
+        </View>
+      </Section>
+      <Section title="Models">
+        <If when={connector().models.length} else={<Row title="No models offered" />}>
+          <Each of={connector().models} key={model => modelKey(model)}>{model => <Row title={model().name} />}</Each>
+        </If>
+      </Section>
+    </SectionPage>
   );
 }
 
-function WorkspaceSharedHosts(props: { workspace: Workspace; trust: Trust }) {
-  const { user } = untracked(session);
-  const resource = createConnections(() => `/api/workspaces/${segment(props.workspace.id)}/connectors`);
-  const shared = () => (resource.data()?.connectors ?? []).filter(connector => connector.ownerId !== user.id);
+function MachineTitle(props: { connector: ConnectorInfo; children?: JSX.Element }) {
   return (
-    <If when={!resource.error()}
-      else={<Row leading={<StatusDot tone="danger" />} title={`Unable to load hosts for ${props.workspace.name}`} hint={resource.error()}
-        trailing={<Button small variant="outline" label="Try again" onPress={resource.refresh} />} />}>
-      <If when={resource.data() && !shared().length}><Row title={props.workspace.name} hint="No hosts shared with you here" /></If>
-      <Each of={shared()} key={connector => connector.id}>
-        {connector => (
-          <CollapsibleRow leading={<StatusDot tone={hostTone(connector())} />} title={connector().name} hint={`${connector().ownerName} · ${linkHint(connector())}${props.workspace.name}`}
-            trailing={<ConnectionStatus connector={connector()} />}>
-            <HostCapabilities connector={connector()} />
-            <Small>{connector().models.length ? connector().models.map(model => model.name).join(", ") : "No models offered"}</Small>
-            <Row title="Trust with my account" testID={`host-trust-${connector().id}`} hint={servedHint(props.trust, connector())}
-              trailing={<If when={!props.trust.browser && !props.trust.trusted(connector().id) && props.trust.browserOnly(connector().id)}
-                else={<CheckControl testID={`host-trust-toggle-${connector().id}`} label={`Trust ${connector().name} with my account`} checked={props.trust.trusted(connector().id)}
-                  disabled={props.trust.busy()} onChange={value => props.trust.change(connector(), value)} />}>
-                <Button small variant="primary" icon="check" label="Confirm" testID={`host-trust-confirm-${connector().id}`} disabled={props.trust.busy()}
-                  onPress={() => props.trust.change(connector(), true, false)} />
-              </If>} />
-          </CollapsibleRow>
-        )}
-      </Each>
-    </If>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <StatusDot tone={hostTone(props.connector)} />
+      <Text role="header" testID="host-title" style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{props.connector.name}</Text>
+      {props.children}
+    </View>
   );
 }
 
-function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () => void; go: SectionProps["go"] }) {
+export function PairHostSheet(props: { open: boolean; onClose: () => void; refresh: () => void; go: SectionProps["go"] }) {
   const done = () => { props.refresh(); props.onClose(); };
   return (
-    <FormSheet open={props.open} wide title="Add a host" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
-      <Note>A host is one of a person's devices: a computer that runs the pikibun connector and the agents. It isn't paired with anything. It becomes yours by a code one of your devices shows, or, on this device's network, by its token under On this network.</Note>
+    <FormSheet open={props.open} wide title="Add a machine" onClose={props.onClose} testID="pair-host-sheet" footer={<Button variant="primary" label="Done" onPress={done} />}>
+      <Note>A machine that runs agents is a host, one of a person's devices: a computer that runs the pikibun connector. It isn't paired with anything. It becomes yours by a code one of your devices shows, or, on this device's network, by its token under On this network.</Note>
       <Field label="1. Here, show a code">
-        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "settings", section: "profile", tab: "devices" }); }} />
+        <Button small variant="outline" icon="key" label="Open Devices" onPress={() => { props.onClose(); props.go({ name: "you", tab: "devices" }); }} />
       </Field>
-      <Field label="2. On the host, run this and paste the code"><CopyField testID="pair-command" value="pikibun mesh join" label="Copy command" /></Field>
+      <Field label="2. On the machine, run this and paste the code"><CopyField testID="pair-command" value="pikibun mesh join" label="Copy command" /></Field>
       <Note>A host that was started by itself made a person of its own. Joining yours drops that one. To let a workspace's other members start sessions on it, share it with the workspace on its page here, or on the host with pikibun mesh share.</Note>
     </FormSheet>
   );
 }
 
-function HostDetail(props: { id: string; connectors: ConnectorInfo[] | null; loading: boolean; error: string; refresh: () => void; go: SectionProps["go"] }) {
-  const connector = () => props.connectors?.find(item => item.id === props.id);
+export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: HostTab) => void; onBack?: () => void; openSession: (id: string) => void; go: SectionProps["go"] }) {
+  const own = createConnections(() => "/api/connectors");
+  const shared = createSharedHosts();
+  const connector = () => own.data()?.connectors.find(item => item.id === props.id);
+  const lent = () => shared.listed().find(item => item.connector.id === props.id);
+  const looking = () => (own.loading() && !own.data()) || shared.loading();
   const back = () => (
-    <View style={{ flexDirection: "row", marginLeft: -8 }}>
-      <Button small variant="ghost" icon="chevron-left" label="Hosts" testID="hosts-back" onPress={() => props.go({ name: "settings", section: "hosts" })} />
-    </View>
-  );
-  return (
-    <If when={connector()}
-      else={
-        <SectionPage testID="host-detail">
-          {back()}
-          <ResourceState inline loading={props.loading && !props.connectors} error={props.error} retry={props.refresh}>
-            <EmptyState title="Host not found" />
-          </ResourceState>
-        </SectionPage>
-      }>
-      <Each of={[props.id]} key={id => id}>{() => <HostSections connector={connector()!} connectorOf={connector} refresh={props.refresh} go={props.go} back={back()} />}</Each>
+    <If when={props.onBack}>
+      <View style={{ flexDirection: "row", marginLeft: -8 }}>
+        <Button small variant="ghost" icon="chevron-left" label="Machines" testID="hosts-back" onPress={() => props.onBack?.()} />
+      </View>
     </If>
+  );
+  const kind = () => (connector() ? "own" : lent() ? "shared" : "none");
+  return (
+    <View testID="machine-page" style={{ flex: 1 }}>
+      <If when={kind() !== "own"}><SharedHostsWatch shared={shared} /></If>
+      <Each of={[kind()]} key={value => value}>
+        {value => {
+          const found = untracked(value);
+          if (found === "own") return <HostSections connector={untracked(connector)!} connectorOf={connector} tab={props.tab} onTab={props.onTab} openSession={props.openSession} refresh={own.refresh} go={props.go} back={back()} />;
+          if (found === "shared") {
+            const first = untracked(lent)!;
+            return <SharedMachine host={lent() ?? first} openSession={props.openSession} back={back()} />;
+          }
+          return (
+            <SectionPage testID="host-detail">
+              {back()}
+              <ResourceState inline loading={looking()} error={own.error()} retry={own.refresh}><EmptyState title="Machine not found">It may have been removed, or is no longer shared with you.</EmptyState></ResourceState>
+            </SectionPage>
+          );
+        }}
+      </Each>
+    </View>
   );
 }
 
-function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; refresh: () => void; go: SectionProps["go"]; back: JSX.Element }) {
+function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; tab: HostTab; onTab: (tab: HostTab) => void; openSession: (id: string) => void; refresh: () => void; go: SectionProps["go"]; back: JSX.Element }) {
   const data = useAppData();
   const connector = () => props.connectorOf() ?? props.connector;
-  const tab = createTab<HostTab>("hosts", () => connector().id, hostTabs);
   const local = () => (hostsHere ? localHosts().withDevice(connector().id) : undefined);
   const share = createAction();
   const revokeAction = createAction();
@@ -233,7 +216,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
       message: "This permanently removes the host from your list, invalidates its credentials and stops sharing it in all workspaces. Existing sessions and their historical host references remain, but cannot run on this host. Local files are not deleted. To use this machine again, pair it as a new host." })) return;
     await revokeAction.run(async () => {
       await session().api(`/api/connectors/${segment(connector().id)}/permanent`, { method: "DELETE" });
-      props.go({ name: "settings", section: "hosts" });
+      props.go({ name: "machines" });
       props.refresh();
     });
   }
@@ -248,18 +231,17 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
   const header = (
     <>
       {props.back}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <StatusDot tone={hostTone(connector())} />
-        <Text role="header" testID="host-title" style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{connector().name}</Text>
+      <MachineTitle connector={connector()}>
         <If when={local()}>
           {here => <Button small variant="outline" icon="monitor" label={`On ${computerTitle}`} testID="host-open-local"
-            onPress={() => props.go({ name: "settings", section: "desktop", id: here().id })} />}
+            onPress={() => props.go({ name: "machines", tab: "here", id: here().id })} />}
         </If>
-      </View>
+      </MachineTitle>
     </>
   );
   const overview = () => (
     <>
+      <MachineWork connector={connector()} openSession={props.openSession} />
       <Section title="Status" bare>
         <View style={{ gap: 8 }}>
           <Card>
@@ -341,7 +323,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
   const pages: Record<HostTab, () => JSX.Element> = { overview, models, access, setup };
   return (
     <>
-      <TabbedPage tab={tab} tabs={hostTabs} pages={pages} prefix="host" testID="host-detail" header={header} />
+      <TabbedPage tab={props.tab} onTab={props.onTab} tabs={hostTabs} pages={pages} prefix="host" testID="host-detail" header={header} />
       <PairHostSheet open={pairing()} onClose={() => pairing.set(false)} refresh={props.refresh} go={props.go} />
       <FormSheet open={renaming()} title="Rename host" onClose={() => { if (!renameAction.busy()) renaming.set(false); }} testID="rename-host-sheet"
         footer={<>

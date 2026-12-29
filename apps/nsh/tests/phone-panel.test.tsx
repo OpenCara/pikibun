@@ -13,9 +13,12 @@ describe("pages' headers on an iPhone", () => {
   test("are the app's own, in the page: their buttons and back work", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios", safeArea: { top: 47, bottom: 34 } });
     await app.waitFor("id:new-session");
-    await app.press("id:open-settings");
+    await app.press("id:open-machines");
+    await app.press("id:host-row-c1");
     await app.waitFor("id:header-back");
     await app.press("id:header-back");
+    await app.waitFor("id:machines-page");
+    await app.press("id:open-work");
     await app.waitFor("id:session-row-s1");
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-header");

@@ -1,8 +1,10 @@
 import { computed, effect, keymap, List, platform, signal, Text, untracked, View, windowSize, type InputRef, type ListRef } from "nsh";
 import { Button as BaseButton, Dialog, Input, Sheet } from "nsh/base";
+import { t } from "nsh/i18n";
 import { firstEnabled, matching, nextEnabled, paletteRows, type PaletteSession } from "../shared";
 import type { AppCommand, CommandChoice, CommandRegistry } from "../lib/commands";
 import { sessionIdIn } from "../lib/page";
+import type { FoundSetting } from "../lib/search";
 import { Icon, type IconName } from "../icons";
 import { control, palette, radius, text, weight } from "../theme";
 import { IconButton, phoneWidth, shortcutLabel } from "../ui";
@@ -24,7 +26,8 @@ interface PaletteRowView {
 const choiceText = (choice: CommandChoice) => [choice.label, choice.hint ?? "", ...(choice.keywords ?? [])].join(" ");
 
 export function CommandPalette(props: {
-  registry: CommandRegistry; sessions: () => PaletteSession[]; openSession: (id: string) => void; openById?: (id: string) => void; onSearching?: (searching: boolean) => void;
+  registry: CommandRegistry; sessions: () => PaletteSession[]; openSession: (id: string) => void; openById?: (id: string) => void;
+  settings?: (query: string) => FoundSetting[]; openSetting?: (found: FoundSetting) => void; onSearching?: (searching: boolean) => void;
 }) {
   const open = () => props.registry.request() !== null;
   const asking = signal<string | null>(null);
@@ -90,6 +93,11 @@ export function CommandPalette(props: {
     testID: `palette-session-${session.id}`, act: () => { close(); props.openSession(session.id); },
   });
 
+  const settingRow = (found: FoundSetting, first: boolean): PaletteRowView => ({
+    key: `setting:${found.key}`, title: found.title, hint: found.hint, icon: found.icon, heading: first ? t("nav.settings") : undefined,
+    testID: `palette-setting-${found.key}`, act: () => { close(); props.openSetting?.(found); },
+  });
+
   const rows = computed((): PaletteRowView[] => {
     if (!open()) return [];
     const command = asked();
@@ -103,11 +111,15 @@ export function CommandPalette(props: {
         key: `open-id:${pasted}`, title: `Open session ${pasted}`, hint: "The session this ID or link names", icon: "hash", heading: "Open by ID",
         testID: "palette-open-id", act: () => { close(); props.openById!(pasted); },
       }] : [];
-      return [...byId, ...found.map((row, index) => {
+      const settings = typing ? (props.settings?.(typed) ?? []).map((item, index) => settingRow(item, index === 0)) : [];
+      const listed = found.map((row, index) => {
         const before = found[index - 1];
         if (row.kind === "session") return sessionRow(row.session, before?.kind !== "session");
         return commandRow(row.command, typing, before?.kind === "command" ? before.command : undefined);
-      })];
+      });
+      const sessionsAt = found.findIndex(row => row.kind === "session");
+      const at = sessionsAt < 0 ? listed.length : sessionsAt;
+      return [...byId, ...listed.slice(0, at), ...settings, ...listed.slice(at)];
     }
     if (ask.kind === "choice") {
       return matching(typed, ask.choices(), choiceText).map(choice => ({
@@ -148,12 +160,12 @@ export function CommandPalette(props: {
     }
   });
 
-  const placeholder = () => asked()?.input?.placeholder ?? "Type a command or a session's title";
+  const placeholder = () => asked()?.input?.placeholder ?? "Type a command, a setting or a session's title";
   const empty = () => {
     const ask = asked()?.input;
     if (ask?.kind === "text") return query().trim() ? "" : ask.placeholder;
     if (ask?.kind === "choice") return query().trim() ? "Nothing matches" : ask.empty ?? "Nothing to choose from";
-    return query().trim() ? "No command or session matches" : "No commands here";
+    return query().trim() ? "No command, setting or session matches" : "No commands here";
   };
   const narrow = phoneWidth;
   const listHeight = () => (narrow() ? Math.max(200, windowSize().height * 0.8 - 110) : Math.max(160, Math.min(340, windowSize().height * 0.6)));

@@ -233,12 +233,13 @@ export function TurnCount(props: { count: number; testID?: string }) {
   );
 }
 
-export function TabButton(props: { testID: string; label: string; selected: boolean; onPress: () => void }) {
+export function TabButton(props: { testID: string; label: string; waits?: string; selected: boolean; onPress: () => void }) {
   return (
-    <BaseButton role="tab" testID={props.testID} accessibilityLabel={props.label} selected={props.selected} onPress={props.onPress}
-      style={{ height: 44, justifyContent: "center", paddingHorizontal: 10, borderBottomWidth: 2, borderColor: props.selected ? palette().text : "transparent" }}
+    <BaseButton role="tab" testID={props.testID} accessibilityLabel={props.waits ? `${props.label}, ${props.waits}` : props.label} selected={props.selected} onPress={props.onPress}
+      style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 10, borderBottomWidth: 2, borderColor: props.selected ? palette().text : "transparent" }}
       hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
       <Text style={{ numberOfLines: 1, fontSize: text.body, fontWeight: props.selected ? weight.semibold : weight.normal, color: props.selected ? palette().text : palette().muted }}>{props.label}</Text>
+      <If when={props.waits}><TurnDot /></If>
     </BaseButton>
   );
 }

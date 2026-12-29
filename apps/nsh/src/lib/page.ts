@@ -1,5 +1,5 @@
 import { host, platform, signal, untracked, type Accessor } from "nsh";
-import { tabbedWithoutId } from "./settings-tabs";
+import { hostTabs, machinesTabs, tabNamed, youTabs, type HostTab, type MachinesTab, type YouTab } from "./own-tabs";
 import { formerPlace, placeAt, type WorkspaceAt } from "./workspace-tabs";
 
 export type PageRoute =
@@ -8,7 +8,9 @@ export type PageRoute =
   | { name: "session"; sessionId: string }
   | { name: "new"; workspaceId: string }
   | ({ name: "workspace"; workspaceId: string } & Partial<WorkspaceAt>)
-  | { name: "settings"; section?: string; id?: string; tab?: string }
+  | { name: "machines"; tab?: MachinesTab; id?: string }
+  | { name: "machine"; id: string; tab?: HostTab }
+  | { name: "you"; tab?: YouTab }
   | { name: "shared"; token: string }
   | { name: "enrol"; code: string }
   | { name: "join"; token: string };
@@ -28,14 +30,38 @@ export function parseRoute(hash: string): PageRoute {
   if (head === "w" && decode(first) && second === "new") return { name: "new", workspaceId: decode(first)! };
   if (head === "w" && decode(first)) return { name: "workspace", workspaceId: decode(first)!, ...placeAt(decode(second), decode(third)) };
   if (head === "settings" && first === "workspaces") return decode(second) ? { name: "workspace", workspaceId: decode(second)!, ...formerPlace(decode(third)) } : { name: "workspaces" };
-  if (head === "settings") {
-    const section = decode(first);
-    const alone = tabbedWithoutId(section);
-    const id = alone ? undefined : decode(second);
-    const tab = alone ? decode(second) : id ? decode(third) : undefined;
-    return { name: "settings", ...(section ? { section } : {}), ...(id ? { id } : {}), ...(tab ? { tab } : {}) };
-  }
+  if (head === "settings") return formerSettings(decode(first), decode(second), decode(third));
+  if (head === "you") return youAt(decode(first));
+  if (head === "machines") return machinesAt(decode(first), decode(second));
   return { name: "home" };
+}
+
+function youAt(tab: string | undefined): PageRoute {
+  const found = tabNamed(youTabs, tab);
+  return { name: "you", ...(found ? { tab: found } : {}) };
+}
+
+function machineAt(id: string, tab: string | undefined): PageRoute {
+  const found = tabNamed(hostTabs, tab);
+  return { name: "machine", id, ...(found ? { tab: found } : {}) };
+}
+
+function machinesAt(first: string | undefined, second: string | undefined): PageRoute {
+  const tab = tabNamed(machinesTabs, first);
+  if (first && !tab) return machineAt(first, second);
+  return { name: "machines", ...(tab ? { tab } : {}), ...(tab === "here" && second ? { id: second } : {}) };
+}
+
+function formerSettings(section: string | undefined, second: string | undefined, third: string | undefined): PageRoute {
+  switch (section) {
+    case "hosts": return second ? machineAt(second, third) : { name: "machines", tab: "machines" };
+    case "desktop": return machinesAt("here", second);
+    case "relays": return { name: "machines", tab: "network" };
+    case "mcp-sharing": return { name: "you", tab: "accounts" };
+    case "notifications": case "appearance": return { name: "you", tab: "preferences" };
+    case "profile": return second === "network" ? { name: "machines", tab: "network" } : { name: "you", tab: tabNamed(youTabs, second) ?? "profile" };
+    default: return { name: "you" };
+  }
 }
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.[A-Za-z0-9_-]{43}$/;
@@ -58,17 +84,13 @@ export function routeHash(route: PageRoute): string {
     case "session": return `#/s/${encodeURIComponent(route.sessionId)}`;
     case "new": return `#/w/${encodeURIComponent(route.workspaceId)}/new`;
     case "workspace": return `#/w/${encodeURIComponent(route.workspaceId)}/${route.tab ?? "room"}${route.part && route.part !== placeAt(route.tab).part ? `/${route.part}` : ""}`;
-    case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${settingsTail(route)}`;
+    case "you": return `#/you/${route.tab ?? "profile"}`;
+    case "machines": return `#/machines${route.tab && route.tab !== "machines" ? `/${route.tab}` : ""}${route.tab === "here" && route.id ? `/${encodeURIComponent(route.id)}` : ""}`;
+    case "machine": return `#/machines/${encodeURIComponent(route.id)}/${route.tab ?? "overview"}`;
     case "shared": return `#/shared/${encodeURIComponent(route.token)}`;
     case "enrol": return "#/";
     case "join": return `#/join/${encodeURIComponent(route.token)}`;
   }
-}
-
-function settingsTail(route: { section?: string; id?: string; tab?: string }): string {
-  if (!route.section) return "";
-  if (tabbedWithoutId(route.section)) return route.tab ? `/${encodeURIComponent(route.tab)}` : "";
-  return route.id ? `/${encodeURIComponent(route.id)}${route.tab ? `/${encodeURIComponent(route.tab)}` : ""}` : "";
 }
 
 const hasPage = () => platform.os === "web" && host.available();

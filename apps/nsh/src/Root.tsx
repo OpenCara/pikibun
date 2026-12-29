@@ -14,16 +14,20 @@ import { followNetwork } from "./lib/mesh";
 import { createNotificationDelivery } from "./lib/notifications";
 import { createWork, WorkContext } from "./lib/work";
 import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
-import { firstTab, isTabOf, revealSetting, shownTab, showTab } from "./lib/settings-tabs";
+import { machinesTabs, revealSetting, youTabs, type HostTab, type MachinesAt, type YouTab } from "./lib/own-tabs";
+import { searchSettings } from "./lib/search";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
+import { MachinesPage } from "./screens/Machines";
 import { NewSessionForm } from "./screens/NewSession";
 import { OpenSession } from "./screens/OpenSession";
-import { drawsHeaders, headerInPage, Page, PageHeader, pageStyle } from "./screens/PageHeader";
+import { drawsHeaders, Page, pageStyle } from "./screens/PageHeader";
 import { SessionList } from "./screens/SessionList";
 import { WorkspacePage } from "./screens/WorkspacePage";
 import { SessionView } from "./screens/SessionView";
 import { Work } from "./screens/Work";
+import { YouPage } from "./screens/You";
 import { BottomBar, TopBar, type Place, type PlacesProps } from "./components/Places";
+import { MachinePage } from "./settings/Hosts";
 import { JoinSheet } from "./settings/Workspaces";
 import { placeAt, type WorkspaceAt } from "./lib/workspace-tabs";
 import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./screens/Enrol";
@@ -31,8 +35,7 @@ import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
 import { followPreferences } from "./lib/preferences";
 import { translationPreference } from "./lib/translation";
-import { resumeThisComputer } from "./lib/this-computer";
-import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
+import { hostsHere, resumeThisComputer } from "./lib/this-computer";
 import { nextTurn, turnTitle } from "./components/NextTurn";
 import { canCreateSessions, type PaletteSession, type YourTurn } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
@@ -48,13 +51,14 @@ type Route =
   | { name: "places" }
   | { name: "session"; id: string }
   | { name: "new"; workspaceId?: string }
-  | { name: "workspace"; id: string }
+  | { name: "place"; place: Place }
   | { name: "open"; id?: string }
-  | { name: "settings" }
-  | { name: "settings-section"; section: string; id?: string }
   | { name: "join"; token: string };
 
 const WIDE = 700;
+
+const samePlace = (one: Place, other: Place) => one.name === other.name && ("id" in one ? one.id : "") === ("id" in other ? other.id : "");
+const under = (here: Place): Place => (here.name === "workspace" ? { name: "workspaces" } : here.name === "machine" ? { name: "machines" } : here);
 
 export function Root() {
   effect(() => setTheme(componentTheme(themePreference())));
@@ -103,7 +107,9 @@ function Shell() {
   const workIn = signal<string | undefined>(undefined);
   const homeWorkspace = signal<string | undefined>(undefined);
   const homeKey = signal(0);
-  const settingsAt = signal<{ section?: string; id?: string }>({});
+  const machinesAt = signal<MachinesAt>({ tab: "machines" });
+  const machineTabs = signal<Readonly<Record<string, HostTab>>>({});
+  const youTab = signal<YouTab>("profile");
   const creatingWorkspace = signal(false);
   const joining = signal(false);
   const commands = createCommandRegistry();
@@ -119,9 +125,20 @@ function Shell() {
   function openWorkspace(id: string, at?: WorkspaceAt) {
     if (untracked(data.workspaces).some(item => item.id === id && item.personal)) { workIn.set(id); openPlace({ name: "work" }); return; }
     if (at) showTabOf(id, at);
-    if (wide()) return openPlace({ name: "workspace", id });
+    openWithin({ name: "workspace", id });
+  }
+  function openWithin(next: Place) {
+    if (wide()) return openPlace(next);
     const top = untracked(nav.routes).at(-1);
-    if (top?.name !== "workspace" || top.id !== id) nav.push({ name: "workspace", id });
+    if (top?.name !== "place" || !samePlace(top.place, next)) nav.push({ name: "place", place: next });
+  }
+  function openOwn(next: Place) {
+    const routes = untracked(nav.routes);
+    const top = routes.at(-1);
+    if (top?.name === "place" && samePlace(top.place, next)) return;
+    if (routes.some(route => route.name === "session")) return nav.push({ name: "place", place: next });
+    if (next.name === "machine") { nav.popToRoot(); if (!wide()) place.set({ name: "machines" }); openWithin(next); }
+    else openPlace(next);
   }
   const openRoom = (id: string) => openWorkspace(id, { tab: "room" });
   function openFromPage(id: string) {
@@ -142,38 +159,6 @@ function Shell() {
       nav.push({ name: "new", ...(workspaceId ? { workspaceId } : {}) });
     }
   }
-  function openSettings(section?: string, id?: string) {
-    const top = untracked(nav.routes).at(-1);
-    if (wide()) {
-      settingsAt.set({ ...(section ? { section } : {}), ...(id ? { id } : {}) });
-      if (top?.name !== "settings") nav.push({ name: "settings" });
-    } else if (section) {
-      if (top?.name !== "settings") nav.push({ name: "settings" });
-      nav.push({ name: "settings-section", section, ...(id ? { id } : {}) });
-    } else {
-      nav.push({ name: "settings" });
-    }
-  }
-  function wantTab(section: string | undefined, id: string | undefined, tab: string | undefined) {
-    const first = firstTab(section, id);
-    if (section && first) showTab(section, id, isTabOf(section, id, tab) ? tab : first);
-  }
-  function openSettingsAt(wanted: SettingsTarget) {
-    const target = resolveTarget(wanted);
-    revealSetting(target.setting);
-    if (target.section === "workspaces") {
-      if (target.id) openWorkspace(target.id, target.at ?? { tab: "room" });
-      return;
-    }
-    wantTab(target.section, target.id, target.tab);
-    openSettings(target.section, target.id);
-  }
-  function leaveSettings() {
-    const routes = untracked(nav.routes);
-    const at = routes.findIndex(route => route.name === "settings");
-    if (at <= 0) return nav.popToRoot();
-    for (let count = routes.length - at; count > 0; count--) nav.pop();
-  }
   function go(route: PageRoute) {
     switch (route.name) {
       case "home": if (route.workspaceId) workIn.set(route.workspaceId); openPlace({ name: "work" }); break;
@@ -181,11 +166,9 @@ function Shell() {
       case "session": nav.popToRoot(); openSession(route.sessionId); break;
       case "new": nav.popToRoot(); startNew(route.workspaceId); break;
       case "workspace": nav.popToRoot(); openWorkspace(route.workspaceId, placeAt(route.tab, route.part)); break;
-      case "settings": {
-        const target = resolveTarget(route);
-        wantTab(target.section, target.id, target.tab);
-        nav.popToRoot(); openSettings(target.section, target.id); break;
-      }
+      case "you": if (route.tab) youTab.set(route.tab); openOwn({ name: "you" }); break;
+      case "machines": machinesAt.set({ tab: route.tab ?? "machines", ...(route.id ? { id: route.id } : {}) }); openOwn({ name: "machines" }); break;
+      case "machine": if (route.tab) machineTabs.update(current => ({ ...current, [route.id]: route.tab! })); openOwn({ name: "machine", id: route.id }); break;
       case "join": nav.popToRoot(); nav.push({ name: "join", token: route.token }); break;
       case "enrol": openPlace({ name: "work" }); break;
       case "shared": break;
@@ -199,18 +182,26 @@ function Shell() {
     const top = nav.routes().at(-1);
     const here = place();
     const pages = tabs();
-    const at = settingsAt();
-    const shown = shownTab();
-    const shownIn = (section?: string, id?: string) => (shown && section === shown.section && (id ?? "") === (shown.id ?? "") && shown.tab !== firstTab(section, id) ? { tab: shown.tab } : {});
+    const machines = machinesAt();
+    const ofMachines = machineTabs();
+    const you = youTab();
+    const addressOf = (at: Place): PageRoute => {
+      switch (at.name) {
+        case "work": return { name: "home" };
+        case "workspaces": return { name: "workspaces" };
+        case "workspace": return { name: "workspace", workspaceId: at.id, ...(pages[at.id] ?? { tab: "room" }) };
+        case "machines": return { name: "machines", ...machines };
+        case "machine": return { name: "machine", id: at.id, tab: ofMachines[at.id] ?? "overview" };
+        case "you": return { name: "you", tab: you };
+      }
+    };
     untracked(() => {
       if (!top) return;
       switch (top.name) {
         case "session": return showRoute({ name: "session", sessionId: top.id });
-        case "places": return showRoute(here.name === "workspace" ? { name: "workspace", workspaceId: here.id, ...(pages[here.id] ?? { tab: "room" }) } : here.name === "workspaces" ? { name: "workspaces" } : { name: "home" });
-        case "workspace": return showRoute({ name: "workspace", workspaceId: top.id, ...(pages[top.id] ?? { tab: "room" }) });
+        case "places": return showRoute(addressOf(here));
+        case "place": return showRoute(addressOf(top.place));
         case "new": return showRoute(top.workspaceId ? { name: "new", workspaceId: top.workspaceId } : { name: "home" });
-        case "settings": return showRoute(wide() ? { name: "settings", ...at, ...shownIn(at.section, at.id) } : { name: "settings" });
-        case "settings-section": return showRoute({ name: "settings", section: top.section, ...(top.id ? { id: top.id } : {}), ...shownIn(top.section, top.id) });
         case "join": return showRoute({ name: "join", token: top.token });
         default: return showRoute({ name: "home" });
       }
@@ -221,11 +212,11 @@ function Shell() {
     untracked(() => {
       const top = nav.routes()[nav.routes().length - 1];
       const here = place();
-      if (!isWide && here.name === "workspace") {
-        place.set({ name: "workspaces" });
-        if (nav.routes().length === 1) nav.push({ name: "workspace", id: here.id });
-      } else if (isWide && top?.name === "workspace") {
-        openPlace({ name: "workspace", id: top.id });
+      if (!isWide && under(here) !== here) {
+        place.set(under(here));
+        if (nav.routes().length === 1) nav.push({ name: "place", place: here });
+      } else if (isWide && top?.name === "place" && nav.routes().length === 2) {
+        openPlace(top.place);
       } else if (isWide && top?.name === "new") {
         openPlace({ name: "work" });
         homeWorkspace.set(top.workspaceId);
@@ -260,14 +251,14 @@ function Shell() {
   }
   const allSessions = () => go({ name: "workspaces" });
   const openWork = () => { workIn.set(undefined); go({ name: "home" }); };
-  commands.contribute(() => shellCommands({ data, current: currentSession(), startNew, openSession: openFromPalette, openSettings,
+  commands.contribute(() => shellCommands({ data, current: currentSession(), startNew, openSession: openFromPalette, go,
     openWork, next: upNext(), openNext, allSessions, openById, openWorkspace: id => (id ? openWorkspace(id) : allSessions()), newWorkspace: () => creatingWorkspace.set(true) }));
   bindCommandKeys(commands);
 
   const back = () => nav.pop();
   const places = (): PlacesProps => ({
     place: place(), onWork: openWork, onWorkspaces: allSessions, onWorkspace: id => openWorkspace(id), onNewWorkspace: () => creatingWorkspace.set(true),
-    onNew: () => startNew(), onCommands: () => commands.open(), onSettings: section => openSettings(section), keys: { create: NEW_SESSION_KEY, commands: COMMANDS_KEY, settings: SETTINGS_KEY },
+    onMachines: () => go({ name: "machines" }), onYou: () => go({ name: "you" }), onNew: () => startNew(), onCommands: () => commands.open(), keys: { create: NEW_SESSION_KEY, commands: COMMANDS_KEY, you: SETTINGS_KEY },
   });
   const pageActions = () => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
@@ -303,7 +294,30 @@ function Shell() {
       )}
     </If>
   );
-  const titleOf = (here: Place) => (here.name === "workspaces" ? t("nav.workspaces") : t("nav.work"));
+  const titleOf = (here: Place) => {
+    switch (here.name) {
+      case "work": return t("nav.work");
+      case "workspaces": return t("nav.workspaces");
+      case "workspace": return workspaceName(here.id) ?? t("nav.workspaces");
+      case "machines": case "machine": return t("nav.machines");
+      case "you": return t("nav.you");
+    }
+  };
+  const pageOf = (here: Place, beside: boolean) => {
+    switch (here.name) {
+      case "work": return workPage();
+      case "workspaces": return workspacesPage();
+      case "workspace": return workspacePage(here.id, beside);
+      case "machines": return <MachinesPage at={machinesAt()} onAt={at => machinesAt.set(at)} openSession={openSession} go={go} />;
+      case "machine": return <MachinePage id={here.id} tab={machineTabs()[here.id] ?? "overview"} onTab={tab => machineTabs.update(current => ({ ...current, [here.id]: tab }))}
+        onBack={beside ? () => go({ name: "machines" }) : undefined} openSession={openSession} go={go} />;
+      case "you": return <YouPage tab={youTab()} onTab={tab => youTab.set(tab)} go={go} />;
+    }
+  };
+  const shownPlace = (here: () => Place, beside: boolean) => (
+    <Each of={[here()]} key={at => ("id" in at ? `${at.name} ${at.id}` : at.name)}>{at => pageOf(untracked(at), beside)}</Each>
+  );
+  const settingsFor = (query: string) => searchSettings(query, data.workspaces().filter(item => !item.personal), t("nav.you"), t("nav.machines"));
 
   return (
     <AppDataContext.Provider value={data}>
@@ -318,7 +332,7 @@ function Shell() {
                   else={
                     <Page title={titleOf(place())} actions={pageActions()}>
                       <View style={{ flex: 1 }}>
-                        <View style={{ flex: 1 }}><If when={place().name === "workspaces"} else={workPage()}>{workspacesPage()}</If></View>
+                        <View style={{ flex: 1 }}>{shownPlace(place, false)}</View>
                         <BottomBar {...places()} />
                       </View>
                     </Page>
@@ -326,9 +340,7 @@ function Shell() {
                   <NavPage title="Pikibun" headerVisible={false} header={drawsHeaders ? <View /> : undefined} style={pageStyle()}>
                     <View style={{ flex: 1, backgroundColor: palette().background }}>
                       <TopBar {...places()} />
-                      <Each of={[place()]} key={here => (here.name === "workspace" ? `workspace ${here.id}` : here.name)}>
-                        {here => { const at = untracked(here); return at.name === "workspace" ? workspacePage(at.id, true) : at.name === "workspaces" ? workspacesPage() : workPage(); }}
-                      </Each>
+                      {shownPlace(place, true)}
                     </View>
                   </NavPage>
                 </If>
@@ -341,40 +353,22 @@ function Shell() {
                   <NewSessionForm workspaceId={route.workspaceId} onStarted={openFromPage} go={go} />
                 </Page>
               );
-            case "workspace":
+            case "place": {
+              const here = route.place;
+              const starts = here.name === "workspace" ? here.id : undefined;
               return (
-                <Page title={workspaceName(route.id) ?? t("nav.workspaces")} onBack={back}
-                  actions={<If when={mayStartIn(route.id)}><IconButton testID="workspace-new-session" icon="compose" label={t("nav.new_session")} onPress={() => startNew(route.id)} /></If>}>
-                  {workspacePage(route.id, false)}
+                <Page title={titleOf(here)} onBack={back}
+                  actions={<If when={starts && mayStartIn(starts)}><IconButton testID="workspace-new-session" icon="compose" label={t("nav.new_session")} onPress={() => startNew(starts)} /></If>}>
+                  {shownPlace(() => here, false)}
                 </Page>
               );
+            }
             case "open":
               return (
                 <Page title={t("nav.open_session")} onBack={back}>
                   <OpenSession onOpen={openFromPage} initial={route.id} />
                 </Page>
               );
-            case "settings":
-              return (
-                <If when={wide()}
-                  else={
-                    <Page title={t("nav.settings")} onBack={back}>
-                      <SectionList onOpen={openSettingsAt} />
-                    </Page>
-                  }>
-                  <NavPage title={t("nav.settings")} headerVisible={false} header={drawsHeaders ? <View /> : undefined} style={pageStyle()}>
-                    <SettingsPage section={settingsAt().section} id={settingsAt().id} onOpen={openSettingsAt} onBack={leaveSettings} go={go} />
-                  </NavPage>
-                </If>
-              );
-            case "settings-section": {
-              const section = findSection(route.section);
-              return (
-                <Page title={section.label} onBack={back}>
-                  <section.Component id={route.id} go={go} />
-                </Page>
-              );
-            }
             case "join":
               return (
                 <Page title={t("nav.join_workspace")} onBack={back}>
@@ -386,7 +380,7 @@ function Shell() {
       </NavStack>
       <NewWorkspaceSheet open={creatingWorkspace()} onClose={() => creatingWorkspace.set(false)} created={created => startNew(created.id)} />
       <JoinSheet open={joining()} close={() => joining.set(false)} go={go} />
-      <CommandPalette registry={commands} sessions={paletteSessions} openSession={openFromPalette} openById={openById}
+      <CommandPalette registry={commands} sessions={paletteSessions} settings={settingsFor} openSetting={found => { revealSetting(found.title); go(found.route); }} openSession={openFromPalette} openById={openById}
         onSearching={searching => data.searchArchived("palette", searching)} />
       </CommandsContext.Provider>
       </WorkContext.Provider>
@@ -396,13 +390,12 @@ function Shell() {
 
 function shellCommands(options: {
   data: ReturnType<typeof createAppData>; current: string | null; startNew: (workspaceId?: string) => void; openSession: (id: string) => void;
-  openSettings: (section?: string, id?: string) => void; openWork: () => void; next: YourTurn | undefined; openNext: (item: YourTurn) => void; allSessions: () => void; openById: (id: string) => void; openWorkspace: (id: string) => void; newWorkspace: () => void;
+  go: (route: PageRoute) => void; openWork: () => void; next: YourTurn | undefined; openNext: (item: YourTurn) => void; allSessions: () => void; openById: (id: string) => void; openWorkspace: (id: string) => void; newWorkspace: () => void;
 }): AppCommand[] {
   const { data } = options;
   const workspaces = data.workspaces();
   const creatable = workspaces.filter(workspace => canCreateSessions(workspace.role));
   const workspaceName = (id: string) => workspaces.find(workspace => workspace.id === id)?.name;
-  const sections = visibleSections();
   return [
     { id: "work", title: t("nav.work"), group: t("nav.sessions"), scope: "global", icon: "list", keywords: ["home", "your turn", "waiting", "inbox"], run: options.openWork },
     { id: "next-turn", title: t("commands.next_turn"), group: t("nav.sessions"), scope: "global", icon: "arrow-down", binding: NEXT_KEY, keywords: ["waiting", "your turn"],
@@ -428,11 +421,10 @@ function shellCommands(options: {
       input: { kind: "text", placeholder: t("commands.paste_session_id"), submitLabel: value => t("commands.open_session_named", { id: value }),
         submit: value => options.openById(sessionIdIn(value) ?? value) },
     },
-    { id: "settings", title: t("nav.settings"), group: t("nav.settings"), scope: "global", icon: "settings", binding: SETTINGS_KEY, keywords: ["preferences"],
-      run: () => options.openSettings() },
-    ...sections.map((section): AppCommand => ({
-      id: `settings-${section.id}`, title: section.label, group: t("nav.settings"), scope: "global", icon: section.icon, hint: scopeTitle(section.scope),
-      ...(section.keywords ? { keywords: section.keywords } : {}), run: () => options.openSettings(section.id),
+    { id: "settings", title: t("nav.settings"), group: t("nav.you"), scope: "global", icon: "settings", binding: SETTINGS_KEY, keywords: ["preferences"], run: () => options.go({ name: "you" }) },
+    ...youTabs.map((tab): AppCommand => ({ id: `you-${tab.value}`, title: tab.label, hint: tab.hint, group: t("nav.you"), scope: "global", icon: "user", keywords: ["settings"], run: () => options.go({ name: "you", tab: tab.value }) })),
+    ...machinesTabs.filter(tab => tab.value !== "here" || hostsHere).map((tab): AppCommand => ({
+      id: `machines-${tab.value}`, title: tab.label, hint: tab.hint, group: t("nav.machines"), scope: "global", icon: "server", keywords: ["hosts", "settings"], run: () => options.go({ name: "machines", tab: tab.value }),
     })),
     {
       id: "workspaces", title: t("commands.workspaces"), group: t("nav.workspaces"), scope: "global", icon: "users", keywords: ["workspace settings", "members", "room", "go to"],
@@ -465,22 +457,4 @@ function bindCommandKeys(registry: CommandRegistry) {
       return undefined;
     }
   });
-}
-
-function SettingsPage(props: { section?: string; id?: string; onOpen: (target: SettingsTarget) => void; onBack: () => void; go: (route: PageRoute) => void }) {
-  const current = () => findSection(props.section);
-  return (
-    <View style={{ flex: 1, flexDirection: "row" }}>
-      <SettingsSidebar section={current().id} id={props.id} onOpen={props.onOpen} onBack={props.onBack} />
-      <View style={{ flex: 1, paddingTop: headerInPage ? safeArea().top : 0, backgroundColor: palette().background }}>
-        <PageHeader title={current().label} subtitle={scopeTitle(current().scope)} testID="settings-header" />
-        <Each of={[`${current().id}\u0000${props.id ?? ""}`]} key={value => value}>
-          {() => {
-            const section = untracked(current);
-            return <section.Component id={untracked(() => props.id)} go={props.go} />;
-          }}
-        </Each>
-      </View>
-    </View>
-  );
 }

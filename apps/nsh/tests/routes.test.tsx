@@ -17,18 +17,26 @@ describe("the web app's addresses", () => {
     expect(routeHash({ name: "workspace", workspaceId: "w1", tab: "agents", part: "agents" })).toBe("#/w/w1/agents");
     expect(routeHash({ name: "workspace", workspaceId: "w1", tab: "agents", part: "memory" })).toBe("#/w/w1/agents/memory");
     for (const old of ["#/sessions", "#/settings/workspaces", "#/workspaces"]) expect(parseRoute(old)).toEqual({ name: "workspaces" });
-    expect(parseRoute("#/settings/hosts/c1")).toEqual({ name: "settings", section: "hosts", id: "c1" });
-    expect(parseRoute("#/settings")).toEqual({ name: "settings" });
+    expect(parseRoute("#/settings/hosts/c1")).toEqual({ name: "machine", id: "c1" });
+    expect(parseRoute("#/settings/hosts")).toEqual({ name: "machines", tab: "machines" });
+    expect(parseRoute("#/settings/desktop/h1")).toEqual({ name: "machines", tab: "here", id: "h1" });
+    expect(parseRoute("#/settings")).toEqual({ name: "you" });
+    for (const old of ["#/settings/notifications", "#/settings/appearance"]) expect(parseRoute(old)).toEqual({ name: "you", tab: "preferences" });
+    expect(parseRoute("#/settings/profile")).toEqual({ name: "you", tab: "profile" });
+    expect(parseRoute("#/settings/mcp-sharing")).toEqual({ name: "you", tab: "accounts" });
     expect(parseRoute("#/settings/workspaces/w1/agents")).toEqual({ name: "workspace", workspaceId: "w1", tab: "agents", part: "agents" });
     expect(parseRoute("#/settings/workspaces/w1/sources")).toEqual({ name: "workspace", workspaceId: "w1", tab: "tools", part: "sources" });
     expect(parseRoute("#/settings/workspaces/w1")).toEqual({ name: "workspace", workspaceId: "w1", tab: "settings" });
-    expect(parseRoute("#/settings/profile/devices")).toEqual({ name: "settings", section: "profile", tab: "devices" });
-    expect(routeHash({ name: "settings", section: "profile", tab: "accounts" })).toBe("#/settings/profile/accounts");
-    expect(parseRoute("#/settings/hosts/c1/access")).toEqual({ name: "settings", section: "hosts", id: "c1", tab: "access" });
-    expect(parseRoute("#/settings/relays")).toEqual({ name: "settings", section: "relays" });
+    expect(parseRoute("#/settings/profile/devices")).toEqual({ name: "you", tab: "devices" });
+    expect(routeHash({ name: "you", tab: "accounts" })).toBe("#/you/accounts");
+    expect(routeHash({ name: "machines", tab: "machines" })).toBe("#/machines");
+    expect(parseRoute("#/machines/nothing/nothing")).toEqual({ name: "machine", id: "nothing" });
+    expect(parseRoute("#/you/nothing")).toEqual({ name: "you" });
+    expect(parseRoute("#/settings/hosts/c1/access")).toEqual({ name: "machine", id: "c1", tab: "access" });
+    for (const old of ["#/settings/relays", "#/settings/profile/network"]) expect(parseRoute(old)).toEqual({ name: "machines", tab: "network" });
     for (const unknown of ["", "#", "#/", "#/nope", "#/s/", "#/s/%E0%A4%A"]) expect(parseRoute(unknown)).toEqual({ name: "home" });
-    for (const route of [{ name: "session", sessionId: "a b" }, { name: "shared", token: "x/y" }, { name: "settings", section: "hosts", id: "c1" }, { name: "new", workspaceId: "w1" },
-      { name: "settings", section: "profile", tab: "network" }, { name: "settings", section: "hosts", id: "c1", tab: "setup" }] as const) {
+    for (const route of [{ name: "session", sessionId: "a b" }, { name: "shared", token: "x/y" }, { name: "machine", id: "c1", tab: "setup" }, { name: "new", workspaceId: "w1" },
+      { name: "machines", tab: "network" }, { name: "machines", tab: "here", id: "h1" }, { name: "you", tab: "sessions" }] as const) {
       expect(parseRoute(routeHash(route))).toEqual(route);
     }
     expect(routeHash({ name: "home" })).toBe("#/");
@@ -94,12 +102,11 @@ describe("on a device", () => {
     expect(app.requests().every(request => request.url.startsWith(ORIGIN))).toBe(true);
   });
 
-  test("settings: the sections, each a page; administration only for administrators", async () => {
+  test("your own pages keep the theme chosen there", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
-    await app.press("id:open-settings");
-    await app.waitFor("id:settings-sections");
-    expect(app.shows("id:settings-section-admin")).toBe(false);
-    await app.press("id:settings-section-appearance");
+    await app.press("id:open-you");
+    await app.waitFor("id:you-page");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:appearance-scheme");
     await app.press("text:Dark");
     expect(app.storage()["pikibun.appearance"]).toBe("dark");
@@ -107,8 +114,8 @@ describe("on a device", () => {
     expect(app.storage()["pikibun.appearance"]).toBe("pikibun");
     app.dispose();
     const again = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.appearance": "pikibun" } });
-    await again.press("id:open-settings");
-    await again.press("id:settings-section-appearance");
+    await again.press("id:open-you");
+    await again.press("id:you-tabs-preferences");
     await again.waitFor("id:appearance-scheme");
     expect(again.shows("text:Pikibun")).toBe(true);
   });
@@ -127,8 +134,8 @@ describe("on a device", () => {
     const mine = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.appearance": "dark" } });
     await mine.waitUntil(() => puts(mine).length > 0);
     expect(puts(mine)).toEqual([{ theme: "dark" }]);
-    await mine.press("id:open-settings");
-    await mine.press("id:settings-section-appearance");
+    await mine.press("id:open-you");
+    await mine.press("id:you-tabs-preferences");
     await mine.waitFor("id:appearance-shared");
     await mine.press("text:Light");
     await mine.waitUntil(() => puts(mine).length > 1);
@@ -157,18 +164,18 @@ describe("on a device", () => {
     expect(puts(mine).find(item => item.chat)).toEqual({ chat: { connectorId: "c1", provider: "anthropic", modelId: "claude-sonnet" } });
   });
 
-  test("language: the device's first, chosen in Appearance, kept on the device", async () => {
+  test("language: the device's first, chosen in Preferences, kept on the device", async () => {
     const chinese = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-CN" });
-    await chinese.press("id:open-settings");
-    await chinese.waitFor("text:外观");
+    await chinese.press("id:open-you");
+    await chinese.waitFor("text:偏好设置");
     chinese.dispose();
     const traditional = await open("../TestApp.tsx", { network: server(), storage: signedIn, locale: "zh-TW" });
-    await traditional.press("id:open-settings");
-    await traditional.waitFor("text:外觀");
+    await traditional.press("id:open-you");
+    await traditional.waitFor("text:偏好設定");
     traditional.dispose();
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-appearance");
+    await app.press("id:open-you");
+    await app.press("id:you-tabs-preferences");
     await app.waitFor("id:appearance-language");
     expect(app.shows("text:Display language")).toBe(true);
     await app.press("id:appearance-language");
@@ -177,9 +184,9 @@ describe("on a device", () => {
     expect(app.storage()["pikibun.language"]).toBe("ja");
     app.dispose();
     const again = await open("../TestApp.tsx", { network: server(), storage: { ...signedIn, "pikibun.language": "ko" } });
-    await again.press("id:open-settings");
-    await again.waitFor("text:모양");
-    await again.press("id:settings-section-appearance");
+    await again.press("id:open-you");
+    await again.waitFor("text:환경설정");
+    await again.press("id:you-tabs-preferences");
     await again.press("id:appearance-language");
     await again.press("text:English");
     await again.waitFor("text:Display language");

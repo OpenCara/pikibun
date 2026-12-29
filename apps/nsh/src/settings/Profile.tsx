@@ -1,4 +1,4 @@
-import { effect, openUrl, platform, signal, untracked, View, type JSX } from "nsh";
+import { effect, openUrl, platform, signal, untracked, View } from "nsh";
 import type { UserProfile } from "../../../../packages/shared/src/types";
 import { encodeQr } from "../lib/qr";
 import { segment, toldText, type MeshDeviceRow, type MeshDevices, type MeshTold } from "../shared";
@@ -10,14 +10,7 @@ import { createAction, createResource } from "../lib/resource";
 import { saveTextFile, type SavedFile } from "../lib/files";
 import { Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, Feedback, ResourceState, Row, Section, Small } from "../ui";
-import { profileTabs, type ProfileTab } from "../lib/settings-tabs";
-import { createTab, TabbedPage } from "./tabs";
-import { ProfileNetwork } from "./profile-network";
-import { ConnectedAccountsSection } from "./accounts";
-import { LibrarySection } from "./library";
-import { HostDefaultsSection } from "./host-defaults";
-import { TemplatesSection } from "./templates";
-import { AdvancedSettings, SettingsActions, type SectionProps } from "./parts";
+import { SettingsActions } from "./parts";
 import { QrCode } from "../components/QrCode";
 import { NotInBrowser, refusal } from "../components/NotInBrowser";
 
@@ -72,7 +65,7 @@ export function CodeCard(props: { code: string; expiresAt: string; kind: "enrol"
   );
 }
 
-function DevicesSection() {
+export function DevicesSection() {
   const devices = createResource<MeshDevices>(() => "/api/me/devices", 15_000);
   const action = createAction();
   const code = signal<{ code: string; expiresAt: string; enrols: "device" | "browser" } | null>(null);
@@ -139,7 +132,7 @@ function DevicesSection() {
   );
 }
 
-function RecoverySection() {
+export function RecoverySection(props: { onForgotten?: () => unknown }) {
   const recovery = createResource<{ made: boolean; kept: boolean }>(() => "/api/me/recovery");
   const action = createAction();
   const shown = signal("");
@@ -148,6 +141,7 @@ function RecoverySection() {
     await session().api("/api/me/recovery", { method: "DELETE" });
     shown.set("");
     await recovery.refresh();
+    await props.onForgotten?.();
     await refreshIdentity();
   }, "This device forgot the recovery code.");
   return (
@@ -190,7 +184,7 @@ function savedText(saved: SavedFile): string {
   return `This app has no folder to write ${saved.name} to, and nothing to hand it to: copy it, and keep it as a file named so.`;
 }
 
-function BackupSection() {
+export function BackupSection() {
   const state = createResource<BackupState>(() => "/api/me/backup");
   const accountRefused = refusal("accountBackup");
   const account = createResource<AccountState>(() => (accountRefused ? null : "/api/me/backup/account"));
@@ -304,27 +298,6 @@ function BackupSection() {
   );
 }
 
-export function Profile(props: SectionProps) {
-  const tab = createTab<ProfileTab>("profile", () => undefined, profileTabs);
-  const pages: Record<ProfileTab, () => JSX.Element> = {
-    profile: () => (
-      <>
-        <ProfileDetails />
-        <LibrarySection />
-        <TemplatesSection />
-        <AdvancedSettings testID="profile-advanced" items={["Person", "Your hosts' defaults"]}>
-          <PersonSection />
-          <HostDefaultsSection />
-        </AdvancedSettings>
-      </>
-    ),
-    accounts: () => <ConnectedAccountsSection />,
-    devices: () => <><DevicesSection /><RecoverySection /><BackupSection /></>,
-    network: () => <ProfileNetwork go={props.go} />,
-  };
-  return <TabbedPage tab={tab} tabs={profileTabs} pages={pages} prefix="profile" testID="settings-profile" />;
-}
-
 export function environmentText(env: Readonly<Record<string, string>> | undefined): string {
   return Object.entries(env ?? {}).map(([name, value]) => `${name}=${value}`).join("\n");
 }
@@ -342,48 +315,33 @@ export function parseEnvironment(text: string): Record<string, string> {
   return env;
 }
 
-function ProfileDetails() {
+export function ProfileDetails() {
   const user = () => session().user;
   const displayName = signal(user().displayName);
   const gitName = signal(user().gitName ?? "");
   const gitEmail = signal(user().gitEmail ?? "");
-  const env = signal(environmentText(user().env));
-  const instructions = signal(user().instructions ?? "");
   const action = createAction();
   function save() {
     void action.run(async () => {
       if (!displayName().trim()) throw new Error("Enter your name.");
-      const body = { displayName: displayName(), gitName: gitName().trim(), gitEmail: gitEmail().trim(), env: parseEnvironment(env()), instructions: instructions() };
+      const body = { displayName: displayName(), gitName: gitName().trim(), gitEmail: gitEmail().trim() };
       const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body });
       updateUser(response.user);
       gitName.set(response.user.gitName ?? "");
       gitEmail.set(response.user.gitEmail ?? "");
-      env.set(environmentText(response.user.env));
-      instructions.set(response.user.instructions ?? "");
-    }, "Saved. Everyone you share a workspace with reads your name and what your commits are made with; your environment and instructions stay on your devices and hosts.");
+    }, "Saved. Everyone you share a workspace with reads your name and what your commits are made with.");
   }
   return (
     <View style={{ gap: 32 }}>
-      <Section title="You" info="Your name is a setting in your own log, which everyone you share a workspace with reads. Nothing private goes in it.">
-        <CardBody>
-          <Field label="Name"><TextField testID="profile-display-name" value={displayName()} onChange={value => displayName.set(value)} maxLength={100} onSubmit={save} /></Field>
-        </CardBody>
-      </Section>
-      <Section title="Your sessions" testID="profile-sessions"
-        info="What your sessions commit with is a setting in your log, as your name is. Your environment and instructions are private preferences: your hosts give them to the sessions they run for you, and nobody else sees them.">
+      <Section title="You" info="Your name, and the name and address your commits are made with, are settings in your own log, which everyone you share a workspace with reads. Nothing private goes in it.">
         <CardBody>
           <View style={{ gap: 12 }}>
+            <Field label="Name"><TextField testID="profile-display-name" value={displayName()} onChange={value => displayName.set(value)} maxLength={100} onSubmit={save} /></Field>
             <Field label="Commit as" hint="The name your sessions' commits are made with. Left as your name, it follows your name.">
               <TextField testID="profile-git-name" value={gitName()} onChange={value => gitName.set(value)} maxLength={100} autoCorrect={false} onSubmit={save} />
             </Field>
             <Field label="Commit email" hint="The address your sessions' commits are made with.">
               <TextField testID="profile-git-email" value={gitEmail()} onChange={value => gitEmail.set(value)} maxLength={254} autoCapitalize="none" autoCorrect={false} onSubmit={save} />
-            </Field>
-            <Field label="Environment" hint="One NAME=value a line, for the sessions your hosts start for you from now on. Names start with APP_. Not for secrets: names with TOKEN, SECRET, PASSWORD, PRIVATE_KEY or API_KEY are refused, as a session's commands read every value.">
-              <TextField testID="profile-environment" value={env()} onChange={value => env.set(value)} multiline monospace autoCapitalize="none" autoCorrect={false} placeholder="APP_TEAM=platform" />
-            </Field>
-            <Field label="Instructions" hint="Your own AGENTS.md: what every session of yours should know or do, in every workspace, after the workspace's own instructions. Others' sessions never get it.">
-              <TextField testID="profile-instructions" value={instructions()} onChange={value => instructions.set(value)} multiline maxLength={8000} placeholder="Answer in British English. Run the tests before every commit." />
             </Field>
           </View>
         </CardBody>
@@ -393,7 +351,39 @@ function ProfileDetails() {
   );
 }
 
-function PersonSection() {
+export function SessionDefaults() {
+  const user = () => session().user;
+  const env = signal(environmentText(user().env));
+  const instructions = signal(user().instructions ?? "");
+  const action = createAction();
+  function save() {
+    void action.run(async () => {
+      const response = await session().api<{ user: UserProfile }>("/api/me", { method: "PATCH", body: { env: parseEnvironment(env()), instructions: instructions() } });
+      updateUser(response.user);
+      env.set(environmentText(response.user.env));
+      instructions.set(response.user.instructions ?? "");
+    }, "Saved. Your hosts give them to the sessions they run for you, and nobody else sees them.");
+  }
+  return (
+    <View style={{ gap: 32 }}>
+      <Section title="What they are told" testID="profile-sessions" info="Your environment and instructions are private preferences: your hosts give them to the sessions they run for you, and nobody else sees them. A session of yours on somebody else's machine runs without them.">
+        <CardBody>
+          <View style={{ gap: 12 }}>
+            <Field label="Instructions" hint="Your own AGENTS.md: what every session of yours should know or do, in every workspace, after the workspace's own instructions. Others' sessions never get it.">
+              <TextField testID="profile-instructions" value={instructions()} onChange={value => instructions.set(value)} multiline maxLength={8000} placeholder="Answer in British English. Run the tests before every commit." />
+            </Field>
+            <Field label="Environment" hint="One NAME=value a line, for the sessions your hosts start for you from now on. Names start with APP_. Not for secrets: names with TOKEN, SECRET, PASSWORD, PRIVATE_KEY or API_KEY are refused, as a session's commands read every value.">
+              <TextField testID="profile-environment" value={env()} onChange={value => env.set(value)} multiline monospace autoCapitalize="none" autoCorrect={false} placeholder="APP_TEAM=platform" />
+            </Field>
+          </View>
+        </CardBody>
+      </Section>
+      <SettingsActions action={action} label={action.busy() ? "Saving…" : "Save"} onPress={save} testID="session-defaults-save" />
+    </View>
+  );
+}
+
+export function PersonSection() {
   const user = () => session().user;
   return (
     <Section title="Person" testID="profile-person">

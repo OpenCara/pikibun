@@ -210,7 +210,7 @@ function Setup(props: { workspace: Workspace; admin: boolean; sourceCount: numbe
   const steps = () => [
     { label: "Add a source", done: (props.sourceCount ?? 0) > 0, hint: props.admin ? undefined : "An owner or admin does this", go: props.admin ? () => props.go({ name: "workspace", workspaceId: props.workspace.id, tab: "tools", part: "sources" }) : undefined },
     { label: "Pair a host", done: (connectors.data()?.connectors ?? []).some(connector => !connector.revokedAt && connector.online && (connector.ownerId === user.id || connector.workspaceIds.includes(props.workspace.id))),
-      go: () => props.go({ name: "settings", section: "hosts" }) },
+      go: () => props.go({ name: "machines" }) },
     { label: "Start a session", done: data.sessions().some(item => item.workspaceId === props.workspace.id), go: () => props.go({ name: "new", workspaceId: props.workspace.id }) },
   ];
   const known = () => props.sourceCount !== null && Boolean(connectors.data()) && !data.sessionsLoading();
@@ -303,7 +303,7 @@ function Repositories(props: {
           <Banner tone="danger" title="Unable to load Git accounts" actions={<Button small variant="outline" label="Try again" onPress={accounts.refresh} />}>{accounts.error()}</Banner>
         </If>
         <If when={props.admin && accounts.data() && !accounts.data()!.accounts.length && !gitConnections().length}>
-          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
+          <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "you", tab: "accounts" })} />}>
             Connect GitHub or add a Git account in Settings → Profile before choosing repositories.
           </Banner>
         </If>
@@ -456,7 +456,7 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
       </If>
       <If when={listed() && resource.error()}>
         <Note>Review your Git accounts and repository access, then retry. An owner or admin with access can also configure this workspace</Note>
-        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open Accounts" onPress={() => { props.close(); props.go({ name: "settings", section: "profile", tab: "accounts" }); }} /></View>
+        <View style={{ flexDirection: "row" }}><Button small variant="ghost" label="Open Accounts" onPress={() => { props.close(); props.go({ name: "you", tab: "accounts" }); }} /></View>
       </If>
       <Feedback error={action.error()} />
     </FormSheet>

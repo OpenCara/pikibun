@@ -43,8 +43,8 @@ async function openPhone(options: Options = {}) {
 }
 
 async function openNotifications(app: Awaited<ReturnType<typeof openPhone>>) {
-  await app.press("id:open-settings");
-  await app.press("id:settings-section-notifications");
+  await app.press("id:open-you");
+  await app.press("id:you-tabs-preferences");
   await app.waitFor("id:notifications-device-toggle");
 }
 
@@ -98,7 +98,7 @@ describe("Web Push in a browser", () => {
 describe("pushes on iPhone", () => {
   test("a push that names no page of the app opens nothing", () => {
     expect(pushedRoute({ aps: {}, body: { path: "/#/s/s1", origin: ORIGIN } })).toEqual({ route: { name: "session", sessionId: "s1" }, origin: ORIGIN });
-    expect(pushedRoute({ aps: {}, body: { path: "/#/settings/notifications" } })).toEqual({ route: { name: "settings", section: "notifications" } });
+    expect(pushedRoute({ aps: {}, body: { path: "/#/settings/notifications" } })).toEqual({ route: { name: "you", tab: "preferences" } });
     for (const payload of [null, "x", {}, { aps: {} }, { body: "x" }, { body: {} }, { body: { path: "https://evil.example/#/s/s1" } }, { body: { path: 7 } }, { path: "/#/s/s1" }]) {
       expect(pushedRoute(payload)).toBe(null);
     }

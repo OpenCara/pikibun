@@ -157,7 +157,7 @@ function LendMineSheet(props: { workspace: Workspace; lent: readonly LentMcpServ
       <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
         <If when={resource.data()?.connections.length}
           else={<EmptyState title="No remote MCP servers of yours"
-            action={props.go ? <Button small variant="outline" label="Open Accounts" testID="mcp-lend-accounts" onPress={() => { props.close(); props.go?.({ name: "settings", section: "profile", tab: "accounts" }); }} /> : undefined}>
+            action={props.go ? <Button small variant="outline" label="Open Accounts" testID="mcp-lend-accounts" onPress={() => { props.close(); props.go?.({ name: "you", tab: "accounts" }); }} /> : undefined}>
             None of your hosts that are up keeps one. Add one to this workspace with Add server, or in your profile, under Accounts.
           </EmptyState>}>
           <Each of={resource.data()?.connections ?? []} key={server => server.id}>

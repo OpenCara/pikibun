@@ -10,6 +10,7 @@ import {
 import { segment, type Workspace } from "../shared";
 import { session } from "../lib/auth";
 import { openExternal } from "../lib/links";
+import type { PageRoute } from "../lib/page";
 import { createAction, createResource, type Action } from "../lib/resource";
 import { Icon } from "../icons";
 import { palette } from "../theme";
@@ -133,7 +134,7 @@ const linkHints: Record<DocumentKind, string> = {
 
 export function DocumentSources(props: {
   workspaceId: string; workspaceName: string; admin: boolean; sources: WorkspaceDocumentSource[] | null; loading: boolean; error: string; refresh: () => void; changed: () => void;
-  connections: WorkspaceConnection[] | null; go: (route: { name: "settings"; section: string; tab?: string }) => void;
+  connections: WorkspaceConnection[] | null; go: (route: PageRoute) => void;
 }) {
   const action = createAction();
   const refused = props.admin ? refusal("documents") : undefined;
@@ -180,7 +181,7 @@ export function DocumentSources(props: {
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Card>
       <If when={props.admin && accounts.data() && !connected().length}>
-        <Banner tone="info" title="Connect an account to add documents" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "settings", section: "profile", tab: "accounts" })} />}>
+        <Banner tone="info" title="Connect an account to add documents" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "you", tab: "accounts" })} />}>
           Pikibun checks each item you add with your own connection to its provider, in Settings → Profile → Accounts, or with the workspace's connection under Advanced settings → Connections.
         </Banner>
       </If>
