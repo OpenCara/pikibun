@@ -324,6 +324,27 @@ test("git_push's pull request goes to the branch's open one whatever its base, a
   await assert.rejects(writes.openPullRequest("owner/repo", { ...asked, head: "main" }), refused(400, /base must differ from the pushed branch/));
 });
 
+test("on github.com, a branch's pull request is found whatever its state: the open one first, then the newest, and never a fork's", bounded, async t => {
+  let pulls: Record<string, unknown>[] = [];
+  const asked: string[] = [];
+  const pull = (number: number, fields: Record<string, unknown>, from = "owner/repo") => ({ number, html_url: `https://github.com/owner/repo/pull/${number}`, draft: false, merged_at: null,
+    head: { ref: "step", repo: { full_name: from } }, base: { ref: "main" }, ...fields });
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${String(input)}`);
+    return Response.json(pulls);
+  });
+  const find = () => new GitHubApi(token, new GitHubMemory()).branchPull("owner/repo", "step");
+  assert.equal(await find(), null);
+  pulls = [pull(9, { state: "open" }, "fork/repo")];
+  assert.equal(await find(), null, "a fork's branch of that name isn't this one");
+  const merged = pull(8, { state: "closed", merged_at: "2026-12-01T00:00:00Z" });
+  pulls = [merged, pull(7, { state: "closed" })];
+  assert.deepEqual(await find(), { url: "https://github.com/owner/repo/pull/8", number: 8, state: "merged" });
+  pulls = [merged, pull(7, { state: "open", draft: true })];
+  assert.deepEqual(await find(), { url: "https://github.com/owner/repo/pull/7", number: 7, state: "draft" });
+  assert.ok(asked.every(call => call.startsWith(`GET ${api}/pulls?state=all&`) && call.endsWith("&head=owner%3Astep")));
+});
+
 type Host = HostMesh & { directory: string };
 
 async function host(t: TestContext, name: string, facet?: HostFacet): Promise<Host> {
