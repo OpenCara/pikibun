@@ -232,8 +232,11 @@ The record holds three more things, which a session's summary carries to every m
   A pull request opened without `git_push` (with `gh`, `glab` or `az`, or on the forge's own page, after a plain
   `git push`) is found by the session's own branch, which no other session has: while the session has no open one,
   the host asks each of the workspace's repositories it holds a credential for, when the sessions are listed, once
-  after each change of the session's activity and every five minutes while it works. An open one is taken before a
-  merged or closed one, and one from a fork never. A session whose activity last changed over a week before the
+  after each change of the session's activity and every five minutes while it works. Once it stops, the waits
+  between looks double from five minutes, and end a day after its activity last changed, whether the looks failed or
+  found nothing: that finds one a person opens after the agent finished, in about ten requests a repository. An open
+  one is taken before a merged or closed one, and one from a fork never. One already merged or closed when it is
+  found replaces the one kept only where it is a newer one of the same repository, or the same one in a new state. A session whose activity last changed over a week before the
   host started isn't asked about until it changes again.
 - **Which session started it**, for one an agent or a schedule started.
 

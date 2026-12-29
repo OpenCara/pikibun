@@ -861,8 +861,40 @@ test("a pull request opened from the session's branch without git_push is found 
   authority.activity!(hosted, "working");
   await until(listed, found => found.pullRequest?.number === 161, "the host finding the branch's next pull request");
   assert.deepEqual((await listed()).pullRequest, { url: page(161), number: 161, state: "open" });
+  pulls = [pull(160, "completed"), pull(161, "abandoned")];
+  clock += 6 * 60_000;
+  await until(listed, found => found.pullRequest?.state === "closed", "the host seeing that it was closed");
+  pulls = [pull(160, "completed"), pull(161, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "done");
+  await until(listed, found => found.pullRequest?.state === "merged", "one reopened and merged between two looks");
+  pulls = [pull(160, "completed"), pull(161, "completed"), pull(163, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "working");
+  await until(listed, found => found.pullRequest?.number === 163, "a later one that merged before it was found");
+  assert.deepEqual((await listed()).pullRequest, { url: page(163), number: 163, state: "merged" });
+  pulls = [pull(160, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "done");
+  const stopped = searches;
+  await searched(stopped + 1, "the host looking once the session stopped");
+  assert.equal((await listed()).pullRequest?.number, 163, "an earlier merged one doesn't take its place");
   const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
-  assert.deepEqual(events, ["session.created", "session.pull_request.linked", "session.pull_request.merged", "session.pull_request.linked"]);
+  assert.deepEqual(events, ["session.created", "session.pull_request.linked", "session.pull_request.merged", "session.pull_request.linked", "session.pull_request.closed", "session.pull_request.linked"]);
+
+  down = true;
+  const idle = searches;
+  for (let minutes = 0; minutes < 3 * 24 * 60; minutes += 5) {
+    clock += 5 * 60_000;
+    await mesh.sessions.hosted(ws);
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.ok(searches > idle + 4 && searches <= idle + 12, `an idle session is looked at less and less, then no more: ${searches - idle} looks in three days`);
+  const ended = searches;
+  clock += 24 * 60 * 60_000;
+  await mesh.sessions.hosted(ws);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(searches, ended);
 });
 
 test("an app that listed a host's sessions is told when they change, and a host that doesn't answer holds back no list", sessions, async t => {

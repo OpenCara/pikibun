@@ -233,6 +233,7 @@ function listedPart(kept: KeptSession | undefined): string {
 
 const PULL_CHECK_MS = 5 * 60_000;
 const PULL_SEARCH_MS = 7 * 24 * 60 * 60_000;
+const PULL_IDLE_MS = 24 * 60 * 60_000;
 
 export function pullOfRepository(url: string, repository: string): boolean {
   const wanted = repository.toLowerCase().split("/").filter(Boolean);
@@ -241,6 +242,12 @@ export function pullOfRepository(url: string, repository: string): boolean {
   let at = 0;
   for (const part of path) if (at < wanted.length && part === wanted[at]) at++;
   return wanted.length > 0 && at === wanted.length && path[0] === wanted[0];
+}
+
+function pullFollows(kept: KeptPull | undefined, repository: string, pull: BranchPull): boolean {
+  if (!kept || livePull(pull)) return true;
+  if (pull.url === kept.url) return pull.state !== kept.state;
+  return repository.toLowerCase() === kept.repository.toLowerCase() && pull.number > kept.number;
 }
 
 function keptPull(value: unknown): KeptPull | undefined {
@@ -423,7 +430,7 @@ export class MeshSessions {
   readonly #stopping = new AbortController();
   readonly #namings = new Set<Promise<void>>();
   readonly #pullChecks = new Set<string>();
-  readonly #pullSearches = new Map<string, { at: number; again: boolean }>();
+  readonly #pullSearches = new Map<string, number>();
   readonly #between: SessionsBetween;
   readonly #schedules: HostSchedules;
   readonly #unattended: UnattendedRuns;
@@ -2156,32 +2163,34 @@ export class MeshSessions {
     const now = this.#now();
     const active = Date.parse(kept.activityAt);
     const last = this.#pullSearches.get(session);
-    if (!last) return kept.activity === "working" || now - active < PULL_SEARCH_MS;
-    return active > last.at || ((last.again || kept.activity === "working") && now - last.at >= PULL_CHECK_MS);
+    if (last === undefined) return kept.activity === "working" || now - active < PULL_SEARCH_MS;
+    if (active > last) return true;
+    if (kept.activity === "working") return now - last >= PULL_CHECK_MS;
+    return now - active < PULL_IDLE_MS && now - last >= Math.max(PULL_CHECK_MS, last - active);
   }
 
   #searchPull(session: HostedSession, followed: Followed, kept: KeptSession): void {
     if (this.#pullChecks.has(session.id) || !this.#searchDue(session.id, kept)) return;
     this.#pullChecks.add(session.id);
-    const search = { at: this.#now(), again: false };
-    this.#pullSearches.set(session.id, search);
+    this.#pullSearches.set(session.id, this.#now());
     void (async () => {
       const branch = sessionBranch(session);
       let found: { repository: string; pull: BranchPull } | undefined;
       for (const repository of workspaceRepositories(followed.state.settings)) {
         const credential = await this.#credentialFor(session, followed.state, repository, false);
-        if (!credential) { search.again = true; continue; }
+        if (!credential) continue;
         const looking = repository.provider === "github" ? new GitHubApi(credential.token).branchPull(repository.fullName, branch)
           : forgeApi(repository, forgeAuthorization(repository, credential))?.branchPull(branch);
-        const pull = await looking?.catch(() => { search.again = true; return null; });
-        if (pull && (!found || livePull(pull))) found = { repository: repository.fullName, pull };
-        if (pull && livePull(pull)) break;
+        const pull = await looking?.catch(() => null);
+        if (!pull || !pullFollows(kept.pull, repository.fullName, pull)) continue;
+        if (!found || livePull(pull)) found = { repository: repository.fullName, pull };
+        if (livePull(pull)) break;
       }
       if (!found) return;
       const { repository, pull } = found;
       await this.#oneAtATime(session.id, async () => {
         const now = await this.#record(session.id);
-        if (now.pull?.url !== kept.pull?.url || (now.pull && !livePull(pull))) return;
+        if (now.pull?.url !== kept.pull?.url || !pullFollows(now.pull, repository, pull)) return;
         await this.#savePull(session, now, repository, pull, false);
       });
     })().catch(error => this.#failures.report(`Session ${session.id}: looking for its branch's pull request failed`, error)).finally(() => { this.#pullChecks.delete(session.id); });
