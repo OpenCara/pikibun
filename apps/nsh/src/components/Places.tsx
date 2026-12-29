@@ -8,7 +8,7 @@ import { session } from "../lib/auth";
 import { useWork } from "../lib/work";
 import { shortId } from "../shared";
 import { palette, radius, text, weight } from "../theme";
-import { DropdownMenu, IconButton, IdentityBadge, TurnCount } from "../ui";
+import { DropdownMenu, IconButton, IdentityBadge, TurnCount, TurnDot } from "../ui";
 
 export type Place = { name: "work" } | { name: "workspaces" } | { name: "workspace"; id: string };
 
@@ -38,7 +38,7 @@ function PlaceButton(props: { testID: string; label: string; active: boolean; co
       hoverStyle={{ backgroundColor: props.active ? palette().selection : palette().hover }} activeStyle={{ opacity: 0.7 }}>
       <Text style={{ flexShrink: 1, numberOfLines: 1, fontSize: text.body, fontWeight: props.active ? weight.semibold : weight.medium, color: props.active ? palette().text : palette().muted }}>{props.label}</Text>
       <TurnCount testID={props.countID} count={props.count ?? 0} />
-      <If when={props.waits}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: palette().turn }} /></If>
+      <If when={props.waits}><TurnDot /></If>
     </BaseButton>
   );
 }
@@ -51,6 +51,7 @@ export function TopBar(props: PlacesProps) {
   const room = () => (windowSize().width >= 1200 ? 3 : windowSize().width >= 960 ? 2 : 1);
   const spaces = () => shownWorkspaces(data.workspaces().filter(item => !item.personal && (!item.hidden || item.id === current())), room(), current());
   const waits = (id: string) => work.work().yours.some(item => item.kind === "mention" && item.workspaceId === id);
+  const moreWaits = () => spaces().more.some(item => waits(item.id));
   return (
     <View testID="top-bar" desktop={{ windowDrag: true }}
       style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 52, paddingTop: safeArea().top, paddingLeft: 16, paddingRight: 12, backgroundColor: palette().sidebar, borderBottomWidth: 1, borderColor: palette().border }}>
@@ -60,12 +61,13 @@ export function TopBar(props: PlacesProps) {
       <Each of={spaces().shown} key={item => item.id}>
         {item => <PlaceButton testID={`place-${item().id}`} label={item().name} active={current() === item().id} waits={waits(item().id)} onPress={() => props.onWorkspace(item().id)} />}
       </Each>
-      <DropdownMenu testID="place-more" label={t("nav.workspaces")} icon="chevron-down" items={[
-        ...spaces().more.map(item => ({ label: item.name, testID: `place-${item.id}`, onSelect: () => props.onWorkspace(item.id) })),
+      <DropdownMenu testID="place-more" label={moreWaits() ? `${t("nav.workspaces")}, a mention waits for you` : t("nav.workspaces")} icon="chevron-down" items={[
+        ...spaces().more.map(item => ({ label: item.name, waits: waits(item.id), testID: `place-${item.id}`, onSelect: () => props.onWorkspace(item.id) })),
         ...(spaces().more.length ? ["separator" as const] : []),
         { label: t("nav.all_workspaces"), icon: "list", testID: "open-workspaces", onSelect: props.onWorkspaces },
         { label: t("commands.new_workspace"), icon: "plus", testID: "top-new-workspace", onSelect: props.onNewWorkspace },
       ]} />
+      <If when={moreWaits()}><TurnDot testID="place-more-waits" /></If>
       <View style={{ flex: 1 }} />
       <IconButton testID="new-session" icon="compose" label={t("nav.new_session")} shortcut={props.keys.create} onPress={props.onNew} />
       <IconButton testID="open-commands" icon="search" label={t("nav.find")} shortcut={props.keys.commands} onPress={props.onCommands} />

@@ -1,7 +1,7 @@
 import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, signedIn, user, view, workspace } from "./fixtures";
-import { openWorkspaces } from "./places";
+import { openWorkspacePage, openWorkspaces } from "./places";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -362,6 +362,30 @@ describe("on a desktop", () => {
     await app.waitFor("id:session-header");
     await app.waitUntil(() => !app.shows("id:settings-sections"));
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
+  });
+
+  test("a workspace behind the arrow says that a mention waits in it, and so does the arrow", async () => {
+    const more = ["Difference Engine", "Jacquard Loom", "Weaving"].map((name, index) => ({ id: `w${index + 2}`, name, ownerId: "u1", role: "owner" }));
+    const mentionIn = (workspaceId: string) => ({ workspaceId, messageId: "m".repeat(22), author: "u2", authorName: "Grace Hopper", text: "@ada, look", at: new Date().toISOString() });
+    const start = (workspaceId: string) => open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, ...more] } },
+      [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [mentionIn(workspaceId)], requests: [], offers: [] } } }), storage: signedIn, platform: "macos", width: 1280, height: 800 });
+    const app = await start("w4");
+    await app.waitFor("id:place-more-waits");
+    await app.press("id:place-more");
+    await app.waitFor("label:Weaving, a mention waits for you");
+    const shown = await start("w2");
+    await shown.waitFor("label:Difference Engine, a mention waits for you");
+    expect(shown.shows("id:place-more-waits")).toBe(false);
+  });
+
+  test("a phone's workspace page starts a session only where the person may", async () => {
+    const guest = { id: "w2", name: "Difference Engine", ownerId: "u2", role: "viewer" };
+    const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, guest] } } }), storage: signedIn, platform: "ios", width: 390, height: 844 });
+    await openWorkspacePage(app, "people", "w2");
+    expect(app.shows("id:workspace-new-session")).toBe(false);
+    await app.press("id:header-back");
+    await app.press("id:workspace-row-w1");
+    await app.waitFor("id:workspace-new-session");
   });
 
   test("a bar at the top leads to Work, each workspace and the rest, and a session has none", async () => {

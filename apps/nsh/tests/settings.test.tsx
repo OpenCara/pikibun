@@ -1467,6 +1467,12 @@ describe("settings", () => {
     await app.press("id:open-work");
     await app.waitFor("id:session-row-s1");
     await app.press("id:place-w2");
+    await app.press("id:workspace-sessions");
+    await app.waitUntil(() => !app.shows("id:session-row-s1"));
+    await app.press("id:open-commands");
+    await app.press("id:palette-command-work");
+    await app.waitFor("id:session-row-s1");
+    await app.press("id:place-w2");
     await app.press("id:workspace-new-session");
     await app.waitFor("id:new-work");
     expect(app.count("text:Difference Engine")).toBe(2);

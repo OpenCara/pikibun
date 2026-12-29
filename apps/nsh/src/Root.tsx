@@ -249,6 +249,7 @@ function Shell() {
   }
   const upNext = () => nextTurn(work.work().yours.filter(item => work.listed(item.workspaceId)), currentSession() ?? "");
   const workspaceName = (id: string) => data.workspaces().find(workspace => workspace.id === id)?.name;
+  const mayStartIn = (id: string) => data.workspaces().some(workspace => workspace.id === id && canCreateSessions(workspace.role));
   const paletteSessions = computed((): PaletteSession[] => data.sessions().map(item => ({
     id: item.id, title: item.title, hint: [workspaceName(item.workspaceId), item.status === "archived" ? t("nav.archived") : undefined].filter(Boolean).join(" · ") || undefined,
   })));
@@ -258,14 +259,14 @@ function Shell() {
     else nav.push({ name: "open", id });
   }
   const allSessions = () => go({ name: "workspaces" });
-  const openWork = () => go({ name: "home" });
+  const openWork = () => { workIn.set(undefined); go({ name: "home" }); };
   commands.contribute(() => shellCommands({ data, current: currentSession(), startNew, openSession: openFromPalette, openSettings,
     openWork, next: upNext(), openNext, allSessions, openById, openWorkspace: id => (id ? openWorkspace(id) : allSessions()), newWorkspace: () => creatingWorkspace.set(true) }));
   bindCommandKeys(commands);
 
   const back = () => nav.pop();
   const places = (): PlacesProps => ({
-    place: place(), onWork: () => { workIn.set(undefined); openWork(); }, onWorkspaces: allSessions, onWorkspace: id => openWorkspace(id), onNewWorkspace: () => creatingWorkspace.set(true),
+    place: place(), onWork: openWork, onWorkspaces: allSessions, onWorkspace: id => openWorkspace(id), onNewWorkspace: () => creatingWorkspace.set(true),
     onNew: () => startNew(), onCommands: () => commands.open(), onSettings: section => openSettings(section), keys: { create: NEW_SESSION_KEY, commands: COMMANDS_KEY, settings: SETTINGS_KEY },
   });
   const pageActions = () => (
@@ -342,7 +343,8 @@ function Shell() {
               );
             case "workspace":
               return (
-                <Page title={workspaceName(route.id) ?? t("nav.workspaces")} onBack={back} actions={<IconButton testID="workspace-new-session" icon="compose" label={t("nav.new_session")} onPress={() => startNew(route.id)} />}>
+                <Page title={workspaceName(route.id) ?? t("nav.workspaces")} onBack={back}
+                  actions={<If when={mayStartIn(route.id)}><IconButton testID="workspace-new-session" icon="compose" label={t("nav.new_session")} onPress={() => startNew(route.id)} /></If>}>
                   {workspacePage(route.id, false)}
                 </Page>
               );

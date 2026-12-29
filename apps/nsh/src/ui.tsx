@@ -494,8 +494,13 @@ export interface MenuAction {
   hint?: string;
   destructive?: boolean;
   disabled?: boolean;
+  waits?: boolean;
   testID?: string;
   onSelect: () => void;
+}
+
+export function TurnDot(props: { testID?: string }) {
+  return <View testID={props.testID} style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: palette().turn }} />;
 }
 
 const menuPopupStyle = () => ({ minWidth: 200, maxWidth: 360, padding: 4, borderRadius: radius.medium, borderWidth: 1, borderColor: palette().border,
@@ -507,7 +512,7 @@ function MenuActions(props: { items: (MenuAction | "separator")[] }) {
       {item => (
         <If when={item() !== "separator" ? item() as MenuAction : null} else={<View style={{ height: 1, margin: 4, backgroundColor: palette().border }} />}>
           {action => (
-            <MenuItem testID={action().testID} accessibilityLabel={action().label} disabled={action().disabled} onSelect={() => action().onSelect()}
+            <MenuItem testID={action().testID} accessibilityLabel={action().waits ? `${action().label}, a mention waits for you` : action().label} disabled={action().disabled} onSelect={() => action().onSelect()}
               style={{ flexDirection: "row", alignItems: action().hint ? "flex-start" : "center", gap: 8, minHeight: 32, paddingHorizontal: 8,
                 paddingVertical: action().hint ? 6 : 0, borderRadius: radius.small }}
               hoverStyle={{ backgroundColor: palette().hoverStrong }} focusStyle={{ backgroundColor: palette().hoverStrong }} disabledStyle={{ opacity: 0.5 }}>
@@ -518,6 +523,7 @@ function MenuActions(props: { items: (MenuAction | "separator")[] }) {
                 <Text style={{ fontSize: text.body, color: action().destructive ? palette().tones.danger.text : palette().text }}>{action().label}</Text>
                 <If when={action().hint}><Text style={{ fontSize: text.caption, lineHeight: 17, color: palette().muted }}>{action().hint}</Text></If>
               </View>
+              <If when={action().waits}><TurnDot /></If>
             </MenuItem>
           )}
         </If>
