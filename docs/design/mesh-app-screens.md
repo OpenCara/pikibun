@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 303 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 77 are new: 48 the logs', 26 asked of a host, and 3 the device's.
+The table has 304 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 78 are new: 48 the logs', 27 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (103)
 
@@ -56,7 +56,6 @@ The table has 303 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `PUT, DELETE /api/connectors/:host/shares/:workspace` | Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin |
 | `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
 | `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
-| `GET /api/waiting` | What waits for the person beside their sessions, from every workspace: messages of its room that mention them and they haven't answered, and, for an owner or admin, who asked to join and what members offer (new). It comes from the logs, the rooms' hosts and the owners' and admins' hosts, and one that is slow to answer is left out until it does |
 | `POST /api/sync` | Fetching the logs from the peers that are up, now (new) |
 | `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one, empty or as a copy of one of the person's templates |
 | `POST /api/workspaces/join` | Joining a workspace by a code an owner or admin of it shows (new) |
@@ -112,10 +111,11 @@ The table has 303 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (119)
+### Asked of a host (120)
 
 | The app asks | What it is |
 |---|---|
+| `GET /api/waiting` | What waits for the person beside their sessions, from every workspace: messages of its room that mention them and they haven't answered, and, for an owner or admin, who asked to join and what members offer (new) |
 | `GET, POST /api/me/backup/account` | A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host (new) |
 | `GET, POST /api/git/accounts` | A person's tokens for Git hosts, each kept by their own hosts and asked of them |
 | `PUT, DELETE /api/git/accounts/github` | A person's token for github.com, kept by their own hosts |

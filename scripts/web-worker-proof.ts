@@ -483,7 +483,7 @@ try {
       must(loaded.some(served => served.path === "/" && served.fromServiceWorker), "the page that enrols is the kept build's");
       await until("the enrolment's question", async () => (await page.text()).includes("Enrol this device?"), 60_000);
       await page.click("Enrol this device");
-      await until("the workspace", async () => (await page.text()).includes("What should we work on?"), 60_000);
+      await until("the workspace", async () => (await page.text()).includes("Host details"), 60_000);
       const devices = await (await fetch(`${running.origin}/stand/state`)).json() as { devices: { kind: string }[] };
       must(devices.devices.some(device => device.kind === "browser"), `the host lists the browser: ${JSON.stringify(devices)}`);
       check("a page served from the kept build enrols as a browser through a host and a relay: the guard lets its signing through");
