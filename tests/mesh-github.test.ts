@@ -116,6 +116,19 @@ test("a host remembers what GitHub said didn't change, and stops asking while it
   assert.equal((await new GitHubApi("ghp_another", new GitHubMemory()).readIssue("owner/repo", 9).catch(() => ({ title: "refused" }))).title, "refused", "another credential isn't this one");
 });
 
+test("a host says why GitHub refuses its credential a repository, and how to lift an organization's OAuth app restrictions", bounded, async t => {
+  let answer: () => Response = () => Response.json({ message: "Although you appear to have the correct authorization credentials, the `owner` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited." }, { status: 403 });
+  github(t, { [api]: () => answer(), [`${api}/issues/9`]: () => answer() });
+  const reads = new GitHubApi(token, new GitHubMemory());
+  const restricted = refused(403, /cannot read this repository: the owner organization restricts OAuth apps.*github\.com\/organizations\/owner\/settings\/oauth_application_policy.*--repository "owner\/\*"/);
+  await assert.rejects(reads.repository("owner/repo"), restricted, "looking the repository up");
+  await assert.rejects(reads.readIssue("owner/repo", 9), restricted, "and reading in it");
+  answer = () => Response.json({ message: "Resource protected by organization\nSAML enforcement." }, { status: 403 });
+  await assert.rejects(reads.repository("owner/repo"), refused(403, /cannot read this repository: Resource protected by organization SAML enforcement$/), "another reason is GitHub's own");
+  answer = () => new Response("<html>", { status: 403 });
+  await assert.rejects(reads.repository("owner/repo"), refused(403, /cannot read this repository$/), "an answer that gives none is still a refusal");
+});
+
 test("a host comments, opens an issue once and merges a pull request, and says what GitHub left unknown", bounded, async t => {
   let issues: { number: number; title: string; user: { id: number }; created_at: string }[] = [];
   let merge: () => Response = () => Response.json({ merged: true, sha: mergedSha });

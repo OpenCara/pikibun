@@ -129,6 +129,21 @@ function rateLimitText(until: number, now = Date.now()): string {
     + "Until then this host makes no GitHub requests with it, so retrying sooner gets nothing: carry on with work that doesn't need GitHub";
 }
 
+const refusalReason = (result: Record<string, unknown> | null): string =>
+  (typeof result?.message === "string" ? result.message.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300).replace(/\.+$/, "") : "");
+
+function unreadableText(path: string, result: Record<string, unknown> | null): string {
+  const refusal = "The credential this host uses for GitHub cannot read this repository";
+  const reason = refusalReason(result);
+  const owner = /^\/repos\/([A-Za-z0-9_.-]{1,100})\//.exec(path)?.[1];
+  if (owner && /OAuth App access restrictions/i.test(reason)) {
+    return `${refusal}: the ${owner} organization restricts OAuth apps, and hasn't approved the one this credential was made with. `
+      + `An owner of ${owner} approves it at https://github.com/organizations/${owner}/settings/oauth_application_policy, `
+      + `or this host's person keeps another token for it (pikibun mesh credential github.com --repository "${owner}/*")`;
+  }
+  return reason ? `${refusal}: ${reason}` : refusal;
+}
+
 async function boundedBytes(response: Response, limit: number): Promise<Uint8Array> {
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
@@ -258,12 +273,12 @@ export class GitHubApi {
     if (response.status !== 200) {
       const limited = rateLimited(response);
       if (!limited) this.memory.forget(this.token, url);
+      if (response.status === 403 && !limited) throw new RunnerError(403, unreadableText(path, await this.#answer(response, 65_536)));
       await response.body?.cancel();
       if (response.status === 401) throw new RunnerError(409, "GitHub no longer accepts the credential this host uses for it: its person replaces it (pikibun mesh credential github.com)");
       if (limited) throw new RunnerError(429, rateLimitText(this.memory.limit(this.token, response)));
       if (response.status === 404 || response.status === 410) throw new RunnerError(404, "GitHub has no such issue or pull request in this repository, or the credential this host uses can't read it");
       if (moved(response.status)) throw new GitHubMoved();
-      if (response.status === 403) throw new RunnerError(403, "The credential this host uses for GitHub cannot read this repository");
       throw new RunnerError(502, "GitHub could not complete the read. Try again later");
     }
     let value: unknown;
@@ -387,8 +402,7 @@ export class GitHubApi {
   #refused(response: Response, result: Record<string, unknown> | null, what: string): never {
     if (response.status === 401) throw new RunnerError(409, "GitHub no longer accepts the credential this host uses for it: its person replaces it (pikibun mesh credential github.com)");
     if (rateLimited(response)) throw new RunnerError(429, rateLimitText(this.memory.limit(this.token, response)));
-    const reason = typeof result?.message === "string" ? result.message.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300).replace(/\.+$/, "") : "";
-    throw new RunnerError(422, `${what}: ${reason || `HTTP ${response.status}`}`);
+    throw new RunnerError(422, `${what}: ${refusalReason(result) || `HTTP ${response.status}`}`);
   }
 
   #commentUrl(given: unknown): string | undefined {
