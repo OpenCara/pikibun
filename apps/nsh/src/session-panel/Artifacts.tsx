@@ -21,11 +21,7 @@ export function Artifacts(props: PanelTabProps) {
     const latest = artifact.versions.length;
     return { artifact, version: current.version !== undefined && current.version <= latest ? current.version : latest };
   });
-  props.backs?.add(() => {
-    if (!untracked(picked)) return false;
-    picked.set(null);
-    return true;
-  });
+  props.backs?.add(() => picked() !== null, () => picked.set(null));
   let seen = "";
   effect(() => {
     const watched = `${props.view()?.entries.at(-1)?.id ?? ""}|${props.view()?.entries.length ?? 0}`;

@@ -4,7 +4,7 @@ import type { SlashSuggestion } from "../shared";
 import type { Attachments } from "../lib/attachments";
 import { Icon } from "../icons";
 import { control, monospace, palette, radius, text } from "../theme";
-import { phoneWidth, Small } from "../ui";
+import { Button, phoneWidth, Small } from "../ui";
 import { AttachButton, AttachmentStrip } from "./Attachments";
 
 const MAX_TEXT_HEIGHT = 220;
@@ -22,6 +22,7 @@ export function Composer(props: {
   placeholder: string; sendLabel: string; hint: string; tools?: JSX.Element; minHeight?: number; testID?: string; sendTestID?: string;
   ready?: boolean;
   sendText?: string;
+  aside?: { label: string; testID?: string; onPress: () => void };
   attachments?: Attachments;
   onRecall?: () => void;
   phoneHint?: string;
@@ -183,6 +184,9 @@ export function Composer(props: {
               hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.8 }} disabledStyle={{ opacity: 0.5 }}>
               <Icon name="stop" size={16} color={palette().text} />
             </BaseButton>
+          </If>
+          <If when={props.aside}>
+            {aside => <Button small variant="ghost" label={aside().label} testID={aside().testID} disabled={props.disabled || props.busy} onPress={aside().onPress} />}
           </If>
           <BaseButton testID={props.sendTestID ?? "composer-send"} accessibilityLabel={props.busy ? "Sending..." : props.sendLabel} disabled={!canSend()} onPress={props.onSubmit}
             style={{ flexDirection: "row", gap: 8, minWidth: control.small, height: control.small, borderRadius: radius.pill, paddingHorizontal: props.sendText ? 12 : 0,

@@ -60,10 +60,6 @@ function Online(props: PanelTabProps & { tunnel: () => SessionTunnelView }) {
         <Badge tone={props.tunnel().connected ? "success" : "warning"} dot>{props.tunnel().connected ? "Online" : "Connecting"}</Badge>
         <IconButton testID="app-reload" icon="refresh" label="Load the app again" size={28} onPress={reload} />
         <IconButton testID="app-open" icon="external-link" label="Open in the browser" size={28} onPress={open} />
-        <If when={props.setExpanded}>
-          {set => <IconButton testID="app-expand" icon={expanded() ? "minimize" : "maximize"} size={28}
-            label={expanded() ? "Back to the side panel" : "Expand to the full window"} onPress={() => set()(!expanded())} />}
-        </If>
       </View>
       <If when={failure() ? undefined : address()} else={
         <TabPage testID="app-unavailable">
