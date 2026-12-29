@@ -57,15 +57,16 @@ no address to type, no list of Pikibun servers and no switch between them: see [
 Quiet chrome in the manner of today's coding-agent apps (Codex, Claude Code, Lody, Paseo), so the conversation and what
 needs a decision stand out:
 
-- **Layout**: wider windows have a sidebar of the sessions (**Work**, with how much waits for you, a search, every session by workspace, and at its foot the
-  person and settings) beside the main pane, whose toolbar at its top left has **New
-  session**, **All sessions** and **Commands**, over **Work**; a session is a page of its own, without the sidebar. With none
-  open, the main pane is **Work** (`src/screens/Work.tsx`): the chat box that starts a session, then what waits for you
-  from every workspace, what agents work on, and what rests ([why](../../docs/design/redesign.md#built-step-2-work)). In the box what the first message runs with (model, reasoning, access), under it one quiet row of where
-  the session lives (workspace, host, sandbox, visibility), and alerts only when something needs a decision. Phones
-  stack the session list, headed by what waits for you, then the session. See [the design](../../docs/design/app-layout.md), after Paseo and Orca.
-- **Settings**: on wider windows they take the sidebar's place, headed **Back to app**, with a search over every
-  section, setting and workspace's settings (`src/settings/search.ts`), each workspace listed under Workspaces, and
+- **Layout**: a bar at the top (`src/components/Places.tsx`) leads to **Work**, to the first workspaces by name and to the
+  rest; a phone has one at its foot. **Work** (`src/screens/Work.tsx`) is the first page: the chat box that starts a session,
+  then what waits for you from every workspace, what agents work on, and what rests
+  ([why](../../docs/design/redesign.md#built-step-2-work)). In the box is what the first message runs with (model,
+  reasoning, access), under it one quiet row of where the session lives (workspace, host, sandbox), and alerts only when
+  something needs a decision. A workspace is a page (`src/screens/WorkspacePage.tsx`) with its room first, and its settings
+  as tabs beside it; `src/lib/workspace-tabs.ts` names them. `src/screens/SessionList.tsx` lists every workspace with its
+  sessions. A session is a page of its own, over whichever it was opened from.
+- **Settings**: on wider windows they take the window, with their sections at its side, headed **Back to app**, with a search over every
+  section, setting and workspace's settings (`src/settings/search.ts`), each workspace's included, and
   the page titled with its section; phones list the sections, with the same search, and open each as a page.
   A tab's uncommon settings fold into a closed **Advanced settings** group at its end, which search opens
   ([why](../../docs/design/app-layout.md#settings)). Ctrl/⌘ , opens them.
@@ -80,7 +81,7 @@ needs a decision stand out:
   work (`src/session-panel`): four tabs, whose state is `stage.ts`, always mounted so that a file stays open while the
   conversation is read; under 1,000 points both share one row of tabs.
 - **Commands**: the [command palette](../../docs/sessions.md#command-palette) (Ctrl/⌘ K, Ctrl/⌘ O for Switch session…,
-  Ctrl/⌘ Shift O for New session, the main toolbar's button) lists every action by name, and opens a session's ID or
+  Ctrl/⌘ Shift O for New session, the magnifier in the bar) lists every action by name, and opens a session's ID or
   link pasted into it. Screens contribute their commands as data to one
   registry (`src/lib/commands.ts`, `useCommands`) while they are in front, and `src/components/CommandPalette.tsx`
   draws them all: a dialog on wider windows, a sheet on phones, with choices and a line of text asked in the same box.
@@ -254,7 +255,7 @@ with the consent they ran with.
 
 ## What the React client had that this client doesn't
 
-Every page of the React client that Pikibun still has is here: the sidebar and Sessions, a new session, a
+Every page of the React client that Pikibun still has is here: the sessions, a new session, a
 session with its header menu and its panel (Details, Files, Browser, Schedules, Activity), a share link, an
 invite link, and every settings section (Profile, Notifications, Hosts, Workspaces, Appearance with the Pikibun theme).
 Signing in, the password and Administration went with the Pikibun server, and the first screen enrols the device

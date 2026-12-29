@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { homedir } from "os";
 import { host, ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
+import { openWorkspaces, showWorkspacePage } from "./places";
 import { withLinks } from "../src/components/Composer";
 
 type Recorded = { requests(): { method: string; url: string; body?: string | null }[] };
@@ -566,8 +567,8 @@ describe("a new session", () => {
   });
 });
 
-describe("the sidebar", () => {
-  test("lists every workspace, starts a session in one without any and opens a workspace's settings", async () => {
+describe("the workspaces' page", () => {
+  test("lists every workspace, starts a session in one without any and opens a workspace", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server({
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } },
@@ -576,15 +577,16 @@ describe("the sidebar", () => {
       [`GET ${ORIGIN}/api/workspaces/w2/repositories`]: { body: { repositories: [], required: true, sources: 0 } },
       [`GET ${ORIGIN}/api/workspaces/w2/attachments`]: { body: { settings: { maxFileBytes: 10485760 } } },
     }) });
+    await openWorkspaces(app);
     await app.waitFor("id:workspace-start-w2");
     await app.press("id:workspace-start-w2");
     await app.waitFor("id:new-add-source");
     expect(app.shows("text:Difference Engine")).toBe(true);
     expect(app.texts().join(" ")).toContain("Sessions need at least one source");
     expect(app.texts().join(" ")).not.toContain("Pair your own Pi");
-    await app.press("id:workspace-options-w1");
-    await app.press("id:workspace-settings-w1");
-    await app.waitFor("text:Analytical Engine");
+    await openWorkspaces(app);
+    await app.press("id:workspace-row-w1");
+    await showWorkspacePage(app, "sources");
     await app.waitUntil(() => app.requests().some(request => request.url === `${ORIGIN}/api/workspaces/w1/sources`));
   });
 

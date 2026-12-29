@@ -7,15 +7,15 @@ import { session } from "../lib/auth";
 import type { PageRoute } from "../lib/page";
 import { createAction } from "../lib/resource";
 import { maySetAside, useWork, waited } from "../lib/work";
-import { sessionStatus, type SessionRecord, type YourTurn } from "../shared";
+import { pullRequestStateLabels, sessionStatus, type SessionRecord, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
-import { Button, Chip, Feedback, phoneWidth, Picker, RowMenu, rowPress, StatusDot, TurnCount } from "../ui";
-import { sessionOwnerLabel } from "./SessionList";
+import { Banner, Button, Chip, Feedback, Loading, phoneWidth, Picker, RowMenu, rowPress, StatusDot, SwipeRow, swipesRows, TurnCount } from "../ui";
+import { forwardedLabel, sessionOwnerLabel } from "../lib/session-rows";
+import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "../components/PullRequest";
 
 const TICK_MS = 30_000;
 const RESTING = 8;
 const TURNS = 12;
-const TURNS_ON_PHONE = 3;
 const EVERYWHERE = "";
 
 export interface WorkPlaces {
@@ -53,48 +53,42 @@ function PutAllAside(props: { items: readonly YourTurn[] }) {
   );
 }
 
-export function YourTurnLead(props: WorkPlaces & { menu: SessionMenu }) {
-  const work = useWork();
-  const now = createNow();
-  const items = computed(() => work.work().yours.filter(item => work.listed(item.workspaceId)));
-  return (
-    <If when={work.count() > 0}>
-      <View testID="your-turn" style={{ gap: 8, paddingBottom: 16 }}>
-        <Heading title="Your turn" count={work.count()} trailing={<PutAllAside items={items()} />} />
-        <YourTurnList most={TURNS_ON_PHONE} items={items()} now={now()} menu={props.menu} openSession={props.openSession} openRoom={props.openRoom} go={props.go} />
-      </View>
-    </If>
-  );
-}
-
-export function Work(props: WorkPlaces & { compose: JSX.Element; notices?: JSX.Element; onAll: () => void }) {
+export function Work(props: WorkPlaces & { compose: JSX.Element; notices?: JSX.Element; onAll: () => void; place: string | undefined; onPlace: (id: string | undefined) => void }) {
   const data = useAppData();
   const work = useWork();
   const menu = createSessionMenu();
   const now = createNow();
-  const place = signal(EVERYWHERE);
-  const shown = computed(() => (data.workspaces().some(item => item.id === place()) ? place() : EVERYWHERE));
+  const shown = computed(() => (props.place && data.workspaces().some(item => item.id === props.place) ? props.place : EVERYWHERE));
   const here = (id: string) => (shown() === EVERYWHERE ? work.listed(id) : shown() === id);
   const yours = computed(() => work.work().yours.filter(item => here(item.workspaceId)));
   const working = computed(() => work.work().working.filter(item => here(item.workspaceId)));
   const rest = computed(() => work.work().rest.filter(item => here(item.workspaceId)));
   const choices = () => [{ value: EVERYWHERE, label: "All workspaces" }, ...data.workspaces().map(item => ({ value: item.id, label: item.name }))];
+  const swiped = signal<string | null>(null);
+  const severalComputers = computed(() => new Set(data.sessions().flatMap(item => (item.forwarded ? [item.forwarded.hostName] : []))).size > 1);
   const list = (items: () => SessionRecord[]) => (
     <View style={{ marginHorizontal: -8 }}>
-      <Each of={items()} key={item => item.id}>{item => <WorkRow item={item()} now={now()} menu={menu} onOpen={props.openSession} />}</Each>
+      <Each of={items()} key={item => item.id}>{item => <WorkRow item={item()} now={now()} menu={menu} severalComputers={severalComputers()} onOpen={props.openSession} swiped={swiped() === item().id}
+        onSwipe={open => swiped.update(current => (open ? item().id : current === item().id ? null : current))} />}</Each>
     </View>
   );
+  const refreshing = signal(false);
+  const refresh = () => { refreshing.set(true); void Promise.all([work.refresh(), data.refreshWorkspaces()]).finally(() => refreshing.set(false)); };
   return (
-    <Scroll testID="work" style={{ flex: 1 }} contentStyle={{ gap: 28, width: "100%", maxWidth: 880, alignSelf: "center", paddingHorizontal: phoneWidth() ? 16 : 24, paddingTop: 8, paddingBottom: 56 }}>
+    <Scroll testID="work" style={{ flex: 1 }} {...(swipesRows ? { refreshing: refreshing(), onRefresh: refresh } : {})} contentStyle={{ gap: 28, width: "100%", maxWidth: 880, alignSelf: "center", paddingHorizontal: phoneWidth() ? 16 : 24, paddingTop: phoneWidth() ? 8 : 20, paddingBottom: 56 }}>
       {props.notices}
       {props.compose}
-      <If when={menu.action.error() || menu.action.notice()}><Feedback error={menu.action.error()} notice={menu.action.notice()} /></If>
+      <If when={data.sessionsError()}>
+        <Banner tone="danger" title="Could not load sessions" actions={<Button small variant="outline" label="Try again" onPress={data.refreshSessions} />}>{data.sessionsError()}</Banner>
+      </If>
+      <If when={!menu.renaming() && (menu.action.error() || menu.action.notice())}><Feedback error={menu.action.error()} notice={menu.action.notice()} /></If>
+      <If when={data.sessionsLoading()}><Loading /></If>
       <If when={!data.sessionsLoading() && (data.sessions().length > 0 || work.count() > 0)}>
         <View testID="your-turn" style={{ gap: 10 }}>
           <Heading title="Your turn" count={yours().length} trailing={<>
             <PutAllAside items={yours()} />
             <If when={data.workspaces().length > 1}>
-              <Picker<string> title="Show work in" value={shown()} onSelect={value => place.set(value)} placement="bottom" options={choices()}
+              <Picker<string> title="Show work in" value={shown()} onSelect={value => props.onPlace(value || undefined)} placement="bottom" options={choices()}
                 trigger={<Chip small testID="work-place" label={choices().find(item => item.value === shown())!.label} />} />
             </If>
           </>} />
@@ -125,9 +119,11 @@ export function Work(props: WorkPlaces & { compose: JSX.Element; notices?: JSX.E
   );
 }
 
-function WorkRow(props: { item: SessionRecord; now: number; menu: SessionMenu; onOpen: (id: string) => void }) {
+function WorkRow(props: { item: SessionRecord; now: number; menu: SessionMenu; severalComputers: boolean; onOpen: (id: string) => void; swiped: boolean; onSwipe: (open: boolean) => void }) {
   const data = useAppData();
   const { user } = untracked(session);
+  const menuOpen = signal(false);
+  const swipe = computed(() => props.menu.swipe(props.item, () => menuOpen.set(true)));
   const status = () => sessionStatus(props.item);
   const state = () => {
     const label = status().label ?? "";
@@ -138,22 +134,40 @@ function WorkRow(props: { item: SessionRecord; now: number; menu: SessionMenu; o
     return age === "just now" ? `${label} just now` : `${label} ${age} ago`;
   };
   const place = () => [data.workspaces().find(item => item.id === props.item.workspaceId)?.name ?? "Another workspace", ...(props.item.agent ? [`@${props.item.agent}`] : []),
-    ...[sessionOwnerLabel(props.item, user.id)].filter(Boolean)].join(" · ");
-  return (
-    <RowMenu items={() => props.menu.items(props.item)} testID={`work-menu-${props.item.id}`}>
-      <BaseButton testID={`work-row-${props.item.id}`} accessibilityLabel={`${props.item.title}: ${state()}`} onPress={rowPress(() => { data.requestSideAsk({ sessionId: props.item.id, conversationId: null }); props.onOpen(props.item.id); })}
-        style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40, paddingVertical: 6, paddingHorizontal: 8, borderRadius: radius.medium }}
-        hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
-        <StatusDot tone={status().tone === "success" ? "neutral" : status().tone} />
-        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-          <Text style={{ numberOfLines: 1, fontSize: text.body, color: palette().text }}>{props.item.title}</Text>
-          <If when={phoneWidth()}><Text style={{ numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>{`${state()} · ${place()}`}</Text></If>
-        </View>
-        <If when={!phoneWidth()}>
-          <Text style={{ flexShrink: 1, maxWidth: 260, numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>{place()}</Text>
-          <Text style={{ width: 128, textAlign: "right", numberOfLines: 1, fontSize: text.caption, color: props.item.activity === "working" ? palette().tones.running.text : props.item.activity === "failed" ? palette().tones.danger.text : palette().muted }}>{state()}</Text>
-        </If>
+    ...[sessionOwnerLabel(props.item, user.id), forwardedLabel(props.item, props.severalComputers)].filter(Boolean)].join(" · ");
+  const stateColor = () => (props.item.activity === "working" ? palette().tones.running.text : props.item.activity === "failed" ? palette().tones.danger.text : palette().muted);
+  const press = rowPress(() => (props.swiped ? props.onSwipe(false) : props.onOpen(props.item.id)));
+  const style = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: 10, minHeight: 48, paddingVertical: 6, paddingHorizontal: 8, borderRadius: radius.medium });
+  const body = () => (
+    <>
+      <StatusDot tone={status().tone === "success" ? "neutral" : status().tone} />
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text style={{ numberOfLines: 1, fontSize: text.body, color: palette().text }}>{props.item.title}</Text>
+        <Text style={{ numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>
+          <If when={phoneWidth() && state()}><Text style={{ color: stateColor() }}>{`${state()} · `}</Text></If>
+          {place()}
+          <If when={props.item.tunnel}><Text style={{ color: palette().tones.success.text }}> · Online</Text></If>
+          <If when={props.item.pullRequest}>
+            {pull => <Text accessibilityLabel={pullRequestTitle(pull())} style={{ color: pullRequestColor(pull()) }}>{` · ${pullRequestLabel(pull())}${pull().state ? ` ${pullRequestStateLabels[pull().state!]}` : ""}`}</Text>}
+          </If>
+        </Text>
+      </View>
+      <If when={!phoneWidth()}><Text style={{ textAlign: "right", numberOfLines: 1, fontSize: text.caption, color: stateColor() }}>{state()}</Text></If>
+    </>
+  );
+  const row = swipesRows
+    ? (
+      <SwipeRow leading={swipe().leading} trailing={swipe().trailing} open={props.swiped} onOpenChange={props.onSwipe} background={palette().background} testID={`session-swipe-${props.item.id}`}>
+        <View testID={`session-row-${props.item.id}`} role="button" accessibilityLabel={`${props.item.title}: ${state()}`} onPress={press} onLongPress={() => { props.onSwipe(false); menuOpen.set(true); }}
+          style={style()} activeStyle={{ backgroundColor: palette().selection }}>{body()}</View>
+      </SwipeRow>
+    )
+    : (
+      <BaseButton testID={`session-row-${props.item.id}`} accessibilityLabel={`${props.item.title}: ${state()}`} onPress={press} style={style()} hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
+        {body()}
       </BaseButton>
-    </RowMenu>
+    );
+  return (
+    <RowMenu items={() => props.menu.items(props.item)} testID={`session-menu-${props.item.id}`} open={menuOpen()} onOpenChange={open => menuOpen.set(open)} detached={swipesRows}>{row}</RowMenu>
   );
 }

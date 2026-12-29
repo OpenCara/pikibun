@@ -1,7 +1,8 @@
 # The app, designed again
 
 Status: **the direction is decided**, and it is built in [steps](#steps), a pull request each. Step 1, colours and type, is
-[built](#built-step-1-colours-and-type), and so are step 2, [Work](#built-step-2-work), and step 3, [the session](#built-step-3-the-session). Until a step is built, the app works as [the layout note](app-layout.md) says.
+[built](#built-step-1-colours-and-type), and so are step 2, [Work](#built-step-2-work), step 3, [the session](#built-step-3-the-session), and step 4, [a workspace's
+page](#built-step-4-a-workspaces-page). Until a step is built, the app works as [the layout note](app-layout.md) says.
 
 ## What it is built around
 
@@ -118,6 +119,36 @@ there. Before, a wide window drew it beside the sidebar and a narrow one as a pa
 Checked in `apps/nsh/tests/session-page.test.tsx`, the panel's tests at the widths of a phone, a tablet and a desktop, a
 terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android and iOS apps.
 
+## Built: step 4, a workspace's page
+
+**The sidebar is gone.** What it did is in four places, each better at its part:
+
+| It | Now |
+|---|---|
+| Said what waits | Work, and the count beside it on every page |
+| Switched between sessions | **Next**, the command palette, and Work |
+| Led to a workspace | A bar at the top (`src/components/Places.tsx`) with the first ones by name, by how wide the window is, and the rest behind an arrow. A phone has a bar at its foot |
+| Listed every session, by workspace | A page of its own, **All workspaces and sessions**, in the person's order, with what the sidebar's rows could do: fold, order, hide, select, show the archived, swipe |
+
+- **One list, where there were two.** The sidebar and the Sessions page listed the same sessions and could each do a
+  part. The page kept is the sidebar's (`src/screens/SessionList.tsx`), which could do more.
+- **A workspace is a page, not a section of the settings.** Its room comes first. Its settings are beside it as tabs,
+  since who is in it, what its agents are and what they may use is what one asks about a workspace, and not a preference
+  of the app. They are arranged by that question: who acts (**Agents**), with what (**Tools**), who is here (**People**),
+  who and what is reached (**Network**). What is left is **Settings**. Six tabs called Overview, Sources, Agents, Tools,
+  Sessions and Network came before, and **Sessions** held the schedules and the database.
+- **Where sessions may connect is under Network**, beside the devices and the relays, and no longer under Agents.
+- **Relays aren't folded away**: under Network they are one of three things, not an exception.
+- **A tab is remembered** for each workspace until the app closes, so going back and forth between two compares them.
+- **Old addresses still work** (`#/sessions`, `#/settings/workspaces/<id>/<tab>`): each opens the page that has what it had.
+- **On a phone, Work starts with one line** that leads to the whole form. The form in its place would push what waits off
+  the screen.
+- **Side asks were listed under their session** in the sidebar only for a Pikibun server. No host says them in its list, so
+  that code went.
+
+Checked in the app's tests, a terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android
+and iOS apps.
+
 ## Steps
 
 | Step | What |
@@ -125,7 +156,7 @@ terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Li
 | 1 | Colours and type |
 | 2 | Work: whose turn it is, across workspaces, with answers given from the list. A session stays **done** until its next message, so Work needs a way to put one aside |
 | 3 | The session: the conversation beside its work, four tabs, **Next** |
-| 4 | A workspace's tabs, on its room |
+| 4 | A workspace's tabs, on its room, and a bar at the top in place of the sidebar |
 | 5 | Machines, and a person's own pages |
 
 ## Left out

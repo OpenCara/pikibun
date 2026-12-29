@@ -65,7 +65,7 @@ you trust.
 
 Every connector has it built in as `piki:context-files`, at the connector's version, so hosts install nothing. Every
 workspace has it among its extensions, turned off: its owners and admins turn it on and set its settings under
-**Settings → Workspaces →** the workspace **→ Extensions**. See [the design](../../docs/design/piki-extensions.md#the-context-files-pikicontext-files).
+**Workspaces →** the workspace **→ Tools → Extensions**. See [the design](../../docs/design/piki-extensions.md#the-context-files-pikicontext-files).
 
 A host can also run this directory as a dev extension instead, to try changes in the host owner's own sessions:
 

@@ -47,7 +47,7 @@ Where it isn't, the prompt gets the whole procedure.
 ## In Pikibun
 
 Every connector has it built in as `piki:pr-flow`, at the connector's version. A workspace's owners and admins add it
-under **Settings → Workspaces →** the workspace **→ Extensions → Add extension → Workflows**, then set its settings
+under **Workspaces →** the workspace **→ Tools → Extensions → Add extension → Workflows**, then set its settings
 with **Edit**. See [the design](../../docs/design/piki-extensions.md#the-pull-request-flow-pikipr-flow).
 
 ## In Pi

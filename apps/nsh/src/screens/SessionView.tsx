@@ -153,7 +153,7 @@ export function SessionView(props: {
       if (isOwner() && !current.packed && !current.frozen && !current.hostEnvironment) items.push({ label: "Pack files", icon: "archive", disabled: actions.action.busy(), onSelect: actions.pack });
     }
     const workspaceId = known()?.workspaceId;
-    if (workspaceId) items.push("separator", { label: "Open in workspace settings", icon: "settings", onSelect: () => props.go({ name: "settings", section: "workspaces", id: workspaceId }) });
+    if (workspaceId && !workspace()?.personal) items.push("separator", { label: "Open its workspace", icon: "users", testID: "session-workspace", onSelect: () => props.go({ name: "workspace", workspaceId }) });
     return items;
   };
   const browserWarning = () => (readOnly() ? undefined
@@ -218,8 +218,8 @@ export function SessionView(props: {
       add({ id: "session-pack", title: "Pack files", group: "Session", icon: "archive", disabled: busy, run: actions.pack });
     }
     add({ id: "session-copy-id", title: "Copy session ID", group: "Session", icon: "copy", run: copyId });
-    add({ id: "session-workspace-settings", title: "Open in workspace settings", group: "Session", icon: "settings",
-      run: () => props.go({ name: "settings", section: "workspaces", id: current.workspaceId }) });
+    add({ id: "session-workspace", title: "Open its workspace", group: "Session", icon: "users",
+      run: () => props.go({ name: "workspace", workspaceId: current.workspaceId }) });
     for (const { label, parts } of stageTabs) {
       for (const part of parts) {
         add({ id: `panel-${part.id}`, title: parts.length > 1 ? `${label}: ${part.label}` : label, group: "The work", icon: "panel-right", keywords: ["panel", "tab"], run: () => stage.open(part.id) });
@@ -488,18 +488,6 @@ function Conversation(props: {
     ? activeQueue().filter(item => item.actorId === user.id && item.status === "queued" && (item.mode === "ask" ? canAsk() : canWrite())) : []));
   const editBlocked = () => attachments.images().length > 0;
   const sideConversations = computed(() => view().conversations.filter(item => item.mode === "ask" && (!item.actorId || item.actorId === user.id)));
-  effect(() => {
-    const asked = data.sideAskRequest();
-    if (!asked || asked.sessionId !== props.id) return;
-    const known = sideConversations().some(item => item.id === asked.conversationId);
-    untracked(() => {
-      data.requestSideAsk(null);
-      if (asked.conversationId === null) { mode.set("write"); return; }
-      if (!canAsk()) return;
-      mode.set("ask");
-      conversationId.set(known ? asked.conversationId : "");
-    });
-  });
   const shownConversation = (conversation: { id: string; mode?: string; actorId?: string } | undefined) => (actualMode() === "ask"
     ? conversation?.mode === "ask" && (!conversation.actorId || conversation.actorId === user.id) && (!conversationId() || conversation.id === conversationId())
     : conversation?.mode !== "ask");

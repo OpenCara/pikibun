@@ -1,6 +1,7 @@
 import { encodeMeshCode } from "../../../packages/shared/src/mesh";
 import { describe, expect, open, test } from "nsh/test";
-import { ORIGIN, server, signedIn, user, view } from "./fixtures";
+import { ORIGIN, server, signedIn, user, view, workspace } from "./fixtures";
+import { openWorkspacePage, openWorkspaces } from "./places";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -186,6 +187,7 @@ describe("a device that is nobody's yet", () => {
 describe("on a phone", () => {
   test("lists sessions by workspace, archived ones on request", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
+    await openWorkspaces(app);
     await app.waitFor("text:Fix the flaky login test");
     expect(app.texts()).toContain("Analytical Engine");
     expect(app.shows("text:Old spike")).toBe(false);
@@ -196,6 +198,7 @@ describe("on a phone", () => {
 
   test("a search that matches only archived sessions keeps their workspace, to show them from", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
+    await openWorkspaces(app);
     await app.waitFor("text:Fix the flaky login test");
     await app.type("id:session-search", "Old spike");
     await app.waitFor("id:workspace-options-w1");
@@ -245,13 +248,19 @@ describe("on a phone", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions/s1/submit`).options?.access).toBeUndefined();
   });
 
-  test("the session list's header opens every session, the commands and a new session, and no longer Open by ID, which the commands have", async () => {
+  test("a bar at its foot leads to Work, the workspaces and the settings, and its header to finding things and a new session", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
-    for (const id of ["all-sessions", "open-commands", "new-session"]) expect(app.shows(`id:${id}`)).toBe(true);
-    expect(app.shows("id:open-by-id")).toBe(false);
-    await app.press("id:all-sessions");
-    await app.waitFor("id:sessions-row-s1");
+    for (const id of ["open-commands", "new-session", "open-work", "open-workspaces", "open-settings"]) expect(app.shows(`id:${id}`)).toBe(true);
+    await app.press("id:open-workspaces");
+    await app.waitFor("id:workspaces-page");
+    await app.press("id:workspace-row-w1");
+    await app.waitFor("id:workspace-page");
+    expect(app.shows("id:bottom-bar")).toBe(false);
+    await app.back();
+    await app.waitFor("id:workspaces-page");
+    await app.press("id:open-work");
+    await app.waitFor("id:work");
   });
 
   test("starts a new session with a first message", async () => {
@@ -279,7 +288,7 @@ describe("on a desktop", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
     await app.waitFor("id:session-panel");
-    expect(app.shows("id:sidebar")).toBe(false);
+    expect(app.shows("id:top-bar")).toBe(false);
     await app.press("id:header-back");
     await app.waitFor("id:new-work");
     expect(app.shows("id:session-row-s1")).toBe(true);
@@ -335,13 +344,13 @@ describe("on a desktop", () => {
     expect(app.value("id:new-message")).toBe("");
   });
 
-  test("settings take the sidebar's place, switch sections in place under the section's title, and Back to app leaves them for the session they were opened over", async () => {
+  test("settings take the window, switch sections in place under the section's title, and Back to app leaves them for the session they were opened over", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-sidebar");
-    expect(app.shows("id:sidebar")).toBe(false);
+    expect(app.shows("id:top-bar")).toBe(false);
     expect(app.shows("id:header-back")).toBe(false);
     await app.press("id:settings-section-appearance");
     await app.waitFor("id:appearance-scheme");
@@ -355,26 +364,51 @@ describe("on a desktop", () => {
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
   });
 
-  test("the sidebar lists only the sessions: New session, All sessions and Commands are in Work's toolbar, and a session has Commands", async () => {
-    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
-    await app.waitFor("id:home-toolbar");
-    for (const id of ["new-session", "all-sessions", "open-commands"]) expect(app.count(`id:${id}`)).toBe(1);
-    expect(app.shows("id:open-by-id")).toBe(false);
-    for (const label of ["Sessions", "Open by ID", "Commands"]) expect(app.texts()).not.toContain(label);
-    expect(app.shows("id:session-search")).toBe(true);
+  test("a workspace behind the arrow says that a mention waits in it, and so does the arrow", async () => {
+    const more = ["Difference Engine", "Jacquard Loom", "Weaving"].map((name, index) => ({ id: `w${index + 2}`, name, ownerId: "u1", role: "owner" }));
+    const mentionIn = (workspaceId: string) => ({ workspaceId, messageId: "m".repeat(22), author: "u2", authorName: "Grace Hopper", text: "@ada, look", at: new Date().toISOString() });
+    const start = (workspaceId: string) => open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, ...more] } },
+      [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [mentionIn(workspaceId)], requests: [], offers: [] } } }), storage: signedIn, platform: "macos", width: 1280, height: 800 });
+    const app = await start("w4");
+    await app.waitFor("id:place-more-waits");
+    await app.press("id:place-more");
+    await app.waitFor("label:Weaving, a mention waits for you");
+    const shown = await start("w2");
+    await shown.waitFor("label:Difference Engine, a mention waits for you");
+    expect(shown.shows("id:place-more-waits")).toBe(false);
+  });
+
+  test("a phone's workspace page starts a session only where the person may", async () => {
+    const guest = { id: "w2", name: "Difference Engine", ownerId: "u2", role: "viewer" };
+    const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, guest] } } }), storage: signedIn, platform: "ios", width: 390, height: 844 });
+    await openWorkspacePage(app, "people", "w2");
+    expect(app.shows("id:workspace-new-session")).toBe(false);
+    await app.press("id:header-back");
+    await app.press("id:workspace-row-w1");
+    await app.waitFor("id:workspace-new-session");
+  });
+
+  test("a bar at the top leads to Work, each workspace and the rest, and a session has none", async () => {
+    const more = ["Difference Engine", "Jacquard Loom", "Weaving", "Tables"].map((name, index) => ({ id: `w${index + 2}`, name, ownerId: "u1", role: "owner" }));
+    const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, ...more, { id: "w9", name: "Put away", ownerId: "u1", role: "owner", hidden: true }] } } }), storage: signedIn, platform: "macos", width: 1280, height: 800 });
+    await app.waitFor("id:top-bar");
+    for (const [id, shown] of [["w1", true], ["w2", true], ["w3", true], ["w4", false], ["w9", false]] as const) expect(app.shows(`id:place-${id}`)).toBe(shown);
+    await app.press("id:place-more");
+    expect(app.shows("id:place-w9")).toBe(false);
+    await app.press("id:place-w5");
+    await app.waitFor("id:workspace-page");
+    expect(app.shows("id:place-w5")).toBe(true);
+    expect(app.shows("id:place-w3")).toBe(false);
+    await app.press("id:open-work");
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-header");
-    expect(app.shows("id:home-toolbar")).toBe(false);
+    expect(app.shows("id:top-bar")).toBe(false);
     await app.press("id:session-commands");
     await app.waitFor("id:command-palette");
     await app.keyboard.press("escape");
     await app.waitFor("id:command-palette", { state: "gone" });
     await app.press("id:header-back");
-    await app.waitFor("id:home-toolbar");
-    await app.press("id:all-sessions");
-    await app.waitFor("id:sessions-screen");
-    await app.press("id:header-back");
-    await app.waitFor("id:new-work");
+    await app.waitFor("id:top-bar");
   });
 
   test("Ctrl/⌘ Shift O starts a new session, and Ctrl/⌘ , opens the settings", async () => {

@@ -152,7 +152,7 @@ async function show(notification: PikibunNotification): Promise<void> {
   const path = notificationPath(notification);
   if (inApp()) {
     const at = shownRoute();
-    if (untracked(lifecycle) === "active" && ((at.name === "session" && at.sessionId === notification.sessionId) || (at.name === "room" && at.workspaceId === notification.workspaceId))) return;
+    if (untracked(lifecycle) === "active" && ((at.name === "session" && at.sessionId === notification.sessionId) || (at.name === "workspace" && at.tab === "room" && at.workspaceId === notification.workspaceId))) return;
     await Notifications.show({ id: `${notification.id} ${path.replace(/^\/#/, "#")}`, title: notification.title, body: notification.body });
     return;
   }

@@ -438,7 +438,7 @@ per-connector install request. What bounds that:
   (`npm:cc-safety-net`, like `piki:prompt-audit`), which it only turns on ([workspace-tool.md](workspace-tool.md),
   decision 13). An agent steered by something it
   read in an admin's session thus can't put a package of its choosing into every session; an owner or admin adds and
-  updates third-party sources under **Settings → Workspaces → Extensions**.
+  updates third-party sources under **Workspaces → the workspace → Tools → Extensions**.
 
 What it doesn't protect against: the `workspace` tool can turn on a third-party source that a person listed and left
 off, and it can remove one that isn't a guard; workspaces that turn the tool on accept

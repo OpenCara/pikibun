@@ -197,7 +197,7 @@ export function memoryPlace(store: Exclude<WorkspaceMemoryStore, { kind: "databa
 
 export function keptElsewhere(store: Exclude<WorkspaceMemoryStore, { kind: "database" }>): string {
   if (store.kind === "removed") {
-    return "This workspace keeps its memory in a repository it no longer has, so it has none: its owners and admins choose where it is kept under Settings → Workspaces → Agents → Workspace memory. Nothing changed.";
+    return "This workspace keeps its memory in a repository it no longer has, so it has none: its owners and admins choose where it is kept under Workspaces → the workspace → Agents → Memory. Nothing changed.";
   }
   const name = memoryRepositoryName(store.repository);
   const file = memoryFilePath(store.folder, repositoryMemoryFiles.memory);

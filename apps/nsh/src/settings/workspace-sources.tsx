@@ -22,8 +22,8 @@ export function gitProviderLabel(provider: GitProvider, host: string): string {
   return host === gitProviderHosts[provider].default ? gitProviderNames[provider] : `${gitProviderNames[provider]} (${host})`;
 }
 
-export function createWorkspaceConnections(workspaceId: () => string) {
-  return createResource<WorkspaceConnectionList>(() => `/api/workspaces/${segment(workspaceId())}/connections`);
+export function createWorkspaceConnections(workspaceId: () => string | null) {
+  return createResource<WorkspaceConnectionList>(() => { const id = workspaceId(); return id ? `/api/workspaces/${segment(id)}/connections` : null; });
 }
 
 export function connectionLabel(connection: Pick<WorkspaceConnection, "family" | "provider" | "host" | "organization">): string {

@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View, type JSX } from "nsh";
+import { signal, Text, untracked, View, type JSX } from "nsh";
 import { type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
 import { adminManagedRoles } from "../../../../packages/shared/src/policy";
 import {
@@ -14,11 +14,11 @@ import {
 import { useAppData } from "../lib/app-data";
 import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { session } from "../lib/auth";
-import { forgetTab, workspaceTabs, type WorkspaceTab } from "../lib/settings-tabs";
+import type { WorkspacePageId } from "../lib/workspace-tabs";
 import { createAction, createResource } from "../lib/resource";
 import { createConnections } from "../hosts";
 import { Icon } from "../icons";
-import { palette, text, weight, type Tone } from "../theme";
+import { palette, text, type Tone } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
   Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
@@ -26,11 +26,9 @@ import {
 import type { ConsoleJoinRequest, ConsoleJoinRequests, ConsoleNetwork, ConsoleNetworkDevice } from "../../../../packages/shared/src/mesh-console";
 import type { PeerState } from "../../../../packages/shared/src/mesh-peers";
 import { meshLinkSummary } from "../../../../packages/shared/src/mesh-network";
-import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
 import { NotInBrowser, refusal } from "../components/NotInBrowser";
 import { Card, gitAccountLabel, GroupTitle } from "./accounts";
-import { AdvancedSettings, SectionPage, type SectionProps } from "./parts";
-import { createTab, TabbedPage } from "./tabs";
+import { AdvancedSettings, type SectionProps } from "./parts";
 import { CodeCard } from "./Profile";
 import { parseMeshLink } from "../lib/mesh";
 import { exportText, saveExport, savedText } from "../lib/exports";
@@ -52,87 +50,33 @@ import {
 
 const workspaceRole = (workspace: Workspace, user: UserProfile): WorkspaceRole => (workspace.ownerId === user.id ? "owner" : workspace.role ?? "member");
 
-export function Workspaces(props: SectionProps) {
-  const data = useAppData();
-  const creating = signal(false);
-  const joining = signal(false);
-  const listed = () => data.workspaces().filter(item => !item.personal);
-  const workspace = () => listed().find(item => item.id === props.id);
-  effect(() => { if (!props.id) forgetTab("workspaces"); });
-  const sheet = <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => props.go({ name: "new", workspaceId: created.id })} />;
-  const error = <Banner tone="danger" title="Unable to load workspaces" actions={<Button small variant="outline" label="Try again" onPress={data.refreshWorkspaces} />}>{data.workspacesError()}</Banner>;
-  const back = () => (
-    <View style={{ flexDirection: "row", marginLeft: -8 }}>
-      <Button small variant="ghost" icon="chevron-left" label="Workspaces" testID="workspaces-back" onPress={() => props.go({ name: "settings", section: "workspaces" })} />
-    </View>
-  );
-  return (
-    <If when={!props.id}
-      else={
-        <If when={workspace()}
-          else={
-            <SectionPage testID="settings-workspaces">
-              {back()}
-              <If when={!data.workspacesLoading()} else={<Small>Loading…</Small>}><If when={data.workspacesError()} else={<EmptyState title="Workspace not found" />}>{error}</If></If>
-            </SectionPage>
-          }>
-          <Each of={[props.id!]} key={id => id}>{() => <WorkspaceDetail workspace={workspace()!} workspaceOf={workspace} others={() => listed().filter(item => item.id !== props.id)} go={props.go} back={back()} />}</Each>
-        </If>
-      }>
-      <SectionPage testID="settings-workspaces">
-        <If when={!(data.workspacesLoading() && !data.workspaces().length)} else={<Small>Loading…</Small>}>
-          <If when={!(data.workspacesError() && !data.workspaces().length)} else={error}>
-            <If when={listed().length > 0}
-              else={<EmptyState title="No workspaces yet" action={<>
-                <Button variant="primary" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
-                <Button variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
-              </>} />}>
-              <Section title="Workspaces" info="A shared home for your people and sessions. Each is a log that every member's devices keep: its members, their roles, its name and its settings."
-                action={<>
-                  <Button small variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={() => joining.set(true)} />
-                  <Button small variant="outline" icon="plus" label="New workspace" testID="new-workspace" onPress={() => creating.set(true)} />
-                </>}>
-                <Each of={listed()} key={item => item.id}>
-                  {item => (
-                    <Row testID={`workspace-${item().id}`} leading={<IdentityBadge name={item().name} id={item().id} />} title={item().name}
-                      hint={roleLabel[workspaceRole(item(), session().user)]} chevron onPress={() => props.go({ name: "settings", section: "workspaces", id: item().id })} />
-                  )}
-                </Each>
-              </Section>
-            </If>
-          </If>
-        </If>
-        <JoinSheet open={joining()} close={() => joining.set(false)} go={props.go} />
-        {sheet}
-      </SectionPage>
-    </If>
-  );
-}
-
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Workspace | undefined; others: () => Workspace[]; go: SectionProps["go"]; back: JSX.Element }) {
-  const workspace = () => props.workspaceOf() ?? props.workspace;
+export function WorkspaceSettings(props: { workspace: Workspace; page: Exclude<WorkspacePageId, "room">; go: SectionProps["go"] }) {
+  const workspace = () => props.workspace;
   const user = () => session().user;
   const role = () => workspaceRole(workspace(), user());
   const admin = () => role() === "owner" || role() === "admin";
-  const tab = createTab<WorkspaceTab>("workspaces", () => workspace().id, workspaceTabs);
-  const repositories = createResource<WorkspaceRepositoryList>(() => `/api/workspaces/${segment(workspace().id)}/repositories`);
-  const sources = createResource<WorkspaceSourceList>(() => `/api/workspaces/${segment(workspace().id)}/sources`);
-  const connections = createWorkspaceConnections(() => workspace().id);
+  const repositories = createResource<WorkspaceRepositoryList>(() => (props.page === "sources" || props.page === "settings" ? `/api/workspaces/${segment(workspace().id)}/repositories` : null));
+  const sources = createResource<WorkspaceSourceList>(() => (props.page === "sources" ? `/api/workspaces/${segment(workspace().id)}/sources` : null));
+  const connections = createWorkspaceConnections(() => (props.page === "sources" ? workspace().id : null));
   const sourcesChanged = () => { repositories.refresh(); sources.refresh(); connections.refresh(); };
   const sourceCount = () => (repositories.data() ? repositories.data()!.sources ?? repositories.data()!.repositories.length : null);
-  const overview = () => (
+  const settings = () => (
     <>
       <General workspace={workspace()} admin={admin()} role={role()} />
-      <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
+      <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} /></If>
       <WorkspaceRoom workspace={workspace()} go={props.go} />
-      <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
-      <Leaving workspace={workspace()} go={props.go} />
-      <AdvancedSettings testID="workspace-overview-advanced" items={admin() ? ["Presets", "Data export"] : ["Data export"]}>
+      <TranscriptSettings workspace={workspace()} admin={admin()} />
+      <AdvancedSettings testID="workspace-settings-advanced" items={[...(admin() ? ["Presets"] : []), "Attachments", "Prompt cache", "Build caches", "Archived sessions", "Data export"]}>
         <If when={admin()}><Presets workspace={workspace()} /></If>
+        <AttachmentSettings workspace={workspace()} admin={admin()} />
+        <CacheWarmingSettings workspace={workspace()} admin={admin()} />
+        <BuildCaches workspace={workspace()} />
+        <PackingSettings workspace={workspace()} admin={admin()} />
         <WorkspaceExport workspace={workspace()} />
       </AdvancedSettings>
+      <Leaving workspace={workspace()} go={props.go} />
     </>
   );
   const sourcesTab = () => (
@@ -150,69 +94,25 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
       </AdvancedSettings>
     </>
   );
-  const agents = () => (
-    <>
-      <WorkspaceAgents workspace={workspace()} />
-      <NetworkAccess workspace={workspace()} admin={admin()} />
-      <GitHubReachSettings workspace={workspace()} />
-      <WorkspaceMemorySettings workspace={workspace()} />
-      <WorkspaceAutoModels workspace={workspace()} />
-      <AdvancedSettings testID="workspace-agents-advanced" items={["Sub-task sessions"]}>
-        <ChildSessionSettings workspace={workspace()} admin={admin()} />
-      </AdvancedSettings>
-    </>
-  );
-  const tools = () => (
-    <>
-      <WorkspaceExtensions workspace={workspace()} />
-      <WorkspaceMcpServers workspace={workspace()} go={props.go} />
-      <AdvancedSettings testID="workspace-tools-advanced" items={["Tool groups"]}>
-        <ToolGroups workspace={workspace()} owner={role() === "owner"} />
-      </AdvancedSettings>
-    </>
-  );
-  const sessions = () => (
-    <>
-      <WorkspaceSchedules workspace={workspace()} go={props.go} />
-      <TranscriptSettings workspace={workspace()} admin={admin()} />
-      <WorkspaceDatabaseHomeSection workspace={workspace()} />
-      <AdvancedSettings testID="workspace-sessions-advanced" items={["Attachments", "Prompt cache", "Build caches", "Archived sessions"]}>
-        <AttachmentSettings workspace={workspace()} admin={admin()} />
-        <CacheWarmingSettings workspace={workspace()} admin={admin()} />
-        <BuildCaches workspace={workspace()} />
-        <PackingSettings workspace={workspace()} admin={admin()} />
-      </AdvancedSettings>
-    </>
-  );
-  const network = () => (
-    <>
-      <NetworkSection workspace={workspace()} owner={role() === "owner"} />
-      <AdvancedSettings testID="workspace-network-advanced" items={["Relays"]}>
-        <WorkspaceRelaysSection workspace={workspace()} />
-      </AdvancedSettings>
-    </>
-  );
-  const pages: Record<WorkspaceTab, () => JSX.Element> = { overview, sources: sourcesTab, agents, tools, sessions, network };
-  const switchTo = (id: string) => props.go({ name: "settings", section: "workspaces", id, ...(tab() !== "overview" ? { tab: tab() } : {}) });
-  const header = (
-    <>
-      {props.back}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <IdentityBadge name={workspace().name} id={workspace().id} />
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Text role="header" testID="workspace-title" style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.medium, color: palette().text }}>{workspace().name}</Text>
-          <If when={props.others().length}>
-            <DropdownMenu label="Switch workspace" icon="chevron-down" testID="workspace-switch"
-              items={props.others().map(other => ({ label: other.name, testID: `workspace-switch-${other.id}`, onSelect: () => switchTo(other.id) }))} />
-          </If>
-        </View>
-        <If when={canCreateSessions(role())}>
-          <Button small variant="outline" icon="plus" label="New session" testID="workspace-new-session" onPress={() => props.go({ name: "new", workspaceId: workspace().id })} />
-        </If>
-      </View>
-    </>
-  );
-  return <TabbedPage tab={tab} tabs={workspaceTabs} pages={pages} prefix="workspace" testID="settings-workspaces" header={header} />;
+  const pages: Record<Exclude<WorkspacePageId, "room">, () => JSX.Element> = {
+    agents: () => (
+      <>
+        <WorkspaceAgents workspace={workspace()} />
+        <WorkspaceAutoModels workspace={workspace()} />
+        <AdvancedSettings testID="workspace-agents-advanced" items={["Sub-task sessions"]}><ChildSessionSettings workspace={workspace()} admin={admin()} /></AdvancedSettings>
+      </>
+    ),
+    schedules: () => <WorkspaceSchedules workspace={workspace()} go={props.go} />,
+    memory: () => <><WorkspaceMemorySettings workspace={workspace()} /><WorkspaceDatabaseHomeSection workspace={workspace()} /></>,
+    sources: sourcesTab,
+    mcp: () => <WorkspaceMcpServers workspace={workspace()} go={props.go} />,
+    extensions: () => <WorkspaceExtensions workspace={workspace()} />,
+    access: () => <><ToolGroups workspace={workspace()} owner={role() === "owner"} /><GitHubReachSettings workspace={workspace()} /></>,
+    people: () => <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />,
+    network: () => <><NetworkSection workspace={workspace()} owner={role() === "owner"} /><NetworkAccess workspace={workspace()} admin={admin()} /><WorkspaceRelaysSection workspace={workspace()} /></>,
+    settings,
+  };
+  return <Each of={[props.page]} key={page => page}>{page => pages[page()]()}</Each>;
 }
 
 function WorkspaceExport(props: { workspace: Workspace }) {
@@ -303,12 +203,12 @@ function Presets(props: { workspace: Workspace }) {
   );
 }
 
-function Setup(props: { workspace: Workspace; admin: boolean; sourceCount: number | null; go: SectionProps["go"]; addSource: () => void }) {
+function Setup(props: { workspace: Workspace; admin: boolean; sourceCount: number | null; go: SectionProps["go"] }) {
   const data = useAppData();
   const { user } = untracked(session);
   const connectors = createConnections(() => `/api/workspaces/${segment(props.workspace.id)}/connectors`);
   const steps = () => [
-    { label: "Add a source", done: (props.sourceCount ?? 0) > 0, hint: props.admin ? undefined : "An owner or admin does this", go: props.admin ? props.addSource : undefined },
+    { label: "Add a source", done: (props.sourceCount ?? 0) > 0, hint: props.admin ? undefined : "An owner or admin does this", go: props.admin ? () => props.go({ name: "workspace", workspaceId: props.workspace.id, tab: "tools", part: "sources" }) : undefined },
     { label: "Pair a host", done: (connectors.data()?.connectors ?? []).some(connector => !connector.revokedAt && connector.online && (connector.ownerId === user.id || connector.workspaceIds.includes(props.workspace.id))),
       go: () => props.go({ name: "settings", section: "hosts" }) },
     { label: "Start a session", done: data.sessions().some(item => item.workspaceId === props.workspace.id), go: () => props.go({ name: "new", workspaceId: props.workspace.id }) },
@@ -563,7 +463,7 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
   );
 }
 
-function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["go"] }) {
+export function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["go"] }) {
   const data = useAppData();
   const typed = signal("");
   const asking = createAction();
@@ -583,7 +483,7 @@ function JoinSheet(props: { open: boolean; close: () => void; go: SectionProps["
         typed.set("");
         asked.set("");
         props.close();
-        props.go({ name: "settings", section: "workspaces", id: answer.workspaceId });
+        props.go({ name: "workspace", workspaceId: answer.workspaceId });
       });
       return;
     }
@@ -643,7 +543,7 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
         <If when={code()}>
           {current => (
             <CodeCard testID="invitation" kind="join" code={current().code} expiresAt={current().expiresAt}
-              what={`Give this to the one person you are inviting as ${current().role === "admin" ? "an" : "a"} ${current().role}. They open its link, scan it, or paste the code under Settings → Workspaces → Join by a code; a host joins with pikibun mesh join.`}
+              what={`Give this to the one person you are inviting as ${current().role === "admin" ? "an" : "a"} ${current().role}. They open its link, scan it, or paste the code under Workspaces → Join by a code; a host joins with pikibun mesh join.`}
               warning="Whoever uses it first becomes that member."
               onUsed={() => { code.set(null); notice.set("Someone joined with the invitation."); resource.refresh(); }} onClose={() => code.set(null)} />
           )}
@@ -828,7 +728,7 @@ function Leaving(props: { workspace: Workspace; go: SectionProps["go"] }) {
       message: "You stop being a member: its hosts stop answering you once they hear of it. An owner or admin invites you again if you want to come back." })) return;
     const left = await action.run(async () => { await session().api(`/api/workspaces/${segment(props.workspace.id)}/members/${segment(session().user.id)}`, { method: "DELETE" }); });
     if (!left) return;
-    props.go({ name: "settings", section: "workspaces" });
+    props.go({ name: "workspaces" });
     void data.refreshWorkspaces();
   };
   const handOver = async () => {
@@ -840,7 +740,7 @@ function Leaving(props: { workspace: Workspace; go: SectionProps["go"] }) {
       await session().api(`/api/workspaces/${segment(props.workspace.id)}/hand-over`, { method: "POST", body: { member: member.userId, former: "admin" } });
       await data.refreshWorkspaces();
     });
-    if (handed) props.go({ name: "settings", section: "workspaces" });
+    if (handed) props.go({ name: "workspaces" });
   };
   const follow = (successor: string) => void action.run(async () => {
     await session().api(`/api/workspaces/${segment(props.workspace.id)}/follow`, { method: "PUT", body: { successor } });

@@ -140,7 +140,7 @@ from a workspace's log on one of their hosts rather than from a file.
 | `PUT /api/workspaces/:workspace/database/automatic-backups` | Waits for nothing planned (`later`), as the map's other names of a workspace's database do: the database [went with the Pikibun server](mesh.md#what-went-with-the-pikibun-server), and with it the backups it took. A session's backups are made when its owner asks ([backups](mesh-moves.md#proposed)) |
 
 The buttons that asked the Pikibun server work again: **Export** under **Details** in a session's panel, now for
-everyone who reads the session, and **Data export** under **Settings → Workspaces**, now for every member. In a
+everyone who reads the session, and **Data export** under **Workspaces**, now for every member. In a
 browser the file is downloaded. The native apps write it to `exports` in their data folder and open the system's
 share sheet where there is one (iOS, Android, macOS), and say where the file is; for that the app asks for the
 `share` capability and for that folder. Windows and Linux have no share sheet, so there the system's save dialog asks

@@ -21,8 +21,8 @@ describe("Work", () => {
     expect(listed.slice(-6)).toEqual(["Install Postgres", "Grace Hopper mentioned you", "Dan asks to join Analytical Engine", "Fix the flaky login test", "Bump the runtime", "Grace Hopper offers desk to Difference Engine"]);
     expect(app.texts()).toContain("Waiting 1 h");
     expect(app.texts()).toContain("Working 12 min");
-    expect(app.shows("id:work-row-s6")).toBe(true);
-    expect(app.shows("id:work-row-s7")).toBe(true);
+    expect(app.shows("id:session-row-s6")).toBe(true);
+    expect(app.shows("id:session-row-s7")).toBe(true);
     expect(app.shows("id:turn-session:s7")).toBe(false);
     expect(app.shows("id:work-count")).toBe(true);
     await app.press("id:work-place");
@@ -40,7 +40,7 @@ describe("Work", () => {
     const [sent] = bodies(app, "POST", "/api/sessions/s1/submit");
     expect(sent.content).toBe("Merge it.");
     expect(typeof sent.requestId).toBe("string");
-    expect(app.shows("id:work-row-s1")).toBe(true);
+    expect(app.shows("id:session-row-s1")).toBe(true);
   });
 
   test("a refused answer keeps what was typed, and is sent again as the same request", async () => {
@@ -62,7 +62,7 @@ describe("Work", () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions`]: () => ({ body: { sessions } }) });
     await app.press("id:turn-aside-s1");
     await app.waitUntil(() => !app.shows("id:turn-session:s1"));
-    expect(app.shows("id:work-row-s1")).toBe(true);
+    await app.waitFor("id:session-row-s1");
     expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { s1: done.activityAt } });
     sessions = [{ ...done, activityAt: ago(1) }, failed];
     await app.press("id:open-settings");
@@ -176,13 +176,22 @@ describe("Work", () => {
     await app.waitUntil(() => (app.requests() as Asked[]).some(item => item.url.startsWith(`${ORIGIN}/api/sessions/s4`)));
   });
 
-  test("leads a phone's list with what waits, a few at a time", async () => {
+  test("shows twelve that wait, and the rest when asked", async () => {
+    const many = Array.from({ length: 14 }, (_, index) => ({ ...done, id: `m${index}`, title: `Task ${index}`, activityAt: ago(index + 1) }));
+    const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: many } }, [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [], requests: [], offers: [] } } });
+    await app.waitFor("id:turn-session:m11");
+    expect(app.shows("id:turn-session:m12")).toBe(false);
+    await app.press("id:your-turn-more");
+    await app.waitFor("id:turn-session:m13");
+  });
+
+  test("is a phone's first page too, with a line that leads to describing new work", async () => {
     const app = await start({}, { platform: "ios", width: 390, height: 1600 });
     await app.waitFor("id:turn-session:s4");
-    expect(app.shows("id:turn-session:s1")).toBe(false);
-    await app.press("id:your-turn-more");
-    await app.waitFor("id:turn-session:s1");
-    expect(app.shows("id:session-search")).toBe(true);
+    expect(app.shows("id:bottom-bar")).toBe(true);
+    expect(app.shows("id:new-message")).toBe(false);
+    await app.press("id:new-work-open");
+    await app.waitFor("id:new-message");
   });
 });
 

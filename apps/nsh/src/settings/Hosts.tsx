@@ -313,7 +313,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
         <If when={sharingRows().length > 0}
           else={data.workspacesLoading() ? <Row title="Loading workspaces…" />
             : <Row title="No workspaces yet" hint="Create or join a workspace and add a source to it to share this host with its members" chevron
-              onPress={() => props.go({ name: "settings", section: "workspaces" })} />}>
+              onPress={() => props.go({ name: "workspaces" })} />}>
           <Each of={sharingRows()} key={row => row.id}>
             {row => <ShareToggleRow connector={connector()} target={row()} owner={owner()} busy={share.busy()} run={share.run} refresh={props.refresh} />}
           </Each>

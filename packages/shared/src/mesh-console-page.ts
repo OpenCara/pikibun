@@ -362,7 +362,7 @@ function relayCard(relay, data) {
     return el("div", { class: "card" }, ...parts);
   }
   parts.push(
-    el("p", { class: "muted" }, "A private relay: it carries only the devices of the members of the workspaces shared with it, which it asks this console about as each one connects. Its members' hosts and apps use it once a shared workspace's owner or admin names it among the workspace's relays: Settings → Workspaces → Relays, or ",
+    el("p", { class: "muted" }, "A private relay: it carries only the devices of the members of the workspaces shared with it, which it asks this console about as each one connects. Its members' hosts and apps use it once a shared workspace's owner or admin names it among the workspace's relays: Workspaces → the workspace → Network → Relays, or ",
       el("span", { class: "mono" }, "pikibun mesh relays WORKSPACE " + (relay.url || "https://relay.example.com")), "."));
   parts.push(el("div", { class: "stats" }, stat(relay.shared.filter(id => data.networks.some(network => network.id === id)).length, "Workspaces shared"),
     stat(relay.admitted, "Devices admitted"), stat(relay.refused.length, "Refused lately"),

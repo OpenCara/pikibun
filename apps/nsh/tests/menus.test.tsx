@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
+import { openWorkspaces } from "./places";
 
 const bodyOf = (app: { requests(): { method: string; url: string; body?: string | null }[] }, method: string, url: string) => {
   const request = app.requests().find(item => item.method === method && item.url === url);
@@ -7,8 +8,12 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 };
 const asked = (app: { requests(): { method: string; url: string }[] }, method: string, url: string) => app.requests().some(item => item.method === method && item.url === url);
 
-const desktop = (overrides: Record<string, unknown> = {}) =>
-  open("../TestApp.tsx", { network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+const listed = async (options: Parameters<typeof open>[1]) => {
+  const app = await open("../TestApp.tsx", options);
+  await openWorkspaces(app);
+  return app;
+};
+const desktop = (overrides: Record<string, unknown> = {}) => listed({ network: server(overrides), storage: signedIn, platform: "macos", width: 1280, height: 820 });
 
 describe("a session's right-click menu", () => {
   test("offers what its manager can do, and copies its ID and link", async () => {
@@ -130,7 +135,7 @@ describe("a session's right-click menu", () => {
   });
 
   test("opens from a finger held on the row on a phone, without opening the session", async () => {
-    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
+    const app = await listed({ network: server(), storage: signedIn });
     await app.waitFor("id:session-row-s1");
     await app.longPress("id:session-row-s1");
     await app.waitFor("id:menu-copy-id");
@@ -147,7 +152,7 @@ describe("a session's right-click menu", () => {
   });
 
   test("a finger held on a workspace's row on a phone opens its menu without folding it", async () => {
-    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
+    const app = await listed({ network: server(), storage: signedIn });
     await app.waitFor("id:workspace-row-w1");
     await app.longPress("id:workspace-row-w1");
     await app.waitFor("id:workspace-copy-id-w1");
@@ -157,28 +162,27 @@ describe("a session's right-click menu", () => {
   });
 });
 
-describe("the Sessions page", () => {
-  test("a session's row has the same right-click menu", async () => {
-    const app = await desktop();
-    await app.waitFor("id:all-sessions");
-    await app.press("id:all-sessions");
-    await app.waitFor("id:sessions-row-s1");
-    await app.rightClick("id:sessions-row-s1");
-    await app.waitFor("id:menu-rename");
-    await app.press("id:menu-copy-id");
-    expect(app.clipboard()).toBe("s1");
-    await app.waitFor("id:sessions-feedback");
-    expect(app.texts()).toContain("Session ID copied");
+describe("Work", () => {
+  test("a session's row has the same right-click menu, waiting for one or not", async () => {
+    const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord, { ...sessionRecord, id: "s3", title: "Tidy the docs", activity: "idle" }] } } }), storage: signedIn, platform: "macos", width: 1280, height: 820 });
+    for (const id of ["s1", "s3"]) {
+      await app.waitFor(`id:session-row-${id}`);
+      await app.rightClick(`id:session-row-${id}`);
+      await app.waitFor("id:menu-rename");
+      await app.press("id:menu-copy-id");
+      expect(app.clipboard()).toBe(id);
+    }
+    await app.waitFor("text:Session ID copied");
   });
 });
 
 describe("a workspace's right-click menu", () => {
-  test("has its options: a new session, folding it, its ID and its settings", async () => {
+  test("has its options: a new session, folding it and its ID", async () => {
     const app = await desktop();
     await app.waitFor("id:workspace-row-w1");
     await app.rightClick("id:workspace-row-w1");
     await app.waitFor("id:workspace-copy-id-w1");
-    for (const item of ["workspace-menu-new-w1", "workspace-fold-w1", "workspace-settings-w1"]) expect(app.shows(`id:${item}`)).toBe(true);
+    for (const item of ["workspace-menu-new-w1", "workspace-fold-w1"]) expect(app.shows(`id:${item}`)).toBe(true);
     expect(app.shows("text:Collapse")).toBe(true);
     await app.press("id:workspace-copy-id-w1");
     expect(app.clipboard()).toBe("w1");
@@ -201,7 +205,7 @@ describe("a workspace's right-click menu", () => {
     expect(app.shows("id:workspace-fold-w1")).toBe(true);
   });
 
-  test("selects several of its sessions the person manages in the sidebar and archives them at once, keeping the failed ones selected", async () => {
+  test("selects several of its sessions the person manages and archives them at once, keeping the failed ones selected", async () => {
     const mine = { ...sessionRecord, id: "s3", title: "Tidy the docs" };
     const theirs = { ...sessionRecord, id: "s5", ownerId: "u2", ownerName: "Grace Hopper", title: "Babbage's notes", permissions: ["read"] };
     const app = await desktop({

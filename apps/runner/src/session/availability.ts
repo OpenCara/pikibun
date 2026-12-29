@@ -18,11 +18,11 @@ import type { WorkspaceMemoryPrompt } from "../../../../packages/shared/src/work
 import { agentToolGroup } from "../../../../packages/shared/src/workspace-agents.js";
 
 function ownerGroupRefusal(tool: string, group: string): string {
-  return `${tool} isn't among the tools of this session's owner (${group}). Workspace owners and admins choose each member's tools under Settings → Workspaces → Tool groups. Nothing ran.`;
+  return `${tool} isn't among the tools of this session's owner (${group}). Workspace owners and admins choose each member's tools under Workspaces → the workspace → Tools → Who can use what. Nothing ran.`;
 }
 
 function agentRefusal(tool: string, agent: string): string {
-  return `${tool} isn't among the tools of ${agent}, the workspace's agent this session was started as. Workspace owners and admins choose an agent's tools under Settings → Workspaces → Agents, for sessions started after. Nothing ran.`;
+  return `${tool} isn't among the tools of ${agent}, the workspace's agent this session was started as. Workspace owners and admins choose an agent's tools under Workspaces → the workspace → Agents, for sessions started after. Nothing ran.`;
 }
 
 export interface ToolAvailabilityOptions {
@@ -169,7 +169,7 @@ export class ToolAvailability {
     }
     const group = await this.memberToolGroup(senderId);
     if (!group?.off.includes(tool)) return;
-    throw new RunnerError(403, `${tool} isn't among the tools of the person who sent this message (${group.name}): a message runs only the tools both its sender and the session's owner have. Workspace owners and admins choose each member's tools under Settings → Workspaces → Tool groups. Nothing ran.`);
+    throw new RunnerError(403, `${tool} isn't among the tools of the person who sent this message (${group.name}): a message runs only the tools both its sender and the session's owner have. Workspace owners and admins choose each member's tools under Workspaces → the workspace → Tools → Who can use what. Nothing ran.`);
   }
 
   async skillsListed(): Promise<boolean> {
@@ -217,6 +217,6 @@ export class ToolAvailability {
     if (group?.off.includes(tool)) throw new RunnerError(403, ownerGroupRefusal(tool, group.name));
     const defined = this.options.definitions().find(item => item.name === tool);
     const extensions = defined ? [...defined.extensions] : sessionToolExtensions(tool).map(item => item.source);
-    throw new RunnerError(403, `${tool} is turned off in this workspace${extensions.length ? ` (${extensions.join(", ")})` : ""}. Its owners and admins add it under Settings → Workspaces → Extensions.`);
+    throw new RunnerError(403, `${tool} is turned off in this workspace${extensions.length ? ` (${extensions.join(", ")})` : ""}. Its owners and admins add it under Workspaces → the workspace → Tools → Extensions.`);
   }
 }

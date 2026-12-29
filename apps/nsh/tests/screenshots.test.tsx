@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
-import { server, signedIn } from "./fixtures";
-import { atWork, everything } from "./work-fixtures";
+import { ORIGIN, server, signedIn, workspace } from "./fixtures";
+import { atWork, everything, team } from "./work-fixtures";
 
 const out = ".nsh/screenshots";
 
@@ -65,7 +65,7 @@ test("work, on a desktop and a phone", async () => {
 
 test("a session, beside its work and on a phone", async () => {
   const app = await open("../TestApp.tsx", { network: atWork(), storage: signedIn, platform: "macos", width: 1360, height: 860 });
-  await app.press("id:turn-open-s1");
+  await app.press("id:session-row-s1");
   await app.waitFor("id:review-file:src/auth/login.ts");
   await app.setColorScheme("light");
   await shot(app, "desktop-session-work");
@@ -87,4 +87,37 @@ test("a session, beside its work and on a phone", async () => {
   await phone.press("id:stage-tab-changes");
   await phone.waitFor("id:panel-changes");
   await shot(phone, "phone-session-changes");
+});
+
+test("a workspace, and the list of them", async () => {
+  const people = { [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", displayName: "Ada Lovelace", githubLogin: "ada", role: "owner", devices: 2, you: true }, { userId: "u2", displayName: "Grace Hopper", role: "member", devices: 1 }] } },
+    [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, room: true }, { ...team, room: true }] } } };
+  const app = await open("../TestApp.tsx", { network: everything(people), storage: signedIn, platform: "macos", width: 1360, height: 860 });
+  await app.press("id:place-w1");
+  await app.press("id:workspace-tabs-people");
+  await app.waitFor("text:Grace Hopper");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-workspace-people");
+  await app.press("id:workspace-tabs-tools");
+  await app.waitFor("id:workspace-tab-sources");
+  await app.setColorScheme("dark");
+  await shot(app, "desktop-workspace-tools-dark");
+  await app.press("id:place-more");
+  await app.press("id:open-workspaces");
+  await app.waitFor("id:workspaces-page");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-workspaces");
+  app.dispose();
+
+  const phone = await open("../TestApp.tsx", { network: everything(people), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
+  await phone.waitFor("id:bottom-bar");
+  await phone.setColorScheme("light");
+  await shot(phone, "phone-work");
+  await phone.press("id:open-workspaces");
+  await phone.waitFor("id:workspaces-page");
+  await shot(phone, "phone-workspaces");
+  await phone.press("id:workspace-row-w1");
+  await phone.press("id:workspace-tabs-people");
+  await phone.waitFor("text:Grace Hopper");
+  await shot(phone, "phone-workspace");
 });

@@ -15,7 +15,6 @@ import type { SectionProps } from "./parts";
 import { Profile } from "./Profile";
 import { searchSettings, type SettingsResult, type SettingsTarget } from "./search";
 import { ThisComputer } from "./ThisComputer";
-import { Workspaces } from "./Workspaces";
 
 export type { SettingsTarget } from "./search";
 
@@ -33,7 +32,7 @@ export interface SettingsSection {
   Component: (props: SectionProps) => JSX.Element;
 }
 
-type SectionId = "profile" | "notifications" | "hosts" | "workspaces" | "desktop" | "appearance";
+type SectionId = "profile" | "notifications" | "hosts" | "desktop" | "appearance";
 
 const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[] = [
   { id: "profile", icon: "user", scope: "server", Component: Profile,
@@ -43,7 +42,6 @@ const sectionList: (Omit<SettingsSection, "label" | "id"> & { id: SectionId })[]
   { id: "hosts", icon: "server", scope: "server", Component: Hosts,
     keywords: ["Pair a host", "Shared with you", "Trust with my account", "Trust with my tokens", "Host sharing", "Host configuration", "Command time limit", "Sessions on the host", "Compaction",
       "Host admins", "Host command access", "Host models", "Host extensions", "Revoke host"] },
-  { id: "workspaces", icon: "users", scope: "server", Component: Workspaces, keywords: ["New workspace", "Deleted workspaces"] },
   { id: "desktop", icon: "monitor", scope: "device", desktop: true, Component: ThisComputer,
     keywords: [computerTitle, "Add a host", "Pair this computer", "Sandbox", "WSL", "Models offered", "Sign Pi in to a provider", "Pikibun's command", "Command updates"] },
   { id: "appearance", icon: "palette", scope: "device", Component: Appearance,

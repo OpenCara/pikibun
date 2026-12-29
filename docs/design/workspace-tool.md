@@ -95,7 +95,7 @@ button is. The `workspace` tool lets the agent make the change, within the same 
       to the version a person chose, so an update is a person's decision too. Allowing "the same integrity" would
       allow nothing more than the exact-source rule does, since a different version never has the same digest.
 
-    The refusal names the page (**Settings → Workspaces →** the workspace **→ Extensions**) so the agent tells the
+    The refusal names the page (**Workspaces →** the workspace **→ Tools → Extensions**) so the agent tells the
     person rather than looks for another way. `remove_extension` runs no new code, so this rule doesn't apply to it (decision 13 refuses removing a guard).
 
     The other actions were read for the same hole when this was added. None adds code or a remote MCP server: the
@@ -109,7 +109,7 @@ button is. The `workspace` tool lets the agent make the change, within the same 
 
 13. **Remote context and guards are a person's.** Two settings changes reach every session as surely as new code
     does, so `set_extension` and `remove_extension` refuse them before calling the route, with the same pointer to
-    **Settings → Workspaces →** the workspace **→ Extensions** ("A person decides this ... in the app's settings: tell
+    **Workspaces →** the workspace **→ Tools → Extensions** ("A person decides this ... in the app's settings: tell
     them so, and don't try another way"):
     - **A new remote context page** (`403 context_url_not_listed`, `requireListedContextUrls`). `piki:context-files`
       fetches each `https://` entry of its `context-files` setting into the system prompt of every session, so a URL

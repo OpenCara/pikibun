@@ -30,7 +30,7 @@ device's. On wider windows the list is Settings' own sidebar, and each page is t
 The section IDs, and so the addresses (`#/settings/desktop`, `#/settings/self-host`), are unchanged; This Mac's
 section is now titled **Local hosts**, since its group's heading already says whose it is, and **Hosts** under the
 server stays the server's list of every host you own. Profile's **Servers** and **This app** rows stay in Profile:
-they are about the accounts this app signs in with, and reach Profile from the sidebar's identity button.
+they are about the accounts this app signs in with, and reach Profile from the badge at the end of the bar at the top.
 
 ## Hosts on this computer
 

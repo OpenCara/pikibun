@@ -82,7 +82,7 @@ network, link, relays and export.
 
 The app's handling of a personal workspace applies again: the first place in the sidebar, sudo's password box, the
 chats on a host that install what it lacks, and the host's sharing list. A new session there always runs on the host,
-with no sandbox to choose and no workspace settings to open. **Settings → Workspaces** leaves it out, since nothing of
+with no sandbox to choose and no workspace settings to open. **Workspaces** leaves it out, since nothing of
 it is set there.
 
 ## What it isn't
