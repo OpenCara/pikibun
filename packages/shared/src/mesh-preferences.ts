@@ -80,7 +80,7 @@ export function chatDefault(value: unknown): ChatDefault | undefined {
     ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}) };
 }
 
-export const EVERYTHING_ASIDE = "all";
+export const ASIDE_BEFORE = "before";
 const ASIDE_NAME = /^[A-Za-z0-9._-]{1,120}$/;
 
 export function asideValue(value: unknown): Record<string, string> | undefined {
@@ -91,16 +91,15 @@ export function asideValue(value: unknown): Record<string, string> | undefined {
   return Object.fromEntries(entries.sort(([left], [right]) => (left < right ? -1 : 1))) as Record<string, string>;
 }
 
-export function putAside(kept: Readonly<Record<string, string>>, name: string, at: string): Record<string, string> {
-  if (name === EVERYTHING_ASIDE) return { [EVERYTHING_ASIDE]: at };
-  const { [EVERYTHING_ASIDE]: every, ...others } = { ...kept, [name]: at };
+export function putAside(kept: Readonly<Record<string, string>>, items: Readonly<Record<string, string>>): Record<string, string> {
+  const { [ASIDE_BEFORE]: before, ...others } = { ...kept, ...items };
   const newest = Object.entries(others).sort(([, left], [, right]) => (left > right ? -1 : left < right ? 1 : 0));
   const most = preferenceLimits.aside - 1;
-  const before = [every, newest[most]?.[1]].filter(item => item !== undefined).sort().at(-1);
-  return { ...Object.fromEntries(newest.slice(0, most)), ...(before ? { [EVERYTHING_ASIDE]: before } : {}) };
+  const oldest = [before, newest[most]?.[1]].filter(item => item !== undefined).sort().at(-1);
+  return { ...Object.fromEntries(newest.slice(0, most)), ...(oldest ? { [ASIDE_BEFORE]: oldest } : {}) };
 }
 
-export const isAside = (kept: Readonly<Record<string, string>>, name: string, at: string): boolean => at <= (kept[name] ?? "") || at <= (kept[EVERYTHING_ASIDE] ?? "");
+export const isAside = (kept: Readonly<Record<string, string>>, name: string, at: string): boolean => at <= (kept[name] ?? "") || at <= (kept[ASIDE_BEFORE] ?? "");
 
 export function preferenceValue(name: PreferenceName, value: unknown): PreferenceValue | null | undefined {
   if (value === null) return null;

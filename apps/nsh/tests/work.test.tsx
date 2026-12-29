@@ -80,14 +80,63 @@ describe("Work", () => {
     expect(app.shows("id:turn-session:s1")).toBe(true);
   });
 
-  test("everything but what must be answered is put aside at once", async () => {
-    const app = await start();
-    await app.waitFor("id:turn-session:s1");
+  test("everything listed but what must be answered is put aside at once, and what was put aside before stays so", async () => {
+    const newer = { ...done, id: "s8", title: "Rename the flag", activityAt: ago(2) };
+    const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, asks, failed, newer] } } });
+    await app.press("id:turn-aside-s8");
+    await app.waitUntil(() => !app.shows("id:turn-session:s8"));
     await app.press("id:work-aside-all");
     await app.waitUntil(() => !app.shows("id:turn-session:s1") && !app.shows("id:turn-session:s5"));
+    expect(app.shows("id:turn-session:s8")).toBe(false);
     expect(app.shows(`id:turn-mention:${mention.messageId}`)).toBe(false);
     for (const stays of ["session:s4", `request:w1:${request.person}`, `offer:w2:${offer.id}`]) expect(app.shows(`id:turn-${stays}`)).toBe(true);
-    expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { all: mention.at } });
+    expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { s8: newer.activityAt, s1: done.activityAt, s5: failed.activityAt, [mention.messageId]: mention.at } });
+  });
+
+  test("putting all aside in one workspace leaves the others' waiting", async () => {
+    const more = ["s8", "s9"].map(id => ({ ...done, id, title: `Task ${id}` }));
+    const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, failed, ...more] } } });
+    await app.waitFor("id:turn-session:s9");
+    await app.press("id:work-place");
+    await pick(app, "Analytical Engine");
+    await app.press("id:work-aside-all");
+    await app.waitFor("id:your-turn");
+    await app.waitUntil(() => !app.shows("id:turn-session:s1"));
+    expect(Object.keys(bodies(app, "PUT", "/api/me/preferences").at(-1).aside).sort()).toEqual(["s1", "s5", "s8", "s9"]);
+    await app.press("id:work-place");
+    await pick(app, "All workspaces");
+    await app.waitFor(`id:turn-mention:${mention.messageId}`);
+  });
+
+  test("an answer that names someone tells them, as the room's own chat box does", async () => {
+    const app = await start({
+      [`GET ${ORIGIN}/api/workspaces/w2/agents`]: { body: { agents: [{ name: "reviewer", description: "", instructions: "Review.", digest: "d", runs: [] }], admin: true } },
+      [`GET ${ORIGIN}/api/workspaces/w2/members`]: { body: { members: [{ userId: "u1", displayName: "Ada Lovelace", githubLogin: "ada", role: "owner" }, { userId: "u3", displayName: "Carol", role: "member" }] } },
+      [`POST ${ORIGIN}/api/workspaces/w2/room/messages`]: { body: { message: {} } },
+    });
+    await app.press(`id:turn-reply-${mention.messageId}`);
+    await app.type(`id:turn-${mention.messageId}-input`, "@Carol can you take this? @reviewer isn't started.");
+    await app.press(`id:turn-${mention.messageId}-send`);
+    await app.waitUntil(() => bodies(app, "POST", "/api/workspaces/w2/room/messages").length === 1);
+    const [said] = bodies(app, "POST", "/api/workspaces/w2/room/messages");
+    expect([said.people, said.agents]).toEqual([["u3"], undefined]);
+  });
+
+  test("every offer can be refused, and says how that is undone", async () => {
+    const offers = [offer, { ...offer, id: "b".repeat(43), kind: "database", name: "a host for the workspace's database" }];
+    const app = await start({
+      [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [], requests: [], offers } },
+      ...Object.fromEntries(offers.map(item => [`PUT ${ORIGIN}/api/workspaces/w2/offers/${item.id}`, { body: { told: [] } }])),
+    });
+    const said: string[] = [];
+    app.onDialog(dialog => { said.push(dialog.message ?? ""); return "Refuse"; });
+    for (const item of offers) {
+      await app.press(`id:turn-disallow-${item.id}`);
+      await app.waitUntil(() => bodies(app, "PUT", `/api/workspaces/w2/offers/${item.id}`).length === 1);
+      expect(bodies(app, "PUT", `/api/workspaces/w2/offers/${item.id}`)).toEqual([{ answer: "disallowed" }]);
+    }
+    expect(said[0]).toContain("has to take the offer back and make it again");
+    expect(said[1]).toContain("still choose it on its page");
   });
 
   test("a mention is answered in its room, a request and an offer where they are", async () => {

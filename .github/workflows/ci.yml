@@ -360,6 +360,7 @@ jobs:
           tests/mesh-sessions.test.ts
           tests/mesh-templates.test.ts
           tests/mesh-transport.test.ts
+          tests/mesh-waiting.test.ts
           tests/mesh-workspace-relays.test.ts
           tests/mesh.test.ts
           tests/private-file.test.ts

@@ -7,7 +7,7 @@ import { session } from "../lib/auth";
 import type { PageRoute } from "../lib/page";
 import { createAction } from "../lib/resource";
 import { maySetAside, useWork, waited } from "../lib/work";
-import { sessionStatus, type SessionRecord } from "../shared";
+import { sessionStatus, type SessionRecord, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Button, Chip, Feedback, phoneWidth, Picker, RowMenu, rowPress, StatusDot, TurnCount } from "../ui";
 import { sessionOwnerLabel } from "./SessionList";
@@ -42,13 +42,13 @@ function Heading(props: { title: string; count?: number; trailing?: JSX.Element 
   );
 }
 
-function PutAllAside() {
+function PutAllAside(props: { items: readonly YourTurn[] }) {
   const work = useWork();
   const action = createAction();
   return (
-    <If when={work.work().yours.filter(item => maySetAside(item) && work.listed(item.workspaceId)).length > 2}>
+    <If when={props.items.filter(maySetAside).length > 2}>
       <If when={action.error()}><Feedback error={action.error()} /></If>
-      <Button small variant="ghost" label="Put all aside" testID="work-aside-all" disabled={action.busy()} onPress={() => void action.run(() => work.putEverythingAside())} />
+      <Button small variant="ghost" label="Put all aside" testID="work-aside-all" disabled={action.busy()} onPress={() => void action.run(() => work.putAside(untracked(() => props.items)))} />
     </If>
   );
 }
@@ -56,11 +56,12 @@ function PutAllAside() {
 export function YourTurnLead(props: WorkPlaces & { menu: SessionMenu }) {
   const work = useWork();
   const now = createNow();
+  const items = computed(() => work.work().yours.filter(item => work.listed(item.workspaceId)));
   return (
     <If when={work.count() > 0}>
       <View testID="your-turn" style={{ gap: 8, paddingBottom: 16 }}>
-        <Heading title="Your turn" count={work.count()} trailing={<PutAllAside />} />
-        <YourTurnList most={TURNS_ON_PHONE} items={work.work().yours.filter(item => work.listed(item.workspaceId))} now={now()} menu={props.menu} openSession={props.openSession} openRoom={props.openRoom} go={props.go} />
+        <Heading title="Your turn" count={work.count()} trailing={<PutAllAside items={items()} />} />
+        <YourTurnList most={TURNS_ON_PHONE} items={items()} now={now()} menu={props.menu} openSession={props.openSession} openRoom={props.openRoom} go={props.go} />
       </View>
     </If>
   );
@@ -91,7 +92,7 @@ export function Work(props: WorkPlaces & { compose: JSX.Element; notices?: JSX.E
       <If when={!data.sessionsLoading() && (data.sessions().length > 0 || work.count() > 0)}>
         <View testID="your-turn" style={{ gap: 10 }}>
           <Heading title="Your turn" count={yours().length} trailing={<>
-            <If when={shown() === EVERYWHERE}><PutAllAside /></If>
+            <PutAllAside items={yours()} />
             <If when={data.workspaces().length > 1}>
               <Picker<string> title="Show work in" value={shown()} onSelect={value => place.set(value)} placement="bottom" options={choices()}
                 trigger={<Chip small testID="work-place" label={choices().find(item => item.value === shown())!.label} />} />

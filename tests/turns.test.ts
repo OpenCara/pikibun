@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mentionsWaiting, type Waiting } from "../packages/client/src/mesh-waiting.js";
 import { sessionTurn, workOf } from "../packages/client/src/turns.js";
-import { EVERYTHING_ASIDE, isAside, preferenceLimits, preferenceValue, putAside } from "../packages/shared/src/mesh-preferences.js";
+import { ASIDE_BEFORE, isAside, preferenceLimits, preferenceValue, putAside } from "../packages/shared/src/mesh-preferences.js";
 import type { SessionRecord } from "../packages/shared/src/types.js";
 import type { RoomMessage } from "../packages/shared/src/workspace-room.js";
 
@@ -24,7 +24,7 @@ test("whose turn a session is follows what it does, whose it is, and whether it 
     assert.equal(turn({ activity, activityAt: at(5), status: "archived" }), "rest");
     assert.equal(turn({ activity, activityAt: at(5) }, { s: at(5) }), "rest");
     assert.equal(turn({ activity, activityAt: at(6) }, { s: at(5) }), "yours", "it stops again, so it waits again");
-    assert.equal(turn({ activity, activityAt: at(5) }, { [EVERYTHING_ASIDE]: at(5) }), "rest");
+    assert.equal(turn({ activity, activityAt: at(5) }, { [ASIDE_BEFORE]: at(5) }), "rest");
   }
   assert.equal(turn({ activity: "waiting", activityAt: at(5) }, { s: at(5) }), "yours", "a prompt is answered, not put aside");
   assert.equal(turn({ activity: "done", activityAt: at(5), nextScheduledAt: at(50) }), "rest");
@@ -61,9 +61,13 @@ test("what was put aside is a bounded preference, and stays aside once the list 
   }
   let kept: Record<string, string> = {};
   const time = (index: number) => new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString();
-  for (let index = 0; index < preferenceLimits.aside + 50; index++) kept = putAside(kept, `s${index}`, time(index));
+  for (let index = 0; index < preferenceLimits.aside + 50; index++) kept = putAside(kept, { [`s${index}`]: time(index) });
   assert.ok(preferenceValue("aside", kept));
   for (const index of [0, 49, 51, preferenceLimits.aside + 49]) assert.ok(isAside(kept, `s${index}`, time(index)), `s${index}`);
   assert.equal(isAside(kept, "s60", time(300)), false);
-  assert.deepEqual(putAside(kept, EVERYTHING_ASIDE, time(900)), { [EVERYTHING_ASIDE]: time(900) });
+  assert.deepEqual(putAside({ late: at(5) }, { a: at(1), b: at(2) }), { late: at(5), a: at(1), b: at(2) }, "putting several aside keeps what was put aside before, newer than them or not");
+  const many = Object.fromEntries(Array.from({ length: preferenceLimits.aside + 20 }, (_, index) => [`m${index}`, time(index)]));
+  const all = putAside({ late: time(900) }, many);
+  assert.ok(preferenceValue("aside", all));
+  for (const [name, when] of [...Object.entries(many), ["late", time(900)] as const]) assert.ok(isAside(all, name, when), name);
 });

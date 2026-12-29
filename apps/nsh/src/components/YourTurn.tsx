@@ -8,8 +8,10 @@ import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
 import type { WorkspaceTab } from "../lib/settings-tabs";
+import { mentionsIn, roomHandles, type RoomMember } from "../lib/room";
 import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { plainWords, useWork, waited } from "../lib/work";
+import type { WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import type { AssignableWorkspaceRole } from "../../../../packages/shared/src/types";
 import { pullRequestStateLabels, segment, shortId, type WaitingOfferKind, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
@@ -52,7 +54,7 @@ export function YourTurnList(props: TurnListProps) {
   const all = signal(false);
   const work = useWork();
   const setting = createAction();
-  const putAside = (item: YourTurn) => void setting.run(() => work.putAside(item));
+  const putAside = (item: YourTurn) => void setting.run(() => work.putAside([item]));
   const shown = () => (all() ? props.items : props.items.slice(0, props.most));
   const more = () => props.items.length - shown().length;
   return (
@@ -195,6 +197,12 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   );
 }
 
+async function named(base: string, message: string): Promise<string[]> {
+  const { api } = session();
+  const [{ agents }, { members }] = await Promise.all([api<WorkspaceAgentList>(`${base}/agents`), api<{ members: RoomMember[] }>(`${base}/members`)]);
+  return mentionsIn(message, roomHandles(agents, members)).people;
+}
+
 function MentionTurn(props: TurnProps & { item: Of<"mention"> }) {
   const work = useWork();
   const mention = () => props.item.mention;
@@ -215,7 +223,10 @@ function MentionTurn(props: TurnProps & { item: Of<"mention"> }) {
           hint="Everyone in the room reads it. To give an agent a task, write in the room itself"
           send={async (message, request) => {
             if (id?.request !== request) id = { request, message: randomToken(16) };
-            await session().api(`/api/workspaces/${segment(props.item.workspaceId)}/room/messages`, { method: "POST", body: { id: id.message, text: message, replyTo: mention().messageId } });
+            const { api } = session();
+            const base = `/api/workspaces/${segment(props.item.workspaceId)}`;
+            const people = message.includes("@") ? await named(base, message) : [];
+            await api(`${base}/room/messages`, { method: "POST", body: { id: id.message, text: message, replyTo: mention().messageId, ...(people.length ? { people } : {}) } });
           }}
           onDone={() => { work.sent(untracked(() => props.item)); void work.refresh(); }} />
       </If>
@@ -256,7 +267,8 @@ function OfferTurn(props: TurnProps & { item: Of<"offer"> }) {
   const place = usePlace(() => props.item.workspaceId);
   const kind = () => offers[offer().kind];
   const answer = async (value: "accepted" | "disallowed") => {
-    if (value === "disallowed" && !await confirm({ title: `Refuse ${offer().name}?`, confirmLabel: "Refuse", destructive: true, message: `${place()} doesn't use it. An owner or admin can accept it later, in the workspace's settings.` })) return;
+    if (value === "disallowed" && !await confirm({ title: `Refuse ${offer().name}?`, confirmLabel: "Refuse", destructive: true, message: kind().tab ? `It leaves this list, and ${place()} doesn't use it. You can still choose it on its page.`
+        : `${place()} doesn't use it. To change that later, ${offer().memberName} has to take the offer back and make it again.` })) return;
     await action.run(async () => {
       await session().api(`/api/workspaces/${segment(props.item.workspaceId)}/offers/${segment(offer().id)}`, { method: "PUT", body: { answer: value } });
       await work.refresh();
@@ -269,8 +281,8 @@ function OfferTurn(props: TurnProps & { item: Of<"offer"> }) {
         <If when={!kind().tab}
           else={<Button small variant="turn" label="Look at it" testID={`turn-look-${offer().id}`} onPress={() => props.go({ name: "settings", section: "workspaces", id: props.item.workspaceId, tab: kind().tab! })} />}>
           <Button small variant="turn" label="Accept" testID={`turn-accept-${offer().id}`} busy={action.busy()} onPress={() => void answer("accepted")} />
-          <Button small variant="ghost" label="Refuse" testID={`turn-disallow-${offer().id}`} disabled={action.busy()} onPress={() => void answer("disallowed")} />
         </If>
+        <Button small variant="ghost" label="Refuse" testID={`turn-disallow-${offer().id}`} disabled={action.busy()} onPress={() => void answer("disallowed")} />
       </Actions>
       <Feedback error={action.error()} />
     </Frame>

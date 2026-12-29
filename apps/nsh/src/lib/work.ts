@@ -1,5 +1,5 @@
 import { cleanup, computed, context, signal, untracked, type Accessor } from "nsh";
-import { EVERYTHING_ASIDE, putAside, type Preferences } from "../../../../packages/shared/src/mesh-preferences";
+import { putAside, type Preferences } from "../../../../packages/shared/src/mesh-preferences";
 import { workOf, type Waiting, type Work, type YourTurn } from "../shared";
 import type { AppData } from "./app-data";
 import { session } from "./auth";
@@ -13,8 +13,7 @@ export interface WorkData {
   count: Accessor<number>;
   aside: Accessor<Aside>;
   followAside: (value: Aside | null | undefined) => void;
-  putAside: (item: YourTurn) => Promise<void>;
-  putEverythingAside: () => Promise<void>;
+  putAside: (items: readonly YourTurn[]) => Promise<void>;
   sent: (item: YourTurn) => void;
   refresh: () => Promise<void>;
 }
@@ -62,13 +61,9 @@ export function createWork(data: AppData): WorkData {
     count: computed(() => found().yours.filter(item => listed(item.workspaceId)).length),
     aside,
     followAside(value) { if (!writing) aside.set(value ?? {}); },
-    async putAside(item) {
-      const name = asideName(item);
-      if (name) await keep(putAside(untracked(aside), name, item.at));
-    },
-    async putEverythingAside() {
-      const latest = untracked(() => found().yours.filter(item => maySetAside(item) && listed(item.workspaceId))).map(item => item.at).sort().at(-1);
-      if (latest) await keep(putAside(untracked(aside), EVERYTHING_ASIDE, latest));
+    async putAside(items) {
+      const named = items.filter(maySetAside).flatMap(item => { const name = asideName(item); return name ? [[name, item.at] as const] : []; });
+      if (named.length) await keep(putAside(untracked(aside), Object.fromEntries(named)));
     },
     sent(item) {
       const name = asideName(item);

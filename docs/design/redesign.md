@@ -74,16 +74,18 @@ sidebar stays until step 3 and 4 replace it, with a row for Work that says how m
 - **Since when** is new in a host's answer: it keeps when a session's activity changed (`activityAt`), and says it to an
   app that asks for `times`, since an older app refuses an answer with a field it doesn't know.
 - **Putting aside** holds until the session stops again: what is kept is the time it stopped at, in a [private
-  preference](mesh-preferences.md) that every device of the person shares. **Put all aside** keeps one time for
-  everything, and leaves what must be answered.
+  preference](mesh-preferences.md) that every device of the person shares. **Put all aside** does it for each thing
+  listed, in the workspace shown, and leaves what must be answered.
 - **What waits beside sessions** is `GET /api/waiting` (`packages/client/src/mesh-waiting.ts`). A mention waits until you
   write in that room again, whether as a reply or not, or put it aside. For an owner or admin, so do requests to join
   and offers. A host or a room that is slow to answer holds up nothing: it is left out until it answers.
 - **An answer is given in the row**, sent with the model the session already uses. A password for sudo isn't: the row
   opens the session, where the whole command is shown beside the prompt.
 - **Offers are accepted here**, which the app had no place for except MCP servers. Where an offer needs more than a
-  sentence to judge (an MCP server, the workspace's database), the row leads to its page.
+  sentence to judge (an MCP server, the workspace's database), the row leads to its page. Each can be refused in its row.
+  A refused offer is accepted again on its page where it has one; otherwise its member takes it back and offers it anew.
 - **A hidden workspace** is left out of Work, and is shown when it is picked.
+- **An answer that names people tells them**, as the room's own chat box does.
 - **A mention answered from Work starts no agent**, even where the answer names one. The chat box says so, and that the
   room is where to give an agent a task.
 
