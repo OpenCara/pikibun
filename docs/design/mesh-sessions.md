@@ -229,6 +229,12 @@ The record holds three more things, which a session's summary carries to every m
 - **The pull request it opened.** Where a push of the session's opened a pull request on github.com, or found the
   open one of its branch, the host keeps its address and number, and asks GitHub what became of it at most every
   five minutes while it is open, when the workspace's sessions are listed: a draft, open, merged or closed.
+  A pull request opened without `git_push` (with `gh`, `glab` or `az`, or on the forge's own page, after a plain
+  `git push`) is found by the session's own branch, which no other session has: while the session has no open one,
+  the host asks each of the workspace's repositories it holds a credential for, when the sessions are listed, once
+  after each change of the session's activity and every five minutes while it works. An open one is taken before a
+  merged or closed one, and one from a fork never. A session whose activity last changed over a week before the
+  host started isn't asked about until it changes again.
 - **Which session started it**, for one an agent or a schedule started.
 
 A session is also started **from another's conversation**: a request to start one may name a session of the same
@@ -239,7 +245,7 @@ asks must read the first and may start sessions on the host; the new one is thei
 
 - A title costs one call to the session's own model, with the host's sign-in to that provider, and nobody is
   asked first. It was so with a Pikibun server too, whose hosts wrote the titles.
-- A host asks GitHub about a pull request only when someone lists the workspace's sessions, and then at most every
+- A host asks the forge about a pull request only when someone lists the workspace's sessions, and then at most every
   five minutes; a Pikibun server asked on a timer of its own, whoever was looking. So a pull request merged a
   minute ago may still show as open, and one nobody looks at is never asked about.
 - Whoever may read a session and start one on its host may fork it, and reads its conversation up to the entry in a

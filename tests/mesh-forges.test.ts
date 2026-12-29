@@ -114,6 +114,39 @@ const forges: Forge[] = [
     creating: "https://git.example.com/api/v3/repos/acme/widget/pulls", made: { number: 9, html_url: enterprisePage(9), draft: true }, target: body => body.base,
     page: enterprisePage, mark: "acme/widget#", kind: "pull request" },
 ];
+const states: Record<string, Record<"open" | "merged" | "closed", Record<string, unknown>>> = {
+  GitLab: { open: { state: "opened" }, merged: { state: "merged" }, closed: { state: "closed" } },
+  Gitea: { open: { state: "open", merged: false }, merged: { state: "closed", merged: true }, closed: { state: "closed", merged: false } },
+  Bitbucket: { open: { state: "OPEN" }, merged: { state: "MERGED" }, closed: { state: "DECLINED" } },
+  "Azure DevOps": { open: { status: "active" }, merged: { status: "completed" }, closed: { status: "abandoned" } },
+  "GitHub Enterprise": { open: { state: "open", merged_at: null }, merged: { state: "closed", merged_at: "2026-12-01T00:00:00Z" }, closed: { state: "closed", merged_at: null } },
+};
+
+test("on each forge, a branch's pull request is found whatever its state: the open one first, then the newest, and never a fork's", async () => {
+  for (const forge of forges) {
+    const answers: Record<string, { status: number; body?: unknown }> = {};
+    const { fetcher, asked } = standIn(answers);
+    const api = forgeApi(forge.repository, forge.authorization, fetcher)!;
+    const listing = (pulls: (Listed & { state: "open" | "merged" | "closed" })[]) => {
+      const body = forge.listed(pulls) as Record<string, unknown>[] | { values?: Record<string, unknown>[]; value?: Record<string, unknown>[] };
+      const items = Array.isArray(body) ? body : body.values ?? body.value!;
+      items.forEach((item, index) => { Object.assign(item, states[forge.name]![pulls[index]!.state]); });
+      answers[`GET ${forge.listing}*`] = { status: 200, body };
+    };
+    listing([{ number: 8, base: "main", draft: false, fork: true, state: "open" }]);
+    assert.equal(await api.branchPull("step"), null, `${forge.name}: a fork's branch of that name isn't this one`);
+    listing([{ number: 3, base: "main", draft: false, state: "merged" }, { number: 4, base: "main", draft: false, state: "closed" }]);
+    assert.deepEqual(await api.branchPull("step"), { url: forge.page(4), number: 4, state: "closed" }, forge.name);
+    listing([{ number: 5, base: "main", draft: false, state: "merged" }, { number: 4, base: "main", draft: true, state: "open" }]);
+    assert.deepEqual(await api.branchPull("step"), { url: forge.page(4), number: 4, state: "draft" }, forge.name);
+    listing([{ number: 5, base: "main", draft: false, state: "merged" }]);
+    assert.deepEqual(await api.branchPull("step"), { url: forge.page(5), number: 5, state: "merged" }, forge.name);
+    assert.ok(asked.every(call => call.method === "GET"), `${forge.name}: looking changes nothing`);
+    answers[`GET ${forge.listing}*`] = { status: 403, body: { message: "No" } };
+    await assert.rejects(api.branchPull("step"), (error: unknown) => error instanceof RunnerError && error.status === 403, forge.name);
+  }
+});
+
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const conflict = (pattern: RegExp) => (error: unknown) => error instanceof RunnerError && error.status === 409 && pattern.test(error.message);
 
