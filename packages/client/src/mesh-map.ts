@@ -256,6 +256,7 @@ gone("GET", `${S}/backups/:backup/download`, "Downloading a session's backup", "
 host("POST", `${S}/backups/:backup/restore`, "A session made again from a backup, on the host the first is on or another");
 const room = "The messages of a workspace's room, kept by its host, each with how the threads of the agents it mentions go";
 host("GET POST", `${W}/room/messages`, room, true);
+host("GET PUT", `${W}/room/storage`, "How the host that keeps a workspace's room keeps it: how much, and whether the messages' text is encrypted there, which owners and admins choose", true);
 host("PATCH DELETE", `${W}/room/messages/:message`, "Changing a message's text, and deleting it", true);
 host("POST", `${W}/room/messages/:message/threads/:agent`, "Starting the thread of an agent a message mentions, by its author, where it didn't start: on the host the message names, or on another it then names", true);
 host("GET", `${S}/reply`, "The start of a session's last reply, read from its view in brief", true);

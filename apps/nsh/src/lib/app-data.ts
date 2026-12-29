@@ -1,9 +1,10 @@
-import { cleanup, computed, context, signal, Storage, untracked, type Accessor } from "nsh";
+import { cleanup, computed, context, effect, signal, Storage, untracked, type Accessor } from "nsh";
 import {
   chatPreference, parseChatPreference, segment, type ChatPreference, type ChatSelection, type ConnectorInfo, type SessionActivity,
   type SessionRecord, type Workspace,
 } from "../shared";
 import { session } from "./auth";
+import { keptRooms } from "./kept-lists";
 import { sharePreference } from "./preferences";
 import { createResource, refreshWhenTold } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
@@ -101,6 +102,12 @@ export function createAppData(): AppData {
   const stopListening = untracked(session).mesh.onSessions?.(refreshWhenTold(sessions.refresh));
   if (stopListening) cleanup(stopListening);
   const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces", undefined, { kept: true });
+  effect(() => {
+    const listed = workspaces.data()?.workspaces;
+    if (!listed) return;
+    const roomed = listed.filter(item => item.room).map(item => `/api/workspaces/${segment(item.id)}/`);
+    keptRooms.retain(untracked(session).user.id, path => roomed.some(start => path.startsWith(start)));
+  });
   const pendingOrder = signal<readonly string[] | null>(null);
   const pendingHidden = signal<Readonly<Record<string, boolean>>>({});
   const listedWorkspaces = computed(() => {

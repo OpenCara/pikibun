@@ -16,8 +16,9 @@ import { createDraft, forgetSentDraft } from "../lib/drafts";
 import { relativeTime, timestamp } from "../lib/format";
 import { openMessageLink } from "../lib/links";
 import type { PageRoute } from "../lib/page";
+import { keptRooms } from "../lib/kept-lists";
 import { createAction, createResource, refreshWhenTold } from "../lib/resource";
-import { againRoom, changedRoom, followsOn, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
+import { againRoom, changedRoom, followsOn, keptRoom, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
 import { errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Banner, Button, confirm, DropdownMenu, EmptyState, Feedback, FormSheet, IconButton, IdentityBadge, Loading, Small, StatusDot, type MenuAction } from "../ui";
@@ -87,7 +88,10 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
   const { user, mesh } = untracked(session);
   const { base } = untracked(() => ({ base: props.base }));
   const draftId = `room:${untracked(() => props.workspace.id)}`;
-  const page = createResource<RoomView>(() => `${base}/room/messages`, 30_000);
+  const page = createResource<RoomView>(() => `${base}/room/messages`, 30_000, { store: keptRooms, kept: () => `${base}/room/messages ${untracked(() => props.home.device)}`, keeps: keptRoom });
+  const answered = signal(false);
+  effect(() => { if (page.data() && !page.loading() && !page.error()) answered.set(true); });
+  const current = () => answered() && !page.error();
   const members = createResource<{ members: RoomMember[] }>(() => `${base}/members`, 60_000);
   const agentList = createResource<WorkspaceAgentList>(() => `${base}/agents`, 30_000);
   const connections = createConnections(() => `${base}/connectors`);
@@ -246,7 +250,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
       <If when={page.error()}>
         <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
           <Banner testID="room-away" tone="warning" title={shown() ? "These messages may be out of date" : "The room can't be read now"} actions={<Button small variant="outline" label="Try again" onPress={page.refresh} />}>
-            {`${page.error()} ${props.home.name}, ${props.home.yours ? "your host" : `${props.home.owner}'s host`}, keeps this room, and it can be read and written only while that host is on.`}
+            {`${page.error()} ${props.home.name}, ${props.home.yours ? "your host" : `${props.home.owner}'s host`}, keeps this room. ${shown() ? "You can write in it, and see newer messages, once that host is on." : "It can be read and written only while that host is on."}`}
           </Banner>
         </View>
       </If>
@@ -268,12 +272,13 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
           )}>
           {message => (
             <MessageRow message={message()} name={name} grouped={followsOn(message(), previous().get(message().id))} handles={handles()} answers={message().replyTo ? quoted(message().replyTo!) : undefined}
-              menu={menu(message())} you={user.id} busy={acting.busy()} record={id => data.sessions().find(item => item.id === id)} openSession={props.openSession} start={thread => void start(message(), thread)} />
+              current={current()} menu={menu(message())} you={user.id} busy={acting.busy()} record={id => data.sessions().find(item => item.id === id)} openSession={props.openSession} start={thread => void start(message(), thread)} />
           )}
         </List>
       </If>
       <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 }}>
       <View style={{ ...WIDTH, gap: 8 }}>
+        <If when={shown() && !answered() && !page.error()}><Small testID="room-checking">{`Showing what this device kept. Asking ${props.home.name} for newer messages…`}</Small></If>
         <If when={acting.error() || acting.notice()}><Feedback error={acting.error()} notice={acting.notice()} /></If>
         <If when={props.posts} else={<Small testID="room-viewer">You're a viewer of this workspace, so you can read its room but not write in it.</Small>}>
           <If when={stuck()[0]}>
@@ -306,7 +311,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
 }
 
 function MessageRow(props: {
-  message: RoomMessageView; name: (id: string) => string; grouped: boolean; handles: readonly Handle[]; answers?: RoomMessage; menu: (MenuAction | "separator")[]; you: string; busy: boolean;
+  message: RoomMessageView; current: boolean; name: (id: string) => string; grouped: boolean; handles: readonly Handle[]; answers?: RoomMessage; menu: (MenuAction | "separator")[]; you: string; busy: boolean;
   record: (id: string) => SessionRecord | undefined; openSession: (id: string) => void; start: (thread: RoomThreadView) => void;
 }) {
   const author = () => props.name(props.message.author);
@@ -332,7 +337,7 @@ function MessageRow(props: {
           <If when={props.message.editedAt}><Text style={{ fontSize: text.caption, color: palette().muted }}>Edited</Text></If>
         </If>
         <Each of={props.message.threads ?? []} key={thread => thread.agent}>
-          {thread => <ThreadCard thread={thread()} record={props.record(thread().sessionId) ?? thread().record} posted={props.message.at} yours={props.message.author === props.you && !props.message.deletedAt}
+          {thread => <ThreadCard thread={thread()} current={props.current} record={props.record(thread().sessionId) ?? thread().record} posted={props.message.at} yours={props.message.author === props.you && !props.message.deletedAt}
             owner={author()} busy={props.busy} openSession={props.openSession} start={() => props.start(thread())} />}
         </Each>
       </View>
@@ -341,7 +346,7 @@ function MessageRow(props: {
   );
 }
 
-function ThreadCard(props: { thread: RoomThreadView; record?: SessionRecord; posted: string; yours: boolean; owner: string; busy: boolean; openSession: (id: string) => void; start: () => void }) {
+function ThreadCard(props: { thread: RoomThreadView; current: boolean; record?: SessionRecord; posted: string; yours: boolean; owner: string; busy: boolean; openSession: (id: string) => void; start: () => void }) {
   const status = () => threadStatus(props.thread, props.record, props.posted);
   const finished = () => props.record?.activity === "done" || props.record?.activity === "failed" || props.record?.activity === "idle";
   const reply = createResource<{ text: string | null }>(() => (finished() ? `/api/sessions/${segment(props.thread.sessionId)}/reply` : null));
@@ -364,7 +369,7 @@ function ThreadCard(props: { thread: RoomThreadView; record?: SessionRecord; pos
           </View>
         )}
       </If>
-      <If when={status().startable}>
+      <If when={props.current && status().startable}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, minWidth: 0, fontSize: text.small, color: palette().muted }}>{props.thread.error ?? (props.yours ? "The app stopped before this thread started." : `Only ${props.owner} can start it.`)}</Text>
           <If when={props.yours}><Button small variant="outline" label="Start" testID={`room-thread-start-${props.thread.sessionId}`} busy={props.busy} onPress={props.start} /></If>

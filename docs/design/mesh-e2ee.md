@@ -24,7 +24,7 @@ already, by its design ([decision 9](mesh.md#decisions)); the gaps are at its ed
 
 | What travels or is kept | How it is protected | Who else learns what |
 |---|---|---|
-| Everything between a device and a host, and between two hosts: session requests, views and watches, logs, codes, credentials passed between trusted hosts, a session's parcel when it moves, lent MCP calls and document reads, credentials serving another host | iroh's QUIC connections (TLS 1.3), each end authenticated by its Ed25519 device key, which iroh proves (`apps/runner/src/mesh/iroh.ts`, `packages/shared/src/mesh-transport.ts`) | A relay forwards packets it can't read or change, and learns who talks to whom, from which address, when and how much ([relays](../relays.md)). Directly connected peers on a LAN or tailnet involve no relay. Each device chooses its relays, and the app names the one carrying each connection to a host (gap 3) |
+| Everything between a device and a host, and between two hosts: session requests, views and watches, [a workspace's room](rooms-and-agents.md#where-it-is-kept), logs, codes, credentials passed between trusted hosts, a session's parcel when it moves, lent MCP calls and document reads, credentials serving another host | iroh's QUIC connections (TLS 1.3), each end authenticated by its Ed25519 device key, which iroh proves (`apps/runner/src/mesh/iroh.ts`, `packages/shared/src/mesh-transport.ts`) | A relay forwards packets it can't read or change, and learns who talks to whom, from which address, when and how much ([relays](../relays.md)). Directly connected peers on a LAN or tailnet involve no relay. Each device chooses its relays, and the app names the one carrying each connection to a host (gap 3) |
 | A browser's connection to a host | The same iroh, in WebAssembly, over a WebSocket to a relay ([mesh-browser.md](mesh-browser.md#relays-a-browser-can-use)) | A browser has no direct path, so a relay always carries it and always learns the metadata |
 | A person's backup: recovery code, logs, private preferences, their hosts' backup keys | Sealed on the device with a passphrase: AES-256-GCM under PBKDF2-HMAC-SHA-256, 600,000 rounds (`packages/shared/src/mesh-backup.ts`) | The account service that keeps it reads its header alone, and can guess passphrases offline |
 | The web page's code, once a browser keeps a signed build | The release key's signature over a manifest of every file, which the service worker checks before it keeps and serves them ([signed web builds](mesh-web-signed.md)) | The site that serves the page can't change it quietly; it can replace the service worker, which the page then reports |
@@ -155,6 +155,9 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      workspace's database is opened again by `keychain off`; on Windows or WSL, with Windows' real data protection
      end to end; and, on macOS, the real keychain keeps, gives back and forgets a key (CI's macOS and Windows jobs
      run it). The Secret Service is checked only where one answers, which CI's Linux runners don't.
+   - **A room's messages** are plain in their database too, unless an owner or admin of the workspace has their text
+     encrypted: with a key of the room's own, in a file the keychain seals
+     ([where a room is kept](rooms-and-agents.md#where-it-is-kept)).
    - **Not covered:** sessions' conversations and files, and the logs, stay plain files for the disk's encryption
      to protect; Pi's own credentials (`~/.pi/agent`) are Pi's; a keychain protects against a disk read elsewhere,
      not against a program running as the same user, which the keychain answers as it answers the host; and the

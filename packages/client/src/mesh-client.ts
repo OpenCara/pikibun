@@ -788,7 +788,7 @@ export class MeshClient {
     return { status: answer.status, body: answer.body };
   }
 
-  async askRoom(workspace: string, action: MeshRoomAction, body?: unknown, options: { timeoutMs?: number; host?: WorkspaceHost } = {}): Promise<{ status: number; body: unknown }> {
+  async askRoom(workspace: string, action: MeshRoomAction, body: unknown, options: { timeoutMs: number; host?: WorkspaceHost }): Promise<{ status: number; body: unknown }> {
     const home = options.host?.device ?? roomHome((await this.#held(workspace)).settings)?.host;
     if (!home) throw new MeshError(404, "This workspace has no room: an owner or admin starts one");
     const host = options.host ?? (await this.hosts(workspace)).find(item => item.device === home);
@@ -796,7 +796,7 @@ export class MeshClient {
     if (!host.address) throw new MeshError(502, `${host.name}, which keeps this workspace's room, hasn't said where it is reached`);
     const { person } = await this.logs.me();
     const answer = await this.endpoint.ask(host.address, { type: "room", person, workspace: await this.logs.current(workspace), action, ...(body === undefined ? {} : { body: true as const }) }, "session",
-      { timeoutMs: options.timeoutMs ?? 20_000, ...(body === undefined ? {} : { body }) });
+      { timeoutMs: options.timeoutMs, ...(body === undefined ? {} : { body }) });
     return { status: answer.status, body: answer.body };
   }
 

@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 301 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 75 are new: 48 the logs', 24 asked of a host, and 3 the device's.
+The table has 303 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 77 are new: 48 the logs', 26 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (103)
 
@@ -111,7 +111,7 @@ The table has 301 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
 | `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
 
-### Asked of a host (117)
+### Asked of a host (119)
 
 | The app asks | What it is |
 |---|---|
@@ -187,6 +187,7 @@ The table has 301 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/sessions/:session/backups` | A session's backups, asked of its owner's hosts |
 | `POST /api/sessions/:session/backups/:backup/restore` | A session made again from a backup, on the host the first is on or another |
 | `GET, POST /api/workspaces/:workspace/room/messages` | The messages of a workspace's room, kept by its host, each with how the threads of the agents it mentions go (new) |
+| `GET, PUT /api/workspaces/:workspace/room/storage` | How the host that keeps a workspace's room keeps it: how much, and whether the messages' text is encrypted there, which owners and admins choose (new) |
 | `PATCH, DELETE /api/workspaces/:workspace/room/messages/:message` | Changing a message's text, and deleting it (new) |
 | `POST /api/workspaces/:workspace/room/messages/:message/threads/:agent` | Starting the thread of an agent a message mentions, by its author, where it didn't start: on the host the message names, or on another it then names (new) |
 | `GET /api/sessions/:session/reply` | The start of a session's last reply, read from its view in brief (new) |

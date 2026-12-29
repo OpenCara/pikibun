@@ -962,7 +962,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   const rooms = createRoomDoor({
-    client, person: async () => (await identity()).person, takesAgents: agentTaken, forget, changed: roomChanged,
+    client, askMs, person: async () => (await identity()).person, takesAgents: agentTaken, forget, changed: roomChanged,
     name: async person => (await client.logs.store.user(person).then(found => found?.settings.name, () => undefined) as string | undefined) || shortId(person),
     async sessions(workspace) {
       const { sessions } = await sessionsOf(workspace, true);
@@ -2212,6 +2212,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       await rooms.choose(held, body.host === null ? null : key(body.host, "A host"));
       return rooms.info(await state(held.id));
     },
+    "GET /api/workspaces/:workspace/room/storage": async ({ params }) => rooms.storage(await state(params.workspace!)),
+    "PUT /api/workspaces/:workspace/room/storage": async ({ params, body }) => rooms.storage(await state(params.workspace!), body.encrypted ?? null),
     "GET /api/workspaces/:workspace/room/messages": async ({ params, query }) => rooms.messages(await state(params.workspace!), query.get("before") === null ? null : roomMessage(query.get("before")!)),
     "POST /api/workspaces/:workspace/room/messages": async ({ params, body }) => rooms.post(await state(params.workspace!), body),
     "PATCH /api/workspaces/:workspace/room/messages/:message": async ({ params, body }) => rooms.edit(await state(params.workspace!), roomMessage(params.message), body.text),

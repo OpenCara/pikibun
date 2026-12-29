@@ -1,5 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
-import { againRoom, changedRoom, followsOn, latestRoom, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown } from "../src/lib/room";
+import { againRoom, changedRoom, followsOn, latestRoom, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, keptRoom } from "../src/lib/room";
 import { threadStatus } from "../src/screens/Room";
 import { host, ORIGIN, server, sessionRecord, signedIn, workspace } from "./fixtures";
 
@@ -92,6 +92,16 @@ describe("what a room's message says", () => {
     expect(read).toEqual(["e", "c"]);
     expect(againRoom(kept, older!, "e").messages.map(item => item.text)).toEqual(["a", "b", "new", "d", "e", "f"]);
     expect(await readAgain(kept, "b", async () => { throw new Error("not asked"); })).toBe(null);
+  });
+
+  test("what a device keeps of a page is its latest messages, with nothing that was only true then", () => {
+    const messages = Array.from({ length: 40 }, (_, index) => ({ id: `m${index}`, author: "u1", at: ago(40 - index), text: "x".repeat(8_000), ...(index === 39 ? { replyTo: "m0", threads: [{ ...thread, state: "not-started" as const, error: "No answer" }] } : {}) }));
+    const kept = keptRoom({ messages, quoted: [], more: false, revision: "r1" });
+    expect(kept.messages.length).toBe(24);
+    expect([kept.messages.at(-1)!.id, kept.more, kept.quoted.map(item => item.id)]).toEqual(["m39", true, ["m0"]]);
+    expect(kept.messages.at(-1)!.threads).toEqual([{ ...thread, state: "unknown" }]);
+    const small = keptRoom({ messages: messages.slice(0, 2), quoted: [], more: false, revision: "r1" });
+    expect([small.messages.length, small.more]).toEqual([2, false]);
   });
 
   test("a thread says how it goes, and can be started only once it surely wasn't", () => {
@@ -248,6 +258,28 @@ describe("a workspace's room", () => {
     expect(app.texts().join(" ")).toContain("It can't be reached. desk, Grace Hopper's host, keeps this room");
   });
 
+  test("is read from what the device kept, at once and while its host is off", async () => {
+    const stopped = { ...talk[1]!, threads: [{ ...thread, state: "not-started" }] };
+    const first = await room({ [`GET ${ROOM}/messages`]: { body: { messages: [talk[0], stopped], quoted: [], more: false, revision: "r1" } } });
+    await first.waitFor("text:Grace Hopper");
+    await first.waitUntil(() => first.storage()["pikibun.keptRooms"]?.includes("The login test fails.") === true);
+    const storage = first.storage();
+    let answer: (value: unknown) => void = () => undefined;
+    const off = await open("../TestApp.tsx", { storage, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ROOM}/messages`]: () => new Promise(done => { answer = done; }) }) });
+    await off.waitFor("text:Grace Hopper");
+    await off.waitFor("id:room-checking");
+    expect(off.texts()).toContain("Showing what this device kept. Asking desk for newer messages…");
+    expect(off.shows(`id:room-thread-start-${thread.sessionId}`)).toBe(false);
+    answer({ status: 502, body: { error: "It can't be reached." } });
+    await off.waitFor("text:These messages may be out of date");
+    expect(off.texts().join(" ")).toContain("You can write in it, and see newer messages, once that host is on.");
+    expect(off.shows("id:room-checking")).toBe(false);
+    expect(off.texts()).toContain("https://ci.example.com/run/7");
+    const left = await open("../TestApp.tsx", { storage, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, id: "w2" }] } } }) });
+    await left.waitFor("id:new-message");
+    await left.waitUntil(() => !left.storage()["pikibun.keptRooms"]?.includes("The login test fails."));
+  });
+
   test("is a page of its own on a phone, with a way back", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, width: 390, height: 844, network: network() });
     await app.press("id:workspace-room-w1");
@@ -351,6 +383,36 @@ describe("a workspace's room in its settings", () => {
     await app.press("id:workspace-room-close");
     await app.waitFor("id:workspace-room-none");
     expect(asked(app, "PUT", ROOM)[1]).toEqual({ host: null });
+  });
+
+  test("says how its host keeps the messages, and lets an owner or admin encrypt them where the host's keychain is on", async () => {
+    let kept = { encrypted: false, keychain: true, messages: 1204, bytes: 2_202_009 };
+    const settings = async (more: Record<string, unknown> = {}, info: Record<string, unknown> = {}) => {
+      const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 900, network: network({ [`GET ${ROOM}/storage`]: () => ({ body: kept }),
+        [`PUT ${ROOM}/storage`]: (request: Asked) => { kept = { ...kept, encrypted: JSON.parse(request.body!).encrypted }; return { body: kept }; }, ...more }, info) });
+      await app.press("id:workspace-options-w1");
+      await app.press("id:workspace-settings-w1");
+      await app.waitFor("id:workspace-room-storage");
+      return app;
+    };
+    const app = await settings();
+    await app.waitUntil(() => app.texts().some(item => item.startsWith("1,204 messages, 2.1 MB. They are plain text in a file on desk's disk.")));
+    await app.press("id:workspace-room-encrypt");
+    await app.waitUntil(() => app.texts().some(item => item.includes("encrypted on desk's disk, with a key its keychain protects")));
+    app.onDialog(dialog => (dialog.title === "Keep the room as plain text?" ? "Stop encrypting" : null));
+    await app.press("id:workspace-room-encrypt");
+    await app.waitUntil(() => asked(app, "PUT", `${ROOM}/storage`).length === 2);
+    expect(asked(app, "PUT", `${ROOM}/storage`)).toEqual([{ encrypted: true }, { encrypted: false }]);
+    kept = { ...kept, encrypted: false, keychain: false };
+    const open2 = await settings();
+    await open2.waitUntil(() => open2.texts().some(item => item.includes("pikibun mesh keychain on")));
+    expect(open2.enabled("id:workspace-room-encrypt")).toBe(false);
+    kept = { ...kept, encrypted: true };
+    const beside = await settings({}, { manages: false });
+    await beside.waitUntil(() => beside.texts().some(item => item.includes("the key lies beside it")));
+    expect(beside.shows("id:workspace-room-encrypt")).toBe(false);
+    const off = await settings({ [`GET ${ROOM}/storage`]: { status: 502, body: { error: "No answer." } } });
+    await off.waitUntil(() => off.texts().some(item => item.startsWith("desk can't be asked now")));
   });
 
   test("isn't offered to members to start", async () => {

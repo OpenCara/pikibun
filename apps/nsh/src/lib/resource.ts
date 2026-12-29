@@ -1,7 +1,7 @@
 import { effect, lifecycle, signal, untracked, type Accessor } from "nsh";
 import { errorMessage, waits } from "../shared";
 import { session } from "./auth";
-import { keepList, keptList } from "./kept-lists";
+import { keptLists, type KeptStore } from "./kept-lists";
 
 export const inBackground = () => untracked(lifecycle) === "background";
 
@@ -16,6 +16,8 @@ export interface Resource<T> {
 
 export interface ResourceOptions<T> {
   kept?: boolean | Accessor<string | null>;
+  store?: KeptStore;
+  keeps?: (value: T) => T;
   held?: boolean;
   complete?: (value: T) => boolean;
   merge?: (next: T, previous: T) => T;
@@ -23,6 +25,7 @@ export interface ResourceOptions<T> {
 
 export function createResource<T>(path: Accessor<string | null>, pollMs?: Accessor<number | undefined> | number, options: ResourceOptions<T> = {}): Resource<T> {
   const data = signal<T | null>(null);
+  const store = options.store ?? keptLists;
   const keptAs = typeof options.kept === "function" ? options.kept : options.kept ? path : () => null;
   const loading = signal(false);
   const error = signal("");
@@ -51,7 +54,7 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
       answeredPath = undefined;
       if (!options.held || !current) data.set(null);
       if (current && keptPath && (first || !options.held)) {
-        void keptList<T>(person, keptPath).then(value => {
+        void store.read<T>(person, keptPath).then(value => {
           if (value !== undefined && previousPath === current && answeredPath !== current && untracked(data) === null) data.set(value);
         });
       }
@@ -76,7 +79,7 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
           data.set(previous !== null && options.merge ? options.merge(result, previous) : result);
           error.set("");
           refused.set(false);
-          if (keptPath && (options.complete?.(result) ?? true)) keepList(person, keptPath, result);
+          if (keptPath && (options.complete?.(result) ?? true)) store.keep(person, keptPath, options.keeps ? options.keeps(result) : result);
         }
       } catch (reason) {
         if (!controller.signal.aborted) { error.set(errorMessage(reason)); refused.set(waits(reason)); }
