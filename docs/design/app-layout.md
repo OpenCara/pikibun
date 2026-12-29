@@ -68,7 +68,7 @@ leaving them is one row in the same spot as the app's name: **Back to app**.
 - A workspace's **Network** tab holds what makes it a network: its ID, its members' devices and which of them this
   device reaches, requests to join, and the relays its owners and admins name. Network access, what agents reach,
   stays under Agents. **Tools** holds its extensions, remote MCP servers and tool groups, which made Agents the
-  longest tab; a member shares one of their own MCP connections with the workspace from there (**Share one of
+  longest tab; a member lends one of their own MCP servers to the workspace from there (**Lend one of
   mine**), where its servers are.
 - **Profile** has four tabs: **Profile** (the person and their name, their skills and templates, with their IDs and
   hosts' defaults under Advanced settings), **Accounts** (connected accounts and remote

@@ -12,7 +12,7 @@ export const workspaceTabs: readonly TabInfo<WorkspaceTab>[] = [
   { value: "overview", label: "Overview", hint: "Its name, its people and its data" },
   { value: "sources", label: "Sources", hint: "What sessions work on, and how they push" },
   { value: "agents", label: "Agents", hint: "The workspace's own agents, and what every agent may reach and remember: the network, GitHub, sub-tasks, memory and models" },
-  { value: "tools", label: "Tools", hint: "What sessions can call: extensions, remote MCP servers, HTTP APIs and tool groups" },
+  { value: "tools", label: "Tools", hint: "What sessions can call: extensions, remote MCP servers and tool groups" },
   { value: "sessions", label: "Sessions", hint: "How sessions run and are kept: schedules, transcripts, caches and storage" },
   { value: "network", label: "Network", hint: "The workspace as a network: its members' devices, requests to join and the relays they use" },
 ];

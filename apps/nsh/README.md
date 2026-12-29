@@ -273,8 +273,7 @@ instead ([what each screen became](../../docs/design/mesh-app-screens.md#the-scr
 - **OAuth sign-ins** to document providers and remote MCP servers are made by one of the person's own hosts, in every
   build: the host gives the address to open, the app opens it in the browser, and the provider's last page comes back
   to the host's own computer; where the browser isn't on that computer, the address that page went to is pasted in
-  the app. An MCP server's sign-in that came back to the app itself, as a `pikibun://mcp/sign-in` link or a code,
-  waits: nothing on the mesh answers it yet.
+  the app.
 
 ## Notifications while the app is closed
 

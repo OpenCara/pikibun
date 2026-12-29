@@ -15,7 +15,7 @@ import type { MeshKeep } from "./mesh-storage.js";
 import { deviceNameKey, USER_RULES, userLogLimits, validDeviceName, type DeviceKind, type DeviceListing, type FullDeviceKind, type UserDevice, type UserLogState } from "./user-log.js";
 import { base64url, canonicalJson, fromBase64url } from "./identity.js";
 import { credentialOfferName, hostOffer, hostOfferName, lentCredentialValue, managesOffers, offeredCredential, type LentCredential, extensionOfferName, extensionOfferValue, starterExtensionOffers, workspaceExtensions, type OfferedExtension,
-  bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
+  bundleOfferName, bundleOfferValue, bundleOffers, offeredBundle, type OfferedBundle, mcpNoRoom, mcpOfferName, mcpOfferValue, offeredMcp, type LentMcp,
   offeredSource, sourceOfferName, sourceOfferValue, sourceOffers, type LentSource, modelKeyOfferName, modelKeyOfferValue, offeredModelKey, type LentModelKey,
 } from "./mesh-offers.js";
 import { sourceLimits } from "./sources.js";
@@ -1558,7 +1558,11 @@ export class MeshLogs {
   async answerOffer(workspace: string, offer: string, value: OfferAnswer | null): Promise<Announced> {
     const { person } = await this.me();
     const state = await this.#workspace(workspace);
-    if (!state.offers.some(item => item.id === offer)) throw new MeshError(404, "That workspace has no such offer: it was withdrawn or changed, or its member left");
+    const answered = state.offers.find(item => item.id === offer);
+    if (!answered) throw new MeshError(404, "That workspace has no such offer: it was withdrawn or changed, or its member left");
+    const mcp = value === "accepted" ? offeredMcp(answered) : undefined;
+    const refusal = mcp && mcpNoRoom(state, mcp);
+    if (refusal) throw new MeshError(409, refusal);
     await this.#signed(() => this.store.sign(this.signer, "workspace", { log: workspace, actor: person }, { type: "answer", offer, value }));
     return this.announce([workspace]);
   }
@@ -1654,6 +1658,8 @@ export class MeshLogs {
     const { id: _id, ...described } = mcp;
     const value = mcpOfferValue(described);
     if (!offeredMcp({ name, value })) throw new MeshError(400, "That isn't an MCP server a workspace can be lent");
+    const refusal = mcpNoRoom(state, mcp);
+    if (refusal) throw new MeshError(409, refusal);
     return this.#offerOwn(workspace, standing, name, value);
   }
 

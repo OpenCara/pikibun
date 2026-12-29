@@ -21,7 +21,7 @@ import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { parseWorkspaceExtensionsAnswer } from "../packages/shared/src/host-extensions.js";
 import type { Json } from "../packages/shared/src/log-rules.js";
-import { mcpOfferName, mcpOffers, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
+import { mcpNoRoom, mcpOfferName, mcpOffers, mcpOfferValue, mcpPrefix, offeredMcp, workspaceMcp } from "../packages/shared/src/mesh-offers.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import { peerState } from "../packages/shared/src/mesh-peers.js";
 import { MCP_HOST_CALLBACK, MCP_HOST_CLIENT_ID, mcpHostClientDocument, remoteMcpToolKey, type RemoteMcpHttpRequest, type RemoteMcpHttpResponse, type RemoteMcpTransport } from "../packages/shared/src/remote-mcp.js";
@@ -194,6 +194,11 @@ test("an MCP server is lent by an offer that names it, where it is and what its 
     offer("5", ana, "5".repeat(16), "quiet", "disabled"), offer("6", gone, "6".repeat(16), "left", "accepted"),
   ]);
   assert.deepEqual(workspaceMcp(kept).map(item => [item.mcp.prefix, item.mcp.id]), [["notes", "2".repeat(16)], ["linear", "4".repeat(16)]], "accepted ones of people who are still members, the first signed where two have one prefix");
+  assert.match(mcpNoRoom(kept, { id: "7".repeat(16), prefix: "notes" }) ?? "", /whose tools start with notes_ already/);
+  assert.deepEqual([mcpNoRoom(kept, { id: "2".repeat(16), prefix: "notes" }), mcpNoRoom(kept, { id: "7".repeat(16), prefix: "quiet" })], [undefined, undefined], "nor is its own place, or one turned off, in its way");
+  const full = state({ [ana]: "owner" }, Array.from({ length: 8 }, (_, index) => offer(String(index), ana, String(index).repeat(16), `s${index}`, "accepted")));
+  assert.match(mcpNoRoom(full, { id: "9".repeat(16), prefix: "ninth" }) ?? "", /8 MCP servers already/);
+  assert.equal(mcpNoRoom(full, { id: "3".repeat(16), prefix: "s3" }), undefined);
 });
 
 test("a host asks another to call a server it lends by a request that names the workspace and the server", () => {
@@ -476,6 +481,12 @@ test("a person's own MCP server reaches their own sessions in a workspace it isn
   await bo.sessions.lendMcp(ws, "Notes", true);
   const offered = await until(async () => { await bo.sync(); await home.sync(); return mcpOffers((await home.logs.store.workspace(ws))!); }, offers => offers.length === 1, "Bo's offer arriving");
   await home.logs.answerOffer(ws, offered[0]!.offer.id, "accepted");
+  const [bosOffer] = offered;
+  await home.logs.answerOffer(ws, bosOffer!.offer.id, "disabled");
+  await home.sessions.lendMcp(ws, "Notes", true);
+  await assert.rejects(home.logs.answerOffer(ws, bosOffer!.offer.id, "accepted"), refused(409, /start with notes_ already/), "accepting a second server of one prefix would switch the workspace's sessions to another member's account");
+  await home.sessions.lendMcp(ws, "Notes", false);
+  await home.logs.answerOffer(ws, bosOffer!.offer.id, "accepted");
   assert.equal((await home.sessions.workspace(ws)).ownerTools, undefined, "where the workspace has a server of that prefix, the workspace's is the one its sessions have");
   assert.equal((await home.sessions.workspace(home.person)).ownerTools?.length, 2, "and only there");
   assert.deepEqual(await home.sessions.brokered(session(home.person), route, says("still mine")), { result: "echo: still mine" }, "a call listed before goes to the server it was listed for, never to the other member's");
@@ -616,6 +627,11 @@ test("pikibun mesh mcp keeps a server, lists its tools, lends it and forgets it,
   assert.deepEqual([second.connection.name, second.connection.error], ["Second notes", undefined]);
   assert.equal((await ana.api<{ lent: { accepted: boolean }; prefix: string }>(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "PUT" })).prefix, "secondnotes");
   await until(async () => { await running.sync(); return running.sessions.workspace(ws); }, answer => answer.remoteServers?.length === 2, "the host hearing of the second server its person lent from the app");
+  const lentState = async () => (await ana.api<{ servers: { id: string; connectionId: string; state: string; used: boolean }[] }>(`/api/workspaces/${ws}/mcp-servers`)).servers.find(item => item.connectionId === second.connection.id)!;
+  for (const [answer, used] of [["disabled", false], ["disallowed", false], ["accepted", true]] as const) {
+    await ana.api(`/api/workspaces/${ws}/offers/${(await lentState()).id}`, { method: "PUT", body: { answer } });
+    assert.deepEqual([(await lentState()).state, (await lentState()).used], [answer, used], "an owner answers a lent server from the app as any offer");
+  }
   assert.deepEqual(await ana.api(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "DELETE" }), { ok: true });
   await assert.rejects(ana.api(`/api/mcp-connections/${"0".repeat(16)}`, { method: "DELETE" }), declined(404, "not_found"));
   assert.equal((await ana.api<{ removed: boolean }>(`/api/mcp-connections/${second.connection.id}`, { method: "DELETE" })).removed, true);

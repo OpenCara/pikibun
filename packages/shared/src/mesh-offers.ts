@@ -167,6 +167,13 @@ export function workspaceMcp(state: Pick<WorkspaceLogState, "offers" | "roles">)
   return [...found.values()].slice(0, remoteMcpLimits.servers);
 }
 
+export function mcpNoRoom(state: Pick<WorkspaceLogState, "offers" | "roles">, mcp: Pick<LentMcp, "id" | "prefix">): string | undefined {
+  const others = workspaceMcp(state).filter(item => item.mcp.id !== mcp.id);
+  if (others.some(item => item.mcp.prefix === mcp.prefix)) return `That workspace has an MCP server whose tools start with ${mcp.prefix}_ already: keep this one under another name, or have that one turned off first`;
+  if (others.length >= remoteMcpLimits.servers) return `That workspace has ${remoteMcpLimits.servers} MCP servers already, the most its sessions use: have one turned off first`;
+  return undefined;
+}
+
 const SOURCE_NAME = /^source\.([0-9a-f]{16})$/;
 
 export interface LentSource { id: string; provider: DocumentKind; item: string; type: DocumentItemType; title: string; url: string }

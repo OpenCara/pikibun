@@ -20,6 +20,7 @@ import { excerptLimits, excerptRequest } from "../../shared/src/sharing";
 import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
 import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
+import type { LentMcpServer } from "../../shared/src/remote-mcp";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import { createRoomDoor, lastReply } from "./mesh-room";
@@ -1843,7 +1844,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const used = new Set(workspaceMcp(held.state).map(item => item.offer.id));
-      const servers = mcpOffers(held.state).map(({ offer, mcp }) => ({
+      const servers = mcpOffers(held.state).map(({ offer, mcp }): LentMcpServer => ({
         id: offer.id, connectionId: mcp.id, name: mcp.name, prefix: mcp.prefix, origin: mcp.origin, memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member),
         state: offer.answer ?? "offered", ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person, used: used.has(offer.id),
       })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : left.id < right.id ? -1 : 1));
@@ -1854,7 +1855,6 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const kept = await keptServer(params.connection!);
       const prefix = mcpPrefix(kept.server.name);
       if (!prefix) throw invalid("That MCP server's name has no letter to name its tools by: keep it under another name.");
-      if (workspaceMcp(held.state).some(item => item.mcp.prefix === prefix && item.mcp.id !== kept.server.id)) throw new ApiError(409, "refused", `That workspace has an MCP server whose tools start with ${prefix}_ already: keep this one under another name.`);
       const lent = await client.lendMcp(held.id, { id: kept.server.id, name: kept.server.name, prefix, origin: new URL(kept.server.url).origin }, true);
       forget(held.id);
       return { lent, prefix };

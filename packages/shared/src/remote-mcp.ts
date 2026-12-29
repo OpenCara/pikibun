@@ -1,4 +1,3 @@
-import type { HttpApiDefinition } from "./http-apis.js";
 import { fitInputSchema, type InputSchema } from "./input-schema.js";
 import { mcpParamHeaders, storedMcpParamHeaders, type McpParamHeader } from "./mcp-param-headers.js";
 import { reservedToolNames, toolDefinitionLimits, type BrokeredToolDefinition } from "./tool-definitions.js";
@@ -42,71 +41,20 @@ export interface RemoteMcpTool {
   paramHeaders?: McpParamHeader[];
 }
 
-export const remoteMcpSignInAsValues = ["workspace", "members", "members-then-workspace"] as const;
-export type RemoteMcpSignInAs = typeof remoteMcpSignInAsValues[number];
-
-export const remoteMcpSignInAsOptions: readonly { value: RemoteMcpSignInAs; label: string; hint: string }[] = Object.freeze([
-  { value: "workspace", label: "The workspace's sign-in", hint: "Every member's sessions call it with the sign-in kept here, as one account" },
-  { value: "members", label: "Each member's own", hint: "Each request uses the requester's own connection, which they connect in their profile and bring here; without one, its tools don't run for them" },
-  { value: "members-then-workspace", label: "Each member's own, else the workspace's", hint: "The requester's own connection where they brought one here, else the sign-in kept here" },
-]);
-
-export interface McpConnectionUse { id: string; name: string; using: boolean; signedIn: boolean; error?: string }
-
 export type RemoteServerKind = "mcp" | "http";
 
-export interface WorkspaceMcpServer {
+export interface LentMcpServer {
   id: string;
-  kind?: RemoteServerKind;
+  connectionId: string;
   name: string;
   prefix: string;
-  url: string;
-  definition?: HttpApiDefinition;
-  enabled: boolean;
-  signInAs: RemoteMcpSignInAs;
-  headerNames: string[];
-  oauth?: { signedInAt: string };
-  connection?: McpConnectionUse;
-  sharedBy?: McpServerSharer;
-  readOnlyTools: string[];
-  offTools: string[];
-  tools: (RemoteMcpTool & { toolName: string; readOnly: boolean; off: boolean })[];
-  toolsLeftOut?: RemoteMcpToolsLeftOut;
-  discoveredAt?: string;
-  error?: string;
-  updatedAt: string;
-}
-
-export interface McpServerSharer {
-  userId: string;
-  name: string;
+  origin: string;
+  memberId: string;
+  memberName: string;
+  state: "offered" | "accepted" | "disabled" | "disallowed";
+  byName?: string;
   mine: boolean;
-  active: boolean;
-  pending?: boolean;
-}
-
-export interface McpConnectionShare {
-  id: string;
-  name: string;
-  shared: boolean;
-  pending?: boolean;
-  needsApproval?: boolean;
-  server?: { id: string; prefix: string };
-  unavailable?: string;
-}
-
-export interface McpConnection {
-  id: string;
-  name: string;
-  url: string;
-  headerNames: string[];
-  oauth?: { signedInAt: string };
-  error?: string;
-  workspaces: { id: string; name: string }[];
-  offeredIn: { id: string; name: string }[];
-  shares: McpConnectionShare[];
-  createdAt: string;
-  updatedAt: string;
+  used: boolean;
 }
 
 export interface KeptMcpServer {
@@ -190,17 +138,16 @@ export function remoteMcpHeaders(value: unknown): Record<string, string> {
   return headers;
 }
 
-export type RemoteMcpSignInMethod = "oauth" | "device" | "token" | "basic" | "header" | "none";
+export type RemoteMcpSignInMethod = "oauth" | "token" | "basic" | "header" | "none";
 
 export type RemoteMcpSignIn =
-  | { method: "oauth" | "device" | "none" }
+  | { method: "oauth" | "none" }
   | { method: "token"; token: string }
   | { method: "basic"; username: string; password: string }
   | { method: "header"; name: string; value: string };
 
 export const remoteMcpSignInMethods: readonly { value: RemoteMcpSignInMethod; label: string; hint: string }[] = Object.freeze([
-  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page, which opens once it's added. The server must offer OAuth with dynamic client registration; where it doesn't, Pikibun asks for a token or password instead" },
-  { value: "device", label: "OAuth with a code", hint: "For a server whose OAuth lets no app register itself but takes a code (Tripo Studio, for one): give the client ID its makers give apps, then enter the code Pikibun shows on the server's own page" },
+  { value: "oauth", label: "OAuth", hint: "Sign in on the server's own page, which opens once it's added. Where the server lets no app register itself, use a token instead" },
   { value: "token", label: "Token", hint: "An API key or personal access token, sent as Authorization: Bearer <token>" },
   { value: "basic", label: "Username and password", hint: "Sent as Authorization: Basic, HTTP basic authentication" },
   { value: "header", label: "Custom header", hint: "Any header the server asks for, such as X-API-Key" },
@@ -216,7 +163,6 @@ function base64(value: string): string {
 export function remoteMcpSignInHeaders(signIn: RemoteMcpSignIn): Record<string, string> {
   switch (signIn.method) {
     case "oauth":
-    case "device":
     case "none":
       return {};
     case "token": {
@@ -238,36 +184,6 @@ export function remoteMcpSignInHeaders(signIn: RemoteMcpSignIn): Record<string, 
       return remoteMcpHeaders({ [name]: signIn.value });
     }
   }
-}
-
-export function remoteMcpSignInOf(server: Pick<WorkspaceMcpServer, "oauth" | "headerNames">): RemoteMcpSignInMethod {
-  if (server.oauth) return "oauth";
-  if (!server.headerNames.length) return "none";
-  return server.headerNames.some(name => name.toLowerCase() === "authorization") ? "token" : "header";
-}
-
-export interface McpDeviceSignIn {
-  id: string;
-  userCode: string;
-  verificationUri: string;
-  verificationUriComplete?: string;
-  expiresAt: string;
-  interval: number;
-}
-
-export const REMOTE_MCP_DEVICE_CLIENT_ID = /^[\x21-\x7e]{1,255}$/;
-
-export const REMOTE_MCP_APP_LINK = "pikibun://mcp/sign-in";
-const APP_SIGN_IN_CODE = /^[A-Za-z0-9_-]{43}$/;
-
-export function parseRemoteMcpAppCode(input: string): { server: string | null; code: string } | null {
-  const text = input.trim();
-  if (APP_SIGN_IN_CODE.test(text)) return { server: null, code: text };
-  let url: URL;
-  try { url = new URL(text); } catch { return null; }
-  if (`${url.protocol}//${url.host}${url.pathname}` !== REMOTE_MCP_APP_LINK) return null;
-  const code = url.searchParams.get("code") ?? "";
-  return APP_SIGN_IN_CODE.test(code) ? { server: url.searchParams.get("server"), code } : null;
 }
 
 export function remoteMcpToolList(value: unknown): { tools: RemoteMcpTool[]; leftOut: RemoteMcpToolsLeftOut } {

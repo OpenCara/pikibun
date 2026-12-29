@@ -164,11 +164,14 @@ export function Card(props: { children?: JSX.Element; testID?: string; style?: V
 export function Section(props: { title: string; info?: JSX.Element | string; action?: JSX.Element; children?: JSX.Element; bare?: boolean; testID?: string }) {
   return (
     <View testID={props.testID} style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 2 }}>
-        <Text role="header" style={{ flexShrink: 1, fontSize: text.body, fontWeight: weight.medium, color: palette().muted }}>{props.title}</Text>
-        <If when={props.info}><InfoTip>{props.info}</InfoTip></If>
-        <View style={{ flex: 1 }} />
-        {props.action}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minHeight: 28, paddingHorizontal: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexGrow: 1, flexShrink: 1 }}>
+          <Text role="header" style={{ flexShrink: 1, fontSize: text.body, fontWeight: weight.medium, color: palette().muted }}>{props.title}</Text>
+          <If when={props.info}><InfoTip>{props.info}</InfoTip></If>
+        </View>
+        <If when={props.action}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, flexShrink: 1 }}>{props.action}</View>
+        </If>
       </View>
       <If when={!props.bare} else={props.children}>
         <View style={{ overflow: "hidden", borderRadius: radius.large, borderWidth: 1, borderColor: palette().border, backgroundColor: palette().surface }}>
