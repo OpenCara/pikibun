@@ -11,7 +11,7 @@ import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import { sessionRoleOf, sessionRolePermissions, validateUserEnv } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
-import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
+import { permissions, workspaceRoles, type ModelDefinition, type Permission, type Schedule, type ScheduleModelChoice, type SessionRecord, type SessionRole, type SessionView, type UserProfile, type WorkspaceRole } from "../../shared/src/types";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import { offeredDatabase, type WorkspaceScheduleRow } from "../../shared/src/workspace-database";
 import { parseStartRepositories } from "../../shared/src/mesh";
@@ -22,6 +22,8 @@ import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
+import { createRoomDoor, lastReply } from "./mesh-room";
+import { roomHome, validRoomMessageId } from "../../shared/src/workspace-room";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { takesSessions } from "./mesh-client";
 import { findMeshRow, meshRefusal } from "./mesh-map";
@@ -108,6 +110,7 @@ export interface MeshDoorOptions {
 export interface MeshDoor {
   api: Api;
   onSessions(listener: () => void): () => void;
+  onRoom(listener: () => void): () => void;
   networkChanged(): Promise<void>;
   forget(): Promise<void>;
   follow(session: string, shown: (followed: FollowedView) => void, options?: { from?: FollowedView; brief?: boolean; signal?: AbortSignal }): Promise<MeshEnd>;
@@ -256,6 +259,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const settled = new Map<string, Settled>();
   const links = new Map<string, { at: number; link: MeshLink }>();
   const sessionListeners = new Set<() => void>();
+  const roomListeners = new Set<() => void>();
   let telling: ReturnType<typeof setTimeout> | undefined;
   let asks = 0;
   let networkAt = -Infinity;
@@ -373,6 +377,13 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }, TOLD_AFTER_MS);
   }
 
+  function roomChanged(): void {
+    for (const listener of [...roomListeners]) {
+      try { listener(); } catch { }
+    }
+  }
+
+  client.onRoomChanged((host, workspace) => { if (rooms.keptBy(host, workspace)) roomChanged(); });
   client.onSessionsChanged((host, workspace) => {
     const names = [answerName(workspace, host, true), answerName(workspace, host, false)];
     if (!names.some(name => answers.has(name) || settled.has(name))) return;
@@ -476,7 +487,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!found) continue;
       shown.push({
         id: item.id, name: item.name, ownerId: found.founder, role: item.role, members: item.members, first: found.founder === person,
-        ...(chosen.hidden.includes(item.id) ? { hidden: true } : {}), ...(item.continues ? { continues: item.continues } : {}), ...(item.choose ? { successors: item.choose } : {}),
+        ...(chosen.hidden.includes(item.id) ? { hidden: true } : {}), ...(roomHome(found.settings) ? { room: true as const } : {}), ...(item.continues ? { continues: item.continues } : {}), ...(item.choose ? { successors: item.choose } : {}),
       });
     }
     const place = (id: string) => { const at = chosen.order.indexOf(id); return at < 0 ? chosen.order.length : at; };
@@ -948,6 +959,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     if (found.state === "listed" && !found.agents) {
       throw new ApiError(409, "connector_update_required", `${host.name}'s connector is older than the workspace's agents: it would run @${agent} without its instructions and tools. Update it (npx pikibun@latest connect), or choose another host.`);
     }
+  }
+
+  const rooms = createRoomDoor({
+    client, person: async () => (await identity()).person, takesAgents: agentTaken, forget, changed: roomChanged,
+    name: async person => (await client.logs.store.user(person).then(found => found?.settings.name, () => undefined) as string | undefined) || shortId(person),
+    async sessions(workspace) {
+      const { sessions } = await sessionsOf(workspace, true);
+      const listed = new Set((await askedQuickly(workspace, { active: false })).filter(found => found.state === "listed").map(found => found.host.device));
+      return { sessions, listed };
+    },
+  });
+
+  function roomMessage(value: string | undefined): string {
+    if (!validRoomMessageId(value)) throw new ApiError(404, "not_found", "This room has no such message.");
+    return value;
   }
 
   const safeOfferName = (source: string): string => {
@@ -2161,6 +2187,23 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       await client.setSetting(held.id, params.group!, null);
       return toolGroups(held.id);
     },
+    "GET /api/workspaces/:workspace/room": async ({ params }) => rooms.info(await state(params.workspace!)),
+    "PUT /api/workspaces/:workspace/room": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      await rooms.choose(held, body.host === null ? null : key(body.host, "A host"));
+      return rooms.info(await state(held.id));
+    },
+    "GET /api/workspaces/:workspace/room/messages": async ({ params, query }) => rooms.messages(await state(params.workspace!), query.get("before") === null ? null : roomMessage(query.get("before")!)),
+    "POST /api/workspaces/:workspace/room/messages": async ({ params, body }) => rooms.post(await state(params.workspace!), body),
+    "PATCH /api/workspaces/:workspace/room/messages/:message": async ({ params, body }) => rooms.edit(await state(params.workspace!), roomMessage(params.message), body.text),
+    "DELETE /api/workspaces/:workspace/room/messages/:message": async ({ params }) => rooms.remove(await state(params.workspace!), roomMessage(params.message)),
+    "POST /api/workspaces/:workspace/room/messages/:message/threads/:agent": async ({ params, body }) => rooms.start(await state(params.workspace!), roomMessage(params.message), params.agent!, body),
+    "GET /api/sessions/:session/reply": async ({ params }) => {
+      const said = await act(params.session!, "view", { brief: true });
+      const view = said.view as SessionView | undefined;
+      if (!view || !Array.isArray(view.entries) || !Array.isArray(view.conversations)) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't its view.");
+      return { text: lastReply(view) };
+    },
     "GET /api/workspaces/:workspace/agents": async ({ params }) => agentList(params.workspace!),
     "POST /api/workspaces/:workspace/agents": async ({ params, body }) => {
       const held = await state(params.workspace!);
@@ -2873,6 +2916,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     onSessions(listener) {
       sessionListeners.add(listener);
       return () => { sessionListeners.delete(listener); };
+    },
+    onRoom(listener) {
+      roomListeners.add(listener);
+      return () => { roomListeners.delete(listener); };
     },
     async networkChanged() {
       networkAt = now();

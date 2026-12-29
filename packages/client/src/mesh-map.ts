@@ -64,6 +64,7 @@ logs("POST", "/api/workspaces/ask", "Asking to join a workspace by its network's
 logs("PUT", `${W}/follow`, "Choosing which successor to follow where a workspace's first owner named two", true);
 logs("GET POST", `${W}/tool-groups`, "A workspace's tool groups, settings in its log");
 logs("PATCH DELETE", `${W}/tool-groups/:group`, "A workspace's tool groups, settings in its log");
+logs("GET PUT", `${W}/room`, "A workspace's room: which host keeps it, a setting in its log, starting it on one and closing it ([the room](rooms-and-agents.md#the-room))", true);
 logs("GET POST", `${W}/agents`, "A workspace's agents, each a setting in its log: a name for instructions, tools, and the models, reasoning levels and hosts it runs on ([a workspace's agents](rooms-and-agents.md#a-workspaces-agents))", true);
 logs("PUT DELETE", `${W}/agents/:agent`, "Changing one of a workspace's agents, and removing it: sessions started as it before keep what it was", true);
 logs("PUT", `${W}/members/:person/tool-group`, "The tool group a member is in, a setting in the workspace's log");
@@ -253,6 +254,11 @@ host("POST", `${S}/backup`, "A session's backup, made by its host and kept by a 
 host("GET", `${S}/backups`, "A session's backups, asked of its owner's hosts");
 gone("GET", `${S}/backups/:backup/download`, "Downloading a session's backup", "a backup is a file its owner's host keeps, in its state or with the storage provider set on it (pikibun mesh storage)");
 host("POST", `${S}/backups/:backup/restore`, "A session made again from a backup, on the host the first is on or another");
+const room = "The messages of a workspace's room, kept by its host, each with how the threads of the agents it mentions go";
+host("GET POST", `${W}/room/messages`, room, true);
+host("PATCH DELETE", `${W}/room/messages/:message`, "Changing a message's text, and deleting it", true);
+host("POST", `${W}/room/messages/:message/threads/:agent`, "Starting the thread of an agent a message mentions, by its author, where it didn't start: on the host the message names, or on another it then names", true);
+host("GET", `${S}/reply`, "The start of a session's last reply, read from its view in brief", true);
 host("GET", `${S}/export`, "A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has");
 host("GET", `${S}/connections`, "The sessions a session started and the messages between it and others, on its host");
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");

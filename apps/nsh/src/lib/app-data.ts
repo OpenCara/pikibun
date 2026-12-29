@@ -5,7 +5,7 @@ import {
 } from "../shared";
 import { session } from "./auth";
 import { sharePreference } from "./preferences";
-import { createResource, inBackground } from "./resource";
+import { createResource, refreshWhenTold } from "./resource";
 import { orderWorkspaces } from "./workspace-order";
 
 const LAST_CHAT_KEY = "pikibun.lastChat";
@@ -98,24 +98,7 @@ export function createAppData(): AppData {
   });
   const sessions = createResource<{ sessions: SessionRecord[]; archived?: Record<string, number> }>(sessionsPath, () => (working() ? 10_000 : 30_000),
     { kept: () => "/api/sessions", held: true });
-  let refreshing = false;
-  let stale = false;
-  const refreshTold = () => {
-    if (inBackground()) return;
-    if (refreshing) { stale = true; return; }
-    refreshing = true;
-    void (async () => {
-      try {
-        do {
-          stale = false;
-          await sessions.refresh();
-        } while (stale && !inBackground());
-      } finally {
-        refreshing = false;
-      }
-    })();
-  };
-  const stopListening = untracked(session).mesh.onSessions?.(refreshTold);
+  const stopListening = untracked(session).mesh.onSessions?.(refreshWhenTold(sessions.refresh));
   if (stopListening) cleanup(stopListening);
   const workspaces = createResource<{ workspaces: Workspace[] }>(() => "/api/workspaces", undefined, { kept: true });
   const pendingOrder = signal<readonly string[] | null>(null);

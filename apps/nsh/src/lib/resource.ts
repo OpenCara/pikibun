@@ -107,6 +107,26 @@ export function createResource<T>(path: Accessor<string | null>, pollMs?: Access
   };
 }
 
+export function refreshWhenTold(refresh: () => Promise<void>): () => void {
+  let refreshing = false;
+  let stale = false;
+  return () => {
+    if (inBackground()) return;
+    if (refreshing) { stale = true; return; }
+    refreshing = true;
+    void (async () => {
+      try {
+        do {
+          stale = false;
+          await refresh();
+        } while (stale && !inBackground());
+      } finally {
+        refreshing = false;
+      }
+    })();
+  };
+}
+
 export interface Action {
   busy: Accessor<boolean>;
   error: Accessor<string>;

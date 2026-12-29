@@ -194,6 +194,8 @@ export class HostMesh {
         if (request.type === "lent") return sessions.lent(request, peer, asked);
         if (request.type === "between") return sessions.between(request, peer, asked);
         if (request.type === "database") return sessions.database(request, peer, asked);
+        if (request.type === "room") return sessions.room(request, peer, asked);
+        if (request.type === "room-changed") throw new MeshError(404, "A host keeps a room, or asks the one that does: it isn't told when one changes");
         if (request.type === "share") return sessions.shareLink(request);
         if (request.type === "sessions-changed") throw new MeshError(404, "A host asks the hosts that run sessions for them: it isn't told when they change");
         if (request.type === "relay-vouch") return answerVouch(logs, vouches, request, peer, asked);

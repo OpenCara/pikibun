@@ -318,6 +318,12 @@ test("a device turned off in a workspace is refused every request about it, as i
     lent: { ask: person => asks({ type: "lent", person, workspace: ws, offer: repository, action: "mcp-tools" }), own: "off", other: "off" },
     between: { ask: person => asks({ type: "between", person, workspace: ws, action: "list", body: true }, {}), own: "off", other: "off" },
     database: { ask: person => asks({ type: "database", person, workspace: ws, action: "copy" }), own: "off", other: "off" },
+    room: { ask: person => asks({ type: "room", person, workspace: ws, action: "view" }), own: "off", other: ownOnly },
+    "room-changed": {
+      ask: () => asks({ type: "room-changed", workspace: ws }),
+      own: { because: "a host answers it to no device: the host that keeps a room tells the apps that read it", said: refusedWith(404) },
+      other: { because: "it names no person: as for its own", said: refusedWith(404) },
+    },
     share: {
       ask: () => asks({ type: "share", session, secret: "x".repeat(43), action: "view" }),
       own: { because: "a link's secret is what is checked: whoever holds it reads that one session, with a device or none", said: answer => answer.status >= 400 },

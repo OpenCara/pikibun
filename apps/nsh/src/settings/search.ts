@@ -29,6 +29,7 @@ export const workspaceSettings: readonly { title: string; tab: WorkspaceTab }[] 
   { title: "Rename workspace", tab: "overview" },
   { title: "Presets", tab: "overview" },
   { title: "Setup", tab: "overview" },
+  { title: "Room", tab: "overview" },
   { title: "Members", tab: "overview" },
   { title: "Invite link", tab: "overview" },
   { title: "Pending members", tab: "overview" },

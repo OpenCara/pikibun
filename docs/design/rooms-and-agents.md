@@ -1,8 +1,9 @@
 # A workspace's room, and the agents it mentions
 
-Status: **the direction is decided** ([Decisions](#decisions)), and phase 1, the workspace's agents, is
-[built](#built-phase-1). The room isn't. What the owner hasn't said is marked **Proposed**. The work goes in
-[phases](#phases), a pull request each.
+Status: **the direction is decided** ([Decisions](#decisions)). Phase 1, the workspace's agents, is
+[built](#built-phase-1), and so is phase 3, [the room](#built-phase-3-the-room). The room can't move, has no backup and
+notifies nobody yet. What the owner hasn't said is marked **Proposed**. The work goes in [phases](#phases), a pull
+request each.
 
 What was asked: a name for a device, a model and a reasoning level together; one place where a workspace's members
 chat; and `@name` there to give an agent a task, which it works on in a thread.
@@ -35,6 +36,9 @@ The owner's, from the discussion this note comes from:
 8. **A `member` may post and mention agents**, as they may start sessions today, and a viewer only reads.
 9. **A session started outside the room can be shared to it.**
 10. **A workspace has at most 50 agents.**
+11. **A room is backed up only where its home has storage set for it.** With none, it has no backup. It isn't sent to
+    the owners' hosts instead, as this note proposed.
+12. **Agents are released together with the room**, not before it.
 
 ## What there is to build on
 
@@ -150,12 +154,14 @@ reason.
 ### Where it is kept
 
 The setting `room.home` names a host, and the one it takes over `from` where there was one. An owner or admin sets it.
-The host must be one that takes the workspace's sessions: a host of their own, or one whose offer was accepted. Its person reads the room in any case, being a member.
+The host must be one that takes the workspace's sessions: a host of their own, or one whose offer was accepted. Its
+person reads the room in any case, being a member.
 
-The host keeps the messages in `mesh/rooms/<workspace>/`. They are as private as its other files: read by the host's
-user, and sealed where the host's keychain is on, for which `SEALED_FILES` has to list them. A sealed file is written
-whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB, and a message rewrites only the
-part it is in. They are in no log, which holds 8,192 operations and is copied to every device.
+The host keeps the messages in `mesh/rooms/`, in files named `<workspace>.<part>.json`. They are as private as its
+other files: read by the host's user, and sealed where the host's keychain is on, for which `SEALED_FILES` has to list
+them. A sealed file is written whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB,
+and a message rewrites only the part it is in. They are in no log, which holds 8,192 operations and is copied to every
+device.
 
 - **Moving it.** An owner or admin names another host in `room.home`. Hosts hear of that at different times, so the old
   home ends its part before the new one begins:
@@ -191,12 +197,10 @@ backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-o
   that make up the room that day. A list is removed once it is seven days old and a newer one exists, and so is a part
   that no list names. The home looks each day, whether or not the room changed: otherwise a room that went quiet after a
   message was deleted would keep that message in its older lists.
-- **Copies on the owners' hosts age in the same way.** The home tells the owners' hosts of each backup it makes,
-  wherever it goes. So each knows when a newer one exists, and removes what it keeps itself.
 - **An earlier home's backups go too.** Once the new home has made a backup, the old one removes those it made, as only it
   has the credential for its storage. Where the old home is lost, an owner's host that reaches the storage removes them.
-- **How long a deleted message lasts.** About a week after the next backup, if every host that keeps one is on by then
-  and reaches its storage. A host that is off removes its copies when it is back. The backups of a lost home whose
+- **How long a deleted message lasts.** About a week after the next backup, if the home is on by then and reaches its
+  storage. The backups of a lost home whose
   storage no owner reaches stay until its person removes them, and the room's settings name them. The app doesn't promise
   a time where a message is deleted. It says that backups keep it for a while, and that a secret posted by mistake is to
   be changed, not only deleted.
@@ -207,10 +211,8 @@ backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-o
 - **The key isn't enough where the storage is one person's.** An owner opens a backup in a bucket or a folder that is set
   on a host of theirs too. One in the home person's own Google Drive is out of their reach. The page that chooses the
   home says whose storage it uses, and whether any owner's host reaches it.
-- **Proposed: with no storage set, or one the home can't write to that day**, the backup goes to the hosts of the
-  workspace's owners, as
-  [the workspace's database](mesh-brought-back.md#phase-3-a-workspaces-database-with-its-memory-in-it) does. Otherwise
-  a room whose admin set nothing up would be lost with its host.
+- **With no storage set there is no backup**, and the room is lost with its host. The room's settings say so. Where the
+  storage can't be written to one day, the home tries again the next, and keeps nothing elsewhere meanwhile.
 - **When the last backup was made**, and where it went, shows on the room's settings, with what failed.
 
 A thread is backed up as a session, by its owner, to a host of theirs. A room's backup holds its messages and the names
@@ -224,28 +226,37 @@ of its threads, and none of their transcripts.
 | `author`, `at` | The person the device acts for, and the home's clock |
 | `text` | At most 8,000 characters, as Markdown |
 | `replyTo` | A message it answers |
-| `mentions` | People by their ID and agents by their name, as picked in the app. `@` in the text alone mentions nobody |
-| `threads` | For each agent mentioned, the session it started: its host and ID |
+| `people` | The members it mentions, by their ID |
+| `threads` | For each agent mentioned, by its name, the session it started: its host and ID, and `given` once it has the task |
 | `editedAt`, `deletedAt` | An edit keeps the ID. A deleted message keeps its place and loses its text |
+
+The sender's app reads the mentions from the text as it is sent, by the names it offered while it was typed. Those in
+code, in an address or of nobody are only text. The home keeps what the app sent beside the text, and reads no name out
+of the text itself.
 
 An edit starts no session and changes none: the task was sent already.
 
 ### Requests
 
-A new request, `room`, with a workspace and an action, and `room-watch`, a stream as `session-watch` is. The home
-decides each from its copy of the log.
+A new request, `room`, with a workspace and an action. The home decides each from its copy of the log.
+
+An app that read the room is told when it changes by `room-changed`, as one that listed a host's sessions is by
+[`sessions-changed`](mesh-sessions.md#what-a-request-names), and asks again with the revision it has. It listens only to
+the host that keeps the room. This note first had a stream for it, `room-watch`. A room changes far less often than a
+session's view does, so the stream would have been a second way to do what the listing does already.
 
 | Action | Who | What |
 |---|---|---|
 | `view`, `entries` | Any member, a viewer too | The latest 50 messages, and 50 earlier at a time |
+| `message` | Any member, a viewer too | One message, with the one it answers |
 | `post` | Everyone but viewers | A message |
 | `edit` | Its author | New text |
 | `delete` | Its author, an owner or an admin | Takes the text away |
-| `thread` | Its author | Another host and session for an agent whose thread hasn't started |
+| `thread` | Its author | Another host and session for an agent whose thread hasn't started, or that it has its task |
 
 Secrets in a message are redacted as they are in a transcript, before it leaves the home.
 
-A host that isn't the home, or no longer is, answers with the home it knows.
+A host that isn't the home, or no longer is, refuses. The app then goes by the log, once it has caught up.
 
 ### A mention, step by step
 
@@ -263,6 +274,9 @@ room's home with their account.
   refuses or doesn't answer, the app chooses again from the agent's `runs`, with a new ID, and tells the room (`thread`)
   before it starts there. A host that made the session and then went to sleep keeps one with no task in it, or, where
   the task had reached it, one that works beside the new one. The app says so before it chooses again without an answer.
+- **Someone else's host is trusted once.** A new session asks its person to trust another member's host before it starts
+  there. A mention asks the same the first time it goes to a host, and the app keeps the answer on the device. What is
+  typed shows where each agent will start, and on whose host.
 - **Posting comes first**, since a session nobody in the room can see is worse than a card that waits.
 - **Two agents in one message** are two sessions with the same task. Neither knows of the other.
 - **A viewer** isn't offered agents. A `post` that names a thread from one is refused with the post itself.
@@ -287,7 +301,7 @@ pull request. The room's home keeps the session's name and nothing about how it 
 about another's session. While the thread's host is off, the card says so.
 
 A finished card also says what came of it: the start of the agent's last reply. The app reads that from the session's
-`view`, in brief, once for each time a thread on screen finishes, and keeps it. A field in the summary would save the
+`view`, in brief, when a card that has finished comes on screen. A field in the summary would save the
 request, but [an older app would drop the host's whole list for it](#older-hosts-and-apps).
 
 Opening a card opens the session. Who may write there is decided as for any session: a workspace's `member` reads
@@ -365,6 +379,34 @@ host, and in the client's tests. Taking the check of an agent's tools away fails
 move of an agent's session between two real hosts (only what the new binding holds), and a real model following an
 agent's instructions.
 
+## Built: phase 3, the room
+
+- **The rules** are `packages/shared/src/workspace-room.ts`: the setting, the message and its strict parser, who may do
+  what to one, and the text an agent is given (`roomTask`).
+- **The home** is `HostRooms` (`apps/runner/src/mesh/rooms.ts`), which `MeshSessions.room` asks once it has checked the
+  device, the person, their role and that this host is the home. A host keeps a room only where it takes the workspace's
+  sessions. A part that can't be read stops the room with a message that says so, and nothing is written over it.
+- **A workspace that was handed over keeps its room.** Its new log names the same home, and the parts stay named by the
+  earlier log. The home reads them as one room with its new parts, once that log says it continues as this one.
+- **The room says which threads have their task.** Once a session took it, the author's app marks the thread (`given`),
+  and the home then gives that agent's thread to no other session. A session without the mark that its host reports as
+  idle never got the task: its card says **Not started**, also after the app was closed in between, and **Start** gives
+  that session the task. A listing kept from before says nothing of a session's activity, so it offers no **Start**.
+- **The app's part** is `packages/client/src/mesh-room.ts`. It asks a host whether it knows `room` before it makes it
+  the home, posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
+  that doesn't answer.
+- **The screen** is `apps/nsh/src/screens/Room.tsx`, at `#/w/<workspace>/room`, with the room in the sidebar under its
+  workspace and its host under **Settings → Workspaces → Overview → Room**. A message is shown as Markdown without HTML
+  and without images, so that opening a room asks no address a member wrote.
+- **A room is closed** by taking `room.home` away. Its messages stay on the host, and are there again if the room is
+  started on that host. The app doesn't change the home of a room that has one, since [moving it](#where-it-is-kept)
+  isn't built.
+
+Checked by `tests/mesh-room.test.ts`: three members' apps, a host that keeps the room, and one that runs the thread.
+Taking away the check of a viewer, of a message's author, of who starts a thread, of an older host or the redaction
+each fails it. `apps/nsh/tests/room.test.tsx` checks the screen. Not checked: a room with real people over the public
+relays, and a real model given a task from one.
+
 ## Phases
 
 | Phase | What | Done when |
@@ -379,13 +421,10 @@ Beside these, and waiting for none of them: storage for backups on Google Drive 
 it is set, and its screen ([cloud drives and object stores](mesh-moves.md#cloud-drives-and-object-stores-not-built)).
 Phase 5 saves with whatever a host has by then.
 
-**Left for later**: several rooms in a workspace (`room.home` leaves names free for them), agents that answer each other in one
-thread, an agent that writes to the room, files and images in a message, starting repositories for an agent, reactions,
-and a limit on what a member's mentions spend.
+**Left for later**: several rooms in a workspace (`room.home` leaves names free for them), agents that answer each
+other in one thread, an agent that writes to the room, files and images in a message, starting repositories for an
+agent, reactions, and a limit on what a member's mentions spend.
 
 ## To confirm
 
-Neither holds up phase 1.
-
-1. A room whose home has no storage set is backed up to the hosts of the workspace's owners.
-2. The room's key changes when an owner stops being one.
+The room's key changes when an owner stops being one. It holds up nothing before phase 5.

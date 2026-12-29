@@ -8,6 +8,8 @@ describe("the web app's addresses", () => {
     expect(parseRoute("#/shared/t%2Fk")).toEqual({ name: "shared", token: "t/k" });
     expect(parseRoute("#/join/inv")).toEqual({ name: "join", token: "inv" });
     expect(parseRoute("#/w/w1/new")).toEqual({ name: "new", workspaceId: "w1" });
+    expect(parseRoute("#/w/w1/room")).toEqual({ name: "room", workspaceId: "w1" });
+    expect(routeHash({ name: "room", workspaceId: "w1" })).toBe("#/w/w1/room");
     expect(parseRoute("#/settings/hosts/c1")).toEqual({ name: "settings", section: "hosts", id: "c1" });
     expect(parseRoute("#/settings")).toEqual({ name: "settings" });
     expect(parseRoute("#/settings/workspaces/w1/agents")).toEqual({ name: "settings", section: "workspaces", id: "w1", tab: "agents" });

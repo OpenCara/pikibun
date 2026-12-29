@@ -21,6 +21,8 @@ role that person has in the session's workspace, and what that role and the work
 | `session` | The person, a session by its ID, an action, and a body where the action takes one | The action's status and answer |
 | `session-watch` | The person, a session, and the revision of its view the asker already has | A stream: the view, then what changed, for as long as the asker may read it |
 | `sessions-changed` | A workspace by its log's ID. A host sends it to a device, never the other way | `ok`: the device asks for that workspace's sessions again |
+| `room` | The person, the workspace, an action on its room, and a body | The action's status and answer, from the host that [keeps the room](rooms-and-agents.md#requests) |
+| `room-changed` | A workspace by its log's ID. The host that keeps its room sends it to a device, never the other way | `ok`: the device asks for the room again |
 
 - **A device that listed a host's sessions is told when they change.** A host notes, for each connection, the
   workspaces it answered `sessions` for there (64 a connection, 256 connections), and when a session of one of them
@@ -425,8 +427,8 @@ Six choices of this step were the owner's to make, and they agreed to each as bu
 - **Deleting a session.** One is archived, and its files packed.
 - **A bound on how long after a message its run uses a credential** (the Pikibun server's admission lasted an hour).
 - **A host that became another person's device** keeps the sessions it started before under the person it was.
-- **A session started from a mention in its workspace's room**: [decided, not built](rooms-and-agents.md). One started as
-  a workspace's agent is built.
+- **An agent that reads its workspace's room**: [decided, not built](rooms-and-agents.md#what-the-agent-is-given). A
+  session started from a mention in the room is built.
 - What each later note lists: [a host's settings](mesh-host-settings.md#not-built-not-checked),
   [between sessions](mesh-between-sessions.md#not-built-not-checked), [credentials](mesh-credentials.md),
   [extensions](mesh-extensions.md), and [what went with the Pikibun server](mesh.md#what-went-with-the-pikibun-server).

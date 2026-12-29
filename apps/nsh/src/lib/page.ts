@@ -6,6 +6,7 @@ export type PageRoute =
   | { name: "sessions" }
   | { name: "session"; sessionId: string }
   | { name: "new"; workspaceId: string }
+  | { name: "room"; workspaceId: string }
   | { name: "settings"; section?: string; id?: string; tab?: string }
   | { name: "shared"; token: string }
   | { name: "enrol"; code: string }
@@ -24,6 +25,7 @@ export function parseRoute(hash: string): PageRoute {
   if (head === "join" && decode(first)) return { name: "join", token: decode(first)! };
   if (head === "enrol" && decode(first)) return { name: "enrol", code: decode(first)! };
   if (head === "w" && decode(first) && second === "new") return { name: "new", workspaceId: decode(first)! };
+  if (head === "w" && decode(first) && second === "room") return { name: "room", workspaceId: decode(first)! };
   if (head === "settings") {
     const section = decode(first);
     const alone = tabbedWithoutId(section);
@@ -53,6 +55,7 @@ export function routeHash(route: PageRoute): string {
     case "sessions": return "#/sessions";
     case "session": return `#/s/${encodeURIComponent(route.sessionId)}`;
     case "new": return `#/w/${encodeURIComponent(route.workspaceId)}/new`;
+    case "room": return `#/w/${encodeURIComponent(route.workspaceId)}/room`;
     case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${settingsTail(route)}`;
     case "shared": return `#/shared/${encodeURIComponent(route.token)}`;
     case "enrol": return "#/";

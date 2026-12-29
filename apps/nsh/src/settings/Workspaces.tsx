@@ -36,6 +36,7 @@ import { exportText, saveExport, savedText } from "../lib/exports";
 import { WorkspaceDatabaseHomeSection } from "./workspace-database-home";
 import { WorkspaceExtensions } from "./workspace-extensions";
 import { WorkspaceAgents } from "./workspace-agents";
+import { WorkspaceRoom } from "./workspace-room";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
 import { WorkspaceMcpServers } from "./workspace-mcp-servers";
 import { WorkspaceSchedules } from "./workspace-schedules";
@@ -132,6 +133,7 @@ function WorkspaceDetail(props: { workspace: Workspace; workspaceOf: () => Works
     <>
       <General workspace={workspace()} admin={admin()} role={role()} />
       <If when={canCreateSessions(role())}><Setup workspace={workspace()} admin={admin()} sourceCount={sourceCount()} go={props.go} addSource={() => tab.set("sources")} /></If>
+      <WorkspaceRoom workspace={workspace()} go={props.go} />
       <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />
       <Leaving workspace={workspace()} go={props.go} />
       <AdvancedSettings testID="workspace-overview-advanced" items={admin() ? ["Presets", "Data export"] : ["Data export"]}>

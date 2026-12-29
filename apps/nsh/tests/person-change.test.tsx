@@ -17,7 +17,7 @@ describe("a change of the device's person", () => {
     let enrolled = true;
     const identity = (): MeshIdentity => ({ person, git: {}, device: DEVICE, devices: [], enrolled, leaving: [], recovery: true, recoverySaved: true });
     const keep = new MemoryKeep();
-    const client = { identity: async () => identity(), logs: { keep }, onChange: () => () => undefined, onSessionsChanged: () => () => undefined } as unknown as MeshClient;
+    const client = { identity: async () => identity(), logs: { keep }, onChange: () => () => undefined, onSessionsChanged: () => () => undefined, onRoomChanged: () => () => undefined } as unknown as MeshClient;
     const door = createMeshDoor({ client });
     const mesh: AppMesh = {
       kind: "app",

@@ -31,6 +31,7 @@ function refusal(error: unknown): Answer {
 export interface MeshPageEvents {
   changed(): void;
   sessions?(): void;
+  room?(): void;
   shown(frame: { id: number; view: FollowedView["view"]; revision: string }): void;
 }
 
@@ -50,6 +51,7 @@ export function openMeshPage(events: MeshPageEvents, open: MeshPageOpener): Mesh
       client.onChange(() => events.changed());
       const door = createMeshDoor({ client });
       door.onSessions(() => events.sessions?.());
+      door.onRoom(() => events.room?.());
       return { client, door };
     })();
     starting.catch(() => { starting = undefined; });

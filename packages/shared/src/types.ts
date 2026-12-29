@@ -89,6 +89,7 @@ export interface Workspace {
   personal?: boolean;
   members?: number;
   hidden?: boolean;
+  room?: true;
 }
 export interface ModelDefinition {
   id: string;

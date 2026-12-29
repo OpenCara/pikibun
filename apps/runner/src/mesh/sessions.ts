@@ -20,7 +20,7 @@ import type { RunnerBinding, StartClone } from "../../../../packages/shared/src/
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
-  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshModel, type MeshShareRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
+  type ImportSource, type MeshSessionPull, type MeshAddress, type MeshBetweenAction, type MeshBetweenRequest, type MeshDatabaseRequest, type MeshRoomRequest, type MeshModel, type MeshShareRequest, type MeshBundleRequest, type MeshFrame, type MeshLentRequest, type MeshOwnAction, type MeshParcelRequest, type MeshParcelSource, type MeshRelayRequest, type MeshResponse, type MeshSessionAction, type MeshSessionRequest, type MeshSessionSummary, type MeshThrough,
   type MeshThroughAction, type MeshThroughRequest,
 } from "../../../../packages/shared/src/mesh.js";
 import { askSession, listSessions, startSession, watchSession, type SessionListing, type SessionStart, type SessionWatch, type WatchedFrame } from "../../../../packages/shared/src/mesh-asks.js";
@@ -108,6 +108,8 @@ import { heldOn, workspaceHostOf, workspaceKeys } from "../../../../packages/sha
 import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
+import { HostRooms } from "./rooms.js";
+import { roomHome, RoomRefusal } from "../../../../packages/shared/src/workspace-room.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
 import { agentActivityLimits, agentReachActions, type AgentActivity } from "../../../../packages/shared/src/mesh-agent-activity.js";
@@ -407,6 +409,8 @@ export class MeshSessions {
   readonly #ledger: AllowedLedger;
   readonly #views = new MeshViews();
   readonly #listings: SessionListings;
+  readonly #roomReaders: SessionListings;
+  readonly #rooms: HostRooms;
   readonly #records = new Map<string, KeptSession>();
   readonly #raw = new Map<string, { at: number; view: Promise<SessionView> }>();
   readonly #followed = new Map<string, { at: number; version: number; log: string }>();
@@ -457,6 +461,7 @@ export class MeshSessions {
   constructor(private readonly directory: string, private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, options: MeshSessionsOptions = {}) {
     this.#failures = new FailureLog(options.log);
     this.#listings = new SessionListings(endpoint, (context, error) => this.#failures.report(context, error));
+    this.#roomReaders = new SessionListings(endpoint, (context, error) => this.#failures.report(context, error), "room-changed");
     this.#now = options.now ?? Date.now;
     this.#ledger = new AllowedLedger(join(directory, ALLOWED_FILE), this.#now);
     this.#served = options.served ?? { directory: join(dirname(directory), "runner") };
@@ -477,6 +482,7 @@ export class MeshSessions {
       patience: () => delay(BUNDLE_WAIT_MS, undefined, { signal: this.#stopping.signal, ref: false }).catch(() => undefined) });
     this.sources = new HostSources(directory, this.#now);
     this.databases = new HostDatabase(directory, this.#now);
+    this.#rooms = new HostRooms(directory, this.#now);
     this.host = options.host;
     this.notifications = new HostNotifications(directory, logs, endpoint, this.#now, this.#failures, {
       reads: async (person, session) => {
@@ -2003,14 +2009,44 @@ export class MeshSessions {
     return this.host.granted([...new Set([workspace.id, ...(started ? [started] : [])])], person);
   }
 
-  async answer(request: MeshSessionRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
-    this.#serving();
-    await this.review();
+  async #enrolled(person: string, peer: string, asked: MeshAsked): Promise<void> {
     const proven = asked.proven();
-    const standing = deviceStanding(await this.logs.store.user(request.person), peer, this.#now(), proven);
+    const standing = deviceStanding(await this.logs.store.user(person), peer, this.#now(), proven);
     if (standing === "unknown") throw new MeshError(403, "This host's copy of that person's log doesn't list this device. If it was enrolled a moment ago, try again shortly");
     if (standing === "unproven") throw new MeshError(403, proven ? MISPROVEN : UNPROVEN);
     if (standing === "expired") throw new MeshError(403, "This browser's key has expired: enrol it again from one of your devices");
+  }
+
+  async room(request: MeshRoomRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
+    await this.review();
+    await this.#enrolled(request.person, peer, asked);
+    const followed = await this.#reached(request.workspace, request.person, peer);
+    if (!followed?.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    const { state } = followed;
+    const { person: mine } = await this.logs.me();
+    const body = request.body ? await asked.body() : {};
+    try {
+      const home = roomHome(state.settings);
+      if (!home) throw new RoomRefusal(404, "This workspace has no room: an owner or admin starts one");
+      if (home.host !== this.logs.device) throw new RoomRefusal(409, "This host doesn't keep this workspace's room: another host does");
+      if (!hostShared(state, mine, this.logs.device) && !this.#admin(state, mine)) throw new RoomRefusal(403, "This host keeps a room only where its person shares it with the workspace, or is an owner or admin of it");
+      this.#roomReaders.listed(asked.connection, peer, followed.id);
+      const earlier: string[] = [];
+      for (const log of (await this.#rooms.kept()).sort()) if (log !== followed.id && await this.#current(log) === followed.id) earlier.push(log);
+      const done = await this.#rooms.act(followed.id, request.action, body, { person: request.person, posts: startsSessions(state, request.person), manages: this.#admin(state, request.person), member: person => state.roles[person] !== undefined }, earlier);
+      if (done.changed) this.#roomReaders.changed(followed.id);
+      return { type: "session", status: 200, body: done.answer };
+    } catch (error) {
+      if (error instanceof RoomRefusal) return { type: "session", status: error.status, body: { error: error.message } };
+      this.#failures.report(`The room of workspace ${followed.id}: ${request.action} failed`, error);
+      return { type: "session", status: 500, body: { error: "The host couldn't read or write the room. Its log says why" } };
+    }
+  }
+
+  async answer(request: MeshSessionRequest, peer: string, asked: MeshAsked): Promise<MeshResponse | void> {
+    this.#serving();
+    await this.review();
+    await this.#enrolled(request.person, peer, asked);
     const asker = { person: request.person, device: peer, proven: () => asked.proven() };
     if (request.type === "sessions") return this.#list(asker, request.workspace, asked, request.active === true, request.agents === true);
     if (request.type === "session-create") return this.#start(asker, request);
@@ -3037,6 +3073,7 @@ export class MeshSessions {
   async close(): Promise<void> {
     this.#stopping.abort();
     this.#listings.close();
+    this.#roomReaders.close();
     if (this.#sweeping) clearInterval(this.#sweeping);
     if (this.#scheduling) clearInterval(this.#scheduling);
     await this.namings();

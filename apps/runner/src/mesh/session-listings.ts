@@ -11,7 +11,8 @@ export class SessionListings {
   #timer?: ReturnType<typeof setTimeout>;
   #closed = false;
 
-  constructor(private readonly endpoint: Pick<MeshEndpoint, "connected" | "ask"> | undefined, private readonly report: (context: string, error: unknown) => void) {}
+  constructor(private readonly endpoint: Pick<MeshEndpoint, "connected" | "ask"> | undefined, private readonly report: (context: string, error: unknown) => void,
+    private readonly type: "sessions-changed" | "room-changed" = "sessions-changed") {}
 
   listed(connection: string, device: string, workspace: string): void {
     if (!this.endpoint || this.#closed) return;
@@ -32,7 +33,7 @@ export class SessionListings {
       this.#timer = undefined;
       const due = [...this.#due];
       this.#due.clear();
-      void this.#tell(due).catch(error => this.report("Telling the devices that list sessions that they changed failed", error));
+      void this.#tell(due).catch(error => this.report(this.type === "room-changed" ? "Telling the devices that read a room that it changed failed" : "Telling the devices that list sessions that they changed failed", error));
     }, TOLD_AFTER_MS);
     (this.#timer as { unref?: () => void }).unref?.();
   }
@@ -57,7 +58,7 @@ export class SessionListings {
     for (const [connection, listening] of this.#listening) {
       for (const workspace of workspaces) {
         if (!listening.workspaces.has(workspace)) continue;
-        told.push(this.endpoint.ask({ device: connection }, { type: "sessions-changed", workspace }, "ok", { timeoutMs: TELL_TIMEOUT }).catch((error: unknown) => {
+        told.push(this.endpoint.ask({ device: connection }, { type: this.type, workspace }, "ok", { timeoutMs: TELL_TIMEOUT }).catch((error: unknown) => {
           const refused = error instanceof MeshError && (error.status === 400 || error.status === 404);
           if (refused && this.#listening.get(connection) === listening) listening.workspaces.delete(workspace);
         }));

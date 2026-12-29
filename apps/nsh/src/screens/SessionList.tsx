@@ -22,6 +22,7 @@ type Row =
   | { kind: "session"; key: string; session: SessionRecord; depth: number }
   | { kind: "ask"; key: string; session: SessionRecord; ask: SideAskSummary; depth: number }
   | { kind: "start"; key: string; workspaceId: string }
+  | { kind: "room"; key: string; workspaceId: string }
   | { kind: "hidden"; key: string; count: number; open: boolean };
 
 const HIDDEN_ROW = "hidden-workspaces";
@@ -65,6 +66,7 @@ export function matchesSession(item: Pick<SessionRecord, "title" | "ownerName">,
 export function SessionList(props: {
   selectedId?: string | null; onOpen: (id: string) => void; onNew: () => void; compact?: boolean;
   onNewIn?: (workspaceId: string) => void; onWorkspaceSettings?: (workspaceId: string) => void; onNewWorkspace?: () => void;
+  roomId?: string | null; onRoom?: (workspaceId: string) => void;
 }) {
   const data = useAppData();
   const menu = createSessionMenu();
@@ -106,6 +108,7 @@ export function SessionList(props: {
       return [
         { kind: "workspace", key: `workspace:${id}`, id, count: sessions.length, archived: archived.get(id) ?? 0, showArchived: data.archivedShown(id), canCreate,
           hideable: Boolean(workspace && !workspace.personal), hidden: hidden.has(id), title: workspace?.name ?? "Other workspace" },
+        ...(!folded && !needle && workspace?.room && props.onRoom ? [{ kind: "room" as const, key: `room:${id}`, workspaceId: id }] : []),
         ...(folded ? [] : sessionRows(sessions)),
         ...(!folded && !needle && !sessions.length && canCreate && props.onNewIn ? [{ kind: "start" as const, key: `start:${id}`, workspaceId: id }] : []),
       ];
@@ -302,12 +305,25 @@ export function SessionList(props: {
                   else={
                     <If when={row().kind === "hidden" ? row() as Extract<Row, { kind: "hidden" }> : null}
                       else={
+                    <If when={row().kind === "room" ? row() as Extract<Row, { kind: "room" }> : null}
+                      else={
                         <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
                           selecting={selectingIn() === (row() as Extract<Row, { kind: "workspace" }>).id} canSelect={selectableIn((row() as Extract<Row, { kind: "workspace" }>).id)}
                           onSelecting={toggleSelecting}
                           onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
                           order={orderOf((row() as Extract<Row, { kind: "workspace" }>).id)} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
                           dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
+                      }>
+                      {found => (
+                        <BaseButton testID={`workspace-room-${found().workspaceId}`} accessibilityLabel="Room" selected={props.roomId === found().workspaceId} onPress={() => props.onRoom?.(found().workspaceId)}
+                          style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: props.compact ? 34 : 44, paddingLeft: 32, paddingRight: 8, borderRadius: radius.medium,
+                            backgroundColor: props.roomId === found().workspaceId ? palette().selection : "transparent" }}
+                          hoverStyle={{ backgroundColor: props.roomId === found().workspaceId ? palette().selection : palette().hover }} activeStyle={{ opacity: 0.7 }}>
+                          <Icon name="message" size={12} color={palette().muted} />
+                          <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.body, color: props.roomId === found().workspaceId ? palette().text : palette().muted }}>Room</Text>
+                        </BaseButton>
+                      )}
+                    </If>
                       }>
                       {category => (
                         <HiddenWorkspacesRow count={category().count} open={category().open} compact={props.compact} dropLine={dropLine() === HIDDEN_ROW}

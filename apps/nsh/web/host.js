@@ -11,6 +11,7 @@ function mesh() {
   meshPage ??= import(new URL("mesh-page.js", document.baseURI).href).then(module => module.openMeshPage({
     changed: () => events?.hostEvent("mesh.change", null),
     sessions: () => events?.hostEvent("mesh.sessions", null),
+    room: () => events?.hostEvent("mesh.room", null),
     shown: frame => events?.hostEvent("mesh.view", frame),
   }));
   meshPage.catch(() => { meshPage = null; });
