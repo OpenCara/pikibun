@@ -2,7 +2,7 @@ import { cleanup, computed, createAnimatedValue, effect, keymap, platform, Scrol
 import { AlertDialog, Button as BaseButton, Collapsible, ContextMenu, Dialog, Input, Menu, MenuItem, Popover, Sheet, Tooltip } from "nsh/base";
 import { writeClipboard } from "./lib/clipboard";
 import { Icon, type IconName } from "./icons";
-import { control, palette, radius, text, weight, type Tone } from "./theme";
+import { control, monospace, palette, radius, text, weight, type Tone } from "./theme";
 
 export const phoneWidth = () => windowSize().width > 0 && windowSize().width <= 600;
 
@@ -34,7 +34,7 @@ export function Button(props: {
     switch (props.variant) {
       case "primary":
       case "accent": return { background: p.accent, text: p.onAccent, border: p.accent, hover: p.accentHover };
-      case "danger": return { background: p.tones.danger.text, text: "#ffffff", border: p.tones.danger.text, hover: p.tones.danger.text };
+      case "danger": return { background: p.tones.danger.text, text: p.background, border: p.tones.danger.text, hover: p.tones.danger.text };
       case "outline": return { background: "transparent", text: p.text, border: p.borderStrong, hover: p.hover };
       case "ghost": return { background: "transparent", text: p.muted, border: "transparent", hover: p.hover };
       default: return { background: p.control, text: p.text, border: p.control, hover: p.hoverStrong };
@@ -440,7 +440,7 @@ export async function choose<T extends string>(options: { title: string; message
 export function Value(props: { children?: JSX.Element; testID?: string; monospace?: boolean }) {
   return (
     <View selectable style={{ flexShrink: 1 }}>
-      <Text testID={props.testID} style={{ fontSize: props.monospace ? text.small : text.body, fontFamily: props.monospace ? "monospace" : undefined, color: palette().text }}>{props.children}</Text>
+      <Text testID={props.testID} style={{ fontSize: props.monospace ? text.small : text.body, fontFamily: props.monospace ? monospace : undefined, color: palette().text }}>{props.children}</Text>
     </View>
   );
 }
@@ -730,7 +730,7 @@ export function CopyField(props: { value: string; label?: string; testID?: strin
     <View testID={props.testID} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4, paddingRight: 4, paddingLeft: 12, borderWidth: 1,
       borderColor: palette().border, borderRadius: radius.medium, backgroundColor: palette().code }}>
       <View selectable style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontFamily: "monospace", fontSize: text.small, color: palette().text }}>{props.value}</Text>
+        <Text style={{ fontFamily: monospace, fontSize: text.small, color: palette().text }}>{props.value}</Text>
       </View>
       <CopyButton value={props.value} label={props.label} />
     </View>

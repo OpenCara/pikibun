@@ -16,7 +16,7 @@ import { session } from "../lib/auth";
 import { openExternal } from "../lib/links";
 import { createAction, createResource } from "../lib/resource";
 import { Icon } from "../icons";
-import { monospace, palette, text } from "../theme";
+import { monospace, palette, text, weight } from "../theme";
 import { Checkbox, Field, TextField } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, EmptyState, Feedback, FormSheet, Note, ResourceState, Section, Small } from "../ui";
 import { available } from "../components/NotInBrowser";
@@ -83,12 +83,12 @@ function ToolsOverview(props: { usable: WorkspaceTools }) {
     <CollapsibleRow leading={<Icon name="terminal" size={16} color={palette().muted} />} title="Tools sessions can use"
       hint={`${props.usable.tools.length} tools: ${own().length} of Pikibun's own, ${offered().length} from extensions${props.usable.off.length ? ` · ${props.usable.off.length} not added` : ""}`}>
       <View style={{ gap: 4 }}>
-        <Text style={{ fontSize: text.body, fontWeight: "500", color: palette().text }}>Pikibun's own</Text>
+        <Text style={{ fontSize: text.body, fontWeight: weight.medium, color: palette().text }}>Pikibun's own</Text>
         <Small>In the session's sandbox or through Pikibun, with the session's permissions, tool group and Read-only rules</Small>
         <ToolList tools={own()} sources />
       </View>
       <View style={{ gap: 4 }}>
-        <Text style={{ fontSize: text.body, fontWeight: "500", color: palette().text }}>From extensions</Text>
+        <Text style={{ fontSize: text.body, fontWeight: weight.medium, color: palette().text }}>From extensions</Text>
         <Small>On the host, outside the sandbox: its calls run for the host's owner and members granted host commands, or for every session where the host's owner allows that</Small>
         <If when={offered().length} else={<Small>{`None: no extension enabled here offers a tool${props.usable.unreported.length ? " that hosts have reported" : ""}.`}</Small>}>
           <ToolList tools={offered()} sources />

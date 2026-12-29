@@ -31,10 +31,16 @@ test("desktop, light and dark", async () => {
   await app.waitFor("id:session-row-s1");
   await app.press("id:session-row-s1");
   await app.waitFor("id:composer-input");
+  await app.setColorScheme("light");
   await shot(app, "desktop-session");
   await app.setColorScheme("dark");
   await shot(app, "desktop-session-dark");
   await app.press("id:new-session");
   await app.waitFor("id:new-start");
   await shot(app, "desktop-dark-new-session");
+  await app.press("id:open-settings");
+  await app.waitFor("id:settings-header");
+  await shot(app, "desktop-dark-settings");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-settings");
 });

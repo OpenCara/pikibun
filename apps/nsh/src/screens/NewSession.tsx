@@ -25,7 +25,7 @@ import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
 import { thisComputerDevices } from "../lib/this-computer";
 import type { WorkspaceTab } from "../lib/settings-tabs";
-import { control, palette, radius, text } from "../theme";
+import { control, palette, radius, text, weight } from "../theme";
 import { Logo } from "../logo";
 import { Banner, Button, Chip, EmptyState, Feedback, IconButton, Loading, Note, Picker, Small } from "../ui";
 
@@ -61,7 +61,7 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
                 <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }}>
                   <View style={{ gap: 14, width: "100%", maxWidth: 520, alignSelf: "center", alignItems: "center" }}>
                     <Logo size={40} />
-                    <Text role="header" style={{ fontSize: text.heading, fontWeight: "300", color: palette().text, textAlign: "center" }}>Welcome to Pikibun</Text>
+                    <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.semibold, color: palette().text, textAlign: "center" }}>Welcome to Pikibun</Text>
                     <Text style={{ fontSize: text.reading, lineHeight: 22, color: palette().muted, textAlign: "center" }}>
                       Create a workspace for your team, add a repository and pair a host to start your first session.
                     </Text>
@@ -347,7 +347,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       <View style={{ gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" }}>
         <View style={{ alignItems: props.home ? "center" : "flex-start", gap: 14, paddingBottom: 10 }}>
           <If when={props.home}><Logo size={40} /></If>
-          <Text role="header" style={{ fontSize: props.home ? 26 : 22, fontWeight: "300", color: palette().text, textAlign: props.home ? "center" : "auto" }}>What should we work on?</Text>
+          <Text role="header" style={{ fontSize: props.home ? text.heading : 22, fontWeight: weight.semibold, color: palette().text, textAlign: props.home ? "center" : "auto" }}>What should we work on?</Text>
         </View>
         <Composer testID="new-message" sendTestID="new-start" value={content()} onChange={value => content.set(value)} onSubmit={() => void start()}
           busy={action.busy()} ready={canStart()} minHeight={72} sendLabel="Start session" attachments={attachments}

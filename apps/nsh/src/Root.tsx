@@ -1,6 +1,7 @@
-import { cleanup, computed, effect, keymap, safeArea, signal, Storage, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, safeArea, setTheme, signal, Storage, untracked, View, windowSize } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";
+import "./font-files";
 import { HomeUpdate } from "./components/AppUpdate";
 import { CommandPalette } from "./components/CommandPalette";
 import { NewWorkspaceSheet } from "./components/NewWorkspaceSheet";
@@ -30,7 +31,7 @@ import { resumeThisComputer } from "./lib/this-computer";
 import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, shortId, type PaletteSession } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
-import { layout, palette } from "./theme";
+import { componentTheme, layout, palette, themePreference } from "./theme";
 import { Logo } from "./logo";
 import { IconButton, IdentityBadge, Loading, NavItem } from "./ui";
 
@@ -53,6 +54,7 @@ type Route =
 const WIDE = 700;
 
 export function Root() {
+  effect(() => setTheme(componentTheme(themePreference())));
   startPage();
   void applyStoredAppearance();
   void applyStoredLanguage();
