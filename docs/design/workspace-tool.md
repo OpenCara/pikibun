@@ -4,6 +4,34 @@
 
 Status: implemented. User docs: [Extensions → Workspace management](../extensions.md#workspace-management-pikiworkspace).
 
+## On the mesh
+
+The Pikibun server's routes went with it, and every call to the tool was refused until hosts answered it themselves
+(`apps/runner/src/mesh/workspace-tool.ts`). The decisions below hold but for these:
+
+1. **The host signs, so only its own person's message changes anything.** A host holds the device key of one person.
+   It can't sign as another member, and signing their request as its own person would lend them a role they don't have.
+   So a change needs the sender and the session's owner both to be the host's person. The owner too, because what a
+   member's session holds was steered by that member. This replaces decisions 3 and 4: the log's own rules judge the
+   entry, and the tool says beforehand that a workspace's settings take an owner or admin.
+2. **Their own words.** Like a person's own MCP servers, a change is refused for a message another session sent and for
+   a schedule an agent wrote on one (`#ownWords`).
+3. **Read-only is kept per action.** The definition names the actions that change something (`writes`), and the runner
+   refuses those in a Read-only message before it asks the host.
+4. **More than the workspace.** People asked for agents and their profile too, so the tool has `add_agent`,
+   `update_agent`, `remove_agent`, `set_setting` and `set_profile`. Their fields travel in `settings`, as an
+   extension's do, since a definition has at most 16 flat parameters. The profile is read only into its person's own
+   session: a transcript is read by others.
+5. **An agent held to some tools passes none on.** It changes no agents, tool groups, extensions or profile, as it
+   starts no sessions with more tools than it has.
+6. **No `add_member`.** A member joins with an invitation, whose code is a secret, or by asking. Invitations stay with a
+   person (decision 10); the tool answers requests to join.
+7. **Recorded in the session** as `session.settings.changed`, with what the call named and never `settings`.
+
+What it doesn't stop: an agent steered by something it read, while working on its owner's own message, may still call it
+(decision 11). Instructions it writes into a profile or an agent then reach later sessions. The Activity list says that
+a change was made; the workspace's page and the profile show what it is.
+
 ## Why
 
 A workspace's settings (members, repositories, extensions, tool groups, network access) had only the settings
@@ -144,4 +172,5 @@ button is. The `workspace` tool lets the agent make the change, within the same 
 | Definition, actions, fields | `packages/shared/src/workspace-management.ts` |
 | Switch and group tool | `packages/shared/src/piki-extensions.ts` (`piki:workspace`), `packages/shared/src/tool-groups.ts` |
 | Control plane | `apps/server/src/workspace-tool.ts`; routes in `connectors.ts` (`/api/connectors/self/workspace`) and `legacy-runner.ts` |
+| On the mesh | `apps/runner/src/mesh/workspace-tool.ts`, called by `brokered` in `apps/runner/src/mesh/sessions.ts` |
 | Tests | `tests/workspace-tool.test.ts` |

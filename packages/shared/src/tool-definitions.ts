@@ -54,6 +54,7 @@ export interface BrokeredToolDefinition {
   target: readonly string[];
   route: string;
   write: boolean;
+  writes?: readonly string[];
   instructions?: string;
   inputSchema?: InputSchema;
 }
@@ -219,7 +220,7 @@ function parseParameter(value: unknown, what: string): BrokeredParameter {
 }
 
 function parseBrokered(value: Record<string, unknown>): BrokeredToolDefinition {
-  keys(value, ["kind", "name", "extensions", "description", "parameters", "target", "route", "write", "instructions", "inputSchema"], "brokered tool");
+  keys(value, ["kind", "name", "extensions", "description", "parameters", "target", "route", "write", "writes", "instructions", "inputSchema"], "brokered tool");
   const common = parseCommon(value);
   const what = (part: string) => `${part} of ${common.name}`;
   let inputSchema: InputSchema | undefined;
@@ -237,8 +238,10 @@ function parseBrokered(value: Record<string, unknown>): BrokeredToolDefinition {
   if (target.some(name => !parameters[name])) fail(what("target"));
   if (typeof value.route !== "string" || value.route.length > toolDefinitionLimits.route || !ROUTE.test(value.route)) fail(what("route"));
   if (typeof value.write !== "boolean") fail(what("write"));
+  const writes = value.writes === undefined ? undefined : words(value.writes, toolDefinitionLimits.words, undefined, what("writes"));
+  if (writes?.some(action => !parameters.action?.enum?.includes(action))) fail(what("writes"));
   if (value.instructions !== undefined && !isText(value.instructions)) fail(what("instructions"));
-  return { kind: "brokered", ...common, parameters, target, route: value.route, write: value.write,
+  return { kind: "brokered", ...common, parameters, target, route: value.route, write: value.write, ...(writes ? { writes } : {}),
     ...(value.instructions !== undefined ? { instructions: value.instructions } : {}), ...(inputSchema ? { inputSchema } : {}) };
 }
 
@@ -265,6 +268,9 @@ export function parseToolDefinitions(value: unknown, skipped: (name: string, rea
   }
   return found;
 }
+
+export const brokeredWrites = (definition: BrokeredToolDefinition, args: Readonly<Record<string, unknown>>): boolean =>
+  definition.write || (definition.writes ?? []).includes(args.action as string);
 
 export function definedToolOn(definition: ToolDefinition, isOn: (extension: string) => boolean): boolean {
   return definition.extensions.some(isOn);

@@ -1,7 +1,7 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { arr, bool, compile, int, obj, opt, str, unsafe } from "@earendil-works/pi-schema";
-import type { ToolDefinition } from "../../../../../packages/shared/src/tool-definitions.js";
+import { brokeredWrites, type ToolDefinition } from "../../../../../packages/shared/src/tool-definitions.js";
 import { accountCommandRefusal, brokeredArguments, programCommand, programRequest, type ProgramRequest } from "../../defined-tools.js";
 import { callTimeout } from "../../host-config.js";
 import { programLimits } from "../../program-command.js";
@@ -86,7 +86,7 @@ export function definedTool(context: ToolContext, definition: ToolDefinition): T
       let args: Record<string, unknown>;
       try { args = brokeredArguments(definition, input as Record<string, unknown>); }
       catch (error) { throw new RunnerError(400, error instanceof Error ? error.message : `Invalid ${definition.name} call`); }
-      await calls.check(api, definition.name, definition.write ? { write: true } : {});
+      await calls.check(api, definition.name, brokeredWrites(definition, args) ? { write: true } : {});
       const state = await context.metadata();
       const run = state.runs[state.toolActors[String(api.taskId)]!.runKey]!;
       if (!run.admissionId) throw new RunnerError(403, `${definition.name} needs a write message`);

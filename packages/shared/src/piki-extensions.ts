@@ -145,7 +145,7 @@ export const pikiExtensions: readonly PikiExtensionInfo[] = Object.freeze([
   },
   {
     name: "workspace", source: "piki:workspace", title: "Workspace management", sessionTools: ["workspace"], optIn: true,
-    description: "The workspace tool: the agent reads the session's workspace (members, join requests, repositories, document sources, extensions, tool groups, network access) and, when asked, changes it (renames it, adds, removes and changes members, accepts join requests, adds and removes repositories and extensions, sets tool groups and network access), as the message's sender, with exactly their workspace role. New workspaces start with it; older ones add it here.",
+    description: "The workspace tool: the agent reads the session's workspace (its agents, session settings, members, join requests, repositories, document sources, extensions, tool groups, network access) and, when asked, changes it, and changes its person's own profile. It changes things only for a message the host's owner sent themselves, in their own session, with exactly their workspace role. New workspaces start with it; older ones add it here.",
     providers: [],
   },
   {

@@ -439,3 +439,36 @@ test("a name a defined tool took up after the session opened stays its own when 
   assert.ok(ran, (await session.view()).entries.map(entry => entry.text).join("\n"));
   assert.equal(ran.operation.kind === "program" && ran.operation.tool, "shout", "the defined tool kept its name; the extension's never ran");
 });
+
+test("a Read-only message reads with a brokered tool whose definition names the actions that change something, and takes none of those", async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "pikibun-defined-writes-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+  const rename = () => fauxAssistantMessage([fauxToolCall("workspace", { action: "rename", name: "Engine" })], { stopReason: "toolUse" });
+  faux.setResponses([
+    fauxAssistantMessage([fauxToolCall("workspace", { action: "get" })], { stopReason: "toolUse" }), rename(), fauxAssistantMessage("Read."),
+    rename(), fauxAssistantMessage("Renamed."),
+  ] as never);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const calls: unknown[] = [];
+  const service = new RunnerService({
+    dataDir: directory, sharedSecret: "runner-defined-secret-not-a-production-secret", controlPlaneUrl: "http://127.0.0.1:8787", allowFaux: true, unsandboxed: true,
+    authorize: async (input: AuthorizationRequest) => ({ allowed: true, ownerId: input.ownerId, policyVersion: 1 }),
+    resolveModels: async model => ({ models, provider: model.provider, modelId: model.modelId }),
+    extensions: { installed: () => [], workspace: async () => ({ extensions: [{ source: "piki:workspace", enabled: true, tools: "automatic", settings: {} }], automaticTools: false }) },
+    toolDefinitions: async () => bundledToolDefinitions,
+    brokered: async (_route, request) => { calls.push(request.action); return { action: request.action }; },
+  });
+  await service.initialize();
+  t.after(() => service.close());
+  const id = "defined-writes-session";
+  const session = await service.provision(binding(id), await ticket(id, "create"));
+  await session.submit(await ticket(id, "submit"), { content: "Look.", requestId: "first", admissionId: await sha256("writes first"), options: { access: "read" } }, "write");
+  await idle(session);
+  assert.deepEqual(calls, ["get"]);
+  assert.match((await session.view()).entries.map(entry => entry.text).join("\n"), /workspace changes things, which a Read-only message doesn't do/);
+  await session.submit(await ticket(id, "submit"), { content: "Rename it.", requestId: "second", admissionId: await sha256("writes second") }, "write");
+  await idle(session);
+  assert.deepEqual(calls, ["get", "rename"]);
+});
