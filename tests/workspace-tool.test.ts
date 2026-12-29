@@ -173,6 +173,9 @@ test("only the host's own person's own words, in their own session, change anyth
 
   const held = session({ agent: { name: "scout", digest: "d".repeat(43), instructions: "", tools: ["read", "workspace"] } } as Partial<HostedSession>);
   await assert.rejects(call({ action: "add_agent", name: "free", settings: JSON.stringify({ runs: [{ provider: "p", modelId: "m" }] }) }, held), refused(403, /held to some tools/));
+  await assert.rejects(call({ action: "set_role", user: other, role: "collaborator" }, held), refused(403, /held to some tools/), "a role has tools of its own");
+  await assert.rejects(call({ action: "accept_join_request", user: "z".repeat(43) }, held), refused(403, /held to some tools/));
+  assert.equal((await state()).roles[other], "admin");
   await call({ action: "rename", name: "By the scout" }, held);
 
   await mesh.logs.setWorkspace(ws, toolGroupKey("readers"), { name: "Readers", tools: ["read"] });

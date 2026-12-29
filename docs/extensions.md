@@ -160,7 +160,7 @@ The `workspace` tool lets the agent manage Pikibun's settings when you ask it to
 - **Only for you, on your own host.** A host holds only its own person's key, so it changes something only for a message you sent yourself, in your own session, on a host of yours: not for another member's message, one from another session, or a schedule an agent wrote. A Read-only message changes nothing. Members read the workspace's settings with it on any host.
 - **With your role.** The workspace's settings take an owner or admin, as on its page, and nobody's own role changes from a session.
 - **What stays with a person:** adding an `npm:` or `git:` extension or another version of one, a new URL in `piki:context-files`, and turning off, removing or changing `piki:prompt-audit` or `cc-safety-net`; invitations; hosts and what they share; accounts, keys and lent credentials; and handing over or leaving a workspace. The agent says where to do it.
-- **Held agents.** A session of an [agent](workspaces.md#agents) held to some tools adds and changes no agents, extensions, tool groups or profile, which could give other sessions more than it has.
+- **Held agents.** A session of an [agent](workspaces.md#agents) held to some tools changes no agents, extensions, tool groups, roles or profile, and accepts no requests to join, which could give other sessions more than it has.
 - **Recorded.** Each change is in the session's **Activity**, with what it named and never the settings' values.
 - **Who has it.** New workspaces start with it. Only the owners' and admins' role groups have `workspace` by default. To turn it off, remove **Workspace management** under **Workspaces →** the workspace **→ Tools → Extensions**.
 

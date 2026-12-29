@@ -39,7 +39,7 @@ export interface WorkspaceToolHost {
 type Given = Record<string, unknown>;
 
 const EXTENSIONS_PAGE = "A person decides this under Workspaces → the workspace → Tools → Extensions, in the app: tell them so, and don't try another way. Nothing changed.";
-const PASSES_TOOLS_ON: readonly WorkspaceToolAction[] = ["add_agent", "update_agent", "remove_agent", "set_tool_group", "set_extension", "remove_extension", "set_profile"];
+const PASSES_TOOLS_ON: readonly WorkspaceToolAction[] = ["add_agent", "update_agent", "remove_agent", "set_role", "accept_join_request", "set_tool_group", "set_extension", "remove_extension", "set_profile"];
 const NOTED = ["name", "user", "role", "repository", "extension", "enabled", "group", "domain", "mode"];
 
 const said = (error: unknown, otherwise: string): string => (error instanceof Error && error.message ? error.message : otherwise);
