@@ -24,6 +24,8 @@ import type { LentMcpServer } from "../../shared/src/remote-mcp";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import { createRoomDoor, lastReply } from "./mesh-room";
+import { createWaitingDoor } from "./mesh-waiting";
+import { JOIN_REQUESTS_SETTING } from "../../shared/src/mesh-logs";
 import { roomHome, validRoomMessageId } from "../../shared/src/workspace-room";
 import type { FollowedView, HostSessions, MeshClient, MeshIdentity, WorkspaceHost } from "./mesh-client";
 import { takesSessions } from "./mesh-client";
@@ -188,7 +190,7 @@ const dayOf = (at: number): number => at - (at % DAY_MS);
 
 function lasting(answer: SettledAnswer): SettledAnswer {
   const { host: _host, ...rest } = answer;
-  return { ...rest, sessions: rest.sessions.map(({ activity: _activity, ...session }) => session) };
+  return { ...rest, sessions: rest.sessions.map(({ activity: _activity, activityAt: _activityAt, ...session }) => session) };
 }
 
 function refused(error: unknown): unknown {
@@ -384,7 +386,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
   }
 
-  client.onRoomChanged((host, workspace) => { if (rooms.keptBy(host, workspace)) roomChanged(); });
+  client.onRoomChanged((host, workspace) => {
+    if (!rooms.keptBy(host, workspace)) return;
+    waitingDoor.forget("room", workspace);
+    roomChanged();
+  });
   client.onSessionsChanged((host, workspace) => {
     const names = [answerName(workspace, host, true), answerName(workspace, host, false)];
     if (!names.some(name => answers.has(name) || settled.has(name))) return;
@@ -402,6 +408,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   });
   const listsAll = new Map<string, number>();
   const listsAgents = new Map<string, number>();
+  const listsTimes = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
   const media = options.media ?? mediaStore();
@@ -524,7 +531,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean }): Promise<SessionListing | undefined> => {
+    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean; times?: boolean }): Promise<SessionListing | undefined> => {
       const refusedAt = refusals.get(device);
       if (refusedAt !== undefined && now() - refusedAt <= LISTS_ALL_MS) return undefined;
       try {
@@ -537,7 +544,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return undefined;
       }
     };
-    const known = await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
+    const known = await asks(listsTimes, { active, agents: true, times: true }) ?? await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
     if (known) return known;
     const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
     if (!active) return answer;
@@ -644,7 +651,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       connectorId: found.host.device, connectorOwnerId: found.host.person, visibility: "workspace", viewable: true,
       ...(summary.packed ? { packed: true as const } : {}), ...(summary.brief ? { toolOutput: "brief" as const } : {}), ...(summary.pull ? { pullRequest: summary.pull } : {}),
       ...(summary.parent ? { parentSessionId: parseMeshSessionName(summary.parent) ? summary.parent : meshSessionName(summary.parent, found.host.device) } : {}), ...(summary.scheduled ? { nextScheduledAt: summary.scheduled } : {}),
-      ...(summary.activity ? { activity: summary.activity } : {}), ...(summary.agent ? { agent: summary.agent } : {}),
+      ...(summary.activity ? { activity: summary.activity } : {}), ...(summary.activityAt ? { activityAt: summary.activityAt } : {}), ...(summary.agent ? { agent: summary.agent } : {}),
     };
     records.set(name, made);
     return made;
@@ -963,13 +970,20 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   const rooms = createRoomDoor({
-    client, askMs, person: async () => (await identity()).person, takesAgents: agentTaken, forget, changed: roomChanged,
+    client, askMs, person: async () => (await identity()).person, takesAgents: agentTaken, forget, changed: () => { waitingDoor.forget("room"); roomChanged(); },
     name: async person => (await client.logs.store.user(person).then(found => found?.settings.name, () => undefined) as string | undefined) || shortId(person),
     async sessions(workspace) {
       const { sessions } = await sessionsOf(workspace, true);
       const listed = new Set((await askedQuickly(workspace, { active: false })).filter(found => found.state === "listed").map(found => found.host.device));
       return { sessions, listed };
     },
+  });
+
+  const waitingDoor = createWaitingDoor({
+    client, quickMs, now, person: async () => (await identity()).person, arrived: roomChanged,
+    name: async person => (await client.logs.store.user(person).then(found => found?.settings.name, () => undefined) as string | undefined) || shortId(person),
+    messages: async held => (await rooms.messages(held, null)).messages,
+    takesRequests: held => held.state.settings[JOIN_REQUESTS_SETTING] === "on",
   });
 
   function roomMessage(value: string | undefined): string {
@@ -2108,6 +2122,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       forget();
       return client.sync();
     },
+    "GET /api/waiting": async () => waitingDoor.waiting(await Promise.all((await workspaces()).filter(item => !item.personal).map(item => state(item.id)))),
     "GET /api/workspaces": async () => ({ workspaces: await workspaces() }),
     "POST /api/workspaces": async ({ body }) => {
       const name = text(body.name, "A workspace's name", 100).trim();
@@ -2154,9 +2169,17 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "POST /api/workspaces/:workspace/network/requests/:person": async ({ params, body }) => {
       const role = body.role ?? "member";
       if (!(invitedRoles as readonly unknown[]).includes(role)) throw invalid(`Someone who asked is admitted as one of ${invitedRoles.join(", ")}.`);
-      return { told: await client.admitRequest((await state(params.workspace!)).id, key(params.person, "Who asked"), role as (typeof invitedRoles)[number]) };
+      const { id } = await state(params.workspace!);
+      const told = await client.admitRequest(id, key(params.person, "Who asked"), role as (typeof invitedRoles)[number]);
+      waitingDoor.forget("requests", id);
+      return { told };
     },
-    "DELETE /api/workspaces/:workspace/network/requests/:person": async ({ params }) => client.refuseRequest((await state(params.workspace!)).id, key(params.person, "Who asked")),
+    "DELETE /api/workspaces/:workspace/network/requests/:person": async ({ params }) => {
+      const { id } = await state(params.workspace!);
+      const refused = await client.refuseRequest(id, key(params.person, "Who asked"));
+      waitingDoor.forget("requests", id);
+      return refused;
+    },
     "GET /api/workspaces/:workspace/network/link": async ({ params }) => ({ link: await client.networkLink((await state(params.workspace!)).id) }),
     "GET /api/workspaces/:workspace/relays": async ({ params }) => client.workspaceRelays((await state(params.workspace!)).id),
     "PUT /api/workspaces/:workspace/relays": async ({ params, body }) => {

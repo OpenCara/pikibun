@@ -1,5 +1,5 @@
 import { effect, signal, Text, untracked, View, type JSX } from "nsh";
-import { assignableWorkspaceRoles, type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
+import { type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
 import { adminManagedRoles } from "../../../../packages/shared/src/policy";
 import {
   gitProviderHasForge, gitProviderNames, repositoryLimits, repositoryUrlHost, repositoryUrlOnHost, type GitAccount, type ProviderRepository, type ProviderRepositoryList, type WorkspaceRepository,
@@ -12,6 +12,7 @@ import {
   canCreateSessions, memberPerson, segment, shortId, toldText, username, type MeshHost, type MeshMember, type MeshTold, type MeshWorkspace, type Workspace, type WorkspaceMember,
 } from "../shared";
 import { useAppData } from "../lib/app-data";
+import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { session } from "../lib/auth";
 import { forgetTab, workspaceTabs, type WorkspaceTab } from "../lib/settings-tabs";
 import { createAction, createResource } from "../lib/resource";
@@ -49,15 +50,7 @@ import {
   connectionLabel, createWorkspaceConnections, DocumentSources, gitConnectionFor, gitProviderLabel, PushAccess, ReadAsControl, WorkspaceConnections,
 } from "./workspace-sources";
 
-const roleLabel: Record<WorkspaceRole, string> = { owner: "Owner", admin: "Admin", collaborator: "Collaborator", member: "Member", viewer: "Viewer" };
-const roleHint: Record<AssignableWorkspaceRole, string> = {
-  admin: "Collaborator, and manages the workspace: members, models, repositories and settings",
-  collaborator: "Starts sessions, and sends messages to any session shared with the workspace",
-  member: "Starts sessions, and follows other shared sessions read-only unless granted more",
-  viewer: "Follows shared sessions read-only, and can't start sessions",
-};
 const workspaceRole = (workspace: Workspace, user: UserProfile): WorkspaceRole => (workspace.ownerId === user.id ? "owner" : workspace.role ?? "member");
-const assignableRoles = (owner: boolean): AssignableWorkspaceRole[] => assignableWorkspaceRoles.filter(item => owner || adminManagedRoles.includes(item));
 
 export function Workspaces(props: SectionProps) {
   const data = useAppData();

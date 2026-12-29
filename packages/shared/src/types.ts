@@ -146,6 +146,7 @@ export interface SessionRecord {
   portable?: true;
   detached?: true;
   activity?: SessionActivity;
+  activityAt?: string;
   nextScheduledAt?: string;
   pullRequest?: SessionPullRequest;
   tunnel?: SessionTunnelRecord;

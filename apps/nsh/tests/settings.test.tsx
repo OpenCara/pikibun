@@ -1502,7 +1502,7 @@ describe("settings", () => {
     await app.press("id:workspace-tabs-sources");
     await app.waitFor("text:OpenCara/pikibun");
     await app.press("id:workspace-new-session");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
   });
 
   test("Workspaces goes back from a workspace's page to the list, and opens the next workspace on its overview", async () => {
@@ -2686,7 +2686,7 @@ describe("settings", () => {
     await app.press("id:new-workspace");
     await app.type("id:new-workspace-name", "Difference Engine");
     await app.press("id:new-workspace-create");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces`)).toEqual({ name: "Difference Engine" });
   });
 

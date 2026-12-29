@@ -1,6 +1,7 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { server, signedIn } from "./fixtures";
+import { everything } from "./work-fixtures";
 
 const out = ".nsh/screenshots";
 
@@ -43,4 +44,21 @@ test("desktop, light and dark", async () => {
   await shot(app, "desktop-dark-settings");
   await app.setColorScheme("light");
   await shot(app, "desktop-settings");
+});
+
+test("work, on a desktop and a phone", async () => {
+  const app = await open("../TestApp.tsx", { network: everything(), storage: signedIn, platform: "macos", width: 1280, height: 1180 });
+  await app.waitFor("text:The test races the cookie. I fixed it in auth.ts.");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-work");
+  await app.press("id:turn-reply-s1");
+  await app.waitFor("id:turn-s1-input");
+  await app.setColorScheme("dark");
+  await shot(app, "desktop-work-dark");
+  app.dispose();
+
+  const phone = await open("../TestApp.tsx", { network: everything(), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
+  await phone.waitFor("id:turn-session:s4");
+  await phone.setColorScheme("light");
+  await shot(phone, "phone-work");
 });

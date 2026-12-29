@@ -35,9 +35,9 @@ export function newSessionId(): string {
   return `s${Array.from(randomBytes(16), byte => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function listSessions(endpoint: MeshEndpoint, person: string, host: MeshAddress, workspace: string, options: { timeoutMs?: number; active?: boolean; agents?: boolean } = {}): Promise<SessionListing> {
-  const { active, agents, ...asking } = options;
-  return endpoint.ask(host, { type: "sessions", person, workspace, ...(active ? { active: true as const } : {}), ...(agents ? { agents: true as const } : {}) }, "sessions", asking);
+export function listSessions(endpoint: MeshEndpoint, person: string, host: MeshAddress, workspace: string, options: { timeoutMs?: number; active?: boolean; agents?: boolean; times?: boolean } = {}): Promise<SessionListing> {
+  const { active, agents, times, ...asking } = options;
+  return endpoint.ask(host, { type: "sessions", person, workspace, ...(active ? { active: true as const } : {}), ...(agents ? { agents: true as const } : {}), ...(times ? { times: true as const } : {}) }, "sessions", asking);
 }
 
 export async function startSession(endpoint: MeshEndpoint, person: string, host: MeshAddress, start: SessionStart, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {

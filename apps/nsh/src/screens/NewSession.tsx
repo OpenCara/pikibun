@@ -35,6 +35,19 @@ function deriveTitle(content: string, fallback: string): string {
 
 const sameModel = (a: { provider: string; modelId: string }, b: { provider: string; modelId: string }) => a.provider === b.provider && a.modelId === b.modelId;
 
+function Frame(props: { home?: boolean; children?: JSX.Element }) {
+  return (
+    <If when={props.home}
+      else={
+        <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingVertical: 24 }}>
+          <View style={{ gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" }}>{props.children}</View>
+        </Scroll>
+      }>
+      <View testID="new-work" style={{ gap: 10 }}>{props.children}</View>
+    </If>
+  );
+}
+
 export function NewSessionForm(props: { onStarted: (sessionId: string) => void; workspaceId?: string; home?: boolean; go?: (route: PageRoute) => void }) {
   const data = useAppData();
   const workspaces = () => data.workspaces().filter(item => canCreateSessions(item.role));
@@ -58,8 +71,8 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
           else={
             <If when={data.workspaces().length > 0}
               else={
-                <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1, justifyContent: "center", padding: 24 }}>
-                  <View style={{ gap: 14, width: "100%", maxWidth: 520, alignSelf: "center", alignItems: "center" }}>
+                <Frame home={props.home}>
+                  <View style={{ gap: 14, paddingVertical: 48, width: "100%", maxWidth: 520, alignSelf: "center", alignItems: "center" }}>
                     <Logo size={40} />
                     <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.semibold, color: palette().text, textAlign: "center" }}>Welcome to Pikibun</Text>
                     <Text style={{ fontSize: text.reading, lineHeight: 22, color: palette().muted, textAlign: "center" }}>
@@ -69,7 +82,7 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
                     <Small center>Joining a team? Open the invite link an owner or admin shared, or ask them to add you with your User ID from Settings.</Small>
                   </View>
                   <NewWorkspaceSheet open={creating()} onClose={() => creating.set(false)} created={created => chosen.set(created.id)} />
-                </Scroll>
+                </Frame>
               }>
               <EmptyState title="Viewer only">You're a viewer in every workspace you belong to, so you can follow their shared sessions but not start one. Ask a workspace owner or admin for the member role.</EmptyState>
             </If>
@@ -341,16 +354,19 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   );
   const repositoryCount = () => { const count = repositories()?.length ?? 0; return count ? count === 1 ? "1 repository" : `${count} repositories` : ""; };
   const showDetails = signal(false);
+  const showStart = signal(!untracked(() => props.home));
+  const startsFrom = () => {
+    const picked = startRepositories().length;
+    return directory() || (picked ? picked === 1 ? "1 repository" : `${picked} repositories` : choosesDirectory() ? repositoryCount() ? "Repositories or a folder" : "A folder" : repositoryCount());
+  };
 
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1, justifyContent: props.home ? "center" : "flex-start", paddingHorizontal: 20, paddingVertical: props.home ? 40 : 24 }}>
-      <View style={{ gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" }}>
-        <View style={{ alignItems: props.home ? "center" : "flex-start", gap: 14, paddingBottom: 10 }}>
-          <If when={props.home}><Logo size={40} /></If>
-          <Text role="header" style={{ fontSize: props.home ? text.heading : 22, fontWeight: weight.semibold, color: palette().text, textAlign: props.home ? "center" : "auto" }}>What should we work on?</Text>
-        </View>
+    <Frame home={props.home}>
+        <If when={!props.home}>
+          <Text role="header" style={{ fontSize: 22, fontWeight: weight.semibold, color: palette().text, paddingBottom: 10 }}>What should we work on?</Text>
+        </If>
         <Composer testID="new-message" sendTestID="new-start" value={content()} onChange={value => content.set(value)} onSubmit={() => void start()}
-          busy={action.busy()} ready={canStart()} minHeight={72} sendLabel="Start session" attachments={attachments}
+          busy={action.busy()} ready={canStart()} minHeight={props.home ? 44 : 72} sendLabel="Start session" attachments={attachments}
           placeholder="Describe a task, or start without one"
           hint=""
           tools={<If when={agent()} else={<ChatOptionsBar host={host()} value={selection()} onChange={changeSelection} auto={autoModelOption()} />}>
@@ -362,8 +378,9 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
           {hostPicker()}
           <If when={hostSessions() && !personal()}>{environmentPicker()}</If>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginLeft: "auto" }}>
-            <If when={repositoryCount()}>
-              {count => <Text style={{ fontSize: text.small, color: palette().faint, paddingHorizontal: 8 }}>{count()}</Text>}
+            <If when={props.home ? startsFrom() : ""}
+              else={<If when={repositoryCount()}>{count => <Text style={{ fontSize: text.small, color: palette().faint, paddingHorizontal: 8 }}>{count()}</Text>}</If>}>
+              {label => <Chip small testID="new-start-from" icon="folder" label={label()} expanded={showStart()} onPress={() => showStart.update(open => !open)} />}
             </If>
             <If when={host()}>
               <Chip small testID="new-host-details" label="Host details" expanded={showDetails()} onPress={() => showDetails.update(open => !open)} />
@@ -373,7 +390,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             </If>
           </View>
         </View>
-        <If when={(repositories() ?? []).length > 0}>
+        <If when={showStart() && (repositories() ?? []).length > 0}>
           <View testID="new-repositories" style={{ gap: 4, paddingHorizontal: 4 }}>
             <Small>Clone before the first message (optional): the session starts on these, at the branch, tag or commit you name</Small>
             <Each of={repositories() ?? []} key={repository => repository.id}>
@@ -394,7 +411,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             <If when={refError()}>{error => <Text role="alert" style={{ fontSize: text.caption, color: palette().tones.danger.text }}>{error()}</Text>}</If>
           </View>
         </If>
-        <If when={choosesDirectory()}>
+        <If when={showStart() && choosesDirectory()}>
           <View testID="new-host-directory" style={{ gap: 4, paddingHorizontal: 4 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -454,7 +471,6 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         <If when={action.busy()}>
           <Small>Resolving repository commits and downloading snapshots to the Pi host's private session cache. The agent starts once every repository is ready.</Small>
         </If>
-      </View>
-    </Scroll>
+    </Frame>
   );
 }

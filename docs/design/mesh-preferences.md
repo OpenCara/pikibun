@@ -94,6 +94,7 @@ device.
 | The host, model and reasoning level chosen last | Yes, `chat` | A new session starts with them on whichever device the person picks up |
 | Host settings for all of the person's hosts | Yes, `hostDefaults` | Set once rather than on each host |
 | The model and language messages are translated with | Yes, `translation` | A person reads one language, whichever device they read on |
+| What the person put aside in [Work](redesign.md#built-step-2-work) | Yes, `aside` | What is dealt with on one device is dealt with on all. Session and message IDs with a time, 200 at most: past that, the oldest go, and everything as old as them counts as put aside |
 | Whether Auto chose, the sandbox or the computer per host | No | They follow what a device was last used for, and the hosts it reaches |
 | Notifications on this device, its push registration | No | A device's own |
 | Local hosts, the command's updates | No | A computer's own |

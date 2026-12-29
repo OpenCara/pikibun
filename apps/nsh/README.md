@@ -57,13 +57,13 @@ no address to type, no list of Pikibun servers and no switch between them: see [
 Quiet chrome in the manner of today's coding-agent apps (Codex, Claude Code, Lody, Paseo), so the conversation and what
 needs a decision stand out:
 
-- **Layout**: wider windows have a sidebar of the sessions (a search, every session by workspace, and at its foot the
+- **Layout**: wider windows have a sidebar of the sessions (**Work**, with how much waits for you, a search, every session by workspace, and at its foot the
   person and settings) beside the main pane, whose toolbar at its top left has **New
   session**, **All sessions** and **Commands**, over the home and at the start of a session's header; with no session
-  open, the home asks "What should we work on?" with the chat box that
-  starts one: in the box what the first message runs with (model, reasoning, access), under it one quiet row of where
+  open, the main pane is **Work** (`src/screens/Work.tsx`): the chat box that starts a session, then what waits for you
+  from every workspace, what agents work on, and what rests ([why](../../docs/design/redesign.md#built-step-2-work)). In the box what the first message runs with (model, reasoning, access), under it one quiet row of where
   the session lives (workspace, host, sandbox, visibility), and alerts only when something needs a decision. Phones
-  stack the session list, then the session. See [the design](../../docs/design/app-layout.md), after Paseo and Orca.
+  stack the session list, headed by what waits for you, then the session. See [the design](../../docs/design/app-layout.md), after Paseo and Orca.
 - **Settings**: on wider windows they take the sidebar's place, headed **Back to app**, with a search over every
   section, setting and workspace's settings (`src/settings/search.ts`), each workspace listed under Workspaces, and
   the page titled with its section; phones list the sections, with the same search, and open each as a page.

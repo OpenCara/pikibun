@@ -67,6 +67,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord], archived: { w1: 1 } } },
     [`GET ${ORIGIN}/api/sessions?archived=*`]: { body: { sessions: [sessionRecord, archived], archived: { w1: 1 } } },
     [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace] } },
+    [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [], requests: [], offers: [] } },
     [`GET ${ORIGIN}/api/deleted-workspaces`]: { body: { workspaces: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/members`]: { body: { members: [{ userId: "u1", githubLogin: "ada", role: "owner" }] } },
     [`GET ${ORIGIN}/api/workspaces/w1/network`]: { body: { network: { id: "w1", name: "Analytical Engine", role: "owner", manages: true, members: [], hosts: [], joinRequests: false, pendingOffers: 0,

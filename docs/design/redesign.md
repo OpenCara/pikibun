@@ -1,7 +1,7 @@
 # The app, designed again
 
 Status: **the direction is decided**, and it is built in [steps](#steps), a pull request each. Step 1, colours and type, is
-[built](#built-step-1-colours-and-type). Until a step is built, the app works as [the layout note](app-layout.md) says.
+[built](#built-step-1-colours-and-type), and so is step 2, [Work](#built-step-2-work). Until a step is built, the app works as [the layout note](app-layout.md) says.
 
 ## What it is built around
 
@@ -53,6 +53,46 @@ their screens.
 Checked in the app's tests, in a terminal, and by looking at it in a browser, light and dark. Not checked: the font in the
 macOS, Windows, Linux, Android and iOS apps.
 
+## Built: step 2, Work
+
+The app opens on Work (`src/screens/Work.tsx`): the chat box that starts a session, then **Your turn**, **Working** and
+**At rest**, from every workspace or the one picked. A phone's session list is headed by Your turn, three at a time. The
+sidebar stays until step 3 and 4 replace it, with a row for Work that says how much waits.
+
+**Whose turn it is** is `sessionTurn` in `packages/client/src/turns.ts`:
+
+| A session | Whose turn |
+|---|---|
+| Working, or starting | The agent's |
+| Another member's, stopped | Theirs: it rests for you |
+| Waiting for a password for sudo | Yours, until it is answered |
+| Done or failed, at a time its host says | Yours, until you answer it or put it aside |
+| Done, with a schedule to come | Nobody's: it goes on by itself |
+| Started by another session, and stopped | That session's |
+| Done or failed, with no time said | Nobody's. A host from before this step says none, and neither does a session that stopped before its host was updated, so an update doesn't bring back everything that ever finished |
+
+- **Since when** is new in a host's answer: it keeps when a session's activity changed (`activityAt`), and says it to an
+  app that asks for `times`, since an older app refuses an answer with a field it doesn't know.
+- **Putting aside** holds until the session stops again: what is kept is the time it stopped at, in a [private
+  preference](mesh-preferences.md) that every device of the person shares. **Put all aside** does it for each thing
+  listed, in the workspace shown, and leaves what must be answered.
+- **What waits beside sessions** is `GET /api/waiting` (`packages/client/src/mesh-waiting.ts`). A mention waits until you
+  write in that room again, whether as a reply or not, or put it aside. For an owner or admin, so do requests to join
+  and offers. A host or a room that is slow to answer holds up nothing: it is left out until it answers.
+- **An answer is given in the row**, sent with the model the session already uses. A password for sudo isn't: the row
+  opens the session, where the whole command is shown beside the prompt.
+- **Offers are accepted here**, which the app had no place for except MCP servers. Where an offer needs more than a
+  sentence to judge (an MCP server, the workspace's database), the row leads to its page. Each can be refused in its row.
+  A refused offer is accepted again on its page where it has one; otherwise its member takes it back and offers it anew.
+- **A hidden workspace** is left out of Work, and is shown when it is picked.
+- **An answer that names people tells them**, as the room's own chat box does.
+- **A mention answered from Work starts no agent**, even where the answer names one. The chat box says so, and that the
+  room is where to give an agent a task.
+
+Checked in `tests/turns.test.ts`, `tests/mesh-waiting.test.ts` (over iroh, between three people and two hosts),
+`apps/nsh/tests/work.test.tsx`, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android and
+iOS apps.
+
 ## Steps
 
 | Step | What |
@@ -65,5 +105,5 @@ macOS, Windows, Linux, Android and iOS apps.
 
 ## Left out
 
-- **A strip of the day beside each session**, saying when it worked and when it waited. A host's summary of a session says
-  what it does now and not when that changed, so it waits for one that does.
+- **A strip of the day beside each session**, saying when it worked and when it waited. A host says when a session's
+  activity last changed, and keeps none of the changes before it.

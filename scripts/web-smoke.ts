@@ -210,7 +210,7 @@ try {
   await page.goto(`${origin}/#/enrol/${encodeURIComponent(code)}`);
   await page.waitForText("Enrol this device?");
   await page.click("Enrol this device");
-  await page.waitForText("What should we work on?", 60_000);
+  await page.waitForText("Host details", 60_000);
   const enrolled = await asked<StandState>("/stand/state");
   if (!enrolled.devices.some(device => device.kind === "browser")) throw new Error(`The host's log lists no browser after the page was enrolled: ${JSON.stringify(enrolled.devices)}`);
   await page.waitForText("Analytical Engine");
@@ -250,7 +250,7 @@ try {
   if (await page.evaluate<string>("location.hash") !== "#/s/smoke-first") throw new Error("Back from a typed session address didn't stay on the one before.");
   console.log("✓ Back goes to the session address typed before");
   await page.evaluate("location.hash = '#/'");
-  await page.waitForText("What should we work on?");
+  await page.waitForText("Host details");
   await waitForAddress("#/");
   console.log("✓ the home's address, from a session's, shows the home");
 
@@ -259,11 +259,11 @@ try {
   await page.waitForText("Stand host");
   console.log("✓ a settings address opens that section, which lists the person's devices from their log");
   await page.evaluate("location.hash = '#/'");
-  await page.waitForText("What should we work on?");
+  await page.waitForText("Host details");
 
   await page.goto(`${origin}/#/`);
   await page.evaluate("location.reload()");
-  await page.waitForText("What should we work on?", 60_000);
+  await page.waitForText("Host details", 60_000);
   console.log("✓ the page opened again is still the same device: it kept its key and its logs");
   const said = "TEST_IDENTITY from the smoke test";
   await page.waitForText("Deterministic test provider", 60_000);
@@ -295,7 +295,7 @@ try {
   console.log("✓ the page keeps the session it showed in the browser's IndexedDB, past the app's 5 MB of storage");
 
   await page.evaluate("location.hash = '#/'");
-  await page.waitForText("What should we work on?");
+  await page.waitForText("Host details");
   const file = join(work, "notes.txt");
   const image = join(work, "pixel.png");
   await writeFile(file, "hello from the smoke test\n");

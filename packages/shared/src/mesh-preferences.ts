@@ -9,7 +9,7 @@ import { parseTranslationPreference, type TranslationPreference } from "./transl
 import { thinkingLevels, type ThinkingLevel } from "./types.js";
 
 export const PREFERENCES_FILE = "preferences.json";
-export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions", "chat", "hostDefaults", "translation"] as const;
+export const preferenceNames = ["theme", "language", "workspaceOrder", "hiddenWorkspaces", "environment", "instructions", "chat", "hostDefaults", "translation", "aside"] as const;
 export type PreferenceName = (typeof preferenceNames)[number];
 export const themes = ["light", "dark", "pikibun"] as const;
 export type Theme = (typeof themes)[number];
@@ -24,6 +24,7 @@ export interface Preferences {
   chat?: ChatDefault | null;
   hostDefaults?: HostDefaults | null;
   translation?: TranslationPreference | null;
+  aside?: Record<string, string> | null;
 }
 
 export interface ChatDefault {
@@ -43,7 +44,7 @@ export interface KeptPreference {
 
 export type KeptPreferences = Partial<Record<PreferenceName, KeptPreference>>;
 
-export const preferenceLimits = { workspaces: 512, language: 35, chatName: 256, aheadMs: 5 * 60_000 } as const;
+export const preferenceLimits = { workspaces: 512, language: 35, chatName: 256, aside: 200, aheadMs: 5 * 60_000 } as const;
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const LATEST = Date.parse("9999-12-31T23:59:59.999Z");
@@ -79,6 +80,27 @@ export function chatDefault(value: unknown): ChatDefault | undefined {
     ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}) };
 }
 
+export const ASIDE_BEFORE = "before";
+const ASIDE_NAME = /^[A-Za-z0-9._-]{1,120}$/;
+
+export function asideValue(value: unknown): Record<string, string> | undefined {
+  const input = record(value);
+  if (!input) return undefined;
+  const entries = Object.entries(input);
+  if (entries.length > preferenceLimits.aside || !entries.every(([name, at]) => ASIDE_NAME.test(name) && typeof at === "string" && ISO_TIME.test(at))) return undefined;
+  return Object.fromEntries(entries.sort(([left], [right]) => (left < right ? -1 : 1))) as Record<string, string>;
+}
+
+export function putAside(kept: Readonly<Record<string, string>>, items: Readonly<Record<string, string>>): Record<string, string> {
+  const { [ASIDE_BEFORE]: before, ...others } = { ...kept, ...items };
+  const newest = Object.entries(others).sort(([, left], [, right]) => (left > right ? -1 : left < right ? 1 : 0));
+  const most = preferenceLimits.aside - 1;
+  const oldest = [before, newest[most]?.[1]].filter(item => item !== undefined).sort().at(-1);
+  return { ...Object.fromEntries(newest.slice(0, most)), ...(oldest ? { [ASIDE_BEFORE]: oldest } : {}) };
+}
+
+export const isAside = (kept: Readonly<Record<string, string>>, name: string, at: string): boolean => at <= (kept[name] ?? "") || at <= (kept[ASIDE_BEFORE] ?? "");
+
 export function preferenceValue(name: PreferenceName, value: unknown): PreferenceValue | null | undefined {
   if (value === null) return null;
   if (name === "theme") return (themes as readonly unknown[]).includes(value) ? value as Theme : undefined;
@@ -88,6 +110,7 @@ export function preferenceValue(name: PreferenceName, value: unknown): Preferenc
   if (name === "chat") return chatDefault(value);
   if (name === "hostDefaults") return parseHostDefaults(value);
   if (name === "translation") return parseTranslationPreference(value);
+  if (name === "aside") return asideValue(value);
   return workspaceList(value);
 }
 

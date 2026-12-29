@@ -21,6 +21,8 @@ export { createEntryImageCache, entryImageCaches, entryImageHref, imageSource, s
 export { choosableEntry, copyText, excerptText, messageCut, resendText, restoredDraft, rewindable, type MessageCut } from "./message-actions";
 export type { CompactionFailure } from "../../shared/src/types";
 export { formatBytes, preparingRepositories, repositoryPhaseLabel, repositoryProgressText, repositoryProgressValue } from "./repository-progress";
+export type { Waiting, WaitingMention, WaitingOffer, WaitingOfferKind, WaitingRequest } from "./mesh-waiting";
+export { sessionTurn, workOf, type Turn, type Work, type YourTurn } from "./turns";
 export { sessionStatus, type SessionStatus, type SessionStatusTone } from "./session-status";
 export {
   compactRefusal, hostCommand, hostCommands, parseSlashDraft, slashCommand, slashCommands, slashLevel, slashModel, slashSuggestions,

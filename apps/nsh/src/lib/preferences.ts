@@ -2,7 +2,7 @@ import { cleanup, untracked } from "nsh";
 import type { Preferences } from "../../../../packages/shared/src/mesh-preferences";
 import { auth, session } from "./auth";
 
-export type SharedPreferences = Pick<Preferences, "theme" | "language" | "chat" | "translation">;
+export type SharedPreferences = Pick<Preferences, "theme" | "language" | "chat" | "translation" | "aside">;
 type Name = keyof SharedPreferences;
 
 export interface PreferenceAppliers {

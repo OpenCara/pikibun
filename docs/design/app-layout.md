@@ -8,6 +8,9 @@ were ways to reach things the command palette already reaches. This note says wh
 Settings changed alongside, after two apps of the same kind: [Paseo](https://github.com/getpaseo/paseo) and
 [Orca](https://github.com/stablyai/orca).
 
+> **Being replaced.** [The app, designed again](redesign.md) replaces this layout step by step. The home is
+> [Work](redesign.md#built-step-2-work) now, and the sidebar has a row that leads to it.
+
 ## What the two apps do
 
 - **Paseo** keeps a few rows at the head of its sidebar (New workspace, History, Search), configurable, and fixed icons

@@ -2041,6 +2041,8 @@ test("an owner or admin names an agent of the workspace, and a member's session 
 
   const capable = async (door: App) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === shared.device)?.capabilities.workspaceAgents;
   assert.equal(await capable(bo), true);
+  const timed = await until(async () => (await bo.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id), found => found?.activity !== undefined, "the host saying what the session does");
+  assert.ok(Math.abs(Date.now() - Date.parse(timed!.activityAt!)) < 10 * 60_000, "and since when");
   const late = await app(t, "Late phone");
   await late.client.found();
   await late.client.join(await shared.logs.inviteCode(ws, "collaborator"));
@@ -2048,12 +2050,13 @@ test("an owner or admin names an agent of the workspace, and a member's session 
   const ask = late.client.endpoint.ask.bind(late.client.endpoint);
   const asked: unknown[] = [];
   late.client.endpoint.ask = ((...given: Parameters<typeof ask>) => {
-    const request = given[1] as { type: string; agents?: true; agent?: unknown };
+    const request = given[1] as { type: string; agents?: true; times?: true; agent?: unknown };
     asked.push(request);
     return request.agents || request.agent ? Promise.reject(new MeshError(400, "That request wasn't understood")) : ask(...given);
   }) as typeof ask;
   assert.equal(await capable(late), undefined, "a host from before agents says nothing of them");
-  assert.ok((await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.some(item => item.id === made.id), "and its sessions are still listed");
+  const untimed = (await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id);
+  assert.ok(untimed && untimed.activityAt === undefined, "and its sessions are still listed, without since when");
   await assert.rejects(post(late.api, "/api/sessions", { workspaceId: ws, modelId, title: "Too old", agent: "reviewer" }), refused(409, "connector_update_required", /older than the workspace's agents/),
     "nothing starts there as an agent it would run without its instructions and tools");
   assert.ok(!asked.some(request => (request as { type: string }).type === "session-create"));
@@ -2161,8 +2164,10 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
     permissions: ["read", "ask", "write", "approve", "manage"], connectorId: shared.device, connectorOwnerId: shared.person, visibility: "workspace", viewable: true,
   });
   const idle = await until(() => ana.api<{ sessions: SessionRecord[] }>("/api/sessions"), found => found.sessions[0]?.activity === "idle", "the host keeping the new session's activity");
-  assert.deepEqual(idle.sessions, [{ ...made, activity: "idle" }], "a session is listed with what it is doing, which its status shows whether or not it is open");
-  assert.deepEqual((await ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session, { ...made, activity: "idle" });
+  const since = { activityAt: idle.sessions[0]!.activityAt };
+  assert.ok(Date.parse(since.activityAt!) >= Date.parse(made.createdAt), "and since when");
+  assert.deepEqual(idle.sessions, [{ ...made, activity: "idle", ...since }], "a session is listed with what it is doing, which its status shows whether or not it is open");
+  assert.deepEqual((await ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session, { ...made, activity: "idle", ...since });
   const read = (await reader.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
   assert.deepEqual(read.map(item => [item.id, item.permissions]), [[made.id, ["read"]]], "what a person may do in a session is shown from the rules a host decides by");
 
@@ -2173,7 +2178,9 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   const named = await until(() => ana.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`), found => found.session.title !== "From the door" && found.session.activity === "done",
     "the host naming the session from its first message, and keeping that it is done");
   assert.match(named.session.title, /^\S.{0,49}$/, "its own model names it, in a line");
-  assert.deepEqual(named.session, { ...made, title: named.session.title, activity: "done" });
+  const finished = { activityAt: named.session.activityAt };
+  assert.ok(finished.activityAt! > since.activityAt!, "it is done since later than it was idle");
+  assert.deepEqual(named.session, { ...made, title: named.session.title, activity: "done", ...finished });
   const once = await ana.api<{ view: SessionView; revision: string }>(`/api/sessions/${made.id}/view`);
   assert.deepEqual(once.view.entries.map(entry => entry.id), view.entries.map(entry => entry.id));
   assert.match(once.revision, /^[0-9a-f]{32}$/);
@@ -2200,8 +2207,8 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   const patch = <T>(body: unknown) => ana.api<T>(`/api/sessions/${made.id}`, { method: "PATCH", body });
   await assert.rejects(patch({ title: "Notes", toolOutput: "brief" }), refused(400, "invalid_input", /one at a time/));
   await assert.rejects(patch({ title: "two\nlines" }), refused(400, "refused", /single non-empty line/));
-  assert.deepEqual((await patch<{ session: SessionRecord }>({ title: "The notes" })).session, { ...made, title: "The notes", activity: "done" }, "and a person's own name for it stands");
-  assert.deepEqual((await patch<{ session: SessionRecord }>({ toolOutput: "brief" })).session, { ...made, title: "The notes", toolOutput: "brief", activity: "done" });
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ title: "The notes" })).session, { ...made, title: "The notes", activity: "done", ...finished }, "and a person's own name for it stands");
+  assert.deepEqual((await patch<{ session: SessionRecord }>({ toolOutput: "brief" })).session, { ...made, title: "The notes", toolOutput: "brief", activity: "done", ...finished });
   assert.deepEqual((await reader.api<{ session: SessionRecord }>(`/api/sessions/${made.id}`)).session.toolOutput, "brief", "which every member's app is told");
   await patch({ toolOutput: "full" });
   await assert.rejects(reader.api(`/api/sessions/${made.id}`, { method: "PATCH", body: { title: "Theirs" } }), refused(403, "refused"));
@@ -2215,7 +2222,7 @@ test("sessions are listed from a workspace's hosts, started on one, and acted on
   assert.deepEqual([withArchived.sessions, withArchived.archived[archived.workspaceId]], [[archived], 1], "and lists it, as archived, once its workspace's archived sessions are asked for");
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/submit`, { content: "TEST_IDENTITY", requestId: "archived" }), refused(409, "refused", /archived: unarchive it first/));
   assert.equal((await ana.api<{ view: SessionView }>(`/api/sessions/${made.id}/view`)).view.entries.length > 0, true, "and still read");
-  assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes", activity: "done" });
+  assert.deepEqual((await post<{ session: SessionRecord }>(ana.api, `/api/sessions/${made.id}/unarchive`)).session, { ...made, title: "The notes", activity: "done", ...finished });
   assert.deepEqual(await post(ana.api, `/api/sessions/${made.id}/tunnel/stop`, {}), { stopped: false });
   await assert.rejects(post(ana.api, `/api/sessions/${made.id}/sudo`, { id: "p1", decline: true }), refused(403, "refused", /host's own person/));
   const activity = (await reader.api<{ events: { actorId: string; action: string; createdAt: string }[] }>(`/api/sessions/${made.id}/audit`)).events;

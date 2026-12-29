@@ -266,6 +266,7 @@ describe("a workspace's room", () => {
     const storage = first.storage();
     let answer: (value: unknown) => void = () => undefined;
     const off = await open("../TestApp.tsx", { storage, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ROOM}/messages`]: () => new Promise(done => { answer = done; }) }) });
+    await off.press("id:workspace-room-w1");
     await off.waitFor("text:Grace Hopper");
     await off.waitFor("id:room-checking");
     expect(off.texts().filter(item => item === "Can't tell now").length).toBe(2);
@@ -296,32 +297,20 @@ describe("the first page of a workspace with a room", () => {
   const start = (storage: Record<string, string> = {}, more: Record<string, unknown> = {}, workspaces: unknown[] = two, options: Record<string, unknown> = {}) =>
     open("../TestApp.tsx", { storage: { ...signedIn, ...storage }, platform: "macos", width: 1200, height: 800, network: network({ ...listed(workspaces), ...more }), ...options });
 
-  test("is its room, when the app opens on the workspace used last", async () => {
-    const first = await start();
-    await first.waitFor("id:room-messages");
-    expect(first.storage()["pikibun.lastWorkspace"]).toBe("w1");
-    await first.press("id:new-session");
-    await first.waitFor("id:new-message");
+  test("is Work, and an address opens the room", async () => {
+    const first = await start({ "pikibun.lastWorkspace": "w1" });
+    await first.waitFor("id:your-turn");
     expect(first.shows("id:room-messages")).toBe(false);
-    const other = await start({ "pikibun.lastWorkspace": "w2" });
-    await other.waitFor("id:new-message");
-    expect(other.shows("id:room-messages")).toBe(false);
-    const gone = await start({ "pikibun.lastWorkspace": "w9" }, {}, [{ ...two[0], hidden: true }, two[1]]);
-    await gone.waitFor("id:new-message");
-    expect(gone.shows("id:room-messages")).toBe(false);
-  });
-
-  test("is not put before the page an address names", async () => {
     const page = (route: string) => ({ platform: "web", host: { handlers: { "page.route": route, "page.base": "", "page.setRoute": null, "page.open": null } } });
-    const named = await start({}, {}, two, page("#/s/s1"));
-    await named.waitFor("id:composer-input");
+    const named = await start({}, {}, two, page("#/w/w1/room"));
+    await named.waitFor("id:room-messages");
+    await named.press("id:open-work");
+    await named.waitFor("id:your-turn");
     expect(named.shows("id:room-messages")).toBe(false);
-    const home = await start({}, {}, two, page("#/"));
-    await home.waitFor("id:room-messages");
   });
 
-  test("is opened by its row in the sidebar, which folds it once it is shown", async () => {
-    const app = await start({ "pikibun.lastWorkspace": "w2" });
+  test("leads to its room by its row in the sidebar, which folds it once it is shown", async () => {
+    const app = await start();
     await app.waitFor("id:new-message");
     await app.press("id:workspace-row-w1");
     await app.waitFor("id:room-messages");
