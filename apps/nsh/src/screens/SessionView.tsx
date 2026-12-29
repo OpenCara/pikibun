@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, Keyboard, keyboardFrame, List, platform, safeArea, Scroll, signal, Text, untracked, View, windowSize, createAnimatedValue, type Accessor, type JSX, type ListRef } from "nsh";
+import { cleanup, computed, effect, Keyboard, keyboardFrame, List, platform, safeArea, Scroll, signal, Text, untracked, View, windowSize, createAnimatedValue, type Accessor, type JSX, type ListRef, type Signal } from "nsh";
 import { Button as BaseButton, NavPage } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
 import {
@@ -72,9 +72,10 @@ export function SessionView(props: {
   const commands = CommandsContext();
   const front = () => props.front?.() ?? true;
   const live = createLiveSession(props.id);
-  const stage = createStage({ session: live.session, view: live.view });
-  const compact = () => windowSize().width > 0 && windowSize().width < COMPACT;
   const beside = () => windowSize().width >= BESIDE && live.session() !== null;
+  const stage = createStage({ session: live.session, view: live.view, beside });
+  const mode = signal<"write" | "ask">("write");
+  const compact = () => windowSize().width > 0 && windowSize().width < COMPACT;
   const full = () => beside() && stage.full();
   const stageWidth = () => Math.round(Math.max(LEAST.work, Math.min(windowSize().width - LEAST.talk, windowSize().width * share())));
   const working = () => !beside() && stage.working();
@@ -323,7 +324,7 @@ export function SessionView(props: {
   const askToMerge = () => {
     const pull = pullRequest();
     if (!pull || readOnly() || !permissions().includes("write")) return undefined;
-    return () => { restoreDraft(props.id, `Merge ${pull.number === undefined ? "the pull request" : `#${pull.number}`} once its checks pass.`); stage.talk(); };
+    return () => { restoreDraft(props.id, `Merge ${pull.number === undefined ? "the pull request" : `#${pull.number}`} once its checks pass.`); mode.set("write"); stage.talk(); };
   };
   const seen = signal(false);
   effect(() => { if (beside() || stage.working()) seen.set(true); });
@@ -332,6 +333,11 @@ export function SessionView(props: {
     <PeopleContext.Provider value={people}>
       <View style={{ flex: 1, backgroundColor: palette().background }}>
         <If when={!beside() && live.session()}><StageTabs stage={stage} chat /></If>
+        <If when={action.error() || action.notice() || actionsFeedback().error || actionsFeedback().notice}>
+          <View testID="session-feedback" style={{ paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
+            <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
+          </View>
+        </If>
         <View style={{ flex: 1 }}>
         <View testID="session-talk" style={{ flex: 1, marginRight: beside() ? stageWidth() : 0, ...(working() || full() ? { display: "none" as const } : {}) }}>
         <If when={compact() && live.session()}>
@@ -340,8 +346,7 @@ export function SessionView(props: {
             <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>{subtitle()}</Text>
           </View>
         </If>
-        <If when={archived() || live.session()?.frozen || live.session()?.cloneUnavailable || offlineHost() || (live.error() && !startFailed()) || action.error() || action.notice()
-          || actionsFeedback().error || actionsFeedback().notice}>
+        <If when={archived() || live.session()?.frozen || live.session()?.cloneUnavailable || offlineHost() || (live.error() && !startFailed())}>
           <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <If when={offlineHost()}>
               {offline => <OfflineHostBanner host={offline()} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
@@ -374,7 +379,6 @@ export function SessionView(props: {
                 )}
               </If>
             </If>
-            <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
           </View>
         </If>
         <If when={live.view() && live.session()}
@@ -387,14 +391,14 @@ export function SessionView(props: {
           }>
           <Conversation id={props.id} live={live} host={host} pinned={pinned} dock={sudoDock} docked={() => Boolean(!readOnly() && live.view()?.sudo)} front={front}
             openSession={target => { data.refreshSessions(); props.openSession(target); }}
-            go={props.go} manages={manages} onDetails={() => stage.open("details")} onRename={() => renaming.set(true)} />
+            go={props.go} manages={manages} mode={mode} onTalk={stage.talk} onDetails={() => stage.open("details")} onRename={() => renaming.set(true)} />
         </If>
         </View>
         <If when={seen() && live.session()}>
           <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", ...(beside() || working() ? {} : { display: "none" as const }),
             backgroundColor: palette().background, borderLeftWidth: beside() && !full() ? 1 : 0, borderColor: palette().border }}>
             <If when={beside()}><StageTabs stage={stage} expandable /></If>
-            <SessionStage stage={stage} askToMerge={askToMerge()} sessionId={props.id} session={live.session} view={live.view} refresh={() => { live.refresh(); data.refreshSessions(); }} go={props.go}
+            <SessionStage stage={stage} full={full} askToMerge={askToMerge()} sessionId={props.id} session={live.session} view={live.view} refresh={() => { live.refresh(); data.refreshSessions(); }} go={props.go}
               actions={actions} hosts={() => hosts.data()?.connectors ?? null} hostsLoading={hosts.loading} />
           </View>
           <If when={beside() && !full()}>
@@ -434,7 +438,7 @@ export function SessionView(props: {
 
 function Conversation(props: {
   id: string; live: LiveSessionState; host: Accessor<ConnectorInfo | undefined>; pinned: JSX.Element; dock: JSX.Element; docked: () => boolean; front: () => boolean; openSession: (id: string) => void;
-  go: (route: PageRoute) => void; manages: Accessor<boolean>; onDetails: () => void; onRename: () => void;
+  go: (route: PageRoute) => void; manages: Accessor<boolean>; mode: Signal<"write" | "ask">; onTalk: () => void; onDetails: () => void; onRename: () => void;
 }) {
   const { user } = untracked(session);
   const data = useAppData();
@@ -442,7 +446,7 @@ function Conversation(props: {
   const view = () => props.live.view()!;
   const owner = () => current().ownerId === user.id;
   const selection = signal<ChatSelection>(untracked(() => initialSelection(view())));
-  const mode = signal<"write" | "ask">("write");
+  const mode = untracked(() => props.mode);
   const content = createDraft(props.id);
   const conversationId = signal("");
   const queueOpen = signal(false);
@@ -768,6 +772,7 @@ function Conversation(props: {
   const suggestCommands = (draft: string) => (parseSlashDraft(draft)
     ? slashSuggestions(draft, { commands: offeredCommands(), models: hostModels(), levels: reasoningLevels(), host: hostedCommands() }) : []);
 
+  const talking = (run: () => void) => () => { props.onTalk(); run(); };
   const chatCommands = (): AppCommand[] => {
     const list: AppCommand[] = [];
     const add = (command: Omit<AppCommand, "scope">) => list.push({ ...command, scope: "session" });
@@ -782,6 +787,7 @@ function Conversation(props: {
           choose: value => {
             const model = hostModels().find(item => `${item.provider}/${item.modelId}` === value);
             if (!model) return;
+            props.onTalk();
             autoChat.set(false);
             selection.set(selectModel(selection(), model));
             void commanding.run(async () => {}, `Model set to ${model.name}, from your next message.`);
@@ -796,34 +802,35 @@ function Conversation(props: {
           choose: value => {
             const level = reasoningLevels().find(item => item === value);
             if (!level) return;
+            props.onTalk();
             selection.set({ ...selection(), thinkingLevel: level });
             void commanding.run(async () => {}, `Reasoning set to ${levelLabels[level]}, from your next message.`);
           } } });
     }
     if (canAsk()) {
       add(actualMode() === "ask"
-        ? { id: "chat-shared", title: "Back to the conversation", group: "Chat", icon: "message", keywords: ["mode", "write", "side ask"], run: () => mode.set("write") }
-        : { id: "chat-side-ask", title: "Side asks", group: "Chat", icon: "message-question", keywords: ["mode", "side ask", "question"], run: () => mode.set("ask") });
+        ? { id: "chat-shared", title: "Back to the conversation", group: "Chat", icon: "message", keywords: ["mode", "write", "side ask"], run: talking(() => mode.set("write")) }
+        : { id: "chat-side-ask", title: "Side asks", group: "Chat", icon: "message-question", keywords: ["mode", "side ask", "question"], run: talking(() => mode.set("ask")) });
     }
     if (canWrite() && !readOnly()) {
       add({ id: "chat-stop", title: "Stop", group: "Chat", icon: "stop", keywords: ["cancel", "interrupt"],
-        disabled: stopPending() ? "Already stopping" : !canStop() ? "Nothing is running" : undefined, run: stop });
+        disabled: stopPending() ? "Already stopping" : !canStop() ? "Nothing is running" : undefined, run: talking(stop) });
     }
     add({ id: "chat-copy-reply", title: "Copy latest reply", group: "Chat", icon: "copy",
       disabled: latestReply() ? undefined : "The agent hasn't replied yet",
-      run: () => { const reply = latestReply(); if (reply) void copying.run(() => writeClipboard(copyText(reply)), "Reply copied"); } });
+      run: talking(() => { const reply = latestReply(); if (reply) void copying.run(() => writeClipboard(copyText(reply)), "Reply copied"); }) });
     add({ id: "chat-share-messages", title: "Share messages…", group: "Sharing", icon: "share", keywords: ["select", "choose", "copy", "link", "excerpt"],
-      disabled: choosing() ? "Already choosing messages" : choosable().length ? undefined : "There are no messages to share yet", run: () => startChoosing() });
+      disabled: choosing() ? "Already choosing messages" : choosable().length ? undefined : "There are no messages to share yet", run: talking(() => startChoosing()) });
     if (!readOnly() && (owner() || canWrite())) {
       add({ id: "chat-fork", title: "Fork from the latest reply", group: "Chat", icon: "git-fork", keywords: ["clone"],
         disabled: cloneRefusal() ?? (clonePoint() ? undefined : "The agent has no finished reply to fork from yet"),
-        run: () => { const reply = clonePoint(); if (reply) void fork(reply, reply.id, false, "the agent's latest finished reply"); } });
+        run: talking(() => { const reply = clonePoint(); if (reply) void fork(reply, reply.id, false, "the agent's latest finished reply"); }) });
     }
     const draft = content();
     const occupied = draft.trim() !== "" && !draft.startsWith("/") ? "The chat box has a message in it" : undefined;
     for (const item of slashSuggestions("/", { commands: offeredCommands(), models: hostModels(), levels: reasoningLevels(), host: hostedCommands() })) {
       add({ id: `slash-${item.key}`, title: item.label, group: "Slash commands", icon: "terminal", keywords: ["slash"], hint: refusal ?? occupied ?? item.hint,
-        disabled: refusal ?? occupied, run: () => content.set(item.draft) });
+        disabled: refusal ?? occupied, run: talking(() => content.set(item.draft)) });
     }
     return list;
   };

@@ -103,7 +103,7 @@ export function StageTabs(props: { stage: Stage; chat?: boolean; expandable?: bo
   );
 }
 
-export function SessionStage(props: PanelProps & { stage: Stage; askToMerge?: () => void }) {
+export function SessionStage(props: PanelProps & { stage: Stage; full: () => boolean; askToMerge?: () => void }) {
   const parts = () => {
     const tab = stageTabs.find(item => item.id === props.stage.tab())!;
     if (tab.parts.length < 2) return [];
@@ -122,7 +122,7 @@ export function SessionStage(props: PanelProps & { stage: Stage; askToMerge?: ()
       <Each of={[props.stage.part()]} key={id => id}>
         {id => {
           const Part = components[id()];
-          return <Part {...props} backs={props.stage.backs} expanded={props.stage.full} />;
+          return <Part {...props} backs={props.stage.backs} expanded={props.full} />;
         }}
       </Each>
     </View>

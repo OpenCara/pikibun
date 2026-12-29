@@ -69,6 +69,64 @@ describe("a session's page", () => {
     expect(bodies(app, "POST", "/api/sessions/s1/submit")).toEqual([]);
   });
 
+  test("asking to merge leaves the side asks, so that it is sent to the conversation", async () => {
+    const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, asks] } }, [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...done, viewable: true } } } });
+    await app.waitFor("id:panel-review");
+    await app.press("id:composer-aside");
+    await app.waitFor("id:side-ask-bar");
+    await app.press("id:stage-ask-merge");
+    await app.waitUntil(() => !app.shows("id:side-ask-bar"));
+    await app.press("id:composer-send");
+    await app.waitUntil(() => bodies(app, "POST", "/api/sessions/s1/submit").length === 1);
+    expect(bodies(app, "POST", "/api/sessions/s1/ask")).toEqual([]);
+  });
+
+  test("the full window ends where the work no longer fits beside the conversation", async () => {
+    const app = await start();
+    await app.press("id:stage-expand");
+    await app.waitFor("id:changes-full");
+    await app.setViewport(820, 900);
+    await app.waitFor("id:stage-tab-chat");
+    expect(app.shows("id:changes-full")).toBe(false);
+    await app.press("id:stage-tab-changes");
+    await app.waitFor("id:review-back");
+    expect(app.shows("id:review-revisions")).toBe(false);
+    await app.press("id:review-back");
+    await app.waitFor("id:review-tree");
+  });
+
+  test("an action says how it went while the work is in front, and a chat command brings the conversation back", async () => {
+    const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/archive`]: { status: 409, body: { error: "The session is busy" } } }, { platform: "macos", width: 820, height: 900 });
+    await app.press("id:stage-tab-changes");
+    await app.waitFor("id:panel-changes");
+    app.onDialog(() => "Archive");
+    await app.press("id:session-actions");
+    await app.press("id:session-archive");
+    await app.waitFor("text:The session is busy");
+    expect(app.shows("id:panel-changes")).toBe(true);
+    await app.keyboard.press("mod+k");
+    await app.type("id:palette-input", "side asks");
+    await app.press("id:palette-command-chat-side-ask");
+    await app.waitFor("id:side-ask-bar");
+    expect(app.shows("id:composer-input")).toBe(true);
+  });
+
+  test("Changes opens on a pull request that came after the page did", async () => {
+    const { pullRequest, ...before } = done;
+    let record: Record<string, unknown> = { ...before, viewable: true };
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1`]: () => ({ body: { session: record } }), [`GET ${ORIGIN}/api/sessions/s1/pull-request`]: { status: 502, body: { error: "Not now" } } }, { platform: "android", width: 390, height: 844 });
+    record = { ...record, pullRequest };
+    await app.press("id:session-actions");
+    app.onDialog(() => null);
+    await app.press("id:session-rename");
+    await app.type("id:rename-title", " again");
+    await app.press("id:rename-save");
+    await app.waitUntil(() => !app.shows("id:rename-title"));
+    await app.waitFor("text:#7");
+    await app.press("id:stage-tab-changes");
+    await app.waitFor("id:panel-review");
+  });
+
   test("on a phone its tabs start with Chat, and what is typed stays while its work is looked at", async () => {
     const app = await start({}, { platform: "android", width: 390, height: 844 });
     await app.type("id:composer-input", "Looks right");

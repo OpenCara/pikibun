@@ -32,7 +32,7 @@ export interface Stage {
   backs: PanelBacks;
 }
 
-export function createStage(options: { session: Accessor<SessionRecord | null>; view: Accessor<SessionView | null> }): Stage {
+export function createStage(options: { session: Accessor<SessionRecord | null>; view: Accessor<SessionView | null>; beside: Accessor<boolean> }): Stage {
   const chosen = signal<StageTabId | null>(null);
   const parts = signal<Partial<Record<StageTabId, StagePartId>>>({});
   const working = signal(false);
@@ -53,7 +53,7 @@ export function createStage(options: { session: Accessor<SessionRecord | null>; 
     part: () => parts()[tab()] ?? usual(tab()),
     setFull: value => full.set(value),
     show(next) {
-      if (next !== untracked(chosen)) settle(next);
+      if (next !== untracked(chosen) || !(untracked(working) || untracked(options.beside))) settle(next);
       chosen.set(next);
       working.set(true);
     },
