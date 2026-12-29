@@ -89,7 +89,7 @@ proved it, and only for the actions a browser may ask for, none of those below a
 A person's keys for model providers are kept the same way, by actions of their own (`model-keys`, `model-key-add`,
 `model-key-remove`, `model-keys-sync`), between the same trusted hosts: [model keys](mesh-model-keys.md).
 
-The app's Git accounts (Settings › Profile) ask every host of the person that says where it is reached, and show
+The app's Git accounts (You › Accounts) ask every host of the person that says where it is reached, and show
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,
 or the first that is up, or the one the request names.
 
@@ -98,7 +98,7 @@ told to use the app or one of its person's hosts.
 
 ### Signing in to GitHub by a code
 
-The app's **Sign in with GitHub** (Settings › Profile › Connected accounts) runs GitHub's device flow on one of the
+The app's **Sign in with GitHub** (You › Accounts) runs GitHub's device flow on one of the
 person's hosts (`apps/runner/src/mesh/github-device.ts`), chosen as a pasted token's host is. The cut-over first
 dropped it, reasoning that it signs in to a GitHub app nobody runs on the mesh; but the device flow needs only the
 OAuth app's client ID, a public identifier (`GITHUB_DEVICE_CLIENT_ID`, Pikibun's own OAuth app, the one the
@@ -124,7 +124,7 @@ route that was gone, and the only way in was a token made on GitHub and pasted, 
 ## The hosts a person trusts
 
 Which of their hosts a person trusts with their tokens is a setting of their log (`trusted.<device>`), written from
-the app (Settings › Profile › Accounts › Hosts that keep your tokens, or Settings › Hosts › the host › Access › Your tokens) or with
+the app (You › Accounts › Hosts that keep your tokens, or Machines › the host › Access › Your tokens) or with
 `pikibun mesh trust`. It starts off for every host. Until two are trusted, a token stays on the one host that got
 it: a session on another host of the same person doesn't reach it, since a host asks another host to make a call
 only for a session that isn't its own person's ([below](#a-call-through-another-host)), and the error a clone gets

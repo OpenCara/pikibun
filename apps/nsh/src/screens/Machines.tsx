@@ -81,13 +81,6 @@ function MachineList(props: { openSession: (id: string) => void; go: (route: Pag
         </ResourceState>
         <PublicRelayNote connectors={mine()} go={props.go} />
       </Section>
-      <If when={session().mesh.nearby && session().mesh.addHost}>
-        <Section title="On this network" testID="hosts-nearby" info="Hosts that answer on this device's networks: its Wi-Fi or LAN, and the Tailscale and ZeroTier networks it is on. Yours are reached directly where they are found, before their relay.">
-          <View style={{ padding: 2 }}>
-            <NearbyHosts mesh={session().mesh} mode="add" connect={(host, token) => session().mesh.addHost!(host.address, token).then(() => undefined)} connected={() => own.refresh()} />
-          </View>
-        </Section>
-      </If>
       <Section title="Shared with you" testID="hosts-shared" info={sharedInfo}>
         <Each of={theirs()} key={item => item.connector.id}>
           {item => machine(() => item().connector, () => `${item().connector.ownerName}'s, shared with ${list(item().workspaces)}${trust.trusted(item().connector.id) ? ". You trust it with your account" : ""}`)}
@@ -101,6 +94,13 @@ function MachineList(props: { openSession: (id: string) => void; go: (route: Pag
         <If when={trust.anyBrowserOnly()}><BrowserOnlyNote testID="hosts-shared-browser-only" text={BROWSER_ONLY_SERVED} /></If>
       </Section>
       <ModelsNow connectors={[...mine(), ...theirs().map(item => item.connector)]} />
+      <If when={session().mesh.nearby && session().mesh.addHost}>
+        <Section title="On this network" testID="hosts-nearby" info="Hosts that answer on this device's networks: its Wi-Fi or LAN, and the Tailscale and ZeroTier networks it is on. Yours are reached directly where they are found, before their relay.">
+          <View style={{ padding: 16 }}>
+            <NearbyHosts mesh={session().mesh} mode="add" connect={(host, token) => session().mesh.addHost!(host.address, token).then(() => undefined)} connected={() => own.refresh()} />
+          </View>
+        </Section>
+      </If>
       <PairHostSheet open={pairing()} onClose={() => pairing.set(false)} refresh={own.refresh} go={props.go} />
     </Scroll>
   );

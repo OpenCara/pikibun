@@ -785,7 +785,7 @@ describe("Local hosts", () => {
     expect(app.shows("id:local-host-a1b2c3d4")).toBe(false);
     expect(app.texts().some(text => /^hosts: (nobody|person-ada)=stopped$/.test(text))).toBe(true);
     expect((JSON.parse(app.storage()[HOSTS_KEY]!) as { id: string }[]).map(item => item.id)).toEqual(["default"]);
-    expect(app.dialogs().at(-1)?.message).toMatch(/stays one of your devices, offline, until you remove it under Settings › Profile › Devices/);
+    expect(app.dialogs().at(-1)?.message).toMatch(/stays one of your devices, offline, until you remove it under You › Devices/);
     await app.press("id:local-host-open-default");
     await app.waitFor("id:this-computer-start");
     expect(app.shows("id:this-computer-remove")).toBe(false);

@@ -28,8 +28,7 @@ forwarding to it, and a message sent from any of them is queued in the one sessi
 1. **A local server always runs.** Every way of making a computer a host (`pikibun connect`, the desktop app's Host
    mode, `pikibun serve`, Self host) makes sure this OS user's local server runs, and starts it headless where none
    does. There is no private session without one.
-2. **Private sessions use the local server's own GitHub sign-in.** It already has one: **Settings → Profile →
-   Connected accounts** signs github.com in with GitHub's device flow or a token ([Running Pikibun on your own
+2. **Private sessions use the local server's own GitHub sign-in.** It already has one: **You → Accounts** signs github.com in with GitHub's device flow or a token ([Running Pikibun on your own
    computer](../local.md)). No server's GitHub credentials pass to another.
 3. **Other servers forward a named, versioned set of session requests** to the local server, through the connection
    they already have to the computer.

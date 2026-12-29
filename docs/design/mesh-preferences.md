@@ -1,7 +1,7 @@
 # Backups in the app, and a person's private preferences
 
 Status: built on the cut-over branch of [the mesh](mesh.md), as part 7c of [step 7](mesh.md#step-7-in-parts). The
-app makes a backup under Settings › Profile › **Backup** (`apps/nsh/src/settings/Profile.tsx`) and restores one on
+app makes a backup under You › Devices › **Backup** (`apps/nsh/src/settings/Profile.tsx`) and restores one on
 its first screen (`apps/nsh/src/screens/Enrol.tsx`), saving and picking the file with `apps/nsh/src/lib/files.ts`.
 A person's private preferences are `packages/shared/src/mesh-preferences.ts`, kept by every device of theirs and
 passed between them by their own hosts (the `preferences` request in `apps/runner/src/mesh/own.ts`, and
@@ -13,7 +13,7 @@ it is marked **Proposed**.
 
 ## Making a backup in the app
 
-Settings › Profile has a **Backup** section, between the recovery code and the connected accounts.
+You › Devices has a **Backup** section, between the recovery code and the connected accounts.
 
 - **A passphrase, typed twice**, of at least 12 characters: the rule of [a backup](mesh-backup.md#the-file), which the
   device checks again as it seals. Nothing else is asked of it, and the app keeps it nowhere.
@@ -106,7 +106,7 @@ mesh is open; the mesh's copy is what goes between devices.
 ### The environment of a person's sessions
 
 A Pikibun server kept a person's environment variables (`APP_` names, given to every session they own) with their
-account. Here they are a private preference, `environment`, set under Settings › Profile (`PATCH /api/me` with
+account. Here they are a private preference, `environment`, set under You › Sessions (`PATCH /api/me` with
 `env`, or `PUT /api/me/preferences`).
 
 - **The bounds are the server's** (`validateUserEnv`): at most 32 names of `APP_` and capitals, digits or
@@ -127,7 +127,7 @@ account. Here they are a private preference, `environment`, set under Settings �
 ### A person's own instructions
 
 A person's own AGENTS.md: text they want every session of theirs to follow, in every workspace (how to answer, what
-to run before a commit). It is a private preference, `instructions`, set under Settings › Profile (`PATCH /api/me`
+to run before a commit). It is a private preference, `instructions`, set under You › Sessions (`PATCH /api/me`
 with `instructions`, empty to clear), of at most 8,000 characters with no null byte, its line ends made `\n` and its
 ends trimmed.
 
@@ -159,7 +159,7 @@ starts with them on the person's other devices as well.
 ### Host defaults in the profile
 
 Some of a host's settings, set once for every host of the person: a private preference, `hostDefaults`, set under
-Settings › Profile › Advanced settings › Your hosts' defaults (`PUT /api/me/preferences`).
+Machines › Defaults (`PUT /api/me/preferences`).
 
 - **Which settings**: the command time limit (`commandTimeoutSeconds`, `commandTimeoutUnlimited`), the service
   lifetime, the preview size limit, prompt cache warming and the built-in tools (tool search, code mode), with the
@@ -236,7 +236,7 @@ them:
 - **The app follows them** (`followPreferences`): once a device is somebody's it reads them, shows the theme and
   language they set, and reads again whenever its mesh says something changed. A preference the person's devices
   don't have yet is taken from the device: the first device to sync gives the others its theme. A theme or a
-  language chosen in Settings › Appearance goes to the others.
+  language chosen in You › Preferences goes to the others.
 - **A person with no host up** keeps them on the device until one is.
 
 ### In the backup
@@ -275,7 +275,7 @@ Pikibun older than this part, which says only that it isn't a backup, and none w
   the other, and the phone and a newly enrolled tablet get it, while another member's host keeps none, a device of
   someone else's is refused, and no log holds them; a backup made on the phone has them, and an app restored from it
   has them with no host up; the command line's backup holds a host's preferences and restoring it onto a running
-  host gives that host them; and Settings › Profile's backup through the door says what it would hold, asks for the
+  host gives that host them; and You › Devices' backup through the door says what it would hold, asks for the
   code once the device forgot it, refuses a wrong code and a short passphrase, and seals nothing of whose it is in
   the open.
 - `tests/mesh-app.test.ts`: the order and the hidden workspaces through the door, kept in the new file.

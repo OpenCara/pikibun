@@ -75,7 +75,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       if (resource.data()?.servers.some(item => item.used && item.prefix === prefix)) throw new Error(`This workspace has a server whose tools start with ${prefix}_ already: give this one another name.`);
       if ((resource.data()?.servers.filter(item => item.used).length ?? 0) >= remoteMcpLimits.servers) throw new Error(`This workspace has ${remoteMcpLimits.servers} servers already, the most its sessions use: have one turned off first.`);
       added = await keepMcpServer(server);
-      if (added.error) throw new Error(`${added.connectorName} keeps ${added.name}, but its tools couldn't be listed, so it isn't lent here: ${added.error}. See to it under Settings → Profile → Accounts.`);
+      if (added.error) throw new Error(`${added.connectorName} keeps ${added.name}, but its tools couldn't be listed, so it isn't lent here: ${added.error}. See to it under You → Accounts.`);
       try { accepted = (await session().api<Lent>(`${path()}/mcp-servers/${segment(added.id)}`, { method: "PUT" })).lent.accepted; }
       catch (reason) { throw new Error(`${added.connectorName} keeps ${added.name}, but it isn't lent here: ${errorMessage(reason)} Try again with Lend one of mine.`); }
     }, () => `Added.${server.signIn.method === "oauth" ? " Now sign in to it." : ""}${accepted ? "" : " An owner or admin accepts it before sessions have its tools."}`);
@@ -89,7 +89,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       <Note>A remote MCP server adds tools to this workspace's sessions. A member lends it: one of their hosts keeps its address and sign-in and makes every call, so no session and no other member's host sees the sign-in.</Note>
       <Note>Every member's sessions call it with the lender's account, whoever asks, while the lender's host is on. Its tools' names start with its prefix, and the lender says which of them only read: the others don't run in Read-only messages.</Note>
       <Note>Any member lends one. An owner or admin accepts it, turns it off or disallows it; one lent by an owner or admin is accepted at once. It goes when its lender takes it back, removes it or leaves.</Note>
-      <Note>To use a server in your own sessions only, whatever workspace they are in, add it under Settings → Profile → Accounts instead.</Note>
+      <Note>To use a server in your own sessions only, whatever workspace they are in, add it under You → Accounts instead.</Note>
     </View>} action={<>
       <Button small variant="outline" icon="users" label="Lend one of mine" testID="mcp-lend-mine" disabled={Boolean(refused) || action.busy()} onPress={() => { action.clear(); lending.set(true); }} />
       <Button small variant="outline" icon="plus" label="Add server" testID="mcp-add-server" disabled={Boolean(refused) || action.busy() || !resource.data()} onPress={() => { action.clear(); adding.set(true); }} />

@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, safeArea, setTheme, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, setTheme, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";

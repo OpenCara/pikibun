@@ -222,7 +222,7 @@ export function uncheckedText(reason: string): string {
 export function blockedText(reason: string): string {
   return `${reason[0]!.toUpperCase()}${reason.slice(1)}. Pikibun's page keeps to builds signed with Pikibun's release key, and the site now serves this browser code that isn't one. `
     + "That code may already have used this browser's key, which is how this browser acts as you. This page won't sign anything more with it. "
-    + "Close this page and don't use this site in this browser. From another of your devices, remove this browser (Settings, Profile, Devices).";
+    + "Close this page and don't use this site in this browser. From another of your devices, remove this browser (You, Devices).";
 }
 
 export function refusedText(version: string, reason: string): string {

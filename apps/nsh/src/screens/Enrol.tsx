@@ -112,8 +112,8 @@ export function Enrol() {
           <Small>
             {`Pikibun has no account to sign in to. This ${mesh()?.kind === "browser" ? "browser" : "device"} becomes one of your devices by a code that another of them shows: `
               + (mesh()?.kind === "browser"
-                ? "in the app under Settings → Profile → Devices → Enrol a browser, or on a host with pikibun mesh enrol --browser. Open its link here, or paste it. A browser is enrolled for seven days."
-                : "in the app under Settings → Profile → Devices → Enrol a device, or on a host with pikibun mesh enrol. Open its link here, scan its QR code, or paste it.")}
+                ? "in the app under You → Devices → Enrol a browser, or on a host with pikibun mesh enrol --browser. Open its link here, or paste it. A browser is enrolled for seven days."
+                : "in the app under You → Devices → Enrol a device, or on a host with pikibun mesh enrol. Open its link here, scan its QR code, or paste it.")}
           </Small>
           <If when={!opened()}>
             <Input testID="enrol-code" value={typed()} onChange={event => typed.set(event.value)} autoCapitalize="none" autoCorrect={false} masked autoComplete="off"
@@ -155,7 +155,7 @@ export function Enrol() {
             <View testID="restore-form" style={{ gap: 8, borderWidth: 1, borderColor: palette().border, borderRadius: radius.medium, padding: 12 }}>
               <Text role="header" style={{ fontSize: text.reading, color: palette().text }}>Restore from a backup</Text>
               <Small>
-                A backup is the file Pikibun made under Settings → Profile → Devices → Backup, or pikibun mesh backup on a host. Its recovery code makes this device one of its person's devices, with their workspaces, and no other device of theirs needs to be up.
+                A backup is the file Pikibun made under You → Devices → Backup, or pikibun mesh backup on a host. Its recovery code makes this device one of its person's devices, with their workspaces, and no other device of theirs needs to be up.
               </Small>
               <Button testID="restore-pick" variant="outline" icon="file" label={backup()?.name ?? "Choose the backup file"} disabled={action.busy()} onPress={pickBackup} />
               <Input testID="restore-passphrase" value={passphrase()} onChange={event => passphrase.set(event.value)} masked autoCapitalize="none" autoCorrect={false} autoComplete="off"

@@ -321,7 +321,7 @@ function AddHostSection(props: { cancel?: () => void; added: () => void }) {
       finished = true;
       props.added();
       await hosts.add(target);
-    }, `${hostName} is starting. It appears under Settings › Hosts, as one of your devices, once it is online.`);
+    }, `${hostName} is starting. It appears under Machines, as one of your devices, once it is online.`);
   }
   return (
     <>
@@ -771,7 +771,7 @@ function HostActivitySection(props: { host: LocalHost; removed: () => void }) {
   const remove = () => void action.run(async () => {
     const sure = await confirm({
       title: `Remove ${host.name()}?`,
-      message: `${computerTitle} stops this host and forgets it here. It stays one of your devices, offline, until you remove it under Settings › Profile › Devices, and its sessions' files stay in its folder.`,
+      message: `${computerTitle} stops this host and forgets it here. It stays one of your devices, offline, until you remove it under You › Devices, and its sessions' files stay in its folder.`,
       confirmLabel: "Remove",
       destructive: true,
     });

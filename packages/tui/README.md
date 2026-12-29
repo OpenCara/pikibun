@@ -13,7 +13,7 @@ pikibun-tui
 or, with the connector installed, `pikibun tui`, which starts it (and runs it from npm when it isn't installed).
 
 There is no Pikibun server to sign in to. The terminal app becomes one of your devices with a code, as the desktop and phone
-apps do: on a device you have, **Settings → Profile → Devices → Enrol a device** shows one, and so does
+apps do: on a device you have, **You → Devices → Enrol a device** shows one, and so does
 `pikibun mesh enrol` on a host; paste it on the terminal app's first screen. With no other device, **Start as a new
 person** there makes it your first. See
 [You and your devices](https://github.com/OpenCara/pikibun/blob/main/docs/accounts.md#more-devices). Its device key and

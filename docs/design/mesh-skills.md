@@ -116,7 +116,7 @@ skills, as an offer says them, with an ID of its own and when it was added. Reco
   listed to the model as any other skill. A change reaches a running session within the half minute its runner
   keeps that answer.
 - **From the command line and the app**: `pikibun mesh library`, `library add FOLDER` (`--plugin`, `--name`) and
-  `library remove NAME`; the door's `GET`, `POST` and `DELETE /api/me/library`; and Settings › Profile › Your
+  `library remove NAME`; the door's `GET`, `POST` and `DELETE /api/me/library`; and You › Sessions › Your
   skills, which lists them, removes one once confirmed, and adds a skill from a pasted `SKILL.md`. A skill of several
   files and a plugin are added from a folder on a host.
 

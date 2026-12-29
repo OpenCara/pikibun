@@ -26,7 +26,7 @@ sequenceDiagram
     H-->>Bob: Read-only link for anyone, answered by Alice's host
 ```
 
-Nothing stands between these people and Alice's host: each device reaches it directly, or through a relay that sees who talks to whom and never what. Bob's Git token stays on Bob's own host, which pushes for his session on Alice's host once he says it may (`pikibun mesh serve HOST`, or **Trust with my account** on that host under **Settings → Hosts → Shared with you**). Without that, the push needs an account a member lent the workspace. See [Tokens for Git hosts](hosts.md#tokens-for-git-hosts).
+Nothing stands between these people and Alice's host: each device reaches it directly, or through a relay that sees who talks to whom and never what. Bob's Git token stays on Bob's own host, which pushes for his session on Alice's host once he says it may (`pikibun mesh serve HOST`, or **Trust with my account** on that host under **Machines → Shared with you**). Without that, the push needs an account a member lent the workspace. See [Tokens for Git hosts](hosts.md#tokens-for-git-hosts).
 
 ## Visibility and session roles
 

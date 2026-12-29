@@ -320,7 +320,7 @@ test("the command line's backup holds a host's preferences, and restoring it ont
   assert.deepEqual(await values(running), { theme: "pikibun" });
 });
 
-test("Settings › Profile's backup: what it would hold, the recovery code where the device keeps none, and the passphrase's length", bounded, async t => {
+test("You › Profile's backup: what it would hold, the recovery code where the device keeps none, and the passphrase's length", bounded, async t => {
   const tablet = await app(t, "Tablet");
   const founded = await tablet.client.found();
   const ws = await tablet.client.foundWorkspace("Team");

@@ -113,7 +113,7 @@ write admissions; others become approval cards with their exact arguments.
 
 1. **Shared plumbing first** (needed by A, B and D):
    - `source_accounts` (per user, encrypted like `git_credentials`): `provider`, `host`/`tenant`, OAuth refresh
-     token or API token, scopes, and the verified account name. UI: **Settings → Profile → Connected accounts**.
+     token or API token, scopes, and the verified account name. UI: **You → Accounts**.
    - `workspace_sources` (per workspace, owners and admins): `provider`, the provider-stable root ID (folder, page,
      database), its display path, and `writable` (default off, like **Allow agent pushes to the default branch**).
      The session grant (`/api/connectors/self/network`) lists them next to repositories, and the instructions name
@@ -216,8 +216,7 @@ The error code stays `workspace_repositories_required` for API callers.
 repositories** and **Documents**; the setup step is **Add a source**; new-session and host-sharing gates (web and
 mobile) count every source (`WorkspaceRepositoryList.sources`). Three document kinds, all read-only, share one path:
 
-- `source_accounts` (per user and provider, vault-encrypted with the user id as AAD) under **Settings → Profile →
-  Connected accounts**; `PUT/DELETE /api/source-accounts/:provider`. Each kind connects with a secret its owner pastes
+- `source_accounts` (per user and provider, vault-encrypted with the user id as AAD) under **You → Accounts**; `PUT/DELETE /api/source-accounts/:provider`. Each kind connects with a secret its owner pastes
   and scopes by sharing, so no OAuth app is needed: a Notion internal integration secret (verified with
   `GET /v1/users/me`), a Google service account's JSON key (only `client_email`, `private_key` and `private_key_id` are
   kept; signed into a `drive.readonly` token at `oauth2.googleapis.com` only), a Feishu/Lark custom app's id and

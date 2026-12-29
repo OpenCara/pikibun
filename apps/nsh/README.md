@@ -36,7 +36,7 @@ and otherwise says on its first screen that it was built without it. The web bui
 WebAssembly (`packages/mesh-wasm`).
 
 On the web the client is plain files, and signs in to nothing: the page is a `browser` device of its person, enrolled
-for seven days by a code made for one (**Settings → Profile → Devices → Enrol a browser** in the app, or
+for seven days by a code made for one (**You → Devices → Enrol a browser** in the app, or
 `pikibun mesh enrol --browser` on a host), pasted on its first screen or opened as a link (`#/enrol/<code>`); a
 browser founds no person. The mesh runs in the page's own JavaScript (`mesh-page.js`, with iroh in WebAssembly beside
 it), and keeps its key and its logs in IndexedDB. The page's host (`web/host.js`, NSH's
@@ -45,7 +45,7 @@ it), and keeps its key and its logs in IndexedDB. The page's host (`web/host.js`
 can't: the browser's own file chooser for any file, and an image too large for a message drawn again smaller.
 
 Native builds don't sign in to anything either. The first screen (`src/screens/Enrol.tsx`) takes a code one of the
-person's devices shows (**Settings → Profile → Devices → Enrol a device**, or `pikibun mesh enrol` on a host), pasted or
+person's devices shows (**You → Devices → Enrol a device**, or `pikibun mesh enrol` on a host), pasted or
 opened as a `pikibun://mesh/enrol` link, and asks before it enrols when a link opens it; the app shows such a code
 as a QR code too, drawn by its own encoder, `src/lib/qr.ts`, as NSH has none. The same screen connects to a host
 found on the same network with that host's token (**Look for hosts**), founds a new identity (**Start as a new
@@ -187,7 +187,7 @@ jobs check out the whole history); a build from the repository is a development 
 `pikibun@latest`. The app asks GitHub for the repository's releases at launch and every six
 hours, takes the newest published `app-v` one (a prerelease only while it runs one), and shows it on the main page (the home
 beside the sidebar, above the chat box; above the session list in a narrow window; **Later** puts it off until the next
-launch) and under **Settings → Appearance → This app**. There **Update Pikibun automatically** (`pikibun.appAutoUpdate` in the
+launch) and under **You → Preferences → This app**. There **Update Pikibun automatically** (`pikibun.appAutoUpdate` in the
 app's storage; off by default) skips the offer: a check that finds a release with this computer's package downloads, installs
 and restarts by itself. It tries each release once a launch, and never by itself a release that the last launch's update didn't
 install (`pending.json` says so), so a broken update can't restart the app at every launch. **Update** downloads the release's package for
@@ -324,7 +324,7 @@ the desktop builds, Appearance everywhere) under **This Mac**, **This Computer**
 device**. See [the app's host](../../docs/design/mesh-host-alone.md#the-apps-host); [the earlier design](../../docs/design/local-hosts.md)
 is from before the mesh.
 
-In the macOS, Windows and Linux builds, **Settings → This Mac → Local hosts** (This Computer elsewhere;
+In the macOS, Windows and Linux builds, **Machines → This Mac** (This Computer elsewhere;
 `#/settings/desktop`, as the React web client's address for it, and `#/settings/desktop/<id>` for one host's page)
 makes this computer one or more of your hosts:
 
@@ -370,7 +370,7 @@ makes this computer one or more of your hosts:
   in the browser, a device code or API key is asked here, and the credential stays in Pi's configuration there),
   **Prerequisites** with what to run for each missing one, its activity, and **Remove this host**, which stops it and forgets it
   here (not for the one in `pikibun connect`'s state directory); it stays one of your devices until you remove it
-  under **Settings → Profile → Devices**, and its
+  under **You → Devices**, and its
   sessions' files stay in its folder.
 
 The connector isn't in the app: NSH bundles no Node.js. The app runs the `pikibun` command as `pikibun host --stdio`

@@ -101,7 +101,7 @@ install can take a while, so the ask is a slow one: the host answers within five
 seconds, and the app waits as long. With a Pikibun server, the request waited in the server until the connector
 collected it. Here nothing waits: the host has to be online, and the page says at once how it went.
 
-**A host's own page** (Settings › Hosts › the host › Extensions, `GET /api/connectors/:id/extensions`) is built
+**A host's own page** (Machines › the host › Extensions, `GET /api/connectors/:id/extensions`) is built
 from the same `host` ask, for the person's own hosts alone. It lists what the host has installed and, for each
 workspace the host is in, which of the workspace's extensions it lacks, has at another version, or fetches on first
 use, with **Install**, **Update** and **Remove** going through `host-extension` as above. Nothing waits, so the

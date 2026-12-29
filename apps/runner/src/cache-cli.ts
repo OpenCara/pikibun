@@ -7,7 +7,7 @@ import { RepositoryCache } from "./repo-cache.js";
 
 const HELP = `Usage: pikibun cache <command> [options]
 
-The caches of a connector whose host keeps them (Settings > Hosts > the host > Configuration in Pikibun): the
+The caches of a connector whose host keeps them (Machines > the host > Configuration in Pikibun): the
 repository cache, one Git mirror per repository, which clone sessions borrow objects from, and the Git LFS files
 sessions downloaded; and the build caches its sessions' commands keep (each workspace's shared copy and each
 person's own).

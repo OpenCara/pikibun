@@ -71,7 +71,7 @@ preview's own origin, whose every page leads to `/console`, and its deploy check
 app.
 
 Then an administrator signs in at `/console`, and pastes a code that one of their devices shows
-(`pikibun mesh enrol`, or **Settings › Profile › Enrol a device** in the app); `POST /api/admin/mesh/enrol` takes it.
+(`pikibun mesh enrol`, or **You › Devices › Enrol a device** in the app); `POST /api/admin/mesh/enrol` takes it.
 The console is a device of that person from then on, whichever administrator looks: **every administrator of the
 server sees what its person sees**, which is the price of a shared console (see [what it costs](#what-it-costs)).
 

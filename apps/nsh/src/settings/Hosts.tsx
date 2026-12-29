@@ -155,7 +155,7 @@ export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: Host
   const kind = () => (connector() ? "own" : lent() ? "shared" : "none");
   return (
     <View testID="machine-page" style={{ flex: 1 }}>
-      <If when={kind() !== "own"}><SharedHostsWatch shared={shared} /></If>
+      <If when={kind() !== "own" && (own.data() || own.error())}><SharedHostsWatch shared={shared} /></If>
       <Each of={[kind()]} key={value => value}>
         {value => {
           const found = untracked(value);

@@ -49,7 +49,7 @@ with more than 256 offers isn't handed over until some are withdrawn or disallow
 
 ## A shared host
 
-`pikibun mesh share WORKSPACE`, on the host, and the app under Settings › Hosts, sign an offer named
+`pikibun mesh share WORKSPACE`, on the host, and the app under Machines, sign an offer named
 `host.` and the first twelve bytes of the host's device key in hexadecimal, with the value
 `{ "kind": "host", "device": "…" }`. `unshare`, and the same switch, withdraw it.
 
@@ -75,7 +75,7 @@ with more than 256 offers isn't handed over until some are withdrawn or disallow
   named by its ID, the start of it, its name, `host` where the workspace has one host offered, or the start of a
   credential's ID.
 - The app's door (`packages/client/src/mesh-api.ts`) answers `PUT` and `DELETE /api/connectors/:host/shares/:workspace`,
-  which the screen under Settings › Hosts already asked, `GET /api/workspaces/:workspace/offers` and
+  which the screen under Machines already asked, `GET /api/workspaces/:workspace/offers` and
   `PUT /api/workspaces/:workspace/offers/:offer`. A host's row says which workspaces it was offered to and what
   each answered, and the screen says where an offer waits.
 

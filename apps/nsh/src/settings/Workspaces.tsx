@@ -304,7 +304,7 @@ function Repositories(props: {
         </If>
         <If when={props.admin && accounts.data() && !accounts.data()!.accounts.length && !gitConnections().length}>
           <Banner tone="warning" title="No Git accounts connected" actions={<Button small variant="outline" label="Open Accounts" onPress={() => props.go({ name: "you", tab: "accounts" })} />}>
-            Connect GitHub or add a Git account in Settings → Profile before choosing repositories.
+            Connect GitHub or add a Git account in You → Accounts before choosing repositories.
           </Banner>
         </If>
       </View>
@@ -367,7 +367,7 @@ function RepositoryPicker(props: { open: boolean; workspace: Workspace; accounts
       ?? matches.find(item => !isWorkspaceAccount(item)) ?? matches[0];
     if (match) return match;
     if (explicitUrl(value)) {
-      throw new Error(`No connected account reads ${repositoryUrlHost(value)}. Connect one in Settings → Profile, or ask an owner to add a workspace connection for it`);
+      throw new Error(`No connected account reads ${repositoryUrlHost(value)}. Connect one in You → Accounts, or ask an owner to add a workspace connection for it`);
     }
     return current;
   }

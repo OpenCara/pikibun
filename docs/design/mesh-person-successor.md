@@ -92,7 +92,7 @@ Nobody else can make a person's successor:
 
 ## What is signed where
 
-On the device that hands over, with the old log's recovery code (`pikibun mesh renew` on a host; **Settings →
+On the device that hands over, with the old log's recovery code (`pikibun mesh renew` on a host; **You →
 Profile → Identity → Move to newer rules** in the app; both names are proposals):
 
 1. **It fetches every workspace its person's hosts keep**, since a removal keeps only what its signer has seen.

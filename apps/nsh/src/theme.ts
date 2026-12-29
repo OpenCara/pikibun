@@ -115,4 +115,4 @@ export const radius = { xsmall: 4, small: 6, medium: 8, large: 12, pill: 999 } a
 
 export const control = { xsmall: 28, small: 32, medium: 40, large: 44 } as const;
 
-export const layout = { sidebar: 280, settingsList: 280, content: 720, chat: 820 } as const;
+export const layout = { content: 720, chat: 820 } as const;

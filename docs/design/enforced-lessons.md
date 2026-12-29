@@ -256,7 +256,7 @@ bounded"), so one can't stall the connector either.
   host's certificate store or an intercepting proxy refused GitHub's certificate, retrying won't help, the brokered
   tools (`github_read` with `wait`, `github_comment`, `github_issue`, `github_merge`) still reach GitHub through the
   Pikibun server, and the host's owner fixes the host. Agents had taken it for GitHub being down or a failed check.
-  It isn't reported in the host's health: that needs a report field and a place in Settings → Hosts, more than a hint.
+  It isn't reported in the host's health: that needs a report field and a place in Machines, more than a hint.
 - **GitHub at a non-public address** (#525). Output with `does not resolve to a public address`, the session network's
   refusal when the host's DNS gives GitHub no public address (no answer, or a private, loopback or otherwise
   non-public one outside the fake-IP range), gets a hint: retrying won't help, the GitHub tools (`github_read` with `wait`, `github_comment`,

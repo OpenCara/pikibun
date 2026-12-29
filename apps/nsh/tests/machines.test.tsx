@@ -63,6 +63,13 @@ describe("Machines", () => {
     await app.waitFor("id:session-header");
   });
 
+  test("a machine of one's own is opened by its address without asking the workspaces who shares what", async () => {
+    const app = await open("../TestApp.tsx", { network: machines(), storage: signedIn, platform: "web", width: 1280, height: 820,
+      host: { handlers: { "page.route": "#/settings/hosts/c1/models", "page.setRoute": null, "page.open": null, "page.base": null } } });
+    await app.waitFor("id:host-tab-models");
+    expect(app.requests().some(item => item.url.endsWith("/api/workspaces/w2/connectors"))).toBe(false);
+  });
+
   test("someone else's machine shows what it is and asks for nothing only its owner may see", async () => {
     const app = await start();
     await app.press("id:host-row-c3");

@@ -22,8 +22,8 @@ export function programInstallStep(program: string): string | undefined {
 const list = (items: readonly string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 const hostPrograms: Readonly<Record<string, InstallStep>> = Object.freeze({
-  browser: { programs: ["chromium"], how: "the distribution's chromium package (sudo apt install chromium on Debian; Ubuntu's is a snap, which can't run in another sandbox, so Google Chrome's .deb there), or npx playwright install chromium-headless-shell as the connector's user; the connector finds it within a minute while the host's page (Settings → Hosts → the host → Extensions → piki:browser) says Find it" },
-  tunnel: { programs: ["cloudflared"], how: "Cloudflare's cloudflared package (sudo apt install cloudflared from Cloudflare's repository) or its release in /usr/local/bin; the connector finds it within a minute while the host's page (Settings → Hosts → the host → Extensions → piki:tunnel) says Find it" },
+  browser: { programs: ["chromium"], how: "the distribution's chromium package (sudo apt install chromium on Debian; Ubuntu's is a snap, which can't run in another sandbox, so Google Chrome's .deb there), or npx playwright install chromium-headless-shell as the connector's user; the connector finds it within a minute while the host's page (Machines → the host → Extensions → piki:browser) says Find it" },
+  tunnel: { programs: ["cloudflared"], how: "Cloudflare's cloudflared package (sudo apt install cloudflared from Cloudflare's repository) or its release in /usr/local/bin; the connector finds it within a minute while the host's page (Machines → the host → Extensions → piki:tunnel) says Find it" },
 });
 
 export function hostToolPrograms(tool: string): readonly string[] | undefined {

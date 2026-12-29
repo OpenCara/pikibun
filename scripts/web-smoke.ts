@@ -109,7 +109,7 @@ class Page {
   async waitForText(wanted: string, timeout = TIMEOUT_MS) {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
-      if ((await this.text().catch(() => "")).includes(wanted)) return;
+      if ((await this.text().catch(() => "")).replace(/\s+/g, " ").includes(wanted)) return;
       await new Promise(done => setTimeout(done, 200));
     }
     throw new Error(`"${wanted}" never showed. The page says:\n${await this.text().catch(() => "")}\n${this.problems.join("\n")}`);
@@ -226,19 +226,22 @@ try {
     }
     throw new Error(`The address is ${hash}, not ${wanted}.`);
   };
-  await page.click("Settings");
-  await page.waitForText("Appearance");
-  await new Promise(done => setTimeout(done, 600));
-  await page.clickUntil("Appearance", "System follows");
-  await waitForAddress("#/settings/appearance");
-  await new Promise(done => setTimeout(done, 600));
-  await page.click("Back to app");
+  await page.clickUntil("Machines", "Your machines");
+  await waitForAddress("#/machines");
+  await page.clickUntil("Defaults", "Command time limit");
+  await waitForAddress("#/machines/defaults");
+  await page.clickUntil("Work", "Host details");
+  await waitForAddress("#/");
+  await page.evaluate("location.hash = '#/settings/appearance'");
+  await page.waitForText("System follows");
+  await waitForAddress("#/you/preferences");
+  await page.clickUntil("Work", "Host details");
   await waitForAddress("#/");
   await new Promise(done => setTimeout(done, 1000));
   if ((await page.text()).includes("System follows") || await page.evaluate<string>("location.hash") !== "#/") {
-    throw new Error("Back from Settings came back to Settings.");
+    throw new Error("Work, from the person's own pages, came back to them.");
   }
-  console.log("✓ settings opened in the app follow the address, and Back leaves them");
+  console.log("✓ the places opened in the app follow the address, an old address of the settings opens the page that has them, and Work leaves them");
 
   await page.evaluate("location.hash = '#/s/smoke-first'");
   await waitForAddress("#/s/smoke-first");
@@ -254,10 +257,10 @@ try {
   await waitForAddress("#/");
   console.log("✓ the home's address, from a session's, shows the home");
 
-  await page.goto(`${origin}/#/settings/profile`);
+  await page.goto(`${origin}/#/settings/profile/devices`);
   await page.waitForText("Devices");
   await page.waitForText("Stand host");
-  console.log("✓ a settings address opens that section, which lists the person's devices from their log");
+  console.log("✓ an address opens the person's devices, listed from their log");
   await page.evaluate("location.hash = '#/'");
   await page.waitForText("Host details");
 

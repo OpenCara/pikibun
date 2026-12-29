@@ -140,7 +140,7 @@ export class DirectGit {
       const fake = addresses.find(entry => fakeIpAddress(entry.address));
       if (fake && !await this.#fakeIpTunnels()) {
         throw new GitTransferError(502, "lfs_unavailable", `${name} resolves to ${fake.address}, a fake-IP address of a proxy on this host; Git LFS objects are downloaded `
-          + "from such addresses only once the host's owner trusts that proxy (Settings → Hosts → the host → Configuration → Fake-IP proxy)");
+          + "from such addresses only once the host's owner trusts that proxy (Machines → the host → Configuration → Fake-IP proxy)");
       }
       return pinned(url, init, addresses.slice(0, 8));
     }) as typeof fetch;

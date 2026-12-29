@@ -3,7 +3,7 @@
 Status: built on hosts (`apps/runner/src/mesh/nearby.ts`, `host.ts`), in the shared code
 (`packages/shared/src/mesh-nearby.ts`, `mesh-relays.ts`, the `host-token` and `adopt` requests in `mesh-logs.ts`), in
 the app's side (`MeshClient.nearby`, `enrolByToken`, `addHost`) and in the app (`components/NearbyHosts.tsx`, the first
-screen and **Settings › Hosts**), with `tests/mesh-nearby.test.ts` and the app's own tests. Every choice that changes
+screen and **Machines**), with `tests/mesh-nearby.test.ts` and the app's own tests. Every choice that changes
 what people may do, or what others learn, is marked **Proposed**: it is built that way, and it is the owner's to
 confirm.
 
@@ -141,7 +141,7 @@ host's key, and is answered only by the host with that key.
   `pikibun mesh enrol`: its first screen lists the hosts nearby under **or connect to a host nearby**, asks the token
   of the one chosen, and enrols with the proof as the enrolment's secret (`enrolByToken`). A host's token enrols a
   host or an app, never a browser.
-- **An app that is somebody's device adds the host to its person's devices** (**Settings › Hosts › On this
+- **An app that is somebody's device adds the host to its person's devices** (**Machines › On this
   network**, `addHost`), as `pikibun mesh join` with a code from the app would on the host. After the two proofs, the
   app asks `adopt` with its proof and a code that enrols a device, for fifteen minutes and once; the host checks the
   proof again and uses the code. The host then drops the identity it made for itself, which is why **it does so only
@@ -151,7 +151,7 @@ host's key, and is answered only by the host with that key.
   **Once it has joined, the host drops its token**, and makes another only when asked: the one shown on its screen while it was a new
   identity's would otherwise go on enrolling devices into the identity it joined.
 - **Which way to add a new host.** Two ways do the same, and the app offers both. The token, given in the app, is
-  quick to type and needs nothing run on the host. A code from the app (**Settings → Profile → Devices**), given to
+  quick to type and needs nothing run on the host. A code from the app (**You → Devices**), given to
   `pikibun mesh join` on the host, works once and for fifteen minutes, and leaves nothing standing on the host, so it
   is the one to prefer where pasting into the host is easy. Both need someone at the host's console: one to read the
   token, the other to type the code. The secret always comes from the side that already holds the identity being
@@ -216,7 +216,7 @@ Asked for after the above: each host's **network type** and **connection method*
   after asking the host for its sessions or settings, and adds it to the host's row as `mesh.link`. A host it holds
   no connection to, and one that is offline, say nothing of it. iroh may move a connection from the relay to a direct
   path a few seconds after it opens, and the list refreshes every 10 seconds, so the first look may say Relay.
-- **Where it shows**: in **Settings → Hosts**, at the start of each connected host's row (its own, and those shared
+- **Where it shows**: in **Machines**, at the start of each connected host's row (its own, and those shared
   with you), and as **Network** and **Connection** rows on its page; in the hosts found nearby, the network of the
   address each answered at; in `pikibun mesh ping`, for each answer; and in `pikibun mesh discover`, for each host.
 
@@ -267,7 +267,7 @@ a path that no change of network touches.
   takes effect at the next dial, once that connection goes. An app looks as it starts, before its first dial in
   most cases.
 - **What the app shows** is the path's address, so a host reached this way is **This computer · Direct** in
-  **Settings → Hosts**.
+  **Machines**.
 
 ## What it doesn't protect against
 
@@ -317,7 +317,7 @@ a path that no change of network touches.
 - `tests/mesh.test.ts`: the relays a host uses, and that iroh's four are the ones its binding names.
 - The app's tests (`apps/nsh/tests`, on a stand-in for its mesh): the first screen looks for nothing until asked,
   lists the hosts found with the one that takes no token said so, sends the token of the one chosen and the names
-  typed, and says why a host refused; a browser offers none of it; **Settings › Hosts** lists the person's own host
+  typed, and says why a host refused; a browser offers none of it; **Machines** lists the person's own host
   and a member's as such and adds another identity's.
 
 ## Not built, not checked

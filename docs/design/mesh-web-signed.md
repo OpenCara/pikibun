@@ -143,7 +143,7 @@ device key. The page reads what the browser keeps itself (Cache Storage), not by
   (`guardedProver`). A worker that fails the check blocks the page for good: nothing more is signed with the key in
   it, and a warning covers it, which says that the site served code that isn't Pikibun's signed build, that the code
   may already have used the key, and to close the page and remove this browser from another of the person's devices
-  (Settings, Profile, Devices).
+  (You, Devices).
 - **A check it couldn't make isn't a compromise.** Where the page can't fetch the new `sw.js`, or the manifest to
   check it against (no answer, or a 5xx), it tries again three times (after 1, 3 and 9 seconds), with signing still
   waiting. Still unanswered, it stops signing on this page as a block does (`unchecked`), and says so as a check it

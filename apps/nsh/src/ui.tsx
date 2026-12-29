@@ -244,20 +244,6 @@ export function TabButton(props: { testID: string; label: string; waits?: string
   );
 }
 
-export function NavItem(props: { icon?: IconName; leading?: JSX.Element; trailing?: JSX.Element; label: string; onPress?: () => void; active?: boolean; strong?: boolean; testID?: string; style?: ViewStyle }) {
-  const color = () => (props.active || props.strong ? palette().text : palette().muted);
-  return (
-    <BaseButton testID={props.testID} accessibilityLabel={props.label} selected={props.active} disabled={!props.onPress} onPress={() => props.onPress?.()}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 34, paddingHorizontal: 8, paddingVertical: 6, borderRadius: radius.medium,
-        backgroundColor: props.active ? palette().selection : "transparent", ...props.style }}
-      hoverStyle={{ backgroundColor: props.active ? palette().selection : palette().hover }} activeStyle={{ opacity: 0.7 }} disabledStyle={{ opacity: 1 }}>
-      <If when={props.icon} else={props.leading}>{name => <Icon name={name()} size={16} color={color()} />}</If>
-      <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.body, fontWeight: props.strong ? weight.medium : weight.normal, color: color() }}>{props.label}</Text>
-      {props.trailing}
-    </BaseButton>
-  );
-}
-
 export function SearchField(props: {
   value: string; onChange: (value: string) => void; placeholder: string; label?: string; testID?: string; compact?: boolean; onSubmit?: () => void;
 }) {

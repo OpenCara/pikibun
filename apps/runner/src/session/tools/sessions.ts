@@ -26,7 +26,7 @@ const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sess
   + "A host that doesn't report what a condition asks about doesn't qualify, and a sandboxed session's conditions never choose a host that runs sessions without a sandbox (name it in hosts for that). "
   + "Where no host qualifies, create is refused with what each one lacks. The result's placement names the host chosen. With hosts, conditions are checked against that host's hardware where it reports it. "
   + "host_environment true runs the new session directly on its host, without the sandbox, as a person can start one, in a message a person sent or one from another session or a scheduled run: "
-  + "with placement hosts naming that one host (its id, as list returns it), and only where they may start sessions on that host and it accepts them (Settings → Hosts → the host → Configuration). "
+  + "with placement hosts naming that one host (its id, as list returns it), and only where they may start sessions on that host and it accepts them (Machines → the host → Configuration). "
   + "Use it only when the message you work on asked for a session on the host itself. "
   + "Left out, a session started from one that itself runs on its host stays on that host, without the sandbox, where it lands on the same host in a message its owner sent; host_environment false keeps it in the sandbox. "
   + "workspace (an id list returns under workspaces) starts the new session in another workspace of the session's owner instead of this one, on this session's host, with that workspace's settings: "

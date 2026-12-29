@@ -727,7 +727,7 @@ export function tokenText(token: string | null, code: string | undefined, change
     : "It doesn't expire and enrols as many devices as it is given to (--keep): \"pikibun mesh token --new\" makes one that works once, for 15 minutes. ";
   return `${token}\n\n${change === "new" ? "This is a new token: the one before it no longer works. " : ""}${lasts}`
     + "An app that finds this host on its network (on the same LAN, Tailscale or ZeroTier network) connects with it: under Hosts on this network, on its first screen\n"
-    + "or in Settings → Hosts. An app that is nobody's device yet becomes one of yours; one that is somebody's adds this host to their devices, if this host\n"
+    + "or in Machines. An app that is nobody's device yet becomes one of yours; one that is somebody's adds this host to their devices, if this host\n"
     + "has no other device and shares no workspace with anyone, and this host then drops its token. Until it is used or ends, or\n"
     + "\"pikibun mesh token --new\" or --off, keep it as you would a password. For an app that is yours already, a code from\n"
     + "it run here with \"pikibun mesh join\" does the same and leaves nothing behind.\n"

@@ -16,6 +16,8 @@ The desktop apps (macOS, Windows, Linux) settle two things here:
 
 ## The two sets
 
+> **Replaced.** The settings are no longer a page with two sets: see [the redesign's step 5](redesign.md#built-step-5-machines-and-a-persons-own-pages). This computer's hosts are **Machines → This Mac** now.
+
 `settingsSections` (`apps/nsh/src/settings/index.tsx`) gives each section a `scope`: `server` or `device`. The list
 draws one group per scope under its own heading: the server's address (`pikibun.com`) above the server's sections,
 and **This Mac** (**This Computer** on Windows and Linux, **This device** on phones, tablets and the web) above the
