@@ -54,7 +54,7 @@ export function Schedules(props: PanelTabProps) {
   const workspaceSchedules = () => {
     const workspaceId = props.session()?.workspaceId;
     if (!workspaceId) return;
-    props.go({ name: "settings", section: "workspaces", id: workspaceId, tab: "sessions" });
+    props.go({ name: "workspace", workspaceId, tab: "agents", part: "schedules" });
   };
   const card = (schedule: () => Schedule) => (
     <ScheduleCard schedule={schedule()} models={listing.data()?.models} manage={manages(schedule())} busy={action.busy()} showOwner={schedule().ownerId !== props.session()?.ownerId}

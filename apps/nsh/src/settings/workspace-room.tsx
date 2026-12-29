@@ -78,7 +78,7 @@ export function WorkspaceRoom(props: { workspace: Workspace; go: (route: PageRou
             <>
             <Row title={`Kept by ${home().name}`} hint={whose(home())} testID="workspace-room-home"
               trailing={<View style={{ flexDirection: "row", gap: 8 }}>
-                <Button small variant="outline" label="Open" testID="workspace-room-open" onPress={() => props.go({ name: "room", workspaceId: props.workspace.id })} />
+                <Button small variant="outline" label="Open" testID="workspace-room-open" onPress={() => props.go({ name: "workspace", workspaceId: props.workspace.id })} />
                 <If when={info()?.manages}><Button small variant="outline" label="Close it" testID="workspace-room-close" disabled={action.busy()} onPress={() => void choose(null)} /></If>
               </View>} />
             <Each of={[home()]} key={item => item.device}>{item => <RoomStorageRow path={path()} home={item()} manages={info()?.manages === true} />}</Each>

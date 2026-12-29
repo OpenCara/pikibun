@@ -49,11 +49,6 @@ export interface LiveActivity {
   activity: SessionActivity;
 }
 
-export interface SideAskRequest {
-  sessionId: string;
-  conversationId: string | null;
-}
-
 export interface AppData {
   sessions: Accessor<SessionRecord[]>;
   archivedCount: (workspaceId?: string) => number;
@@ -80,15 +75,12 @@ export interface AppData {
   rememberEnvironment: (hostId: string, onHost: boolean, foreign: boolean) => void;
   liveActivity: Accessor<LiveActivity | null>;
   setLiveActivity: (value: LiveActivity | null) => void;
-  sideAskRequest: Accessor<SideAskRequest | null>;
-  requestSideAsk: (value: SideAskRequest | null) => void;
 }
 
 export const AppDataContext = context<AppData | null>(null);
 
 export function createAppData(): AppData {
   const liveActivity = signal<LiveActivity | null>(null);
-  const sideAskRequest = signal<SideAskRequest | null>(null);
   let working: Accessor<boolean> = () => false;
   const archivedShown = signal<readonly string[]>([]);
   const allShown = signal(false);
@@ -219,8 +211,6 @@ export function createAppData(): AppData {
     },
     liveActivity,
     setLiveActivity: value => liveActivity.set(value),
-    sideAskRequest,
-    requestSideAsk: value => sideAskRequest.set(value),
   };
 }
 

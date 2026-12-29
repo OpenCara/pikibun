@@ -293,7 +293,7 @@ function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensi
 
 function RepositoriesSection(props: Part) {
   const repositories = () => props.current.repositories ?? [];
-  const openSources = () => props.go({ name: "settings", section: "workspaces", id: props.current.workspaceId, tab: "sources" });
+  const openSources = () => props.go({ name: "workspace", workspaceId: props.current.workspaceId, tab: "tools", part: "sources" });
   const manage = <Row title="Manage repositories for future sessions" chevron onPress={openSources} />;
   return (
     <If when={props.current.repositoryMode !== "clone"}

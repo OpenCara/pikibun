@@ -22,7 +22,7 @@ export function JoinWorkspace(props: { token: string; onDone: () => void; go?: (
       await data.refreshWorkspaces();
     });
   }
-  const opened = (id: string): PageRoute => (data.workspaces().find(item => item.id === id)?.room ? { name: "room", workspaceId: id } : { name: "settings", section: "workspaces", id });
+  const opened = (id: string): PageRoute => ({ name: "workspace", workspaceId: id });
   const name = () => data.workspaces().find(item => item.id === joined()?.workspaceId)?.name ?? "the workspace";
   const heading = (value: string) => <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.semibold, textAlign: "center", color: palette().text }}>{value}</Text>;
   const paragraph = (value: string) => <Text style={{ fontSize: text.body, lineHeight: 21, textAlign: "center", color: palette().muted }}>{value}</Text>;

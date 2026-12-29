@@ -7,7 +7,7 @@ import { session } from "../lib/auth";
 import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
-import type { WorkspaceTab } from "../lib/settings-tabs";
+import type { WorkspaceAt } from "../lib/workspace-tabs";
 import { mentionsIn, roomHandles, type RoomMember } from "../lib/room";
 import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { plainWords, useWork, waited } from "../lib/work";
@@ -32,17 +32,17 @@ export interface TurnListProps {
   go: (route: PageRoute) => void;
 }
 
-interface OfferKind { what: (name: string) => string; gives: (place: string) => string; tab?: WorkspaceTab }
+interface OfferKind { what: (name: string) => string; gives: (place: string) => string; page?: WorkspaceAt }
 const usable = (place: string) => `Sessions in ${place} can't use it until an owner or admin accepts it.`;
 const offers: Record<WaitingOfferKind, OfferKind> = {
   host: { what: name => name, gives: place => `Once accepted, members of ${place} start sessions on it. Whoever runs that computer can read what those sessions work on.` },
   account: { what: name => `the Git account ${name}`, gives: usable },
   "model-key": { what: name => `the model key ${name}`, gives: usable },
-  mcp: { what: name => `the MCP server ${name}`, gives: () => "Its page says where the server is and what accepting it gives the workspace's sessions.", tab: "tools" },
+  mcp: { what: name => `the MCP server ${name}`, gives: () => "Its page says where the server is and what accepting it gives the workspace's sessions.", page: { tab: "tools", part: "mcp" } },
   source: { what: name => `the document ${name}`, gives: usable },
   skill: { what: name => `the skill or prompt ${name}`, gives: usable },
   extension: { what: name => `the extension ${name}`, gives: place => `An extension is code: it runs on the hosts of ${place} whose owners install it.` },
-  database: { what: name => name, gives: () => "You choose which host keeps the workspace's database in its settings.", tab: "sessions" },
+  database: { what: name => name, gives: () => "You choose which host keeps the workspace's database, under Agents.", page: { tab: "agents", part: "memory" } },
   other: { what: name => name, gives: usable },
 };
 
@@ -159,9 +159,9 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   const prompts = () => record().activity === "waiting";
   const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}`));
   const words = () => (prompts() ? "It asks for something only you can give, such as a password for sudo. Open it to see what, and answer there." : plainWords(reply.data()?.text ?? ""));
-  const open = () => { data.requestSideAsk({ sessionId: record().id, conversationId: null }); props.openSession(record().id); };
+  const open = () => props.openSession(record().id);
   return (
-    <Frame title={record().title} onOpen={open} openID={`turn-open-${record().id}`} words={words()} since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
+    <Frame title={record().title} onOpen={open} openID={`session-row-${record().id}`} words={words()} since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
       place={[place(), ...(record().agent ? [`@${record().agent}`] : [])].join(" · ")}
       trailing={<DropdownMenu label={`${record().title} options`} testID={`turn-menu-${record().id}`} items={props.menu.items(record())} />}
       facts={
@@ -269,7 +269,7 @@ function OfferTurn(props: TurnProps & { item: Of<"offer"> }) {
   const place = usePlace(() => props.item.workspaceId);
   const kind = () => offers[offer().kind];
   const answer = async (value: "accepted" | "disallowed") => {
-    if (value === "disallowed" && !await confirm({ title: `Refuse ${offer().name}?`, confirmLabel: "Refuse", destructive: true, message: kind().tab ? `It leaves this list, and ${place()} doesn't use it. You can still choose it on its page.`
+    if (value === "disallowed" && !await confirm({ title: `Refuse ${offer().name}?`, confirmLabel: "Refuse", destructive: true, message: kind().page ? `It leaves this list, and ${place()} doesn't use it. You can still choose it on its page.`
         : `${place()} doesn't use it. To change that later, ${offer().memberName} has to take the offer back and make it again.` })) return;
     await action.run(async () => {
       await session().api(`/api/workspaces/${segment(props.item.workspaceId)}/offers/${segment(offer().id)}`, { method: "PUT", body: { answer: value } });
@@ -280,8 +280,8 @@ function OfferTurn(props: TurnProps & { item: Of<"offer"> }) {
     <Frame title={`${offerTitle(offer())} to ${place()}`} place={place()}
       words={kind().gives(place())}>
       <Actions>
-        <If when={!kind().tab}
-          else={<Button small variant="turn" label="Look at it" testID={`turn-look-${offer().id}`} onPress={() => props.go({ name: "settings", section: "workspaces", id: props.item.workspaceId, tab: kind().tab! })} />}>
+        <If when={!kind().page}
+          else={<Button small variant="turn" label="Look at it" testID={`turn-look-${offer().id}`} onPress={() => props.go({ name: "workspace", workspaceId: props.item.workspaceId, ...kind().page! })} />}>
           <Button small variant="turn" label="Accept" testID={`turn-accept-${offer().id}`} busy={action.busy()} onPress={() => void answer("accepted")} />
         </If>
         <Button small variant="ghost" label="Refuse" testID={`turn-disallow-${offer().id}`} disabled={action.busy()} onPress={() => void answer("disallowed")} />

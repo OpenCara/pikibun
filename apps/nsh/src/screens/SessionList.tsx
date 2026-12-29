@@ -1,11 +1,12 @@
-import { cleanup, computed, createAnimatedValue, effect, List, signal, Text, untracked, View, type AnimatedValue, type JSX, type PanEvent, type ViewRef } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, List, signal, Text, untracked, View, type AnimatedValue, type PanEvent, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
-import { canCreateSessions, errorMessage, managesSession, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord, type SideAskSummary } from "../shared";
+import { canCreateSessions, errorMessage, managesSession, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord } from "../shared";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "../components/PullRequest";
 import { createSessionMenu, RenameSheet, type SessionMenu } from "../components/SessionMenu";
 import { useAppData } from "../lib/app-data";
 import { archiveSelected } from "../lib/session-actions";
+import { forwardedLabel, matchesSession, sessionOwnerLabel, shortAge } from "../lib/session-rows";
 import { stableRows } from "../lib/stable-rows";
 import { CheckControl } from "../form";
 import { dropAt, dropIndex, movableIds, moveBy, withHidden, type HeaderPlace } from "../lib/workspace-order";
@@ -20,53 +21,13 @@ import {
 type Row =
   | { kind: "workspace"; key: string; id: string; title: string; count: number; archived: number; showArchived: boolean; canCreate: boolean; hideable: boolean; hidden: boolean }
   | { kind: "session"; key: string; session: SessionRecord; depth: number }
-  | { kind: "ask"; key: string; session: SessionRecord; ask: SideAskSummary; depth: number }
   | { kind: "start"; key: string; workspaceId: string }
-  | { kind: "room"; key: string; workspaceId: string }
   | { kind: "hidden"; key: string; count: number; open: boolean };
 
 const HIDDEN_ROW = "hidden-workspaces";
 
-export function sessionRows(sessions: readonly SessionRecord[]): Extract<Row, { kind: "session" | "ask" }>[] {
-  return nestSessions(sessions).flatMap(({ session: item, depth }) => [
-    { kind: "session" as const, key: item.id, session: item, depth },
-    ...(item.sideAsks ?? []).map(ask => ({ kind: "ask" as const, key: `${item.id}:ask:${ask.conversationId}`, session: item, ask, depth: Math.min(depth + 1, 4) })),
-  ]);
-}
-
-export function shortAge(value: string, now = Date.now()): string {
-  const time = new Date(value).getTime();
-  if (Number.isNaN(time)) return "";
-  const minutes = Math.floor((now - time) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 10_080) return `${Math.floor(minutes / 1440)}d`;
-  const date = new Date(time);
-  return `${date.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()]}`;
-}
-
-export function sessionOwnerLabel(item: Pick<SessionRecord, "ownerId" | "ownerName" | "permissions">, userId: string): string {
-  if (item.ownerId === userId) return "";
-  const viewer = Boolean(item.permissions?.length) && item.permissions!.every(permission => permission === "read");
-  const owner = item.ownerName?.trim();
-  return owner ? `${owner}${viewer ? " · Viewer" : ""}` : viewer ? "Viewer" : "Shared";
-}
-
-export function forwardedLabel(item: Pick<SessionRecord, "forwarded">, severalComputers: boolean): string {
-  const forwarded = item.forwarded;
-  if (!forwarded) return "";
-  return [...(severalComputers ? [forwarded.hostName] : []), ...(forwarded.online ? [] : ["Offline"])].join(" · ");
-}
-
-export function matchesSession(item: Pick<SessionRecord, "title" | "ownerName">, needle: string): boolean {
-  return !needle || item.title.toLowerCase().includes(needle) || Boolean(item.ownerName?.toLowerCase().includes(needle));
-}
-
 export function SessionList(props: {
-  selectedId?: string | null; onOpen: (id: string) => void; onNew: () => void; compact?: boolean;
-  onNewIn?: (workspaceId: string) => void; onWorkspaceSettings?: (workspaceId: string) => void; onNewWorkspace?: () => void;
-  roomId?: string | null; onRoom?: (workspaceId: string) => void; lead?: (menu: SessionMenu) => JSX.Element;
+  onOpen: (id: string) => void; onNewIn: (workspaceId: string) => void; onWorkspace: (workspaceId: string) => void; onNewWorkspace: () => void; onJoin: () => void; compact?: boolean;
 }) {
   const data = useAppData();
   const menu = createSessionMenu();
@@ -76,7 +37,6 @@ export function SessionList(props: {
   const collapsed = signal<readonly string[]>([]);
   const showHidden = signal(false);
   const hiddenIds = computed(() => new Set(data.workspaces().filter(item => item.hidden && !item.personal).map(item => item.id)));
-  const selectedWorkspace = computed(() => (props.selectedId ? data.sessions().find(item => item.id === props.selectedId)?.workspaceId : undefined));
   const swiped = signal<string | null>(null);
   const swipe = (id: string, open: boolean) => swiped.update(current => (open ? id : current === id ? null : current));
   const severalComputers = computed(() => new Set(data.sessions().flatMap(item => (item.forwarded ? [item.forwarded.hostName] : []))).size > 1);
@@ -99,7 +59,7 @@ export function SessionList(props: {
     const order = data.workspaces().map(workspace => workspace.id);
     const rank = (id: string) => { const index = order.indexOf(id); return index < 0 ? order.length : index; };
     const hidden = hiddenIds();
-    const listed = (id: string) => !hidden.has(id) || Boolean(needle) || showHidden() || id === selectedWorkspace();
+    const listed = (id: string) => !hidden.has(id) || Boolean(needle) || showHidden();
     const entries = [...byWorkspace.entries()].filter(([id]) => listed(id)).sort(([a], [b]) => rank(a) - rank(b));
     const groups = (list: [string, SessionRecord[]][]) => list.flatMap(([id, sessions]): Row[] => {
       const workspace = data.workspaces().find(item => item.id === id);
@@ -108,9 +68,8 @@ export function SessionList(props: {
       return [
         { kind: "workspace", key: `workspace:${id}`, id, count: sessions.length, archived: archived.get(id) ?? 0, showArchived: data.archivedShown(id), canCreate,
           hideable: Boolean(workspace && !workspace.personal), hidden: hidden.has(id), title: workspace?.name ?? "Other workspace" },
-        ...(!folded && !needle && workspace?.room && props.onRoom ? [{ kind: "room" as const, key: `room:${id}`, workspaceId: id }] : []),
-        ...(folded ? [] : sessionRows(sessions)),
-        ...(!folded && !needle && !sessions.length && canCreate && props.onNewIn ? [{ kind: "start" as const, key: `start:${id}`, workspaceId: id }] : []),
+        ...(folded ? [] : nestSessions(sessions).map(({ session: item, depth }) => ({ kind: "session" as const, key: item.id, session: item, depth }))),
+        ...(!folded && !needle && !sessions.length && canCreate ? [{ kind: "start" as const, key: `start:${id}`, workspaceId: id }] : []),
       ];
     });
     if (needle || !hidden.size) return groups(entries);
@@ -184,11 +143,7 @@ export function SessionList(props: {
   const move = (id: string, step: number) => reorder(moveBy(untracked(() => orderOf(id)), id, step));
   const flip = (id: string) => (current: readonly string[]) => (current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const toggle = (id: string) => collapsed.update(flip(id));
-  const enter = (id: string) => {
-    if (!props.onRoom || props.roomId === id || !data.workspaces().find(item => item.id === id)?.room) return toggle(id);
-    if (props.roomId !== undefined) collapsed.update(current => current.filter(item => item !== id));
-    props.onRoom(id);
-  };
+  const enter = (id: string) => (data.workspaces().some(item => item.id === id && !item.personal) ? props.onWorkspace(id) : toggle(id));
   const { user } = untracked(session);
   const selectingIn = signal<string | null>(null);
   const picked = signal<ReadonlySet<string>>(new Set());
@@ -254,10 +209,13 @@ export function SessionList(props: {
         </View>
       </If>
       <List each={rows()} keyExtractor={row => row.key} testID="session-list" style={{ flex: 1 }} estimatedItemSize={props.compact ? 40 : 52} refreshing={refreshing()} onRefresh={pullToRefresh}
-        contentStyle={{ paddingBottom: 16 }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
+        contentStyle={{ paddingBottom: 32, width: "100%", maxWidth: 820, alignSelf: "center" }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
         header={() => (
           <View style={{ gap: 8, paddingHorizontal: inset(), paddingTop: 4, paddingBottom: 8 }}>
-            {props.lead?.(menu)}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+              <Button small variant="outline" icon="key" label="Join by a code" testID="join-workspace-open" onPress={props.onJoin} />
+              <Button small variant="outline" icon="plus" label="New workspace" testID="new-workspace" onPress={props.onNewWorkspace} />
+            </View>
             <SearchField compact={props.compact} value={query()} onChange={value => query.set(value)} placeholder="Search sessions"
               label="Search sessions by title or owner" testID="session-search" />
             <If when={data.sessionsError()}>
@@ -276,27 +234,12 @@ export function SessionList(props: {
             <If when={dropLine() === "end"}>
               <View testID="workspace-drop-line" style={{ height: 2, borderRadius: 1, marginTop: -8, marginBottom: 6, backgroundColor: palette().tones.info.text }} />
             </If>
-            <If when={props.onNewWorkspace && data.workspaces().length > 0}>
-              <BaseButton testID="sidebar-new-workspace" accessibilityLabel="New workspace" onPress={() => props.onNewWorkspace?.()}
-                style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, minHeight: 34, borderRadius: radius.medium }}
-                hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
-                <Icon name="plus" size={14} color={palette().muted} />
-                <Text style={{ fontSize: text.body, color: palette().muted }}>New workspace</Text>
-              </BaseButton>
-            </If>
           </View>
         )}
         empty={() => (
           <If when={data.sessions().length > 0}
             else={
-              <If when={data.workspaces().length > 0 || !props.onNewWorkspace}
-                else={
-                  <EmptyState title="No workspaces yet" action={<Button testID="list-new-workspace" label="New workspace" icon="plus" small onPress={() => props.onNewWorkspace?.()} />}>
-                    A workspace groups people, repositories, hosts and sessions.
-                  </EmptyState>
-                }>
-                <EmptyState title="No sessions yet" action={<Button label="New session" icon="plus" variant="primary" onPress={props.onNew} />}>Start one to put an agent to work on your workspace's repositories.</EmptyState>
-              </If>
+              <EmptyState title="No workspaces yet">A workspace groups people, repositories, hosts and sessions.</EmptyState>
             }>
             <EmptyState title="No matching sessions" />
           </If>
@@ -305,31 +248,16 @@ export function SessionList(props: {
           <View style={{ paddingHorizontal: inset() }}>
             <If when={row().kind === "session" ? row() as Extract<Row, { kind: "session" }> : null}
               else={
-                <If when={row().kind === "ask" ? row() as Extract<Row, { kind: "ask" }> : null}
-                  else={
                 <If when={row().kind === "start" ? row() as Extract<Row, { kind: "start" }> : null}
                   else={
                     <If when={row().kind === "hidden" ? row() as Extract<Row, { kind: "hidden" }> : null}
                       else={
-                    <If when={row().kind === "room" ? row() as Extract<Row, { kind: "room" }> : null}
-                      else={
                         <WorkspaceRow row={row() as Extract<Row, { kind: "workspace" }>} collapsed={collapsed().includes((row() as Extract<Row, { kind: "workspace" }>).id)}
                           selecting={selectingIn() === (row() as Extract<Row, { kind: "workspace" }>).id} canSelect={selectableIn((row() as Extract<Row, { kind: "workspace" }>).id)}
                           onSelecting={toggleSelecting}
-                          onEnter={enter} onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} onSettings={props.onWorkspaceSettings} action={menu.action}
+                          onEnter={enter} onToggle={toggle} onToggleArchived={toggleArchived} onHide={hide} compact={props.compact} onNewIn={props.onNewIn} action={menu.action}
                           order={orderOf((row() as Extract<Row, { kind: "workspace" }>).id)} dragging={dragging() === (row() as Extract<Row, { kind: "workspace" }>).id}
                           dropLine={dropLine() === (row() as Extract<Row, { kind: "workspace" }>).id} drag={drag} onHeader={header} onMove={move} />
-                      }>
-                      {found => (
-                        <BaseButton testID={`workspace-room-${found().workspaceId}`} accessibilityLabel="Room" selected={props.roomId === found().workspaceId} onPress={() => props.onRoom?.(found().workspaceId)}
-                          style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: props.compact ? 34 : 44, paddingLeft: 32, paddingRight: 8, borderRadius: radius.medium,
-                            backgroundColor: props.roomId === found().workspaceId ? palette().selection : "transparent" }}
-                          hoverStyle={{ backgroundColor: props.roomId === found().workspaceId ? palette().selection : palette().hover }} activeStyle={{ opacity: 0.7 }}>
-                          <Icon name="message" size={12} color={palette().muted} />
-                          <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.body, color: props.roomId === found().workspaceId ? palette().text : palette().muted }}>Room</Text>
-                        </BaseButton>
-                      )}
-                    </If>
                       }>
                       {category => (
                         <HiddenWorkspacesRow count={category().count} open={category().open} compact={props.compact} dropLine={dropLine() === HIDDEN_ROW}
@@ -338,23 +266,17 @@ export function SessionList(props: {
                     </If>
                   }>
                   {start => (
-                    <BaseButton testID={`workspace-start-${start().workspaceId}`} accessibilityLabel="Start a session" onPress={() => props.onNewIn?.(start().workspaceId)}
+                    <BaseButton testID={`workspace-start-${start().workspaceId}`} accessibilityLabel="Start a session" onPress={() => props.onNewIn(start().workspaceId)}
                       style={{ flexDirection: "row", alignItems: "center", minHeight: props.compact ? 34 : 44, paddingLeft: 32, paddingRight: 8, borderRadius: radius.medium }}
                       hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
                       <Text style={{ fontSize: text.body, color: palette().muted }}>Start a session</Text>
                     </BaseButton>
                   )}
                 </If>
-                  }>
-                  {ask => (
-                    <SideAskRow session={ask().session} ask={ask().ask} depth={ask().depth} compact={props.compact}
-                      onOpen={(sessionId, conversationId) => { data.requestSideAsk({ sessionId, conversationId }); props.onOpen(sessionId); }} />
-                  )}
-                </If>
               }>
               {item => (
-                <SessionRow item={item().session} depth={item().depth} selected={item().session.id === props.selectedId} severalComputers={severalComputers()}
-                  onOpen={id => { data.requestSideAsk({ sessionId: id, conversationId: null }); props.onOpen(id); }} compact={props.compact} menu={menu}
+                <SessionRow item={item().session} depth={item().depth} severalComputers={severalComputers()}
+                  onOpen={props.onOpen} compact={props.compact} menu={menu}
                   swiped={swiped() === item().session.id} onSwipe={open => swipe(item().session.id, open)}
                   checking={pickableIds().has(item().session.id)} checked={picked().has(item().session.id)} checkDisabled={menu.action.busy()}
                   onCheck={() => pick(item().session.id)} />
@@ -375,12 +297,12 @@ function HiddenWorkspacesRow(props: { count: number; open: boolean; compact?: bo
       <If when={props.dropLine}>
         <View testID="workspace-drop-line" style={{ position: "absolute", top: -5, left: 0, right: 0, height: 2, borderRadius: 1, backgroundColor: palette().tones.info.text }} />
       </If>
-      <BaseButton testID="sidebar-hidden-workspaces" accessibilityLabel="Hidden workspaces" selected={props.open} onPress={props.onToggle}
+      <BaseButton testID="hidden-workspaces" accessibilityLabel="Hidden workspaces" selected={props.open} onPress={props.onToggle}
         style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8, minHeight: props.compact ? 34 : 40, borderRadius: radius.medium }}
         hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
         <Icon name="eye-off" size={14} color={palette().muted} />
         <Text style={{ flex: 1, fontSize: text.body, color: palette().muted }}>Hidden workspaces</Text>
-        <Text testID="sidebar-hidden-count" style={{ fontSize: text.caption, color: palette().muted }}>{String(props.count)}</Text>
+        <Text testID="hidden-workspaces-count" style={{ fontSize: text.caption, color: palette().muted }}>{String(props.count)}</Text>
         <Icon name={props.open ? "chevron-up" : "chevron-down"} size={14} color={palette().muted} />
       </BaseButton>
       <If when={props.open}>
@@ -399,7 +321,7 @@ function WorkspaceRow(props: {
   row: Extract<Row, { kind: "workspace" }>; collapsed: boolean; onEnter: (id: string) => void; onToggle: (id: string) => void; onToggleArchived: (id: string) => void;
   selecting: boolean; canSelect: boolean; onSelecting: (id: string) => void;
   onHide: (id: string, hidden: boolean) => void; compact?: boolean;
-  onNewIn?: (workspaceId: string) => void; onSettings?: (workspaceId: string) => void; action: Action;
+  onNewIn: (workspaceId: string) => void; action: Action;
   order: readonly string[]; dragging: boolean; dropLine: boolean; drag: WorkspaceDrag; onHeader: (ref: ViewRef, id: string | null) => void;
   onMove: (id: string, step: number) => void;
 }) {
@@ -418,7 +340,7 @@ function WorkspaceRow(props: {
   const start = (event: PanEvent) => { if (movable()) props.drag.start(props.row.id, y, event); };
   const end = (event: PanEvent) => { y.set(0); if (movable()) props.drag.end(props.row.id, event); };
   const options = (): (MenuAction | "separator")[] => [
-    ...(props.row.canCreate && props.onNewIn ? [{ label: "New session", icon: "plus" as const, testID: `workspace-menu-new-${props.row.id}`, onSelect: () => props.onNewIn!(props.row.id) }] : []),
+    ...(props.row.canCreate ? [{ label: "New session", icon: "plus" as const, testID: `workspace-menu-new-${props.row.id}`, onSelect: () => props.onNewIn(props.row.id) }] : []),
     { label: props.collapsed ? "Expand" : "Collapse", icon: props.collapsed ? "chevron-down" : "chevron-up", testID: `workspace-fold-${props.row.id}`, onSelect: () => props.onToggle(props.row.id) },
     ...(props.canSelect || props.selecting ? [{ label: props.selecting ? "Stop selecting" : "Select sessions", icon: props.selecting ? "x" as const : "check" as const,
       testID: `workspace-select-${props.row.id}`, onSelect: () => props.onSelecting(props.row.id) }] : []),
@@ -427,11 +349,10 @@ function WorkspaceRow(props: {
       ? [{ label: "Move down", icon: "arrow-down" as const, testID: `workspace-move-down-${props.row.id}`, onSelect: () => props.onMove(props.row.id, 1) }] : []),
     ...(props.row.archived > 0 ? [{ label: props.row.showArchived ? "Hide archived" : `Show archived (${props.row.archived})`, icon: "archive" as const,
       testID: `workspace-archived-${props.row.id}`, onSelect: () => props.onToggleArchived(props.row.id) }] : []),
-    ...(props.row.hideable ? [{ label: props.row.hidden ? "Show in sidebar" : "Hide from sidebar", icon: props.row.hidden ? "eye" as const : "eye-off" as const,
+    ...(props.row.hideable ? [{ label: props.row.hidden ? "Show again" : "Hide", icon: props.row.hidden ? "eye" as const : "eye-off" as const,
       testID: `workspace-hide-${props.row.id}`, onSelect: () => props.onHide(props.row.id, !props.row.hidden) }] : []),
     "separator",
     { label: "Copy workspace ID", icon: "copy", testID: `workspace-copy-id-${props.row.id}`, onSelect: () => void props.action.run(() => writeClipboard(props.row.id), "Workspace ID copied") },
-    ...(props.onSettings ? [{ label: "Workspace settings", icon: "settings" as const, testID: `workspace-settings-${props.row.id}`, onSelect: () => props.onSettings!(props.row.id) }] : []),
   ];
   return (
     <RowMenu items={options} testID={`workspace-menu-${props.row.id}`}>
@@ -455,8 +376,8 @@ function WorkspaceRow(props: {
             <Text style={{ fontSize: text.caption, color: palette().muted }}>{String(props.row.count)}</Text>
           </If>
         </BaseButton>
-        <If when={props.row.canCreate && props.onNewIn}>
-          <IconButton testID={`workspace-new-${props.row.id}`} icon="plus" label={`New session in ${props.row.title}`} size={28} onPress={() => props.onNewIn!(props.row.id)} />
+        <If when={props.row.canCreate}>
+          <IconButton testID={`workspace-new-${props.row.id}`} icon="plus" label={`New session in ${props.row.title}`} size={28} onPress={() => props.onNewIn(props.row.id)} />
         </If>
         <DropdownMenu label={`${props.row.title} options`} testID={`workspace-options-${props.row.id}`} items={options()} />
         <If when={movable() && swipesRows}>
@@ -471,24 +392,10 @@ function WorkspaceRow(props: {
   );
 }
 
-function SideAskRow(props: { session: SessionRecord; ask: SideAskSummary; depth: number; compact?: boolean; onOpen: (sessionId: string, conversationId: string) => void }) {
-  const id = () => `side-ask-row-${props.session.id}-${props.ask.conversationId}`;
-  return (
-    <BaseButton testID={id()} accessibilityLabel={`Side ask: ${props.ask.preview}`} onPress={rowPress(() => props.onOpen(props.session.id, props.ask.conversationId))}
-      style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: props.compact ? 30 : 38, paddingVertical: 4, paddingRight: 8,
-        paddingLeft: 32 + props.depth * 12, borderRadius: radius.medium }}
-      hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ backgroundColor: palette().selection }}>
-      <Icon name="message-question" size={12} color={palette().faint} />
-      <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>{props.ask.preview}</Text>
-      <Text style={{ fontSize: text.caption, color: palette().faint }}>{shortAge(props.ask.createdAt)}</Text>
-    </BaseButton>
-  );
-}
-
 const statusColors: Partial<Record<Tone, Tone>> = { running: "info", info: "info", warning: "warning", danger: "danger" };
 
 function SessionRow(props: {
-  item: SessionRecord; depth: number; selected: boolean; onOpen: (id: string) => void; compact?: boolean; menu: SessionMenu;
+  item: SessionRecord; depth: number; onOpen: (id: string) => void; compact?: boolean; menu: SessionMenu;
   swiped: boolean; onSwipe: (open: boolean) => void; severalComputers?: boolean;
   checking?: boolean; checked?: boolean; checkDisabled?: boolean; onCheck?: () => void;
 }) {
@@ -513,9 +420,9 @@ function SessionRow(props: {
   };
   const details = () => Boolean(status().label) || Boolean(props.item.pullRequest) || Boolean(props.item.tunnel) || Boolean(relation());
   const rowStyle = () => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: 8, minHeight: props.compact ? 34 : 44, paddingVertical: 6, paddingRight: 8,
-    paddingLeft: 32 + props.depth * 12, borderRadius: radius.medium, backgroundColor: props.selected ? palette().selection : "transparent" });
+    paddingLeft: 32 + props.depth * 12, borderRadius: radius.medium });
   const pressedStyle = () => ({ backgroundColor: palette().selection });
-  const hoveredStyle = () => ({ backgroundColor: props.selected ? palette().selection : palette().hover });
+  const hoveredStyle = () => ({ backgroundColor: palette().hover });
   const body = () => (
     <>
       <If when={props.checking}
@@ -531,7 +438,7 @@ function SessionRow(props: {
           disabled={props.checkDisabled} onChange={() => props.onCheck?.()} />
       </If>
       <View style={{ flex: 1, gap: 1 }}>
-        <Text style={{ numberOfLines: 1, fontSize: text.body, color: props.selected ? palette().text : palette().muted }}>
+        <Text style={{ numberOfLines: 1, fontSize: text.body, color: palette().text }}>
           {`${props.depth > 0 ? "↳ " : ""}${props.item.title}`}
         </Text>
         <If when={details()}>
@@ -572,15 +479,15 @@ function SessionRow(props: {
   const row = swipesRows
     ? (
       <SwipeRow leading={swipe().leading} trailing={swipe().trailing} open={props.swiped} onOpenChange={props.onSwipe} dense={props.compact}
-        background={props.compact ? palette().sidebar : palette().background} testID={`session-swipe-${props.item.id}`}>
-        <View testID={`session-row-${props.item.id}`} role="button" accessibilityLabel={props.item.title} accessibilityState={{ selected: props.selected }}
+        background={palette().background} testID={`session-swipe-${props.item.id}`}>
+        <View testID={`session-row-${props.item.id}`} role="button" accessibilityLabel={props.item.title}
           onPress={press} onLongPress={() => { props.onSwipe(false); menuOpen.set(true); }} style={rowStyle()} activeStyle={pressedStyle()} hoverStyle={hoveredStyle()}>
           {body()}
         </View>
       </SwipeRow>
     )
     : (
-      <BaseButton testID={`session-row-${props.item.id}`} selected={props.selected} accessibilityLabel={props.item.title} onPress={press}
+      <BaseButton testID={`session-row-${props.item.id}`} accessibilityLabel={props.item.title} onPress={press}
         style={rowStyle()} activeStyle={pressedStyle()} hoverStyle={hoveredStyle()}>
         {body()}
       </BaseButton>

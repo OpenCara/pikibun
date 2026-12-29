@@ -53,7 +53,7 @@ export function threadStatus(thread: RoomThreadView, record: SessionRecord | und
 export function Room(props: { workspace: Workspace; openSession: (id: string) => void; go: (route: PageRoute) => void }) {
   const base = `/api/workspaces/${segment(props.workspace.id)}`;
   const info = createResource<RoomInfo>(() => `${base}/room`, 60_000);
-  const settings = () => props.go({ name: "settings", section: "workspaces", id: props.workspace.id });
+  const settings = () => props.go({ name: "workspace", workspaceId: props.workspace.id, tab: "settings" });
   return (
     <If when={info.data()}
       else={

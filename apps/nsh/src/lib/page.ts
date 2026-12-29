@@ -1,12 +1,13 @@
 import { host, platform, signal, untracked, type Accessor } from "nsh";
 import { tabbedWithoutId } from "./settings-tabs";
+import { formerPlace, placeAt, type WorkspaceAt } from "./workspace-tabs";
 
 export type PageRoute =
-  | { name: "home" }
-  | { name: "sessions" }
+  | { name: "home"; workspaceId?: string }
+  | { name: "workspaces" }
   | { name: "session"; sessionId: string }
   | { name: "new"; workspaceId: string }
-  | { name: "room"; workspaceId: string }
+  | ({ name: "workspace"; workspaceId: string } & Partial<WorkspaceAt>)
   | { name: "settings"; section?: string; id?: string; tab?: string }
   | { name: "shared"; token: string }
   | { name: "enrol"; code: string }
@@ -20,12 +21,13 @@ function decode(value: string | undefined): string | undefined {
 export function parseRoute(hash: string): PageRoute {
   const [head, first, second, third] = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (head === "s" && decode(first)) return { name: "session", sessionId: decode(first)! };
-  if (head === "sessions") return { name: "sessions" };
+  if (head === "workspaces" || head === "sessions") return { name: "workspaces" };
   if (head === "shared" && decode(first)) return { name: "shared", token: decode(first)! };
   if (head === "join" && decode(first)) return { name: "join", token: decode(first)! };
   if (head === "enrol" && decode(first)) return { name: "enrol", code: decode(first)! };
   if (head === "w" && decode(first) && second === "new") return { name: "new", workspaceId: decode(first)! };
-  if (head === "w" && decode(first) && second === "room") return { name: "room", workspaceId: decode(first)! };
+  if (head === "w" && decode(first)) return { name: "workspace", workspaceId: decode(first)!, ...placeAt(decode(second), decode(third)) };
+  if (head === "settings" && first === "workspaces") return decode(second) ? { name: "workspace", workspaceId: decode(second)!, ...formerPlace(decode(third)) } : { name: "workspaces" };
   if (head === "settings") {
     const section = decode(first);
     const alone = tabbedWithoutId(section);
@@ -52,10 +54,10 @@ export function sessionIdIn(text: string): string | null {
 export function routeHash(route: PageRoute): string {
   switch (route.name) {
     case "home": return "#/";
-    case "sessions": return "#/sessions";
+    case "workspaces": return "#/workspaces";
     case "session": return `#/s/${encodeURIComponent(route.sessionId)}`;
     case "new": return `#/w/${encodeURIComponent(route.workspaceId)}/new`;
-    case "room": return `#/w/${encodeURIComponent(route.workspaceId)}/room`;
+    case "workspace": return `#/w/${encodeURIComponent(route.workspaceId)}/${route.tab ?? "room"}${route.part && route.part !== placeAt(route.tab).part ? `/${route.part}` : ""}`;
     case "settings": return `#/settings${route.section ? `/${encodeURIComponent(route.section)}` : ""}${settingsTail(route)}`;
     case "shared": return `#/shared/${encodeURIComponent(route.token)}`;
     case "enrol": return "#/";

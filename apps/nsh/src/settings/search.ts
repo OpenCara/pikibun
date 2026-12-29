@@ -1,12 +1,14 @@
 import { matching } from "../shared";
 import type { IconName } from "../icons";
-import { profileTabs, workspaceTabs, type ProfileTab, type SettingsTab, type WorkspaceTab } from "../lib/settings-tabs";
+import { profileTabs, type ProfileTab, type SettingsTab } from "../lib/settings-tabs";
+import { partLabel, type WorkspaceAt } from "../lib/workspace-tabs";
 
 export interface SettingsTarget {
   section: string;
   id?: string;
   tab?: SettingsTab;
   setting?: string;
+  at?: WorkspaceAt;
 }
 
 export interface SearchableSection {
@@ -25,40 +27,45 @@ export interface SettingsResult {
   workspace?: { id: string; name: string };
 }
 
-export const workspaceSettings: readonly { title: string; tab: WorkspaceTab }[] = [
-  { title: "Rename workspace", tab: "overview" },
-  { title: "Presets", tab: "overview" },
-  { title: "Setup", tab: "overview" },
-  { title: "Room", tab: "overview" },
-  { title: "Members", tab: "overview" },
-  { title: "Invite link", tab: "overview" },
-  { title: "Pending members", tab: "overview" },
-  { title: "Data export", tab: "overview" },
-  { title: "Delete workspace", tab: "overview" },
-  { title: "Repositories", tab: "sources" },
-  { title: "Document sources", tab: "sources" },
-  { title: "Connections", tab: "sources" },
-  { title: "Push access", tab: "sources" },
-  { title: "Agents", tab: "agents" },
-  { title: "Network access", tab: "agents" },
-  { title: "Your GitHub reach", tab: "agents" },
-  { title: "Sub-task sessions", tab: "agents" },
-  { title: "Workspace memory", tab: "agents" },
-  { title: "Your Auto models", tab: "agents" },
-  { title: "Extensions", tab: "tools" },
-  { title: "Remote MCP servers", tab: "tools" },
-  { title: "Lend one of my MCP servers", tab: "tools" },
-  { title: "Tool groups", tab: "tools" },
-  { title: "Schedules", tab: "sessions" },
-  { title: "Transcripts", tab: "sessions" },
-  { title: "Attachments", tab: "sessions" },
-  { title: "Prompt cache", tab: "sessions" },
-  { title: "Build caches", tab: "sessions" },
-  { title: "Archived sessions", tab: "sessions" },
-  { title: "Session database", tab: "sessions" },
-  { title: "Network", tab: "network" },
-  { title: "Requests to join", tab: "network" },
-  { title: "Relays", tab: "network" },
+const settings: WorkspaceAt = { tab: "settings" };
+const people: WorkspaceAt = { tab: "people" };
+const network: WorkspaceAt = { tab: "network" };
+const agents = (part: "agents" | "schedules" | "memory"): WorkspaceAt => ({ tab: "agents", part });
+const tools = (part: "sources" | "mcp" | "extensions" | "access"): WorkspaceAt => ({ tab: "tools", part });
+
+export const workspaceSettings: readonly { title: string; at: WorkspaceAt }[] = [
+  { title: "Rename workspace", at: settings },
+  { title: "Presets", at: settings },
+  { title: "Setup", at: settings },
+  { title: "Room", at: settings },
+  { title: "Members", at: people },
+  { title: "Invite", at: people },
+  { title: "Data export", at: settings },
+  { title: "Leave workspace", at: settings },
+  { title: "Repositories", at: tools("sources") },
+  { title: "Document sources", at: tools("sources") },
+  { title: "Connections", at: tools("sources") },
+  { title: "Push access", at: tools("sources") },
+  { title: "Agents", at: agents("agents") },
+  { title: "Your Auto models", at: agents("agents") },
+  { title: "Sub-task sessions", at: agents("agents") },
+  { title: "Schedules", at: agents("schedules") },
+  { title: "Workspace memory", at: agents("memory") },
+  { title: "Database", at: agents("memory") },
+  { title: "Network access", at: network },
+  { title: "Network", at: network },
+  { title: "Requests to join", at: network },
+  { title: "Relays", at: network },
+  { title: "Extensions", at: tools("extensions") },
+  { title: "Remote MCP servers", at: tools("mcp") },
+  { title: "Lend one of my MCP servers", at: tools("mcp") },
+  { title: "Tool groups", at: tools("access") },
+  { title: "Your GitHub reach", at: tools("access") },
+  { title: "Transcripts", at: settings },
+  { title: "Attachments", at: settings },
+  { title: "Prompt cache", at: settings },
+  { title: "Build caches", at: settings },
+  { title: "Archived sessions", at: settings },
 ];
 
 export const profileSettings: readonly { title: string; tab: ProfileTab }[] = [
@@ -87,8 +94,6 @@ export const MAX_SETTINGS_RESULTS = 40;
 
 const profileTabLabel = (tab: ProfileTab) => profileTabs.find(item => item.value === tab)?.label ?? tab;
 
-const tabLabel = (tab: WorkspaceTab) => workspaceTabs.find(item => item.value === tab)?.label ?? tab;
-
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 type Entry = SettingsResult & { text: string };
@@ -110,8 +115,8 @@ export function searchSettings(
       target: { section: section.id, tab: setting.tab, setting: setting.title }, text: setting.title,
     }))),
     ...workspaceSettings.flatMap(setting => workspaces.map((workspace): Entry => ({
-      key: `workspace-setting-${workspace.id}-${slug(setting.title)}`, title: setting.title, hint: `${workspace.name} · ${tabLabel(setting.tab)}`, icon: "users",
-      target: { section: "workspaces", id: workspace.id, tab: setting.tab, setting: setting.title }, workspace, text: `${setting.title} ${workspace.name}`,
+      key: `workspace-setting-${workspace.id}-${slug(setting.title)}`, title: setting.title, hint: `${workspace.name} · ${partLabel(setting.at)}`, icon: "users",
+      target: { section: "workspaces", id: workspace.id, at: setting.at, setting: setting.title }, workspace, text: `${setting.title} ${workspace.name}`,
     }))),
   ];
   const named = entries.filter(entry => words.some(word => entry.title.toLowerCase().includes(word)));

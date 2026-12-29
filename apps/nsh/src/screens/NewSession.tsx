@@ -24,7 +24,6 @@ import { formatTokens, modelWindow, randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
 import { createAction, createResource } from "../lib/resource";
 import { thisComputerDevices } from "../lib/this-computer";
-import type { WorkspaceTab } from "../lib/settings-tabs";
 import { control, palette, radius, text, weight } from "../theme";
 import { Logo } from "../logo";
 import { Banner, Button, Chip, EmptyState, Feedback, IconButton, Loading, Note, Picker, Small } from "../ui";
@@ -255,16 +254,15 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
 
   const loading = () => models.loading() || connections.loading();
   const refreshHost = () => <Button small variant="outline" label="Refresh host status" onPress={connections.refresh} />;
-  const settings = (route: PageRoute, label: string, testID: string, tab?: WorkspaceTab) => (props.go ? <Button testID={testID} small variant="outline" label={label}
-    onPress={() => props.go!(tab && route.name === "settings" ? { ...route, tab } : route)} /> : undefined);
-  const workspaceSettings: PageRoute = { name: "settings", section: "workspaces", id: props.workspace.id };
+  const settings = (route: PageRoute, label: string, testID: string) => (props.go ? <Button testID={testID} small variant="outline" label={label} onPress={() => props.go!(route)} /> : undefined);
+  const workspacePage = { name: "workspace", workspaceId: props.workspace.id } as const;
   const hostState = (item: ConnectorInfo) => item.revokedAt ? "Revoked" : hostAsking(item) ? "Checking" : !item.online ? "Offline" : item.capabilities.unsandboxed ? "Unsandboxed"
     : !item.capabilities.sandbox ? "Sandbox unverified" : "Online";
   const blocking = (): { tone: "danger" | "warning" | "info"; title: string; text: string; retry?: () => void; refresh?: boolean; trust?: ConnectorInfo; action?: JSX.Element } | null => {
     if (repos.error() && !repos.waits()) return { tone: "warning", title: "Unable to load sources", text: repos.error(), retry: repos.refresh };
     if (repositories() && !sourceCount() && repositoriesRequired()) {
       return { tone: "warning", title: "No sources in this workspace", text: "Sessions need at least one source, such as a repository or a Notion page. Workspace owners and admins add them in workspace settings.",
-        action: settings(workspaceSettings, "Add a source", "new-add-source", "sources") };
+        action: settings({ ...workspacePage, tab: "tools", part: "sources" }, "Add a source", "new-add-source") };
     }
     if (models.error()) return { tone: "danger", title: "Unable to load models", text: models.error(), retry: models.refresh };
     if (connections.error()) return { tone: "warning", title: "Unable to check host", text: connections.error(), refresh: true };
@@ -386,7 +384,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
               <Chip small testID="new-host-details" label="Host details" expanded={showDetails()} onPress={() => showDetails.update(open => !open)} />
             </If>
             <If when={props.go && !personal()}>
-              <IconButton testID="new-workspace-settings" icon="settings" label="Workspace settings" size={control.xsmall} onPress={() => props.go!(workspaceSettings)} />
+              <IconButton testID="new-workspace-settings" icon="settings" label="Workspace settings" size={control.xsmall} onPress={() => props.go!({ ...workspacePage, tab: "settings" })} />
             </If>
           </View>
         </View>
@@ -460,7 +458,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         <If when={!blocking() && missingOnHost().length ? missingOnHost() : null}>
           {missing => (
             <Banner testID="new-missing-extensions" tone="warning" title={`${host()?.name ?? "This host"} lacks ${missing().length === 1 ? "an extension" : `${missing().length} extensions`} of this workspace`}
-              actions={settings(workspaceSettings, "Extensions", "new-missing-extensions-settings", "tools")}>
+              actions={settings({ ...workspacePage, tab: "tools", part: "extensions" }, "Extensions", "new-missing-extensions-settings")}>
               <Text>{`${missing().join(", ")}: a session started there runs without ${missing().length === 1 ? "it" : "them"} until the host's owner installs ${missing().length === 1 ? "it" : "them"} from the workspace's Extensions, or with pikibun extensions on the host, or updates its connector for Pikibun's own.`}</Text>
             </Banner>
           )}
