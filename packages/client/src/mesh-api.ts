@@ -20,6 +20,7 @@ import { excerptLimits, excerptRequest } from "../../shared/src/sharing";
 import { AUTO_MODE_SOURCE, autoModeModels } from "../../shared/src/auto-mode";
 import { extensionSwitchOn } from "../../shared/src/piki-extensions";
 import { workspaceExtensions } from "../../shared/src/mesh-offers";
+import type { LentMcpServer } from "../../shared/src/remote-mcp";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import { createRoomDoor, lastReply } from "./mesh-room";
@@ -1843,7 +1844,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const { person } = await identity();
       const named = new Map((await client.members(held.id)).map(member => [member.person, member.name ?? shortId(member.person)]));
       const used = new Set(workspaceMcp(held.state).map(item => item.offer.id));
-      const servers = mcpOffers(held.state).map(({ offer, mcp }) => ({
+      const servers = mcpOffers(held.state).map(({ offer, mcp }): LentMcpServer => ({
         id: offer.id, connectionId: mcp.id, name: mcp.name, prefix: mcp.prefix, origin: mcp.origin, memberId: offer.member, memberName: named.get(offer.member) ?? shortId(offer.member),
         state: offer.answer ?? "offered", ...(offer.by ? { byName: named.get(offer.by) ?? shortId(offer.by) } : {}), mine: offer.member === person, used: used.has(offer.id),
       })).sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : left.id < right.id ? -1 : 1));

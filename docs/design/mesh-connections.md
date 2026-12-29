@@ -202,9 +202,9 @@ of their hosts that doesn't keep the account.
   network, even for their own sessions.
 - **Any member lends**, an owner or admin accepts, as for every offer. A workspace's owners no longer add a server
   or a source themselves, except by lending their own.
-- **The app's screens were written for a Pikibun server's answers.** The door answers the same names with what a
-  host and the logs know, which is less: no sign-in per member, no HTTP API given as tools, no list of which
-  workspaces a connection is offered in.
+- **The app has a screen for what a host and the logs know**, which is less than a Pikibun server's had: no sign-in per
+  member, no HTTP API given as tools, no single tool turned off for a workspace. The workspace's page doesn't list a
+  lent server's tools: its log doesn't hold them, and only a member's host may ask the lender's for them.
 
 ## From the command line and the app
 
@@ -277,6 +277,7 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - **A server on a private address.**
 - **A Read-only message running a tool marked as reading**: the mark reaches the session's tool list, and no check
   sent such a message.
-- **The app's workspace screens for these**, which were not driven against the door. The profile's MCP screen was
-  rewritten for the door's answers and is tested against stand-ins for them.
+- **The app's screens against a running host.** The profile's and the workspace's MCP screens were rewritten for the
+  door's answers and are tested against stand-ins for them; the door itself is tested against a host. The documents'
+  workspace screen was not rewritten.
 - **Passing a sign-in between a person's trusted hosts**, by choice ([Proposed](#proposed)).

@@ -1,6 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
 import { defaultHostConfig } from "../../../packages/shared/src/host-config";
-import { httpApiPreset } from "../../../packages/shared/src/http-api-presets";
 import { host, ORIGIN, server, signedIn, toolGroups, workspace } from "./fixtures";
 import { sharesOf } from "./harness/share";
 import { environmentText, parseEnvironment } from "../src/settings/Profile";
@@ -451,13 +450,13 @@ describe("settings", () => {
     await app.waitFor("id:own-mcp-servers");
     await app.waitFor("text:No remote MCP servers");
     await app.press("id:own-mcp-add");
-    await app.waitFor("id:own-mcp-sheet");
+    await app.waitFor("id:mcp-server-sheet");
     expect(app.shows("text:OAuth with a code")).toBe(false);
-    await app.type("id:own-mcp-name", "Linear");
-    await app.type("id:own-mcp-url", "https://mcp.linear.app/mcp");
+    await app.type("id:mcp-server-name", "Linear");
+    await app.type("id:mcp-server-url", "https://mcp.linear.app/mcp");
     await app.press("text:Token");
-    await app.type("id:mcp-sign-in-token", "secret");
-    await app.press("id:own-mcp-save");
+    await app.type("id:mcp-server-token", "secret");
+    await app.press("id:mcp-server-save");
     await app.waitFor("id:own-mcp-0123456789abcdef");
     expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "token", token: "secret" }, ownSessions: true });
     await app.waitFor("text:In your sessions");
@@ -494,19 +493,19 @@ describe("settings", () => {
     await openTab(app, "profile", "accounts");
     await app.waitFor("id:own-mcp-servers");
     await app.press("id:own-mcp-add");
-    await app.waitFor("id:own-mcp-sheet");
-    await app.type("id:own-mcp-name", "Linear");
-    await app.type("id:own-mcp-url", "https://mcp.linear.app/mcp");
-    await app.press("id:own-mcp-own-sessions");
-    await app.press("id:own-mcp-save");
-    await app.waitFor("id:own-mcp-sign-in");
+    await app.waitFor("id:mcp-server-sheet");
+    await app.type("id:mcp-server-name", "Linear");
+    await app.type("id:mcp-server-url", "https://mcp.linear.app/mcp");
+    await app.press("id:mcp-server-own-sessions");
+    await app.press("id:mcp-server-save");
+    await app.waitFor("id:mcp-sign-in");
     expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "oauth" }, ownSessions: false });
     expect(app.openedUrls()).toContain(page);
     await app.waitFor("text:Signing in to Linear on Studio Mac");
     await app.waitUntil(() => app.texts().join(" ").includes("not signed in to yet"));
-    await app.type("id:own-mcp-sign-in-address", `${redirect}?code=abc&state=s1`);
-    await app.press("id:own-mcp-sign-in-finish");
-    await app.waitUntil(() => !app.shows("id:own-mcp-sign-in"));
+    await app.type("id:mcp-sign-in-address", `${redirect}?code=abc&state=s1`);
+    await app.press("id:mcp-sign-in-finish");
+    await app.waitUntil(() => !app.shows("id:mcp-sign-in"));
     expect(bodyOf(app, "POST", `${path}/sign-in/finish`)).toEqual({ address: `${redirect}?code=abc&state=s1` });
     await app.waitFor("text:Signed in to Linear.");
     await app.waitUntil(() => app.texts().join(" ").includes("signed in with OAuth · 2 tools"));
@@ -827,42 +826,6 @@ describe("settings", () => {
     const asked = (path: string) => app.requests().some(item => item.url.startsWith(`${ORIGIN}${path}`));
     expect(["/api/me/library", "/api/me/templates", "/api/me/backup/account", "/api/connectors/c1/former-sessions", "/api/connectors/c1/agent-activity"].filter(asked)).toEqual([]);
     expect(app.requests().some(item => item.method !== "GET")).toBe(false);
-  });
-
-  test("a member shares one of their remote MCP servers from the workspace's Tools, which waits for its owners and admins where the member is neither", async () => {
-    const at = "2026-11-20T10:00:00.000Z";
-    let asked = false;
-    const mine = () => ({ id: "mc1", name: "Linear", url: "https://mcp.linear.app/mcp", headerNames: ["Authorization"], workspaces: [], offeredIn: [], createdAt: at, updatedAt: at,
-      shares: [asked ? { id: "w1", name: workspace.name, shared: true, pending: true, server: { id: "srv1", prefix: "linear" } }
-        : { id: "w1", name: workspace.name, shared: false, needsApproval: true }] });
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: [mine()] } }),
-      [`PUT ${ORIGIN}/api/mcp-connections/mc1/shares/w1`]: () => { asked = true; return { body: { connection: mine() } }; },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("id:mcp-share-mine");
-    await app.press("id:mcp-share-mine");
-    await app.waitFor("id:mcp-share-mine-sheet");
-    await app.waitFor("id:mcp-share-mc1-w1");
-    expect(app.texts()).toContain("Linear · mcp.linear.app");
-    expect(app.texts().join(" ")).toContain("Sharing here waits for an owner or admin to accept it");
-    const titles: string[] = [];
-    app.onDialog(dialog => { titles.push(dialog.title ?? ""); return dialog.title?.startsWith("Ask ") ? "Ask" : null; });
-    await app.press("id:mcp-share-toggle-mc1-w1");
-    await app.waitFor(`text:Asked ${workspace.name}'s owners and admins to accept Linear. Its tools are offered once one of them does.`);
-    expect(titles).toEqual([`Ask ${workspace.name} to use Linear?`]);
-    await app.waitUntil(() => app.texts().join(" ").includes("Waiting for an owner or admin of this workspace to accept it"));
-  });
-
-  test("a member with no remote MCP server of their own is sent from the workspace's Tools to Profile's Accounts to connect one", async () => {
-    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/mcp-connections`]: { body: { connections: [] } } });
-    await openWorkspace(app, "tools");
-    await app.waitFor("id:mcp-share-mine");
-    await app.press("id:mcp-share-mine");
-    await app.waitFor("text:No remote MCP servers of yours");
-    await app.press("id:mcp-share-mine-accounts");
-    await app.waitFor("id:profile-tab-accounts");
-    await app.waitFor("id:own-mcp-servers");
   });
 
   test("no Password section is listed: nobody signs in", async () => {
@@ -1712,338 +1675,153 @@ describe("settings", () => {
     expect(asked.length).toBe(2);
   });
 
-  test("Workspaces signs in to a remote MCP server right after it's added, with OAuth, and asks for a token instead when OAuth can't sign in to it", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
-      offTools: [], tools: [], error: "The server needs a sign-in (HTTP 401): an owner or admin signs in to it with Sign in" as string | undefined, updatedAt: at };
-    const begin = `${ORIGIN}/api/mcp-servers/oauth/app/begin?token=${"b".repeat(43)}`;
-    let servers: typeof mcp[] = [];
-    let patches = 0;
+  const lentServer = { id: "o1", connectionId: "0123456789abcdef", name: "Linear", prefix: "linear", origin: "https://mcp.linear.app", memberId: "u2", memberName: "Grace", state: "offered", mine: false, used: false };
+
+  test("Workspaces lists the MCP servers members lend, and an owner accepts one once confirmed, turns it off and on, and disallows it", async () => {
+    let state = "offered";
     const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, admin: true } }),
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { servers = [mcp]; return { status: 201, body: { server: mcp } }; },
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
-      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: () => {
-        patches++;
-        const server = patches === 1
-          ? { ...mcp, headerNames: ["Authorization"], error: "The server refused the credentials (HTTP 401)" }
-          : { ...mcp, headerNames: ["Authorization"], error: undefined };
-        servers = [server];
-        return { body: { server } };
-      },
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [{ ...lentServer, state, used: state === "accepted", ...(state === "offered" ? {} : { byName: "Ada" }) }], answers: true } }),
+      [`PUT ${ORIGIN}/api/workspaces/w1/offers/o1`]: (request: { body?: string | null }) => { state = JSON.parse(request.body ?? "{}").answer; return { body: { ok: true } }; },
     });
-    await openWorkspace(app, "tools");
-    await app.press("id:mcp-add-server");
-    await app.waitFor("id:mcp-add-name");
-    await app.type("id:mcp-add-name", "Gen");
-    await app.type("id:mcp-add-prefix", "gen");
-    await app.type("id:mcp-add-url", "https://mcp.example.com/mcp");
-    await app.press("id:mcp-add-save");
-    await app.waitFor("id:mcp-app-sign-in");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/mcp-servers`)).toEqual({ name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp" });
-    expect(app.openedUrls()).toContain(begin);
-
-    await app.press("id:mcp-app-other-sign-in");
-    await app.waitFor("id:mcp-sign-in-reason");
-    expect(app.shows("id:mcp-app-sign-in")).toBe(false);
-    await app.type("id:mcp-sign-in-token", "wrong");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitUntil(() => app.texts().join(" ").includes("Saved, but the server didn't take this sign-in: The server refused the credentials (HTTP 401)."));
-    expect(app.shows("id:mcp-sign-in-token")).toBe(true);
-    await app.clear("id:mcp-sign-in-token");
-    await app.type("id:mcp-sign-in-token", "right");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitUntil(() => patches === 2 && !app.shows("id:mcp-sign-in-token"));
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/workspaces/w1/mcp-servers/m1`)).toEqual({ headers: { Authorization: "Bearer wrong" } });
-    await app.waitFor("text:Its new sign-in is kept encrypted.");
-  });
-
-  test("Workspaces changes a remote MCP server's sign-in to OAuth with a code, which an admin finishes on the server's page, and says why when the server refuses it", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const mcp = { id: "m1", name: "Studio", prefix: "studio", url: "https://studio.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
-      offTools: [], tools: [] as { name: string; toolName: string; description: string; readOnly: boolean; off: boolean }[], updatedAt: at,
-      error: "Signing in failed: Its authorization server doesn't let Pikibun register itself (no dynamic client registration)" as string | undefined, oauth: undefined as { signedInAt: string } | undefined };
-    let servers = [mcp];
-    let started = 0;
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, admin: true } }),
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`]: () => {
-        started++;
-        return started === 1
-          ? { status: 502, body: { code: "mcp_sign_in_failed", error: "Signing in failed: Its authorization server refused to start a sign-in with a code (invalid_grant): check the client ID." } }
-          : { status: 201, body: { signIn: { id: "ds1", userCode: "KQ7P-2MXD", verificationUri: "https://login.example.com/device", expiresAt: "2099-01-01T00:10:00.000Z", interval: 5 } } };
-      },
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device/ds1`]: () => {
-        const server = { ...mcp, error: undefined, oauth: { signedInAt: at }, tools: [{ name: "text_to_model", toolName: "studio_text_to_model", description: "Make a model.", readOnly: false, off: false }] };
-        servers = [server];
-        return { body: { status: "signed-in", server } };
-      },
-    }, { clock: {} });
-    await openWorkspace(app, "tools");
-    await app.press("text:Studio · studio_");
-    await app.waitFor("id:mcp-change-sign-in-studio");
-    await app.press("id:mcp-change-sign-in-studio");
-    await app.press("text:OAuth with a code");
-    await app.waitFor("id:mcp-sign-in-client-id");
-    await app.type("id:mcp-sign-in-client-id", "wrong client");
-    await app.waitFor("text:Give the client ID its makers give apps: one line without spaces");
-    await app.clear("id:mcp-sign-in-client-id");
-    await app.type("id:mcp-sign-in-client-id", "studio-codex");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitFor("text:Signing in failed: Its authorization server refused to start a sign-in with a code (invalid_grant): check the client ID.");
-    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
-    expect(app.requests().some(item => item.method === "PATCH")).toBe(false);
-
-    await app.press("id:mcp-change-sign-in-studio");
-    await app.press("text:OAuth with a code");
-    await app.waitFor("id:mcp-sign-in-client-id");
-    await app.type("id:mcp-sign-in-client-id", "studio-pikibun");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitFor("id:mcp-device-sign-in");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`)).toEqual({ clientId: "studio-codex" });
-    expect(app.requests().filter(item => item.url === `${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/device`).map(item => JSON.parse(item.body!).clientId)).toEqual(["studio-codex", "studio-pikibun"]);
-    expect(app.shows("text:KQ7P-2MXD")).toBe(true);
-    expect(app.openedUrls()).toContain("https://login.example.com/device");
-    await app.clock!.runFor(5_000);
-    await app.waitFor("text:Signed in to Studio. Sessions use its tools from their next message.");
-    expect(app.shows("id:mcp-device-sign-in")).toBe(false);
-  });
-
-  test("Workspaces, back from an OAuth sign-in to a remote MCP server that failed, asks for a token instead", async () => {
-    const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [], readOnlyTools: [], offTools: [],
-      tools: [], error: "Signing in failed: The server offers no OAuth sign-in", updatedAt: "2026-01-01T00:00:00.000Z" };
-    const app = await open("../TestApp.tsx", {
-      network: server({ [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [mcp], admin: true } } }),
-      storage: { ...signedIn, "pikibun.mcpSignIn": JSON.stringify({ kind: "server", id: "m1", at: Date.now() }) }, platform: "macos", width: 1280, height: 820,
-    });
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:open-settings");
-    await app.press("id:settings-section-workspaces");
-    await openWorkspace(app, "tools");
-    await app.waitFor("id:mcp-sign-in-reason");
-    expect(app.texts().join(" ")).toContain("Signing in failed: The server offers no OAuth sign-in. Give it a token, a username and password or a header instead.");
-    expect(app.shows("id:mcp-sign-in-token")).toBe(true);
-    expect(app.storage()["pikibun.mcpSignIn"]).toBeUndefined();
-  });
-
-  test("Workspaces' Change sign-in, kept open by a refused token, goes back to OAuth with the server as that save left it", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const signedIn = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: [] as string[], readOnlyTools: [],
-      offTools: [], tools: [], oauth: { signedInAt: at } as { signedInAt: string } | undefined, error: undefined as string | undefined, updatedAt: at };
-    const refused = { ...signedIn, headerNames: ["Authorization"], error: "The server refused the credentials (HTTP 401)" };
-    const begin = `${ORIGIN}/api/mcp-servers/oauth/app/begin?token=${"b".repeat(43)}`;
-    let server = signedIn;
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server], admin: true } }),
-      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: (request: { body?: string | null }) => {
-        const sent = JSON.parse(request.body ?? "{}") as { headers?: Record<string, string> | null };
-        server = sent.headers ? { ...refused, oauth: undefined } : { ...signedIn, oauth: undefined, error: "The server needs a sign-in (HTTP 401)" };
-        return { body: { server } };
-      },
-      [`DELETE ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth`]: () => { server = { ...server, oauth: undefined }; return { body: { server } }; },
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m1/oauth/app`]: { status: 201, body: { url: begin, expiresAt: "2099-01-01T00:00:00.000Z" } },
-    });
-    await openWorkspace(app, "tools");
-    await app.press("text:Gen · gen_");
-    await app.press("id:mcp-change-sign-in-gen");
-    await app.press("label:Token");
-    await app.type("id:mcp-sign-in-token", "wrong");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitUntil(() => app.texts().join(" ").includes("Saved, but the server didn't take this sign-in"));
-    await app.press("label:OAuth");
-    await app.press("id:mcp-sign-in-save");
-    await app.waitFor("id:mcp-app-sign-in");
-    const patches = app.requests().filter(item => item.method === "PATCH").map(item => JSON.parse(item.body!));
-    expect(patches).toEqual([{ headers: { Authorization: "Bearer wrong" } }, { headers: null }]);
-    expect(app.openedUrls()).toContain(begin);
-  });
-
-  test("Workspaces asks again for the token of a remote MCP server it was added with, when the server doesn't take it", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const mcp = { id: "m1", name: "Gen", prefix: "gen", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "workspace", headerNames: ["Authorization"], readOnlyTools: [],
-      offTools: [], tools: [], error: "The server refused the credentials (HTTP 401)", updatedAt: at };
-    let servers: typeof mcp[] = [];
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, admin: true } }),
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { servers = [mcp]; return { status: 201, body: { server: mcp } }; },
-    });
-    await openWorkspace(app, "tools");
-    await app.press("id:mcp-add-server");
-    await app.waitFor("id:mcp-add-name");
-    await app.type("id:mcp-add-name", "Gen");
-    await app.type("id:mcp-add-prefix", "gen");
-    await app.type("id:mcp-add-url", "https://mcp.example.com/mcp");
-    await app.press("label:Token");
-    await app.type("id:mcp-sign-in-token", "wrong");
-    await app.press("id:mcp-add-save");
-    await app.waitFor("id:mcp-sign-in-reason");
-    expect(app.texts().join(" ")).toContain("The server didn't take this sign-in: The server refused the credentials (HTTP 401).");
-    expect(app.shows("id:mcp-sign-in-token")).toBe(true);
-    expect(app.requests().some(item => item.url.endsWith("/oauth/app"))).toBe(false);
-  });
-
-  test("Workspaces says a remote MCP server signed in with OAuth whose tools couldn't be listed is signed in, and counts the tools it left out (#530)", async () => {
-    const base = { url: "https://mcp.example.com/mcp", enabled: true, headerNames: [], readOnlyTools: [], updatedAt: "2026-01-01T00:00:00.000Z" };
-    const failed = { ...base, id: "m1", name: "Gen", prefix: "gen", tools: [], oauth: { signedInAt: "2026-01-01T00:00:00.000Z" },
-      error: "The answer was larger than 8388608 bytes" };
-    const partial = { ...base, id: "m2", name: "Many", prefix: "many", toolsLeftOut: { overLimit: 6, unusable: 2 },
-      tools: [{ name: "run", toolName: "many_run", description: "Run.", inputSchema: { type: "object" }, readOnly: false }] };
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [failed, partial], admin: true } },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("text:Gen · gen_");
-    await app.press("text:Gen · gen_");
-    await app.waitUntil(() => app.texts().join(" ").includes("Signed in, but its tools couldn't be listed"));
-    expect(app.texts().join(" ")).not.toContain("It couldn't be signed in to");
-    await app.press("text:Many · many_");
-    await app.waitUntil(() => app.texts().join(" ").includes("Some of its tools are left out"));
-    expect(app.texts().join(" ")).toContain("Left out 6 tools past what Pikibun keeps from one server (1024 tools, 2 MB) and 2 tools whose names or input schemas Pikibun can't offer.");
-  });
-
-  test("Workspaces adds an HTTP API from the Tripo preset with a token, and edits its definition, refusing one that isn't valid", async () => {
-    const preset = httpApiPreset("tripo")!;
-    const at = "2026-01-01T00:00:00.000Z";
-    let added = false;
-    const tripo = { id: "h1", kind: "http", name: "Tripo", prefix: "tripo", url: preset.url, enabled: true, signInAs: "workspace", headerNames: ["Authorization"],
-      definition: preset.definition, readOnlyTools: ["get_task"], offTools: [], updatedAt: at,
-      tools: preset.definition.tools.map(tool => ({ name: tool.name, toolName: `tripo_${tool.name}`, description: tool.description, inputSchema: tool.inputSchema, readOnly: tool.name === "get_task", off: false })) };
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: added ? [tripo] : [], admin: true } }),
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => { added = true; return { status: 201, body: { server: tripo } }; },
-      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/h1`]: { body: { server: tripo } },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("id:http-api-add");
-    await app.press("id:http-api-add");
-    await app.waitFor("id:http-api-sheet");
-    expect(app.texts().join(" ")).toContain(`${preset.definition.tools.length} tools from the Tripo preset.`);
-    await app.type("id:mcp-sign-in-token", "tsk_secret");
-    await app.press("id:http-api-save");
-    await app.waitFor("text:Added. Sessions offer its tools from their next message.");
-    expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/mcp-servers`)).toEqual({ kind: "http", name: "Tripo", prefix: "tripo", url: preset.url,
-      headers: { Authorization: "Bearer tsk_secret" }, definition: JSON.parse(JSON.stringify(preset.definition)) });
-    await app.waitFor("text:Tripo · tripo_ · HTTP API");
-    await app.press("text:Tripo · tripo_ · HTTP API");
-    await app.waitFor("id:http-api-define-tripo");
-    expect(app.shows("id:mcp-sign-in-tripo")).toBe(false);
-    await app.press("id:http-api-define-tripo");
-    await app.waitFor("id:http-api-definition");
-    await app.clear("id:http-api-definition");
-    await app.type("id:http-api-definition", "{\"tools\": [{\"name\": \"up\", \"method\": \"GET\", \"path\": \"/../up\"}]}");
-    await app.waitUntil(() => app.texts().join(" ").includes("Tool up: path can't have a . or .. segment"));
-    await app.clear("id:http-api-definition");
-    await app.type("id:http-api-definition", "{\"tools\": [{\"name\": \"balance\", \"method\": \"GET\", \"path\": \"/account/balance\", \"readOnly\": true}]}");
-    await app.press("id:http-api-definition-save");
-    await app.waitFor("text:Saved. Sessions offer its tools as defined from their next message.");
-    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/workspaces/w1/mcp-servers/h1`)).toEqual({ definition: { tools: [{ name: "balance", method: "GET", path: "/account/balance", readOnly: true }] } });
-  });
-
-  test("Workspaces lets an admin turn a remote MCP server's tools off and on, one at a time or all at once, and shows members which are off", async () => {
-    const base = { url: "https://mcp.example.com/mcp", enabled: true, headerNames: [], readOnlyTools: [], updatedAt: "2026-01-01T00:00:00.000Z" };
-    const tool = (name: string, off: boolean) => ({ name, toolName: `eleven_${name}`, description: `${name}.`, inputSchema: { type: "object" }, readOnly: false, off });
-    let offTools = ["delete", "gone"];
-    const server = () => ({ ...base, id: "m1", name: "ElevenLabs", prefix: "eleven", offTools, tools: ["get", "list", "delete"].map(name => tool(name, offTools.includes(name))) });
-    let admin = true;
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server()], admin } }),
-      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: (request: { body?: string }) => { offTools = (JSON.parse(request.body!) as { offTools: string[] }).offTools; return { body: { server: server() } }; },
-    });
-    const patches = () => app.requests().filter(item => item.method === "PATCH").map(item => JSON.parse(item.body!) as Record<string, unknown>);
-    await openWorkspace(app, "tools");
-    await app.waitFor("text:ElevenLabs · eleven_");
-    expect(app.texts().join(" ")).toContain("3 tools · 1 off");
-    await app.press("text:ElevenLabs · eleven_");
-    await app.waitFor("id:mcp-tools-eleven");
-    expect(app.texts().join(" ")).toContain("Sessions get 2 of its 3 tools.");
-    await app.press("id:mcp-tool-on-eleven_get");
-    await app.waitUntil(() => patches().length === 1);
-    expect(patches()[0]).toEqual({ offTools: ["delete", "get"] });
-    await app.waitUntil(() => app.texts().join(" ").includes("Sessions get 1 of its 3 tools."));
-    await app.press("id:mcp-all-on-eleven");
-    await app.waitUntil(() => patches().length === 2);
-    expect(patches()[1]).toEqual({ offTools: [] });
-    await app.waitUntil(() => app.texts().join(" ").includes("Sessions get 3 of its 3 tools."));
-    await app.press("id:mcp-all-off-eleven");
-    await app.waitUntil(() => patches().length === 3);
-    expect(patches()[2]).toEqual({ offTools: ["get", "list", "delete"] });
-
-    admin = false;
-    offTools = ["delete"];
-    const member = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server()], admin } }),
-    });
-    await openWorkspace(member, "tools");
-    await member.press("text:ElevenLabs · eleven_");
-    await member.waitUntil(() => member.texts().includes("Off"));
-    expect(member.shows("id:mcp-tools-eleven")).toBe(false);
-    expect(member.shows("id:mcp-tool-on-eleven_get")).toBe(false);
-  });
-
-  test("Workspaces lets an admin choose whose sign-in a remote MCP server calls with, and a member use their own connection there", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const tracker = { id: "m1", name: "Tracker", prefix: "tracker", url: "https://mcp.example.com/mcp", enabled: true, signInAs: "members", headerNames: [], readOnlyTools: [],
-      tools: [{ name: "search", toolName: "tracker_search", description: "Search.", inputSchema: { type: "object" }, readOnly: true }], updatedAt: at,
-      connection: { id: "mc1", name: "My tracker", using: false, signedIn: true } };
-    let using = false;
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [{ ...tracker, connection: { ...tracker.connection, using } }], admin: true } }),
-      [`PUT ${ORIGIN}/api/mcp-connections/mc1/workspaces/w1`]: () => { using = true; return { body: { connection: {} } }; },
-      [`PATCH ${ORIGIN}/api/workspaces/w1/mcp-servers/m1`]: { body: { server: tracker } },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("text:Tracker · tracker_");
-    expect(app.texts().join(" ")).toContain("each member's own");
-    await app.press("text:Tracker · tracker_");
-    await app.waitFor("id:mcp-use-connection-tracker");
-    expect(app.texts().join(" ")).toContain("You have a connection to it, My tracker, which this workspace doesn't use yet.");
-    await app.press("id:mcp-use-connection-tracker");
-    await app.waitUntil(() => app.texts().join(" ").includes("Your requests use your own connection, My tracker."));
-    expect(app.requests().some(item => item.method === "PUT" && item.url === `${ORIGIN}/api/mcp-connections/mc1/workspaces/w1`)).toBe(true);
-  });
-
-  test("Workspaces says who shared a remote MCP server's connection with the workspace, and offers no sign-in to change on it", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    const shared = { id: "m2", name: "Linear", prefix: "linear", url: "https://mcp.linear.app/mcp", enabled: true, signInAs: "workspace", headerNames: [], readOnlyTools: [],
-      tools: [{ name: "search", toolName: "linear_search", description: "Search.", inputSchema: { type: "object" }, readOnly: false }], updatedAt: at,
-      sharedBy: { userId: "u2", name: "Grace", mine: false, active: true } };
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [shared], admin: true } },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("text:Linear · linear_");
-    await app.press("text:Linear · linear_");
-    await app.waitFor("id:mcp-shared-by-linear");
-    const shown = app.texts().join(" ");
-    expect(shown).toContain("Grace shared their own connection to it with this workspace: every member's requests call it with Grace's account.");
-    expect(shown).not.toContain("Change sign-in");
-    expect(app.shows("id:mcp-sign-in-linear")).toBe(false);
-    expect(shown).toContain("List tools again");
-  });
-
-  test("Workspaces shows an admin a remote MCP server a member shared, waiting for approval, and accepts it once confirmed", async () => {
-    const at = "2026-01-01T00:00:00.000Z";
-    let pending = true;
-    const server = () => ({ id: "m2", name: "Linear", prefix: "linear", url: "https://mcp.linear.app/mcp", enabled: true, signInAs: "workspace", headerNames: [], readOnlyTools: [],
-      offTools: [], tools: [{ name: "search", toolName: "linear_search", description: "Search.", inputSchema: { type: "object" }, readOnly: false, off: false }], updatedAt: at,
-      sharedBy: { userId: "u2", name: "Grace", mine: false, active: !pending, ...(pending ? { pending: true } : {}) } });
-    const app = await openSettings("workspaces", {
-      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: [server()], admin: true } }),
-      [`POST ${ORIGIN}/api/workspaces/w1/mcp-servers/m2/accept`]: () => { pending = false; return { body: { server: server() } }; },
-    });
-    await openWorkspace(app, "tools");
-    await app.waitFor("text:Linear · linear_");
-    await app.press("text:Linear · linear_");
-    await app.waitFor("id:mcp-pending-linear");
-    expect(app.texts().join(" ")).toContain("Grace shared their own connection to it with this workspace.");
-    expect(app.texts().join(" ")).not.toContain("Remove");
+    const answers = () => app.requests().filter(item => item.method === "PUT").map(item => JSON.parse(item.body!).answer);
     const titles: string[] = [];
-    app.onDialog(dialog => { titles.push(dialog.title ?? ""); return dialog.title?.startsWith("Accept ") ? "Accept" : null; });
+    let agrees = false;
+    app.onDialog(dialog => { titles.push(`${dialog.title} ${dialog.message}`); return agrees ? dialog.title!.split(" ")[0]! : "Cancel"; });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-lent-linear");
+    expect(app.texts()).toContain("Linear · linear_");
+    expect(app.texts().join(" ")).toContain("mcp.linear.app · lent by Grace\nWaiting for an owner or admin to accept it");
+    expect(app.shows("id:mcp-take-back-linear")).toBe(false);
     await app.press("id:mcp-accept-linear");
-    await app.waitFor("text:Accepted. Sessions offer its tools from their next message.");
-    expect(titles).toEqual(["Accept Linear?"]);
-    await app.waitFor("id:mcp-shared-by-linear");
-    expect(app.shows("id:mcp-pending-linear")).toBe(false);
+    await app.waitUntil(() => titles.length === 1);
+    expect(titles[0]).toContain("Accept Linear? Every member's sessions here then have its tools and call them with Grace's account on mcp.linear.app");
+    expect(answers()).toEqual([]);
+    agrees = true;
+    await app.press("id:mcp-accept-linear");
+    await app.waitFor("text:Accepted. Sessions have Linear's tools from their next message.");
+    await app.waitFor("text:On");
+    expect(app.texts().join(" ")).toContain("Every member's sessions have its tools and call them with Grace's account");
+    await app.press("id:mcp-turn-off-linear");
+    await app.waitUntil(() => app.texts().join(" ").includes("Turned off by Ada: no session has its tools"));
+    await app.press("text:Turn on");
+    await app.waitFor("id:mcp-turn-off-linear");
+    await app.press("id:mcp-disallow-linear");
+    await app.waitFor("text:Disallowed");
+    expect(app.shows("id:mcp-disallow-linear")).toBe(false);
+    expect(answers()).toEqual(["accepted", "disabled", "accepted", "disallowed"]);
+  });
+
+  test("Workspaces shows a member the MCP servers lent, says when one isn't used, and offers them no answer to give", async () => {
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { answers: false, servers: [{ ...lentServer, state: "accepted" }, { ...lentServer, id: "o2", name: "Notes", prefix: "notes", state: "disallowed" },
+        { ...lentServer, id: "o3", connectionId: "fedcba9876543210", name: "Docs", prefix: "docs", mine: true }] } },
+    });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-lent-linear");
+    await app.waitFor("text:Not used");
+    expect(app.texts().join(" ")).toContain("another server here starts its tools with linear_ too");
+    expect(app.shows("id:mcp-lent-notes")).toBe(false);
+    for (const button of ["accept", "turn-off", "disallow"]) for (const prefix of ["linear", "docs"]) expect(app.shows(`id:mcp-${button}-${prefix}`)).toBe(false);
+    expect(app.shows("id:mcp-take-back-linear")).toBe(false);
+    expect(app.shows("id:mcp-take-back-docs")).toBe(true);
+  });
+
+  test("a member lends one of their MCP servers from the workspace's Tools once confirmed, which waits for an owner or admin, and takes it back", async () => {
+    let lent = false;
+    const path = `${ORIGIN}/api/workspaces/w1/mcp-servers/${keptServer.id}`;
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/mcp-connections`]: { body: { connections: [keptServer], hosts: [] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers: lent ? [{ ...lentServer, mine: true }] : [], answers: false } }),
+      [`PUT ${path}`]: () => { lent = true; return { body: { lent: { offered: true, accepted: false }, prefix: "linear" } }; },
+      [`DELETE ${path}`]: () => { lent = false; return { body: { ok: true } }; },
+    });
+    await openWorkspace(app, "tools");
+    await app.waitFor("text:No remote MCP servers");
+    await app.press("id:mcp-lend-mine");
+    await app.waitFor(`id:mcp-lend-${keptServer.id}`);
+    expect(app.texts()).toContain("Linear · mcp.linear.app");
+    expect(app.texts()).toContain("Not lent · kept by Studio Mac");
+    const titles: string[] = [];
+    app.onDialog(dialog => { titles.push(dialog.title ?? ""); return dialog.title!.startsWith("Lend") ? "Lend" : "Take back"; });
+    await app.press(`id:mcp-lend-toggle-${keptServer.id}`);
+    await app.waitFor(`text:Linear is offered to ${workspace.name}: an owner or admin accepts it.`);
+    await app.press("text:Done");
+    await app.waitFor("id:mcp-take-back-linear");
+    expect(app.texts().join(" ")).toContain("lent by you");
+    await app.press("id:mcp-take-back-linear");
+    await app.waitFor("text:No remote MCP servers");
+    expect(titles).toEqual([`Lend Linear to ${workspace.name}?`, "Take back Linear?"]);
+  });
+
+  test("a member with no MCP server of their own is sent from the workspace's Tools to Profile's Accounts to add one", async () => {
+    const app = await openSettings("workspaces");
+    await openWorkspace(app, "tools");
+    await app.waitFor("text:No remote MCP servers");
+    await app.press("id:mcp-lend-mine");
+    await app.waitFor("text:No remote MCP servers of yours");
+    await app.press("id:mcp-lend-accounts");
+    await app.waitFor("id:profile-tab-accounts");
+    await app.waitFor("id:own-mcp-servers");
+  });
+
+  test("Workspaces adds an MCP server on a host of the person's and lends it, then signs in to it, and keeps one it couldn't lend", async () => {
+    const page = "https://linear.app/oauth/authorize?state=s1";
+    const redirect = "http://127.0.0.1:50123/callback";
+    const connection = `${ORIGIN}/api/mcp-connections/${keptServer.id}`;
+    let servers: unknown[] = [{ ...lentServer, id: "o9", name: "Notes", prefix: "notes", state: "accepted", used: true }];
+    let kept: Record<string, unknown> = { ...keptServer, error: "it refused the sign-in" };
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, answers: true } }),
+      [`POST ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connection: kept } }),
+      [`PUT ${ORIGIN}/api/workspaces/w1/mcp-servers/${keptServer.id}`]: () => {
+        servers = [...servers, { ...lentServer, mine: true, state: "accepted", used: true }];
+        return { body: { lent: { offered: true, accepted: true }, prefix: "linear" } };
+      },
+      [`POST ${connection}/sign-in`]: { body: { url: page, redirect, expiresAt: "2099-01-01T00:10:00.000Z" } },
+      [`POST ${connection}/sign-in/finish`]: { body: { connection: keptServer } },
+    });
+    const asked = (method: string) => app.requests().filter(item => item.method === method && item.url.includes("mcp")).length;
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-lent-notes");
+    await app.press("id:mcp-add-server");
+    await app.waitFor("id:mcp-server-sheet");
+    await app.type("id:mcp-server-name", "Notes!");
+    await app.type("id:mcp-server-url", "https://mcp.linear.app/mcp");
+    await app.press("id:mcp-server-save");
+    await app.waitFor("text:This workspace has a server whose tools start with notes_ already: give this one another name.");
+    expect(asked("POST")).toBe(0);
+    await app.clear("id:mcp-server-name");
+    await app.type("id:mcp-server-name", "Linear");
+    await app.press("id:mcp-server-save");
+    await app.waitUntil(() => app.texts().join(" ").includes("Studio Mac keeps Linear, but its tools couldn't be listed, so it isn't lent here: it refused the sign-in."));
+    expect(app.shows("id:mcp-server-sheet")).toBe(false);
+    expect(asked("PUT")).toBe(0);
+
+    kept = { ...keptServer, signIn: "none", tools: [], discoveredAt: undefined };
+    await app.press("id:mcp-add-server");
+    await app.waitFor("id:mcp-server-sheet");
+    await app.type("id:mcp-server-name", "Linear");
+    await app.type("id:mcp-server-url", "https://mcp.linear.app/mcp");
+    await app.press("id:mcp-server-save");
+    await app.waitFor("id:mcp-sign-in");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "oauth" }, ownSessions: false });
+    expect(asked("PUT")).toBe(1);
+    expect(app.openedUrls()).toContain(page);
+    await app.waitFor("id:mcp-lent-linear");
+    await app.type("id:mcp-sign-in-address", `${redirect}?code=abc&state=s1`);
+    await app.press("id:mcp-sign-in-finish");
+    await app.waitFor("text:Signed in to Linear.");
+    expect(app.shows("id:mcp-sign-in")).toBe(false);
+  });
+
+  test("in a browser, Workspaces lists the MCP servers lent and answers them, and says why it lends none", async () => {
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [lentServer], answers: true } } }, { host: { params: { browser: true } } });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-accept-linear");
+    await app.waitFor("id:mcp-not-in-browser");
+    expect(app.enabled("id:mcp-lend-mine")).toBe(false);
+    expect(app.enabled("id:mcp-add-server")).toBe(false);
+    expect(app.requests().some(item => item.url.startsWith(`${ORIGIN}/api/mcp-connections`))).toBe(false);
   });
 
   test("Workspaces shows the workspace's memory and the notes agents proposed, and an admin adds one to the memory as they save it", async () => {

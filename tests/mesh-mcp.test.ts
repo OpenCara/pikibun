@@ -616,6 +616,11 @@ test("pikibun mesh mcp keeps a server, lists its tools, lends it and forgets it,
   assert.deepEqual([second.connection.name, second.connection.error], ["Second notes", undefined]);
   assert.equal((await ana.api<{ lent: { accepted: boolean }; prefix: string }>(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "PUT" })).prefix, "secondnotes");
   await until(async () => { await running.sync(); return running.sessions.workspace(ws); }, answer => answer.remoteServers?.length === 2, "the host hearing of the second server its person lent from the app");
+  const lentState = async () => (await ana.api<{ servers: { id: string; connectionId: string; state: string; used: boolean }[] }>(`/api/workspaces/${ws}/mcp-servers`)).servers.find(item => item.connectionId === second.connection.id)!;
+  for (const [answer, used] of [["disabled", false], ["disallowed", false], ["accepted", true]] as const) {
+    await ana.api(`/api/workspaces/${ws}/offers/${(await lentState()).id}`, { method: "PUT", body: { answer } });
+    assert.deepEqual([(await lentState()).state, (await lentState()).used], [answer, used], "an owner answers a lent server from the app as any offer");
+  }
   assert.deepEqual(await ana.api(`/api/workspaces/${ws}/mcp-servers/${second.connection.id}`, { method: "DELETE" }), { ok: true });
   await assert.rejects(ana.api(`/api/mcp-connections/${"0".repeat(16)}`, { method: "DELETE" }), declined(404, "not_found"));
   assert.equal((await ana.api<{ removed: boolean }>(`/api/mcp-connections/${second.connection.id}`, { method: "DELETE" })).removed, true);
