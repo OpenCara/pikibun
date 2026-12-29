@@ -89,7 +89,7 @@ export function SharedSession(props: { token: string }) {
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 40 }}>
               <View style={{ width: "100%", maxWidth: 420, alignItems: "center", gap: 20 }}>
                 <Logo size={40} />
-                <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.light, textAlign: "center", color: palette().text }}>
+                <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.semibold, textAlign: "center", color: palette().text }}>
                   {invalid() ? "This link doesn't work" : "Can't open this session right now"}
                 </Text>
                 <If when={invalid()} else={<Banner tone="danger" title="Couldn't load the shared session">{`${error()} Its host may be off. This page keeps trying.`}</Banner>}>

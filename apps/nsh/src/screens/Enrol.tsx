@@ -9,7 +9,7 @@ import { parseMeshLink, type MeshLink } from "../lib/mesh";
 import { pageRoute } from "../lib/page";
 import { createAction } from "../lib/resource";
 import { Logo } from "../logo";
-import { palette, radius, text } from "../theme";
+import { monospace, palette, radius, text, weight } from "../theme";
 import { Banner, Button, Small } from "../ui";
 
 const inputStyle = () => ({
@@ -26,7 +26,7 @@ function Frame(props: { title: string; children?: JSX.Element }) {
     <Scroll style={{ flex: 1 }} contentStyle={{ flexGrow: 1, justifyContent: "center", gap: 14, padding: 24, width: "100%", maxWidth: 440, alignSelf: "center" }}>
       <View style={{ gap: 10, alignItems: "center", paddingBottom: 8 }}>
         <Logo size={56} />
-        <Text testID="enrol-title" style={{ fontSize: 26, fontWeight: "300", color: palette().text, textAlign: "center" }}>{props.title}</Text>
+        <Text testID="enrol-title" style={{ fontSize: text.heading, fontWeight: weight.semibold, color: palette().text, textAlign: "center" }}>{props.title}</Text>
       </View>
       {props.children}
     </Scroll>
@@ -188,7 +188,7 @@ export function RecoveryCode(props: { code: string; onDone: () => void }) {
         This code is the one thing that outranks every device you have. With it you enrol a new device when the others are lost, and remove one that was stolen. It was made with you and can't be made again, and nobody can show it to you later.
       </Small>
       <View style={{ borderWidth: 1, borderColor: palette().borderStrong, borderRadius: radius.medium, backgroundColor: palette().surface, padding: 14 }}>
-        <Text testID="recovery-code" style={{ fontSize: text.reading, fontFamily: "monospace", color: palette().text, textAlign: "center" }}>{props.code}</Text>
+        <Text testID="recovery-code" style={{ fontSize: text.reading, fontFamily: monospace, color: palette().text, textAlign: "center" }}>{props.code}</Text>
       </View>
       <Button testID="recovery-copy" small variant="outline" icon={copied() ? "check" : "copy"} label={copied() ? "Copied" : "Copy"}
         onPress={() => void writeClipboard(props.code).then(() => copied.set(true), () => undefined)} />

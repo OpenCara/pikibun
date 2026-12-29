@@ -4,7 +4,7 @@ import {
 } from "../../../../packages/shared/src/piki-extensions";
 import { descriptionSummary } from "../../../../packages/shared/src/workspace-tools";
 import { extensionLimits, type WorkspaceExtension } from "../../../../packages/shared/src/host-extensions";
-import { palette, text } from "../theme";
+import { palette, text, weight } from "../theme";
 import { Checkbox, TextField } from "../form";
 import { Button, Feedback, FormSheet, Note, Small } from "../ui";
 
@@ -105,7 +105,7 @@ export function ExtensionsManager(props: {
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={{ fontSize: text.body, fontWeight: "500", color: palette().text }}>{group().name}</Text>
+                <Text style={{ fontSize: text.body, fontWeight: weight.medium, color: palette().text }}>{group().name}</Text>
                 <Small>{`${group().hint} · ${group().items.filter(item => chosen()[item.source]).length} of ${group().items.length} on`}</Small>
               </View>
               <Button small variant="ghost" label="All on" disabled={props.busy} onPress={() => setAll(group().items, true)} />

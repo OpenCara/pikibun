@@ -100,7 +100,8 @@ needs a decision stand out:
   own, and the panel asks them when its sheet is cancelled.
 - **Kit**: first drawn as the React web client's. `src/tokens.ts` has its three themes (light, dark and Pikibun's night
   theme) under its CSS variables' names; `src/theme.ts` builds the palettes from
-  them, with the type sizes, weights, radii and control heights. `src/ui.tsx` names the web class each widget was drawn from
+  them, with the type sizes, weights, radii and control heights, and the theme Native Shell's own components and Markdown
+  take. `src/fonts.ts` has the app's fonts ([why these](../../docs/design/redesign.md#type)). `src/ui.tsx` names the web class each widget was drawn from
   (buttons, badges, alerts, sections of rows, nav items, chips, pickers on `Menu`: a popup on the desktops and the web,
   a sheet on phones; right-click menus on `ContextMenu` (`RowMenu`), which a finger held on the row opens as a sheet on
   touch screens, its rows taking presses through `rowPress` so that finger's lift doesn't open the row: see

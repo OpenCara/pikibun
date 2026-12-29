@@ -1,4 +1,5 @@
-import { colorScheme, signal } from "nsh";
+import { colorScheme, signal, type Theme } from "nsh";
+import { fonts } from "./fonts";
 import { themes, type ThemeTokens } from "./tokens";
 
 export type Tone = "neutral" | "info" | "success" | "warning" | "danger" | "running";
@@ -75,19 +76,37 @@ export const themePreference = signal<ThemePreference>("system");
 
 export const palette = (): Palette => (themePreference() === "pikibun" ? pikibun : colorScheme() === "dark" ? dark : light);
 
-export const monospace = "monospace";
+function componentColors({ colors: c }: ThemeTokens): Record<string, string> {
+  return {
+    "background": c.background, "foreground": c.foreground,
+    "card": c.surface1, "card-foreground": c.foreground, "popover": c.surface1, "popover-foreground": c.foreground,
+    "primary": c.accent, "primary-foreground": c["accent-foreground"], "secondary": c.surface3, "secondary-foreground": c.foreground,
+    "muted": c["code-background"], "muted-foreground": c["foreground-muted"], "accent": c.surface2, "accent-foreground": c.foreground,
+    "destructive": c["status-danger"], "border": c.border, "input": c["border-accent"], "ring": c["foreground-muted"],
+  };
+}
+
+export const componentTheme = (preference: ThemePreference): Theme => ({
+  cssVars: {
+    theme: { "font-sans": fonts.sans, "font-mono": fonts.mono },
+    light: componentColors(themes.light),
+    dark: componentColors(preference === "pikibun" ? themes.pikibun : themes.dark),
+  },
+});
+
+export const monospace = fonts.mono;
 
 export const text = {
-  caption: 12,
-  small: 13,
-  body: 14,
-  reading: 15,
-  title: 14,
-  large: 16,
-  heading: 26,
+  caption: 13,
+  small: 14,
+  body: 15,
+  reading: 16,
+  title: 16,
+  large: 18,
+  heading: 28,
 } as const;
 
-export const weight = { light: "300", normal: "400", medium: "500", semibold: "600" } as const;
+export const weight = { normal: "400", medium: "500", semibold: "600" } as const;
 
 export const radius = { xsmall: 4, small: 6, medium: 8, large: 12, pill: 999 } as const;
 

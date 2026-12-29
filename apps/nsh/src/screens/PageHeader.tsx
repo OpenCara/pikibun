@@ -58,7 +58,7 @@ export function PageHeader(props: { title: string; subtitle?: string; onBack?: (
       </If>
       {props.leading}
       <View style={{ flex: 1, flexDirection: "row", alignItems: "baseline", gap: 8, minWidth: 0 }}>
-        <Text role="header" style={{ flexShrink: 1, numberOfLines: 1, fontSize: text.title, fontWeight: weight.light, color: palette().text }}>{props.title}</Text>
+        <Text role="header" style={{ flexShrink: 1, numberOfLines: 1, fontSize: text.title, fontWeight: weight.semibold, color: palette().text }}>{props.title}</Text>
         <If when={props.subtitle}>
           <Text style={{ flexShrink: 2, numberOfLines: 1, fontSize: text.body, color: palette().muted }}>{props.subtitle}</Text>
         </If>

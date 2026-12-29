@@ -3,7 +3,7 @@ import { repositoryProgressText, repositoryProgressValue, segment } from "../sha
 import type { RepositoryPreparationView } from "../../../../packages/shared/src/types";
 import { session } from "../lib/auth";
 import { createAction } from "../lib/resource";
-import { monospace, palette } from "../theme";
+import { monospace, palette, text, weight } from "../theme";
 import { Banner, Button, Card, Feedback, Small } from "../ui";
 
 export function RepositoryPreparationCard(props: { sessionId: string; preparation: RepositoryPreparationView; canRestart: boolean; onRestarted: () => void }) {
@@ -16,12 +16,12 @@ export function RepositoryPreparationCard(props: { sessionId: string; preparatio
     <If when={props.preparation.status === "failed"}
       else={
         <Card testID="repository-preparation">
-          <Text role="header" style={{ fontSize: 14, fontWeight: "500", color: palette().text }}>Preparing repositories…</Text>
+          <Text role="header" style={{ fontSize: text.body, fontWeight: weight.medium, color: palette().text }}>Preparing repositories…</Text>
           <Each of={props.preparation.items} key={item => item.path}>
             {item => (
               <View style={{ gap: 6 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8, rowGap: 2 }}>
-                  <Text style={{ numberOfLines: 1, flexShrink: 1, fontFamily: monospace, fontSize: 13, color: palette().text }}>{item().path}</Text>
+                  <Text style={{ numberOfLines: 1, flexShrink: 1, fontFamily: monospace, fontSize: text.small, color: palette().text }}>{item().path}</Text>
                   <Small>{repositoryProgressText(item())}</Small>
                 </View>
                 <View role="progressbar" accessibilityLabel={`${item().path}: ${repositoryProgressText(item())}`}
