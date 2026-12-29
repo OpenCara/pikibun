@@ -3,7 +3,7 @@ import { nextTurn, turnTitle } from "../src/components/NextTurn";
 import { lastShown } from "../src/session-panel/stage";
 import type { YourTurn } from "../src/shared";
 import { ORIGIN, sessionRecord, signedIn, view } from "./fixtures";
-import { openPart } from "./stage";
+import { openPart, showWork } from "./stage";
 import { asks, atWork, done, failed, mention, offer, request } from "./work-fixtures";
 
 type Asked = { method: string; url: string; body?: string | null };
@@ -20,8 +20,31 @@ const start = async (more?: Record<string, unknown>, options: Record<string, unk
 const entries = [...view.entries, { id: "e4", kind: "message", role: "assistant", text: "browser({\"url\":\"http://localhost:5173\"})", conversationId: "0" }];
 
 describe("a session's page", () => {
+  test("starts with the conversation alone, and shows and hides its work beside it", async () => {
+    const app = await start();
+    await app.waitFor("label:Show the work");
+    expect(app.shows("id:session-panel")).toBe(false);
+    expect(app.shows("id:stage-tabs")).toBe(false);
+    expect((app.requests() as Asked[]).some(item => item.url.includes("/changes"))).toBe(false);
+    await app.type("id:composer-input", "Looks right");
+    await app.press("id:session-work");
+    await app.waitFor("id:review-file:src/auth/login.ts");
+    expect(app.shows("id:composer-input")).toBe(true);
+    await app.press("label:Hide the work");
+    await app.waitUntil(() => !app.shows("id:session-panel"));
+    expect(app.shows("id:stage-resize")).toBe(false);
+    expect(app.value("id:composer-input")).toBe("Looks right");
+    await app.press("id:session-work");
+    await app.press("id:stage-expand");
+    await app.waitFor("id:changes-full");
+    await app.press("id:session-work");
+    await app.waitFor("id:composer-input");
+    expect(app.shows("id:session-panel")).toBe(false);
+  });
+
   test("shows its changes beside the conversation, and gives them the window and back without losing what is open or typed", async () => {
     const app = await start();
+    await showWork(app);
     await app.waitFor("id:review-file:src/auth/login.ts");
     expect(app.shows("id:stage-tab-chat")).toBe(false);
     expect(app.shows("id:stage-part-changes")).toBe(false);
@@ -43,12 +66,14 @@ describe("a session's page", () => {
   test("a viewer, who can't see its files, gets its details", async () => {
     const theirs = { ...sessionRecord, ownerId: "u2", permissions: ["read", "ask"], viewable: true };
     const app = await start({ [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: theirs } } });
+    await showWork(app);
     await app.waitFor("id:panel-details");
     expect((app.requests() as Asked[]).some(item => item.url.includes("/changes"))).toBe(false);
   });
 
   test("Preview opens on what the agent looked at last", async () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, approvals: [], busy: false, queue: [], entries }, revision: "r1" } } });
+    await showWork(app);
     await app.press("id:stage-tab-preview");
     await app.waitFor("id:panel-browser");
     await openPart(app, "artifacts");
@@ -62,14 +87,17 @@ describe("a session's page", () => {
   test("asking to merge writes the message, and leaves sending it to the person", async () => {
     const merging = { ...done, viewable: true };
     const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, asks] } }, [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: merging } } });
+    await showWork(app);
     await app.waitFor("id:panel-review");
     await app.press("id:stage-ask-merge");
     expect(app.value("id:composer-input")).toBe("Merge #7 once its checks pass.");
+    expect(app.shows("id:session-panel")).toBe(true);
     expect(bodies(app, "POST", "/api/sessions/s1/submit")).toEqual([]);
   });
 
   test("asking to merge leaves the side asks, so that it is sent to the conversation", async () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, asks] } }, [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...done, viewable: true } } } });
+    await showWork(app);
     await app.waitFor("id:panel-review");
     await app.press("id:composer-aside");
     await app.waitFor("id:side-ask-bar");
@@ -82,6 +110,7 @@ describe("a session's page", () => {
 
   test("the full window ends where the work no longer fits beside the conversation", async () => {
     const app = await start();
+    await showWork(app);
     await app.press("id:stage-expand");
     await app.waitFor("id:changes-full");
     await app.setViewport(820, 900);

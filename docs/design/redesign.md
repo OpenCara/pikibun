@@ -99,7 +99,8 @@ iOS apps.
 A session is a page at every width (`src/screens/SessionView.tsx`), pushed over what it was opened from, so Back leads
 there. Before, a wide window drew it beside the sidebar and a narrow one as a page, which were two ways through the app.
 
-- **The work sits beside the conversation** from 1,000 points on. Below that, one row of tabs holds both, Chat first.
+- **The work sits beside the conversation** from 1,000 points on, once asked for: a session starts with its
+  conversation alone, and a button in its header shows and hides the work. Below that, one row of tabs holds both, Chat first.
   Both stay mounted, so a diff stays open and a message stays typed while the other is looked at, and while the window
   changes width.
 - **Nine tabs became four.** The pull request and the worktree are both changes. What the agent put online, looked at

@@ -155,7 +155,7 @@ On phones and tablets, a session's row in the session list also slides sideways 
 
 ## A session's page
 
-A session is a page of its own: its conversation, and beside it the work it is about. Drag the line between the two to give either more room, or press **Give the work the whole window**. In a window under 1,000 points wide, and on a phone, one row of tabs holds both, **Chat** first. **Back** leads to where you came from.
+A session is a page of its own: its conversation, and beside it, when you ask for it, the work it is about. It starts with the conversation alone: press **Show the work** at the top to see its changes, previews, files and details beside it, and **Hide the work** to put them away. Drag the line between the two to give either more room, or press **Give the work the whole window**. In a window under 1,000 points wide, and on a phone, one row of tabs holds both, **Chat** first. **Back** leads to where you came from.
 
 **Next**, at the top, names the next thing that waits for you and how many do, and opens it in this session's place, so **Back** still leads where it did. The session's menu has **Put aside**, which takes a session that finished off that list until it stops again.
 

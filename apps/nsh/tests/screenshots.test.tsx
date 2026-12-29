@@ -1,6 +1,7 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { ORIGIN, server, signedIn, workspace } from "./fixtures";
+import { showWork } from "./stage";
 import { atWork, everything, machines, team } from "./work-fixtures";
 
 const out = ".nsh/screenshots";
@@ -94,6 +95,7 @@ test("work, on a desktop and a phone", async () => {
 test("a session, beside its work and on a phone", async () => {
   const app = await open("../TestApp.tsx", { network: atWork(), storage: signedIn, platform: "macos", width: 1360, height: 860 });
   await app.press("id:session-row-s1");
+  await showWork(app);
   await app.waitFor("id:review-file:src/auth/login.ts");
   await app.setColorScheme("light");
   await shot(app, "desktop-session-work");

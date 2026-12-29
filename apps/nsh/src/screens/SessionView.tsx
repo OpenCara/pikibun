@@ -76,10 +76,11 @@ export function SessionView(props: {
   const stage = createStage({ session: live.session, view: live.view, beside });
   const mode = signal<"write" | "ask">("write");
   const compact = () => windowSize().width > 0 && windowSize().width < COMPACT;
-  const full = () => beside() && stage.full();
+  const shown = () => beside() && stage.working();
+  const full = () => shown() && stage.full();
   const stageWidth = () => Math.round(Math.max(LEAST.work, Math.min(windowSize().width - LEAST.talk, windowSize().width * share())));
   const working = () => !beside() && stage.working();
-  const holds = () => full() || working() || (beside() && stage.backs.holds());
+  const holds = () => full() || working() || (shown() && stage.backs.holds());
   function stepBack() {
     if (!untracked(holds)) return;
     if (untracked(full)) stage.setFull(false);
@@ -128,7 +129,7 @@ export function SessionView(props: {
   };
   const actions = createSessionActions({ session: live.session, manages, backupBlocked, sessions: data.sessions,
     onChange: () => { live.refresh(); data.refreshSessions(); } });
-  const actionsFeedback = () => (stage.part() === "details" && (beside() || stage.working()) || renaming() ? { error: "", notice: "" } : { error: actions.action.error(), notice: actions.action.notice() });
+  const actionsFeedback = () => (stage.part() === "details" && stage.working() || renaming() ? { error: "", notice: "" } : { error: actions.action.error(), notice: actions.action.notice() });
   const pullRequest = () => data.sessions().find(item => item.id === props.id)?.pullRequest ?? live.session()?.pullRequest;
   const renaming = signal(false);
   const menu = (): (MenuAction | "separator")[] => {
@@ -258,6 +259,9 @@ export function SessionView(props: {
       </If>
       <NextTurn sessionId={props.id} compact={compact()} onNext={props.onNext} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+        <If when={beside()}>
+          <IconButton testID="session-work" icon="panel-right" label={shown() ? "Hide the work" : "Show the work"} onPress={() => (shown() ? stage.hide() : stage.show(stage.tab()))} />
+        </If>
         <If when={commands}>
           {registry => <IconButton testID="session-commands" icon="command" label="Commands" shortcut="mod+k" onPress={() => registry().open()} />}
         </If>
@@ -327,7 +331,7 @@ export function SessionView(props: {
     return () => { restoreDraft(props.id, `Merge ${pull.number === undefined ? "the pull request" : `#${pull.number}`} once its checks pass.`); mode.set("write"); stage.talk(); };
   };
   const seen = signal(false);
-  effect(() => { if (beside() || stage.working()) seen.set(true); });
+  effect(() => { if (stage.working()) seen.set(true); });
 
   const content = (
     <PeopleContext.Provider value={people}>
@@ -339,7 +343,7 @@ export function SessionView(props: {
           </View>
         </If>
         <View style={{ flex: 1 }}>
-        <View testID="session-talk" style={{ flex: 1, marginRight: beside() ? stageWidth() : 0, ...(working() || full() ? { display: "none" as const } : {}) }}>
+        <View testID="session-talk" style={{ flex: 1, marginRight: shown() ? stageWidth() : 0, ...(working() || full() ? { display: "none" as const } : {}) }}>
         <If when={compact() && live.session()}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 6, borderBottomWidth: 1, borderColor: palette().border }}>
             <Badge testID="session-connection" tone={badge().tone} dot={badge().dot}>{badge().text}</Badge>
@@ -395,13 +399,13 @@ export function SessionView(props: {
         </If>
         </View>
         <If when={seen() && live.session()}>
-          <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", ...(beside() || working() ? {} : { display: "none" as const }),
+          <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", ...(stage.working() ? {} : { display: "none" as const }),
             backgroundColor: palette().background, borderLeftWidth: beside() && !full() ? 1 : 0, borderColor: palette().border }}>
             <If when={beside()}><StageTabs stage={stage} expandable /></If>
             <SessionStage stage={stage} full={full} askToMerge={askToMerge()} sessionId={props.id} session={live.session} view={live.view} refresh={() => { live.refresh(); data.refreshSessions(); }} go={props.go}
               actions={actions} hosts={() => hosts.data()?.connectors ?? null} hostsLoading={hosts.loading} />
           </View>
-          <If when={beside() && !full()}>
+          <If when={shown() && !full()}>
             <View testID="stage-resize" accessibilityLabel="Drag to give the work more or less room" pan={{ x: dragged }}
               onPanEnd={event => {
                 dragged.set(0);
