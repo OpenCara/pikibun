@@ -791,6 +791,112 @@ test("the pull request a session opened is kept by its host, shown with the sess
   assert.deepEqual(events, ["session.created", "session.pull_request.opened", "session.pull_request.open", "session.pull_request.merged"]);
 });
 
+test("a pull request opened from the session's branch without git_push is found by its host, and so is the next one once it is merged", sessions, async t => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-app-found-pull-")));
+  await chmod(directory, 0o700);
+  let clock = Date.now();
+  const mesh = await HostMesh.start(directory, {
+    ...loopback, syncMs: 3_600_000, name: "Host", now: () => clock,
+    sessions: (authority, device) => new RunnerRuntime({
+      directory: join(directory, "mesh", "runner"), device,
+      models: { manifest: () => Promise.resolve([fauxModel]), resolve: model => Promise.resolve({ models: runnerModels(model, true), provider: model.provider, modelId: model.modelId }) },
+      runner: { allowFaux: true, unsandboxed: true },
+    }, authority),
+  });
+  t.after(async () => { await mesh.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await mesh.logs.enrolCode());
+  const ws = await mesh.logs.foundWorkspace("Team");
+  await mesh.logs.setWorkspace(ws, repositorySettingKey("00000000000000ab"), meshRepositoryValue({ provider: "azure-devops", host: "dev.azure.com", fullName: "org/Proj/widget" }));
+  await mesh.sessions.credentials.add({ host: "dev.azure.com", token: "the_hosts_token", account: "ada" });
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
+  const offered = await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
+  const made = (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: offered.models[0]!.id, title: "Upgrade the engine" })).session;
+  const id = parseMeshSessionName(made.id)!.session;
+  const hosted = { id, workspace: ws, owner: mesh.person, title: made.title, createdAt: made.createdAt, model: faux, branch: sessionBranchName(made.title, id) };
+  const repo = "https://dev.azure.com/org/Proj/_apis/git/repositories/widget";
+  const page = (number: number) => `https://dev.azure.com/org/Proj/_git/widget/pullrequest/${number}`;
+  const pull = (number: number, status: string, isDraft = false) => ({ pullRequestId: number, status, isDraft, sourceRefName: `refs/heads/${hosted.branch}`, targetRefName: "refs/heads/main" });
+  let pulls: ReturnType<typeof pull>[] = [];
+  let down = false;
+  let searches = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith(`${repo}/pullrequests?`)) {
+      searches++;
+      assert.equal(new URL(url).searchParams.get("searchCriteria.sourceRefName"), `refs/heads/${hosted.branch}`);
+      return down ? Response.json({ message: "Try later" }, { status: 503 }) : Response.json({ value: pulls });
+    }
+    const one = pulls.find(item => url === `${repo}/pullrequests/${item.pullRequestId}?api-version=7.1`);
+    if (one) return Response.json(one);
+    throw new Error(`unexpected Azure DevOps call ${url}`);
+  });
+  const authority = mesh.sessions.authority();
+  const listed = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id)!;
+  const searched = (count: number, what: string) => until(async () => { await listed(); return searches; }, found => found === count, what);
+
+  assert.equal((await listed()).pullRequest, undefined);
+  assert.equal(searches, 0, "a session that did nothing yet isn't asked about");
+  clock += 1_000;
+  authority.activity!(hosted, "working");
+  await searched(1, "the host looking once the session works");
+  await listed();
+  assert.equal(searches, 1, "and not again at once");
+  down = true;
+  clock += 6 * 60_000;
+  await searched(2, "the host looking again while the session works");
+  down = false;
+  pulls = [pull(160, "active", true)];
+  clock += 1_000;
+  authority.activity!(hosted, "done");
+  await until(listed, found => found.pullRequest?.number === 160, "the host finding the pull request az opened");
+  assert.deepEqual((await listed()).pullRequest, { url: page(160), number: 160, state: "draft" });
+  assert.equal(searches, 3);
+
+  pulls = [pull(160, "completed")];
+  clock += 6 * 60_000;
+  await until(listed, found => found.pullRequest?.state === "merged", "the host seeing that it was merged");
+  pulls = [pull(160, "completed"), pull(161, "active"), pull(162, "abandoned")];
+  clock += 1_000;
+  authority.activity!(hosted, "working");
+  await until(listed, found => found.pullRequest?.number === 161, "the host finding the branch's next pull request");
+  assert.deepEqual((await listed()).pullRequest, { url: page(161), number: 161, state: "open" });
+  pulls = [pull(160, "completed"), pull(161, "abandoned")];
+  clock += 6 * 60_000;
+  await until(listed, found => found.pullRequest?.state === "closed", "the host seeing that it was closed");
+  pulls = [pull(160, "completed"), pull(161, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "done");
+  await until(listed, found => found.pullRequest?.state === "merged", "one reopened and merged between two looks");
+  pulls = [pull(160, "completed"), pull(161, "completed"), pull(163, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "working");
+  await until(listed, found => found.pullRequest?.number === 163, "a later one that merged before it was found");
+  assert.deepEqual((await listed()).pullRequest, { url: page(163), number: 163, state: "merged" });
+  pulls = [pull(160, "completed")];
+  clock += 1_000;
+  authority.activity!(hosted, "done");
+  const stopped = searches;
+  await searched(stopped + 1, "the host looking once the session stopped");
+  assert.equal((await listed()).pullRequest?.number, 163, "an earlier merged one doesn't take its place");
+  const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
+  assert.deepEqual(events, ["session.created", "session.pull_request.linked", "session.pull_request.merged", "session.pull_request.linked", "session.pull_request.closed", "session.pull_request.merged", "session.pull_request.linked"]);
+
+  down = true;
+  const idle = searches;
+  for (let minutes = 0; minutes < 3 * 24 * 60; minutes += 5) {
+    clock += 5 * 60_000;
+    await mesh.sessions.hosted(ws);
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.ok(searches > idle + 4 && searches <= idle + 12, `an idle session is looked at less and less, then no more: ${searches - idle} looks in three days`);
+  const ended = searches;
+  clock += 24 * 60 * 60_000;
+  await mesh.sessions.hosted(ws);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(searches, ended);
+});
+
 test("an app that listed a host's sessions is told when they change, and a host that doesn't answer holds back no list", sessions, async t => {
   const shared = await host(t, "Shared host", { serves: true });
   const phone = await app(t, "Ana's phone");

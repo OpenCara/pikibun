@@ -44,7 +44,7 @@ import type { SessionsToolRequest, SessionsToolResult } from "../../../../packag
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type AwayHost, type BetweenHost } from "./between.js";
 import { HostDatabase } from "./database.js";
 import { managesSession } from "../../../../packages/shared/src/policy.js";
-import { forgeApi, type ForgePullSummary } from "./forges.js";
+import { forgeApi, livePull, type BranchPull, type ForgePullSummary } from "./forges.js";
 import { refChecks, startingFolders } from "./remote-refs.js";
 import { redactSecrets } from "../../../../packages/shared/src/redaction.js";
 import { EXCERPT_ENTRY, EXCERPT_ID, excerptEntries, excerptLimits, excerptRequest } from "../../../../packages/shared/src/sharing.js";
@@ -232,6 +232,8 @@ function listedPart(kept: KeptSession | undefined): string {
 }
 
 const PULL_CHECK_MS = 5 * 60_000;
+const PULL_SEARCH_MS = 7 * 24 * 60 * 60_000;
+const PULL_IDLE_MS = 24 * 60 * 60_000;
 
 export function pullOfRepository(url: string, repository: string): boolean {
   const wanted = repository.toLowerCase().split("/").filter(Boolean);
@@ -240,6 +242,12 @@ export function pullOfRepository(url: string, repository: string): boolean {
   let at = 0;
   for (const part of path) if (at < wanted.length && part === wanted[at]) at++;
   return wanted.length > 0 && at === wanted.length && path[0] === wanted[0];
+}
+
+function pullFollows(kept: KeptPull | undefined, repository: string, pull: BranchPull): boolean {
+  if (!kept || livePull(pull)) return true;
+  if (pull.url === kept.url) return pull.state !== kept.state;
+  return repository.toLowerCase() === kept.repository.toLowerCase() && pull.number > kept.number;
 }
 
 function keptPull(value: unknown): KeptPull | undefined {
@@ -422,6 +430,7 @@ export class MeshSessions {
   readonly #stopping = new AbortController();
   readonly #namings = new Set<Promise<void>>();
   readonly #pullChecks = new Set<string>();
+  readonly #pullSearches = new Map<string, number>();
   readonly #between: SessionsBetween;
   readonly #schedules: HostSchedules;
   readonly #unattended: UnattendedRuns;
@@ -2137,18 +2146,60 @@ export class MeshSessions {
   async #keepPull(session: HostedSession, repository: string, pull: { url: string; number: number; draft?: boolean }, opened: boolean): Promise<void> {
     await this.#oneAtATime(session.id, async () => {
       const now = await this.#record(session.id);
-      const state = pull.draft ? "draft" as const : "open" as const;
-      const next: KeptPull = { url: pull.url, number: pull.number, state, repository, checkedAt: new Date(this.#now()).toISOString() };
-      if (!parseMeshSessionPull({ url: next.url, number: next.number, state })) return;
-      if (now.pull?.url === next.url && now.pull.state === state) return;
-      const changed = { ...now, pull: next };
-      await this.#saveRecord(session.id, now.pull?.url === next.url && !opened ? changed : this.#noted(changed, session.owner, opened ? "session.pull_request.opened" : "session.pull_request.linked", { url: next.url }));
+      await this.#savePull(session, now, repository, { url: pull.url, number: pull.number, state: pull.draft ? "draft" : "open" }, opened);
     }).catch(error => this.#failures.report(`Session ${session.id}: keeping its pull request failed`, error));
+  }
+
+  async #savePull(session: HostedSession, now: KeptSession, repository: string, pull: BranchPull, opened: boolean): Promise<void> {
+    const next: KeptPull = { url: pull.url, number: pull.number, state: pull.state, repository, checkedAt: new Date(this.#now()).toISOString() };
+    if (!parseMeshSessionPull({ url: next.url, number: next.number, state: next.state })) return;
+    if (now.pull?.url === next.url && now.pull.state === next.state) return;
+    const became = opened ? "opened" : now.pull?.url === next.url ? next.state : "linked";
+    await this.#saveRecord(session.id, this.#noted({ ...now, pull: next }, session.owner, `session.pull_request.${became}`, { url: next.url }));
+  }
+
+  #searchDue(session: string, kept: KeptSession): boolean {
+    if (kept.archivedAt || !kept.activityAt) return false;
+    const now = this.#now();
+    const active = Date.parse(kept.activityAt);
+    const last = this.#pullSearches.get(session);
+    if (last === undefined) return kept.activity === "working" || now - active < PULL_SEARCH_MS;
+    if (active > last) return true;
+    if (kept.activity === "working") return now - last >= PULL_CHECK_MS;
+    return now - active < PULL_IDLE_MS && now - last >= Math.max(PULL_CHECK_MS, last - active);
+  }
+
+  #searchPull(session: HostedSession, followed: Followed, kept: KeptSession): void {
+    if (this.#pullChecks.has(session.id) || !this.#searchDue(session.id, kept)) return;
+    this.#pullChecks.add(session.id);
+    this.#pullSearches.set(session.id, this.#now());
+    void (async () => {
+      const branch = sessionBranch(session);
+      let found: { repository: string; pull: BranchPull } | undefined;
+      for (const repository of workspaceRepositories(followed.state.settings)) {
+        const credential = await this.#credentialFor(session, followed.state, repository, false);
+        if (!credential) continue;
+        const looking = repository.provider === "github" ? new GitHubApi(credential.token).branchPull(repository.fullName, branch)
+          : forgeApi(repository, forgeAuthorization(repository, credential))?.branchPull(branch);
+        const pull = await looking?.catch(() => null);
+        if (!pull || !pullFollows(kept.pull, repository.fullName, pull)) continue;
+        if (!found || livePull(pull)) found = { repository: repository.fullName, pull };
+        if (livePull(pull)) break;
+      }
+      if (!found) return;
+      const { repository, pull } = found;
+      await this.#oneAtATime(session.id, async () => {
+        const now = await this.#record(session.id);
+        if (now.pull?.url !== kept.pull?.url || !pullFollows(now.pull, repository, pull)) return;
+        await this.#savePull(session, now, repository, pull, false);
+      });
+    })().catch(error => this.#failures.report(`Session ${session.id}: looking for its branch's pull request failed`, error)).finally(() => { this.#pullChecks.delete(session.id); });
   }
 
   #lookAtPull(session: HostedSession, followed: Followed, kept: KeptSession): void {
     const pull = kept.pull;
-    if (!pull || pull.state === "merged" || pull.state === "closed" || this.#pullChecks.has(session.id) || this.#now() - Date.parse(pull.checkedAt) < PULL_CHECK_MS) return;
+    if (!pull || !livePull(pull)) return this.#searchPull(session, followed, kept);
+    if (this.#pullChecks.has(session.id) || this.#now() - Date.parse(pull.checkedAt) < PULL_CHECK_MS) return;
     this.#pullChecks.add(session.id);
     void (async () => {
       const repository = pullRepository(followed, pull);

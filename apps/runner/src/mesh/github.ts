@@ -4,6 +4,7 @@ import type {
   GitHubCommentView, GitHubIssueResult, GitHubIssueView, GitHubMergeResult, GitHubPullRequestView, GitHubReviewCommentView, GitHubReviewView,
 } from "../../../../packages/shared/src/types.js";
 import { RunnerError } from "../protocol.js";
+import { latestPull, type BranchPull } from "./forges.js";
 
 const API = "https://api.github.com";
 const REMOTE_TIMEOUT_MS = 20_000;
@@ -574,8 +575,11 @@ export class GitHubApi {
     return { url: url.href, number: item.number as number, draft: item.draft === true, node: item.node_id };
   }
 
-  async pullState(fullName: string, number: number): Promise<"draft" | "open" | "merged" | "closed"> {
-    const item = record((await this.get(`/repos/${fullName}/pulls/${number}`, 1024 * 1024)).value);
+  async pullState(fullName: string, number: number): Promise<BranchPull["state"]> {
+    return this.#stateOf(record((await this.get(`/repos/${fullName}/pulls/${number}`, 1024 * 1024)).value));
+  }
+
+  #stateOf(item: Record<string, unknown>): BranchPull["state"] {
     if (item.merged === true || typeof item.merged_at === "string") return "merged";
     if (item.state === "closed") return "closed";
     if (item.state !== "open") throw new RunnerError(502, "GitHub returned an unexpected pull request");
@@ -583,8 +587,17 @@ export class GitHubApi {
   }
 
   async #openFrom(fullName: string, head: string): Promise<{ url: string; number: number; draft: boolean; node: unknown; base: string }[]> {
+    return (await this.#pullsFrom(fullName, head, "open")).map(({ state: _state, ...pull }) => pull);
+  }
+
+  async branchPull(fullName: string, head: string): Promise<BranchPull | null> {
+    const found = latestPull(await this.#pullsFrom(fullName, head, "all"));
+    return found ? { url: found.url, number: found.number, state: found.state } : null;
+  }
+
+  async #pullsFrom(fullName: string, head: string, states: "open" | "all"): Promise<(BranchPull & { draft: boolean; node: unknown; base: string })[]> {
     const owner = fullName.split("/")[0]!;
-    const { value } = await this.get(`/repos/${fullName}/pulls?state=open&sort=created&direction=desc&per_page=${LIST_ITEMS}&head=${encodeURIComponent(`${owner}:${head}`)}`);
+    const { value } = await this.get(`/repos/${fullName}/pulls?state=${states}&sort=created&direction=desc&per_page=${LIST_ITEMS}&head=${encodeURIComponent(`${owner}:${head}`)}`);
     if (!Array.isArray(value)) return [];
     return value.flatMap(item => {
       if (!item || typeof item !== "object") return [];
@@ -593,7 +606,7 @@ export class GitHubApi {
       const repository = source.repo && typeof source.repo === "object" ? source.repo as Record<string, unknown> : {};
       if (source.ref !== head || String(repository.full_name ?? "").toLowerCase() !== fullName.toLowerCase()) return [];
       const target = fields.base && typeof fields.base === "object" ? string((fields.base as Record<string, unknown>).ref) : "";
-      return [{ ...this.#pull(item), base: target }];
+      return [{ ...this.#pull(item), base: target, state: states === "open" ? (fields.draft === true ? "draft" as const : "open" as const) : this.#stateOf(fields) }];
     });
   }
 

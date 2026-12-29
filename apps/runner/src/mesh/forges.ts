@@ -10,12 +10,14 @@ export interface ForgePull { url: string; number: number; created: boolean; draf
 export interface ForgePullFiles { files: { path: string; status: string; additions?: number; deletions?: number; patch?: string }[]; commits: { sha: string; message: string; author?: string; date?: string }[] }
 export interface ForgeRepository { provider: GitProvider; host: string; fullName: string }
 export interface ForgePullSummary { title: string; state: "draft" | "open" | "merged" | "closed"; body: string; author: string | null; createdAt: string; head: string; base: string }
+export interface BranchPull { url: string; number: number; state: ForgePullSummary["state"] }
 export interface ForgeRepositoryFound { id: string; fullName: string; defaultBranch: string; private: boolean }
 
 export interface ForgeApi {
   repository(): Promise<ForgeRepositoryFound>;
   defaultBranch(): Promise<string>;
   openPullRequest(input: ForgePullInput): Promise<ForgePull>;
+  branchPull(head: string): Promise<BranchPull | null>;
   pullFiles(number: number): Promise<ForgePullFiles>;
   pullSummary(number: number): Promise<ForgePullSummary>;
 }
@@ -56,6 +58,19 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 const given = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
 const differs = (one: unknown, other: unknown): boolean => given(one) && given(other) && String(one).toLowerCase() !== String(other).toLowerCase();
 const asFound = (pull: OpenPull): ForgePull => ({ url: pull.url, number: pull.number, created: false, ...(pull.draft === undefined ? {} : { draft: pull.draft }) });
+
+export const livePull = (pull: { state: BranchPull["state"] }): boolean => pull.state === "open" || pull.state === "draft";
+
+export function latestPull<T extends BranchPull>(pulls: readonly T[]): T | null {
+  const newest = [...pulls].sort((one, other) => other.number - one.number);
+  return newest.find(livePull) ?? newest[0] ?? null;
+}
+
+const gitlabState = (item: Record<string, unknown>): BranchPull["state"] => (item.state === "merged" ? "merged" : item.state === "opened" ? (item.draft === true ? "draft" : "open") : "closed");
+const giteaState = (item: Record<string, unknown>): BranchPull["state"] => (item.merged === true ? "merged" : item.state === "closed" ? "closed" : item.draft === true ? "draft" : "open");
+const bitbucketState = (item: Record<string, unknown>): BranchPull["state"] => (item.state === "MERGED" ? "merged" : item.state === "OPEN" ? (item.draft === true ? "draft" : "open") : "closed");
+const azureState = (item: Record<string, unknown>): BranchPull["state"] => (item.status === "completed" ? "merged" : item.status === "abandoned" ? "closed" : item.isDraft === true ? "draft" : "open");
+const githubState = (item: Record<string, unknown>): BranchPull["state"] => (item.merged === true || typeof item.merged_at === "string" ? "merged" : item.state === "closed" ? "closed" : item.draft === true ? "draft" : "open");
 
 async function branchPull(input: ForgePullInput, forge: BranchPulls): Promise<ForgePull> {
   const open = await forge.open();
@@ -111,12 +126,17 @@ function gitlab(repository: ForgeRepository, authorization: string, fetcher: Fet
         return { url: str(made.web_url), number: Number(made.iid), created: true, ...(input.draft !== undefined ? { draft: input.draft } : {}) };
       },
     }),
+    async branchPull(head) {
+      const answer = await call(fetcher, `${base}/merge_requests?state=all&source_branch=${encodeURIComponent(head)}&per_page=100`, authorization);
+      if (answer.status !== 200) refused(answer, `GitLab didn't list ${head}'s merge requests`);
+      return latestPull(list(answer.body).filter(item => str(item.source_branch) === head && !differs(item.source_project_id, item.target_project_id))
+        .map(item => ({ url: str(item.web_url), number: Number(item.iid), state: gitlabState(item) })));
+    },
     async pullSummary(number) {
       const answer = await call(fetcher, `${base}/merge_requests/${number}`, authorization);
       if (answer.status !== 200) refused(answer, "GitLab didn't show the merge request");
       const item = record(answer.body);
-      const state = item.state === "merged" ? "merged" : item.state === "opened" ? (item.draft === true ? "draft" : "open") : "closed";
-      return { title: str(item.title), state, body: str(item.description), author: str(record(item.author).username) || null, createdAt: str(item.created_at), head: str(item.source_branch), base: str(item.target_branch) };
+      return { title: str(item.title), state: gitlabState(item), body: str(item.description), author: str(record(item.author).username) || null, createdAt: str(item.created_at), head: str(item.source_branch), base: str(item.target_branch) };
     },
     async pullFiles(number) {
       const changes = await call(fetcher, `${base}/merge_requests/${number}/changes`, authorization);
@@ -171,12 +191,17 @@ function gitea(repository: ForgeRepository, authorization: string, fetcher: Fetc
         return { url: str(made.html_url), number: Number(made.number), created: true, ...(input.draft !== undefined ? { draft: input.draft } : {}) };
       },
     }),
+    async branchPull(head) {
+      const answer = await call(fetcher, `${base}/pulls?state=all&sort=recentupdate&limit=${GITEA_PAGE}`, auth);
+      if (answer.status !== 200) refused(answer, `The forge didn't list ${head}'s pull requests`);
+      return latestPull(list(answer.body).filter(item => str(record(item.head).ref) === head && !differs(record(record(item.head).repo).full_name, record(record(item.base).repo).full_name))
+        .map(item => ({ url: str(item.html_url), number: Number(item.number), state: giteaState(item) })));
+    },
     async pullSummary(number) {
       const answer = await call(fetcher, `${base}/pulls/${number}`, auth);
       if (answer.status !== 200) refused(answer, "The forge didn't show the pull request");
       const item = record(answer.body);
-      const state = item.merged === true ? "merged" : item.state === "closed" ? "closed" : item.draft === true ? "draft" : "open";
-      return { title: str(item.title), state, body: str(item.body), author: str(record(item.user).login) || null, createdAt: str(item.created_at), head: str(record(item.head).ref), base: str(record(item.base).ref) };
+      return { title: str(item.title), state: giteaState(item), body: str(item.body), author: str(record(item.user).login) || null, createdAt: str(item.created_at), head: str(record(item.head).ref), base: str(record(item.base).ref) };
     },
     async pullFiles(number) {
       const files = await call(fetcher, `${base}/pulls/${number}/files?limit=${MOST_FILES}`, auth);
@@ -224,12 +249,19 @@ function bitbucket(repository: ForgeRepository, authorization: string, fetcher: 
         return { url: str(record(record(made.links).html).href), number: Number(made.id), created: true, ...(input.draft !== undefined ? { draft: input.draft } : {}) };
       },
     }),
+    async branchPull(head) {
+      const query = encodeURIComponent(`source.branch.name="${head.replace(/["\\]/g, "\\$&")}" AND (state="OPEN" OR state="MERGED" OR state="DECLINED" OR state="SUPERSEDED")`);
+      const answer = await call(fetcher, `${base}/pullrequests?q=${query}&sort=-created_on&pagelen=50`, authorization);
+      if (answer.status !== 200) refused(answer, `Bitbucket didn't list ${head}'s pull requests`);
+      return latestPull(list(record(answer.body).values)
+        .filter(item => str(record(record(item.source).branch).name) === head && !differs(record(record(item.source).repository).full_name, record(record(item.destination).repository).full_name))
+        .map(item => ({ url: str(record(record(item.links).html).href), number: Number(item.id), state: bitbucketState(item) })));
+    },
     async pullSummary(number) {
       const answer = await call(fetcher, `${base}/pullrequests/${number}`, authorization);
       if (answer.status !== 200) refused(answer, "Bitbucket didn't show the pull request");
       const item = record(answer.body);
-      const state = item.state === "MERGED" ? "merged" : item.state === "OPEN" ? (item.draft === true ? "draft" : "open") : "closed";
-      return { title: str(item.title), state, body: str(item.description), author: str(record(item.author).display_name) || null, createdAt: str(item.created_on),
+      return { title: str(item.title), state: bitbucketState(item), body: str(item.description), author: str(record(item.author).display_name) || null, createdAt: str(item.created_on),
         head: str(record(record(item.source).branch).name), base: str(record(record(item.destination).branch).name) };
     },
     async pullFiles(number) {
@@ -281,12 +313,18 @@ function azure(repository: ForgeRepository, authorization: string, fetcher: Fetc
         return { url: `${web}/${Number(made.pullRequestId)}`, number: Number(made.pullRequestId), created: true, ...(input.draft !== undefined ? { draft: input.draft } : {}) };
       },
     }),
+    async branchPull(head) {
+      const source = `refs/heads/${head}`;
+      const answer = await call(fetcher, `${base}/pullrequests?searchCriteria.sourceRefName=${encodeURIComponent(source)}&searchCriteria.status=all&api-version=7.1`, authorization);
+      if (answer.status !== 200) refused(answer, `Azure DevOps didn't list ${head}'s pull requests`);
+      return latestPull(list(record(answer.body).value).filter(item => str(item.sourceRefName) === source && !given(item.forkSource))
+        .map(item => ({ url: `${web}/${Number(item.pullRequestId)}`, number: Number(item.pullRequestId), state: azureState(item) })));
+    },
     async pullSummary(number) {
       const answer = await call(fetcher, `${base}/pullrequests/${number}?api-version=7.1`, authorization);
       if (answer.status !== 200) refused(answer, "Azure DevOps didn't show the pull request");
       const item = record(answer.body);
-      const state = item.status === "completed" ? "merged" : item.status === "abandoned" ? "closed" : item.isDraft === true ? "draft" : "open";
-      return { title: str(item.title), state, body: str(item.description), author: str(record(item.createdBy).displayName) || null, createdAt: str(item.creationDate),
+      return { title: str(item.title), state: azureState(item), body: str(item.description), author: str(record(item.createdBy).displayName) || null, createdAt: str(item.creationDate),
         head: str(item.sourceRefName).replace(/^refs\/heads\//, ""), base: str(item.targetRefName).replace(/^refs\/heads\//, "") };
     },
     async pullFiles(number) {
@@ -334,12 +372,18 @@ function github(repository: ForgeRepository, authorization: string, fetcher: Fet
         return { url: str(made.html_url), number: Number(made.number), created: true, draft: made.draft === true };
       },
     }),
+    async branchPull(head) {
+      const owner = repository.fullName.split("/")[0]!;
+      const answer = await call(fetcher, `${base}/pulls?state=all&per_page=100&head=${encodeURIComponent(`${owner}:${head}`)}`, authorization);
+      if (answer.status !== 200) refused(answer, `GitHub didn't list ${head}'s pull requests`);
+      return latestPull(list(answer.body).filter(item => str(record(item.head).ref) === head && !differs(record(record(item.head).repo).full_name, repository.fullName))
+        .map(item => ({ url: str(item.html_url), number: Number(item.number), state: githubState(item) })));
+    },
     async pullSummary(number) {
       const answer = await call(fetcher, `${base}/pulls/${number}`, authorization);
       if (answer.status !== 200) refused(answer, "GitHub didn't show the pull request");
       const item = record(answer.body);
-      const state = item.merged === true || typeof item.merged_at === "string" ? "merged" : item.state === "closed" ? "closed" : item.draft === true ? "draft" : "open";
-      return { title: str(item.title), state, body: str(item.body), author: str(record(item.user).login) || null, createdAt: str(item.created_at), head: str(record(item.head).ref), base: str(record(item.base).ref) };
+      return { title: str(item.title), state: githubState(item), body: str(item.body), author: str(record(item.user).login) || null, createdAt: str(item.created_at), head: str(record(item.head).ref), base: str(record(item.base).ref) };
     },
     async pullFiles(number) {
       const files = await call(fetcher, `${base}/pulls/${number}/files?per_page=100`, authorization);
