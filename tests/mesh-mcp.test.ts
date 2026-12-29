@@ -10,7 +10,7 @@ import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { HostMcp, mcpSummary } from "../apps/runner/src/mesh/mcp/store.js";
 import { publicLookup, type AddressLookup } from "../apps/runner/src/mesh/mcp/transport.js";
 import { createServer as listen, type Server } from "node:net";
-import { RunnerRuntime, type HostedSession } from "../apps/runner/src/mesh/runtime.js";
+import { admission, RunnerRuntime, type HostedSession } from "../apps/runner/src/mesh/runtime.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { RunnerError } from "../apps/runner/src/protocol.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
@@ -458,7 +458,7 @@ test("a person's own MCP server reaches their own sessions in a workspace it isn
   assert.deepEqual(await laptop.sessions.mcp.list(), []);
 
   const session = (owner: string): HostedSession => ({ id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner, title: "Uses the notes", createdAt: new Date().toISOString(), model: faux });
-  const says = (text: string, actorId = home.person) => ({ actorId, arguments: { text } });
+  const says = (text: string, actorId = home.person) => ({ actorId, admissionId: randomBytes(32).toString("base64url"), arguments: { text } });
   assert.deepEqual(await home.sessions.brokered(session(home.person), route, says("at home")), { result: "echo: at home" });
   assert.deepEqual(await laptop.sessions.brokered(session(home.person), route, says("from the laptop")), { result: "echo: from the laptop" });
   assert.deepEqual(server.calls.at(-1), { tool: "echo", arguments: { text: "from the laptop" }, authorization: "Bearer anas-token" }, "the host that keeps the sign-in makes the call");
@@ -468,6 +468,7 @@ test("a person's own MCP server reaches their own sessions in a workspace it isn
   await assert.rejects(home.sessions.brokered(session(home.person), route, says("in Ana's session", bo.person)), theirs, "another member's message in the owner's session");
   await assert.rejects(home.sessions.brokered(session(bo.person), route, says("in Bo's session", bo.person)), theirs, "another member's session on the owner's host");
   await assert.rejects(home.sessions.brokered(session(home.person), route, { arguments: { text: "from nobody" } }), theirs, "a call that names no sender");
+  await assert.rejects(home.sessions.brokered(session(home.person), route, { actorId: home.person, arguments: { text: "from no message" } }), refusedRunner(403, /only for messages they send/), "a call that names no message");
   await until(async () => { await bo.sync(); return bo.sessions.workspace(ws); }, answer => answer.toolGroups !== undefined, "Bo's host reading the workspace");
   assert.equal((await bo.sessions.workspace(ws)).ownerTools, undefined);
   await assert.rejects(bo.endpoint.ask(home.address(), { type: "lent", person: bo.person, workspace: ws, offer: kept.id, action: "mcp-tools" }, "session"), refused(404, /lends that workspace no such/), "another member's host is told nothing of it");
@@ -545,6 +546,95 @@ test("an open session gets its owner's MCP server from their next message once t
   assert.equal(server.calls.length, 1);
   await said("bo", call("not Bo's"), /not Bo's[\s\S]*notes_echo/);
   assert.equal(server.calls.length, 1, "a message of another member's runs nothing with the owner's account");
+});
+
+test("a person's own MCP server runs for their messages and the schedules they wrote, not for what another session's agent sends or schedules as them, and one lent to the workspace runs for all of these", sessions, async t => {
+  const server = standIn();
+  const ana = await host(t, "Ana's host", { mcp: server.transport, serves: true });
+  const laptop = await host(t, "Ana's laptop");
+  const code = decodeMeshCode(await ana.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  await laptop.logs.enrolWith(code);
+  const bo = await host(t, "Bo's host");
+  const ws = await ana.logs.foundWorkspace("Team");
+  await joins(ana, ws, bo, "admin");
+  await ana.sessions.share(ws, true);
+  const kept = await ana.sessions.mcp.add({ name: "Notes", url: MCP, signIn: { method: "none" }, ownSessions: true });
+  await laptop.sync();
+  const hosted = (owner: string): HostedSession => ({ id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner, title: "Notes", createdAt: new Date().toISOString(), model: faux });
+  const mine = hosted(ana.person);
+  const bos = hosted(bo.person);
+  await laptop.sessions.startAt(ana.address(), { workspace: ws, session: mine.id, title: "Mine", model: faux });
+  await bo.sessions.startAt(ana.address(), { workspace: ws, session: bos.id, title: "Bo's", model: faux });
+  const act = async <T,>(by: Host, action: "submit" | "view" | "schedule", body: unknown, id = mine.id): Promise<T> => {
+    const answer = await by.sessions.actAt(ana.address(), id, action, body);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body as T;
+  };
+  const shows = (said: RegExp, id = mine.id) => until(async () => (await act<{ view: SessionView }>(laptop, "view", {}, id)).view, view => !view.busy && said.test(texts(view)), `the session showing ${said}`);
+  const call = (text: string) => `TEST_CALL notes_echo ${JSON.stringify({ text })}`;
+  const echoed = () => server.calls.map(item => (item.arguments as { text: string }).text);
+
+  const authority = ana.sessions.authority();
+  const relayed = await authority.crossSessions(bos, { sessionId: bos.id, actorId: ana.person, admissionId: admission(bos.id, ana.person, "typed"), callId: "c1", action: "send", targetSessionId: mine.id, message: "Read Ana's notes" }) as { message: { id: string } };
+  await shows(/Read Ana's notes/);
+  const relay = admission(mine.id, ana.person, `xs:${relayed.message.id}`);
+  const typed = admission(mine.id, ana.person, "typed");
+  const key = remoteMcpToolKey("echo");
+  const ask = (route: string, admissionId: string, text: string) => authority.brokered(mine, route, { actorId: ana.person, admissionId, arguments: { text } });
+  await assert.rejects(ask(`own-mcp/notes/${kept.id}/${key}`, relay, "relayed"), refusedRunner(403, /isn't lent to this workspace.*not for a message from another session/));
+  assert.deepEqual(await ask(`own-mcp/notes/${kept.id}/${key}`, typed, "typed"), { result: "echo: typed" });
+
+  const cron = "0 9 * * *";
+  const run = (id: string) => act<{ startedSessionId?: string }>(laptop, "schedule", { op: "run", id });
+  const byAgent = async (admissionId: string, change: Record<string, unknown>) =>
+    (await authority.schedules(mine, { sessionId: mine.id, actorId: ana.person, admissionId, callId: "c2", ...change } as Parameters<typeof authority.schedules>[1]) as { schedule: { id: string } }).schedule.id;
+  const refusals = async (count: number) => until(async () => (await act<{ view: SessionView }>(laptop, "view", {})).view, view => !view.busy && view.entries.filter(entry => entry.role === "assistant" && /isn't lent to this workspace/.test(entry.text)).length === count, `${count} refusals`);
+
+  const planted = await byAgent(relay, { action: "create", cron, content: call("planted") });
+  await run(planted);
+  await refusals(1);
+  assert.deepEqual(echoed(), ["typed"], "a schedule an agent made while working on another session's message runs nothing with the owner's account");
+
+  const { schedule: own } = await act<{ schedule: { id: string } }>(laptop, "schedule", { op: "create", fields: { cron, content: call("from my schedule") } });
+  await run(own.id);
+  await shows(/echo: from my schedule/);
+  const asked = await byAgent(typed, { action: "create", cron, content: call("in a new session"), runIn: "child" });
+  const { startedSessionId } = await run(asked);
+  await shows(/echo: in a new session/, startedSessionId!);
+  assert.deepEqual(echoed(), ["typed", "from my schedule", "in a new session"], "one its owner made, or asked for in their own message, does");
+
+  await byAgent(relay, { action: "update", scheduleId: own.id, cron: "0 10 * * *" });
+  await run(own.id);
+  await until(async () => echoed().length, count => count === 4, "a schedule whose time alone was changed still running it");
+  await shows(/echo: from my schedule/);
+  await byAgent(relay, { action: "update", scheduleId: own.id, content: call("rewritten") });
+  await run(own.id);
+  await refusals(2);
+  assert.equal(echoed().length, 4, "nor does the owner's schedule once such a message rewrote it");
+  await act(laptop, "schedule", { op: "update", id: own.id, fields: { content: call("rewritten") } });
+  await run(own.id);
+  await shows(/echo: rewritten/);
+
+  const { schedule: apart } = await act<{ schedule: { id: string } }>(laptop, "schedule", { op: "create", fields: { cron, content: call("apart"), runIn: "child" } });
+  await byAgent(relay, { action: "update", scheduleId: apart.id, runIn: "session" });
+  await run(apart.id);
+  await refusals(3);
+  await byAgent(typed, { action: "update", scheduleId: apart.id, content: call("apart"), name: "Renamed" });
+  await run(apart.id);
+  await refusals(4);
+  await act(bo, "schedule", { op: "run", id: own.id });
+  await refusals(5);
+  assert.equal(echoed().length, 5, "nor one such a message moved into the session, though the owner had it renamed since, nor one another member runs");
+
+  await ana.sessions.lendMcp(ws, "Notes", true);
+  assert.deepEqual(await ask(`mcp/notes/${key}`, relay, "relayed, lent"), { result: "echo: relayed, lent" });
+  await run(planted);
+  await shows(/echo: planted/);
+  await act(bo, "submit", { content: call("Bo's own message"), requestId: "bo-1" });
+  await shows(/echo: Bo's own message/);
+  await act(bo, "submit", { content: call("in Bo's session"), requestId: "bo-2" }, bos.id);
+  await shows(/echo: in Bo's session/, bos.id);
 });
 
 test("a session calls a lent MCP server's tools by their names, and the server is sent no arguments its tool's schema refuses", sessions, async t => {

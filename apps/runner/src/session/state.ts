@@ -10,6 +10,7 @@ export type Run = {
   sequence?: number;
   started?: boolean;
   admissionId?: string;
+  unattended?: true;
   submittedAt?: number;
   options?: ChatOptions;
   auto?: AutoRunChoice;

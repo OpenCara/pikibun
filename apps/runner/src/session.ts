@@ -1531,6 +1531,7 @@ export class RunnerSession {
       const transcript = await conversation.context(context);
       const run: Run = { key, initiatedBy: ticket.actorId, ownerId: this.binding.owner.id, mode, conversationId: conversation.id, content, contentHash: hash, status: "queued", startEntry: transcript.entries.at(-1)?.id ?? 0, sequence: state.nextSequence ?? 0, submittedAt: Date.now() };
       if (input.admissionId !== undefined) run.admissionId = input.admissionId;
+      if (input.unattended === true) run.unattended = true;
       if (options) run.options = options;
       if (prepared.length) run.images = { count: prepared.length, bytes: imageBytes };
       if (screen) run.screening = true;

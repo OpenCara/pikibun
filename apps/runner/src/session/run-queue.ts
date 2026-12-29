@@ -31,7 +31,7 @@ export function submissionRequestId(run: Pick<Run, "key" | "steered">): string {
 }
 
 export function steersInto(runs: Record<string, Run>, run: Run): string | undefined {
-  if (run.mode !== "write" || run.status !== "queued" || run.screening || run.images || run.stopped || run.withdrawn) return undefined;
+  if (run.mode !== "write" || run.status !== "queued" || run.screening || run.images || run.stopped || run.withdrawn || run.unattended) return undefined;
   const all = Object.values(runs);
   if (all.some(other => (other.mode === "write" && other.status === "admitting") || other.stopped?.pending)) return undefined;
   const running = all.filter(other => other.mode === "write" && other.status === "running").sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));

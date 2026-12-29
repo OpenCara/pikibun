@@ -57,7 +57,7 @@ export function OwnMcpServersGroup() {
                   trailing={<Badge tone={server().error ? "danger" : server().ownSessions ? "success" : "neutral"}>{server().error ? "Error" : server().ownSessions ? "In your sessions" : "Kept"}</Badge>}>
                   <If when={server().error}><Banner tone="danger" title="Its tools couldn't be listed">{server().error!}</Banner></If>
                   <Checkbox label="Use in all my sessions" testID={`own-mcp-use-${server().id}`} checked={server().ownSessions === true} disabled={action.busy()}
-                    hint="In every workspace, on each of your hosts. Only messages you send run its tools; other people's sessions never get them"
+                    hint="In every workspace, on each of your hosts. Only messages you send and your sessions' schedules run its tools, not messages from other sessions; other people's sessions never get them"
                     onChange={on => void use(server(), on)} />
                   <Each of={server().tools} key={tool => tool.name}>
                     {tool => (

@@ -131,6 +131,21 @@ on, so servers kept before it existed reach no session by themselves.
 - **Whose messages.** Someone else with a grant to write in that session would otherwise act with its owner's
   account. So the tools are off in a message that isn't the owner's, a call checks its sender again, and the host
   refuses a call whose message isn't the owner's (`actorId`).
+- **Whose words.** A host also submits messages itself, as a person: what another session's agent sends for them, a
+  notification, a schedule's run. An agent wrote the first two, perhaps in another member's session, so the host
+  refuses a call whose message it recorded as its own ([who sent a message](mesh-between-sessions.md), #886), but for
+  the run of a session's schedule whose prompt its owner wrote. A schedule is marked so (`ownWords` in
+  `mesh/schedules.json`) when it is made, or its prompt is changed, in the app or by the `schedule` tool in a message
+  the owner sent themselves; saving it in the app marks it with its prompt as it is, since the owner sees it there. A
+  change of its prompt, its access or whether it runs in the session or a new one, in any other message, takes the
+  mark away: moved into the session, it would run after what that message left there. Pausing it or changing when it
+  runs doesn't. A run someone else starts (an owner or admin of the workspace, with **Run now**) isn't the owner's.
+  A message the host submits itself never steers a run at work (`unattended`, `steersInto`): it would act with the
+  reach of the owner's own message. The admissions of such runs are kept beside the schedules (`ownRuns`, the last
+  2,000), written before each is submitted; a run that isn't among them is refused, and so are a schedule from before
+  the mark, until its owner saves it again, and a workspace's schedule: its prompt comes from the workspace's
+  database, which another member's host may keep, so this host can't tell who wrote it. A server lent to the
+  workspace is checked for none of this: it is there for every session, whoever sent the message.
 - **By ID, not by prefix.** A call's route is `own-mcp/<prefix>/<id>/<tool>`. A workspace's server with the same prefix
   takes the person's place in that workspace's sessions, and a call made for the person's server as that happens still
   goes to the person's server, never to the other member's. A session's runner looks a tool up again by its name
@@ -248,7 +263,9 @@ and `/api/workspaces/:workspace/sources` ([the map](mesh-app-screens.md#the-map)
 - A server used in its person's own sessions: its tools on both their hosts, in a workspace it isn't lent to and in
   their personal one; refusals for another member's message, session and host; a workspace's server of the same
   prefix taking its place without taking its calls; turning it off. An open session gets it from its owner's next
-  message, and another member's message in that session runs none of it.
+  message, and another member's message in that session runs none of it. Nor does a message another session's agent
+  sends as the owner, or a schedule made or rewritten in one, while a schedule the owner made does; once the server is
+  lent to the workspace, all of them run it, and another member's message too.
 - A session whose model calls two of a lent server's tools by name, and whose invalid arguments never leave the
   host.
 - `pikibun mesh mcp` against a running host, and the app's door.

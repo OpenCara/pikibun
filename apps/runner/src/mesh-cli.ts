@@ -320,7 +320,8 @@ MCP servers:
                           Read-only messages run them
   mcp use NAME            Use it in your own sessions, in every workspace and on each of
                           your hosts, without lending it to anyone: only messages you
-                          send run its tools. With --off, stop
+                          send and your own sessions' schedules run its tools. With
+                          --off, stop
   mcp lend WORKSPACE NAME Offer it to a workspace: once an owner or admin accepts, which
                           this does as well where you are one, its sessions have the
                           server's tools, each called through this host. The sign-in
@@ -1938,7 +1939,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (sub === "use" && more.length === 1) {
       const server = await named(more[0]!);
       const now = (await mcp<{ server: McpSummary }>("mcp-use", { id: server.id, on: values.off !== true })).server;
-      write(now.ownSessions ? `Your own sessions now have ${now.name}'s tools, named ${mcpPrefix(now.name)}_..., in every workspace. Only messages you send run them, each through this host. The sign-in stays here.\n`
+      write(now.ownSessions ? `Your own sessions now have ${now.name}'s tools, named ${mcpPrefix(now.name)}_..., in every workspace. Only messages you send and your own sessions' schedules run them, each through this host. The sign-in stays here.\n`
         : `Your own sessions no longer use ${now.name}. Workspaces it is lent to still do.\n`);
       return;
     }

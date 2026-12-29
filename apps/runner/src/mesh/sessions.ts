@@ -423,6 +423,7 @@ export class MeshSessions {
   readonly #pullChecks = new Set<string>();
   readonly #between: SessionsBetween;
   readonly #schedules: HostSchedules;
+  readonly #unattended: UnattendedRuns;
   readonly #now: () => number;
   readonly #served: ServerSessions;
   #adopting: Promise<unknown> = Promise.resolve();
@@ -515,7 +516,8 @@ export class MeshSessions {
         : action === "agent-activity" ? this.agentActivity().then(activity => ({ activity })) : this.#ownBackups(action as "backups", body)),
     }, this.claims, undefined, this.modelKeys);
     const hosting = this.#betweenHost();
-    const between = recordingUnattended(hosting, new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error)));
+    this.#unattended = new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error));
+    const between = recordingUnattended(hosting, this.#unattended);
     this.#between = new SessionsBetween(directory, between);
     this.#schedules = new HostSchedules(directory, between);
   }
@@ -1352,6 +1354,11 @@ export class MeshSessions {
       : `No host of the member who lends ${lent.name} could be reached, and what it signs in with is on none other. Nothing ran`);
   }
 
+  async #ownWords(admission: unknown): Promise<boolean> {
+    if (typeof admission !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(admission)) return false;
+    return !await this.#unattended.has(admission) || this.#schedules.ownRun(admission);
+  }
+
   async brokered(session: HostedSession, route: string, request: Record<string, unknown>): Promise<unknown> {
     const followed = await this.#workspace(session.workspace);
     if (!followed) throw new RunnerError(404, "This host no longer keeps that session's workspace");
@@ -1370,6 +1377,10 @@ export class MeshSessions {
     const own = ownMcpRoute(route);
     if (own) {
       if (session.owner !== me.person || request.actorId !== session.owner) throw new RunnerError(403, "A person's own MCP servers run only for their own messages, in their own sessions. Nothing ran");
+      if (!await this.#ownWords(request.admissionId)) {
+        throw new RunnerError(403, "This MCP server is the session owner's own and isn't lent to this workspace, so it runs only for messages they send and for schedules of a session whose prompt they wrote: "
+          + "not for a message from another session, a workspace's schedule, or a schedule an agent wrote on such a message or someone else ran. They can ask for it in a message of their own once this work is done, save the session's schedule again themselves, or lend the server to the workspace. Nothing ran");
+      }
       const here = await this.mcp.get(own.id);
       if (here && !here.ownSessions) throw new RunnerError(403, `Your sessions no longer use ${here.name}. Nothing ran`);
       if (here) return this.mcp.call(own.id, own.key, args);
@@ -2567,8 +2578,8 @@ export class MeshSessions {
       const op = input?.op;
       const fields = input?.fields && typeof input.fields === "object" && !Array.isArray(input.fields) ? input.fields as ScheduleFields : {};
       if (!input || !only("op", "id", "fields") || (op !== "create" && (typeof input.id !== "string" || input.id.length > 64))) throw new RunnerError(400, "Invalid schedule request");
-      if (op === "create") return { schedule: await this.#schedules.create(hosted, asker.person, fields, false) };
-      if (op === "update") return { schedule: await this.#schedules.update(hosted, asker.person, input.id as string, fields, false) };
+      if (op === "create") return { schedule: await this.#schedules.create(hosted, asker.person, fields, false, "saved") };
+      if (op === "update") return { schedule: await this.#schedules.update(hosted, asker.person, input.id as string, fields, false, "saved") };
       if (op === "delete") return { deleted: await this.#schedules.remove(hosted, asker.person, input.id as string) };
       if (op === "run") return this.#schedules.runNow(hosted, asker.person, input.id as string);
       throw new RunnerError(400, "Invalid schedule request");
