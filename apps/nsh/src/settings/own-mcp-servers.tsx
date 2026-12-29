@@ -8,9 +8,7 @@ import { monospace, palette, text } from "../theme";
 import { Checkbox } from "../form";
 import { Badge, Banner, Button, CardBody, CollapsibleRow, confirm, Feedback, ResourceState, Row, Small } from "../ui";
 import { Card, GroupTitle } from "./accounts";
-import { AddMcpServerSheet, keepMcpServer, mcpServerPath, mcpServersPath, mcpSignIn, type NewMcpServer } from "./mcp-server-sheet";
-
-const awaitsSignIn = (server: KeptMcpServer) => !server.error && !server.discoveredAt;
+import { AddMcpServerSheet, awaitsSignIn, keepMcpServer, mcpServerPath, mcpServersPath, mcpSignIn, type NewMcpServer } from "./mcp-server-sheet";
 
 function hintOf(server: KeptMcpServer): string {
   const how = server.signIn === "oauth" ? "signed in with OAuth" : server.signIn === "none" ? "no sign-in" : `signs in with ${server.headerNames.join(", ")}`;

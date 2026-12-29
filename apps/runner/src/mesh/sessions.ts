@@ -1482,8 +1482,6 @@ export class MeshSessions {
     const connection = kept[0]!;
     const prefix = mcpPrefix(connection.name);
     if (!prefix) throw new MeshError(400, "That MCP server's name has no letter to name its tools by: keep it under another name");
-    const taken = workspaceMcp(followed.state).find(item => item.mcp.prefix === prefix && item.offer.name !== mcpOfferName(connection.id));
-    if (taken) throw new MeshError(409, `That workspace has an MCP server whose tools start with ${prefix}_ already: keep this one under another name`);
     return { ...await this.logs.lendMcp(followed.id, { id: connection.id, name: connection.name, prefix, origin: new URL(connection.url).origin }, true), name: connection.name, prefix };
   }
 

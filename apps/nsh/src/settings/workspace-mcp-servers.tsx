@@ -10,7 +10,7 @@ import { palette } from "../theme";
 import { CheckControl } from "../form";
 import { Badge, Button, CardBody, confirm, EmptyState, Feedback, FormSheet, Note, ResourceState, Row, Section } from "../ui";
 import { NotInBrowser, refusal } from "../components/NotInBrowser";
-import { AddMcpServerSheet, keepMcpServer, mcpServersPath, mcpSignIn, type NewMcpServer } from "./mcp-server-sheet";
+import { AddMcpServerSheet, awaitsSignIn, keepMcpServer, mcpServersPath, mcpSignIn, type NewMcpServer } from "./mcp-server-sheet";
 
 interface LentMcpServers { servers: LentMcpServer[]; answers: boolean }
 type Answer = "accepted" | "disabled" | "disallowed";
@@ -19,7 +19,7 @@ type Lent = { lent: { offered: boolean; accepted: boolean } };
 const hostOf = (address: string) => address.replace(/^https:\/\//, "").replace(/\/.*$/, "");
 const accountOf = (server: LentMcpServer) => (server.mine ? "your" : `${server.memberName}'s`);
 
-function standing(server: LentMcpServer): { label: string; tone: "success" | "warning" | "neutral" | "danger"; hint: string } {
+function standing(server: LentMcpServer, kept?: KeptMcpServer): { label: string; tone: "success" | "warning" | "neutral" | "danger"; hint: string } {
   const by = server.byName ? ` by ${server.byName}` : "";
   if (server.state === "offered") return { label: "Waiting", tone: "warning", hint: "Waiting for an owner or admin to accept it: no session has its tools until then" };
   if (server.state === "disabled") return { label: "Off", tone: "neutral", hint: `Turned off${by}: no session has its tools` };
@@ -27,6 +27,8 @@ function standing(server: LentMcpServer): { label: string; tone: "success" | "wa
   if (!server.used) {
     return { label: "Not used", tone: "warning", hint: `Accepted, but no session has its tools: another server here starts its tools with ${server.prefix}_ too, or the workspace has ${remoteMcpLimits.servers} servers already` };
   }
+  if (kept?.error) return { label: "Error", tone: "danger", hint: `${kept.connectorName} couldn't list its tools: ${kept.error}` };
+  if (kept && awaitsSignIn(kept)) return { label: "Not signed in", tone: "warning", hint: "Accepted, but no session has its tools until you sign in to it" };
   return { label: "On", tone: "success", hint: `Every member's sessions have its tools and call them with ${accountOf(server)} account` };
 }
 
@@ -35,7 +37,11 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   const resource = createResource<LentMcpServers>(() => `${path()}/mcp-servers`);
   const refused = refusal("mcp");
   const action = createAction();
-  const signIn = mcpSignIn(action, () => resource.refresh());
+  const kept = createResource<{ connections: KeptMcpServer[] }>(() => (!refused && resource.data()?.servers.some(server => server.mine) ? mcpServersPath : null));
+  const keptAs = (server: LentMcpServer) => (server.mine ? kept.data()?.connections.find(item => item.id === server.connectionId) : undefined);
+  const unsigned = (server: LentMcpServer) => { const own = keptAs(server); return own && awaitsSignIn(own) ? own : undefined; };
+  const refresh = () => { resource.refresh(); kept.refresh(); };
+  const signIn = mcpSignIn(action, refresh);
   const SignInPanel = signIn.Panel;
   const adding = signal(false);
   const lending = signal(false);
@@ -61,21 +67,21 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       `${props.workspace.name} no longer has ${server.name}.`)) resource.refresh();
   }
   async function add(server: NewMcpServer) {
-    let kept: KeptMcpServer | undefined;
+    let added: KeptMcpServer | undefined;
     let accepted = false;
     const done = await action.run(async () => {
       const prefix = mcpPrefix(server.name);
       if (!prefix) throw new Error("Give it a name with a letter from a to z in it: its tools' names start with it.");
       if (resource.data()?.servers.some(item => item.used && item.prefix === prefix)) throw new Error(`This workspace has a server whose tools start with ${prefix}_ already: give this one another name.`);
-      kept = await keepMcpServer(server);
-      if (kept.error) throw new Error(`${kept.connectorName} keeps ${kept.name}, but its tools couldn't be listed, so it isn't lent here: ${kept.error}. See to it under Settings → Profile → Accounts.`);
-      try { accepted = (await session().api<Lent>(`${path()}/mcp-servers/${segment(kept.id)}`, { method: "PUT" })).lent.accepted; }
-      catch (reason) { throw new Error(`${kept.connectorName} keeps ${kept.name}, but it isn't lent here: ${errorMessage(reason)} Try again with Lend one of mine.`); }
+      added = await keepMcpServer(server);
+      if (added.error) throw new Error(`${added.connectorName} keeps ${added.name}, but its tools couldn't be listed, so it isn't lent here: ${added.error}. See to it under Settings → Profile → Accounts.`);
+      try { accepted = (await session().api<Lent>(`${path()}/mcp-servers/${segment(added.id)}`, { method: "PUT" })).lent.accepted; }
+      catch (reason) { throw new Error(`${added.connectorName} keeps ${added.name}, but it isn't lent here: ${errorMessage(reason)} Try again with Lend one of mine.`); }
     }, () => `Added.${server.signIn.method === "oauth" ? " Now sign in to it." : ""}${accepted ? "" : " An owner or admin accepts it before sessions have its tools."}`);
-    if (!kept) return;
+    if (!added) return;
     adding.set(false);
-    resource.refresh();
-    if (done && server.signIn.method === "oauth") await signIn.start(kept);
+    refresh();
+    if (done && server.signIn.method === "oauth") await signIn.start(added);
   }
   return (
     <Section title="Remote MCP servers" testID="workspace-mcp-servers" info={<View style={{ gap: 8 }}>
@@ -92,9 +98,12 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
           <Each of={servers()} key={server => server.id}>
             {server => (
               <Row testID={`mcp-lent-${server().prefix}`} leading={<Icon name="sparkles" size={16} color={palette().muted} />} title={`${server().name} · ${server().prefix}_`}
-                hint={`${hostOf(server().origin)} · lent by ${server().mine ? "you" : server().memberName}\n${standing(server()).hint}`}
+                hint={`${hostOf(server().origin)} · lent by ${server().mine ? "you" : server().memberName}\n${standing(server(), keptAs(server())).hint}`}
                 trailing={<>
-                  <Badge tone={standing(server()).tone}>{standing(server()).label}</Badge>
+                  <Badge tone={standing(server(), keptAs(server())).tone}>{standing(server(), keptAs(server())).label}</Badge>
+                  <If when={unsigned(server())}>
+                    {own => <Button small variant="primary" label="Sign in" testID={`mcp-lent-sign-in-${server().prefix}`} disabled={action.busy()} onPress={() => void signIn.start(own())} />}
+                  </If>
                   <If when={answers() && server().state !== "accepted"}>
                     <Button small variant={server().state === "offered" ? "primary" : "outline"} label={server().state === "disabled" ? "Turn on" : "Accept"} testID={`mcp-accept-${server().prefix}`}
                       disabled={action.busy()} onPress={() => void accept(server())} />
@@ -121,7 +130,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
         <AddMcpServerSheet workspace={props.workspace.name} busy={action.busy()} error={action.error()} close={() => { action.clear(); adding.set(false); }} save={add} />
       </If>
       <If when={lending()}>
-        <LendMineSheet workspace={props.workspace} lent={resource.data()?.servers ?? []} close={() => lending.set(false)} changed={resource.refresh} go={props.go} />
+        <LendMineSheet workspace={props.workspace} lent={resource.data()?.servers ?? []} close={() => lending.set(false)} changed={refresh} go={props.go} />
       </If>
     </Section>
   );
@@ -153,7 +162,7 @@ function LendMineSheet(props: { workspace: Workspace; lent: readonly LentMcpServ
           <Each of={resource.data()?.connections ?? []} key={server => server.id}>
             {server => (
               <Row testID={`mcp-lend-${server().id}`} title={`${server().name} · ${hostOf(server().url)}`}
-                hint={lentAs(server()) ? standing(lentAs(server())!).hint : server().error ? `Not lent. Its tools couldn't be listed: ${server().error}` : `Not lent · kept by ${server().connectorName}`}
+                hint={lentAs(server()) ? standing(lentAs(server())!, server()).hint : server().error ? `Not lent. Its tools couldn't be listed: ${server().error}` : `Not lent · kept by ${server().connectorName}`}
                 trailing={<CheckControl testID={`mcp-lend-toggle-${server().id}`} label={`Lend ${server().name} to ${props.workspace.name}`} checked={Boolean(lentAs(server()))} disabled={action.busy()}
                   onChange={on => void toggle(server(), on)} />} />
             )}

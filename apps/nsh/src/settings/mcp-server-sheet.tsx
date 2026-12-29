@@ -11,6 +11,8 @@ import { Banner, Button, CardBody, CopyButton, Feedback, FormSheet, Note, Small 
 export const mcpServersPath = "/api/mcp-connections";
 export const mcpServerPath = (server: Pick<KeptMcpServer, "id">) => `${mcpServersPath}/${segment(server.id)}`;
 
+export const awaitsSignIn = (server: Pick<KeptMcpServer, "error" | "discoveredAt">) => !server.error && !server.discoveredAt;
+
 export interface NewMcpServer { name: string; url: string; signIn: RemoteMcpSignIn; ownSessions: boolean }
 
 export async function keepMcpServer(server: NewMcpServer): Promise<KeptMcpServer> {

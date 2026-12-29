@@ -1772,13 +1772,14 @@ describe("settings", () => {
     let kept: Record<string, unknown> = { ...keptServer, error: "it refused the sign-in" };
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: () => ({ body: { servers, answers: true } }),
+      [`GET ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connections: [kept], hosts: [] } }),
       [`POST ${ORIGIN}/api/mcp-connections`]: () => ({ body: { connection: kept } }),
       [`PUT ${ORIGIN}/api/workspaces/w1/mcp-servers/${keptServer.id}`]: () => {
         servers = [...servers, { ...lentServer, mine: true, state: "accepted", used: true }];
         return { body: { lent: { offered: true, accepted: true }, prefix: "linear" } };
       },
       [`POST ${connection}/sign-in`]: { body: { url: page, redirect, expiresAt: "2099-01-01T00:10:00.000Z" } },
-      [`POST ${connection}/sign-in/finish`]: { body: { connection: keptServer } },
+      [`POST ${connection}/sign-in/finish`]: () => { kept = { ...keptServer, signIn: "oauth" }; return { body: { connection: kept } }; },
     });
     const asked = (method: string) => app.requests().filter(item => item.method === method && item.url.includes("mcp")).length;
     await openWorkspace(app, "tools");
@@ -1807,11 +1808,18 @@ describe("settings", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/mcp-connections`)).toEqual({ name: "Linear", url: "https://mcp.linear.app/mcp", signIn: { method: "oauth" }, ownSessions: false });
     expect(asked("PUT")).toBe(1);
     expect(app.openedUrls()).toContain(page);
-    await app.waitFor("id:mcp-lent-linear");
+    await app.waitFor("text:Not signed in");
+    expect(app.texts().join(" ")).toContain("no session has its tools until you sign in to it");
+    await app.press("text:Cancel");
+    await app.waitUntil(() => !app.shows("id:mcp-sign-in"));
+    await app.press("id:mcp-lent-sign-in-linear");
+    await app.waitFor("id:mcp-sign-in");
     await app.type("id:mcp-sign-in-address", `${redirect}?code=abc&state=s1`);
     await app.press("id:mcp-sign-in-finish");
     await app.waitFor("text:Signed in to Linear.");
     expect(app.shows("id:mcp-sign-in")).toBe(false);
+    await app.waitUntil(() => !app.shows("text:Not signed in"));
+    expect(app.shows("id:mcp-lent-sign-in-linear")).toBe(false);
   });
 
   test("in a browser, Workspaces lists the MCP servers lent and answers them, and says why it lends none", async () => {

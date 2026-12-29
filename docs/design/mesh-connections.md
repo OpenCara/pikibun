@@ -96,7 +96,9 @@ then, saying so.
 
 `pikibun mesh mcp lend WORKSPACE NAME`, or the app, signs the offer `mcp.<id>`: the server's name, its address's
 origin, and **the prefix its tools take**, made from the name (`Notes` gives `notes_echo`). A workspace has one
-server for each prefix, the first signed, and at most eight.
+server for each prefix, and at most eight. Lending or accepting another is refused while it has them (`mcpNoRoom`): it
+would otherwise move the workspace's sessions from one member's account to another's. Where two were accepted at once,
+on devices that hadn't heard of each other, every host takes the same one, the lower offer ID.
 
 Once accepted, every host that runs a session of the workspace gives it the server's tools:
 

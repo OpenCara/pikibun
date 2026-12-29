@@ -1855,7 +1855,6 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const kept = await keptServer(params.connection!);
       const prefix = mcpPrefix(kept.server.name);
       if (!prefix) throw invalid("That MCP server's name has no letter to name its tools by: keep it under another name.");
-      if (workspaceMcp(held.state).some(item => item.mcp.prefix === prefix && item.mcp.id !== kept.server.id)) throw new ApiError(409, "refused", `That workspace has an MCP server whose tools start with ${prefix}_ already: keep this one under another name.`);
       const lent = await client.lendMcp(held.id, { id: kept.server.id, name: kept.server.name, prefix, origin: new URL(kept.server.url).origin }, true);
       forget(held.id);
       return { lent, prefix };
