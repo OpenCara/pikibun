@@ -159,7 +159,7 @@ const ROOM_MS = 8_000;
 const COPY_MS = 24 * 3_600_000;
 const SCHEDULE_RETRY_MS = 5 * 60_000;
 const SCHEDULE_RETRY_FOR_MS = 60 * 60_000;
-const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Settings → Workspaces → the workspace → Database), and an owner or admin chooses it";
+const NO_DATABASE = "This workspace keeps no database yet: a member offers one of their hosts to keep it (Workspaces → the workspace → Agents → Memory → Database), and an owner or admin chooses it";
 const ACROSS_LIST_MS = 15_000;
 const ACROSS_CREATE_MS = 120_000;
 const ACTS_FOR_NOBODY = "This host acts for you on other hosts only once you let it: on one of your devices, trust it with your own account (Settings → Hosts, or pikibun mesh serve on one of your hosts). It reaches your sessions on itself only until then";
@@ -897,7 +897,7 @@ export class MeshSessions {
 
   async #memoryTool(session: HostedSession, followed: Followed, request: Record<string, unknown>): Promise<unknown> {
     if (!extensionSwitchOn("piki:memory", workspaceExtensions(followed.state))) {
-      throw new RunnerError(403, "Workspace memory is turned off in this workspace (piki:memory). Its owners and admins add it under Settings → Workspaces → Extensions.");
+      throw new RunnerError(403, "Workspace memory is turned off in this workspace (piki:memory). Its owners and admins add it under Workspaces → the workspace → Tools → Extensions.");
     }
     const action = request.action as (typeof memoryToolActions)[number];
     const actor = typeof request.actorId === "string" ? request.actorId : "";
@@ -932,7 +932,7 @@ export class MeshSessions {
   async #roomTool(followed: Followed, request: Record<string, unknown>): Promise<unknown> {
     const home = roomHome(followed.state.settings);
     if (!home) throw new RunnerError(404, "This workspace has no room now. Nothing was read");
-    if (!extensionSwitchOn(ROOM_EXTENSION, workspaceExtensions(followed.state))) throw new RunnerError(403, "Reading the room is turned off in this workspace (piki:room). Its owners and admins turn it on under Settings → Workspaces → Extensions.");
+    if (!extensionSwitchOn(ROOM_EXTENSION, workspaceExtensions(followed.state))) throw new RunnerError(403, "Reading the room is turned off in this workspace (piki:room). Its owners and admins turn it on under Workspaces → the workspace → Tools → Extensions.");
     if (typeof request.actorId !== "string" || !followed.state.roles[request.actorId]) throw new RunnerError(403, "Only a member's message reads a workspace's room");
     const ask = roomToolAsk(request);
     if (typeof ask === "string") throw new RunnerError(400, ask);
@@ -2365,7 +2365,7 @@ export class MeshSessions {
     if (agent?.digest !== named.digest) {
       throw new MeshError(409, agent ? `@${named.name} was changed, or this host hasn't heard of the change yet: try again in a moment` : `This host knows no agent @${named.name} of this workspace: it was removed, or this host hasn't heard of it yet`);
     }
-    if (!agentRunsOn(agent, this.logs.device, model)) throw new MeshError(400, `@${named.name} doesn't run on ${model.provider}/${model.modelId} on this host: its choices are under Settings → Workspaces → Agents`);
+    if (!agentRunsOn(agent, this.logs.device, model)) throw new MeshError(400, `@${named.name} doesn't run on ${model.provider}/${model.modelId} on this host: its choices are under Workspaces → the workspace → Agents`);
     return sessionAgent(agent);
   }
 

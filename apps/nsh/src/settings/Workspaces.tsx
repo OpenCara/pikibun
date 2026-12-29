@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View, type JSX } from "nsh";
+import { signal, Text, untracked, View, type JSX } from "nsh";
 import { type AssignableWorkspaceRole, type UserProfile, type WorkspaceRole } from "../../../../packages/shared/src/types";
 import { adminManagedRoles } from "../../../../packages/shared/src/policy";
 import {
@@ -18,7 +18,7 @@ import type { WorkspacePageId } from "../lib/workspace-tabs";
 import { createAction, createResource } from "../lib/resource";
 import { createConnections } from "../hosts";
 import { Icon } from "../icons";
-import { palette, text, weight, type Tone } from "../theme";
+import { palette, text, type Tone } from "../theme";
 import { Checkbox, Field, Select, TextField } from "../form";
 import {
   Badge, Banner, Button, CardBody, confirm, CopyButton, CopyField, DropdownMenu, EmptyState, Feedback, FormSheet, IdentityBadge, Note, ResourceState, Row, Section, Segmented, Small, StatusDot,
@@ -543,7 +543,7 @@ function Members(props: { workspace: Workspace; admin: boolean; owner: boolean }
         <If when={code()}>
           {current => (
             <CodeCard testID="invitation" kind="join" code={current().code} expiresAt={current().expiresAt}
-              what={`Give this to the one person you are inviting as ${current().role === "admin" ? "an" : "a"} ${current().role}. They open its link, scan it, or paste the code under Settings → Workspaces → Join by a code; a host joins with pikibun mesh join.`}
+              what={`Give this to the one person you are inviting as ${current().role === "admin" ? "an" : "a"} ${current().role}. They open its link, scan it, or paste the code under Workspaces → Join by a code; a host joins with pikibun mesh join.`}
               warning="Whoever uses it first becomes that member."
               onUsed={() => { code.set(null); notice.set("Someone joined with the invitation."); resource.refresh(); }} onClose={() => code.set(null)} />
           )}

@@ -71,7 +71,7 @@ export function Schedules(props: PanelTabProps) {
         <Section bare title={`Scheduled prompts${wakes().length ? ` ${wakes().length}` : ""}`} info={<View style={{ gap: 8 }}>
           <Note>A scheduled prompt sends the agent a message on a schedule, as the session owner, so the session wakes up and works on its own: a nightly check, a weekly report.</Note>
           <Note>A run that comes while the agent is working is skipped, not queued. Runs missed while the host or server was offline aren't caught up. The session's host must be online.</Note>
-          <Note>To start a new session on a schedule instead, without waking this one, use the workspace's Schedules, under Settings → Workspaces.</Note>
+          <Note>To start a new session on a schedule instead, without waking this one, use the workspace's own, on its page under Agents → Schedules.</Note>
           <Note>The session owner makes its schedules; they and the workspace's owners and admins change them. Changing someone else's makes it yours: it then runs as you. Everyone who can view the session sees them.</Note>
         </View>} action={<View style={{ flexDirection: "row", gap: 4 }}>
           <IconButton icon="refresh" label="Refresh schedules" size={28} disabled={listing.loading()} onPress={listing.refresh} />

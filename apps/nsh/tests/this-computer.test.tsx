@@ -1170,7 +1170,7 @@ describe("Settings", () => {
     expect(mac.shows("text:pikibun.test")).toBe(false);
     expect(mac.shows("text:This Mac")).toBe(true);
     expect(mac.shows("text:Local hosts")).toBe(true);
-    for (const id of ["profile", "notifications", "hosts", "workspaces", "appearance"]) expect(mac.shows(`id:settings-section-${id}`)).toBe(true);
+    for (const id of ["profile", "notifications", "hosts", "appearance"]) expect(mac.shows(`id:settings-section-${id}`)).toBe(true);
     expect(mac.shows("id:settings-group-device")).toBe(true);
     await mac.press("id:settings-section-desktop");
     await mac.waitFor("id:settings-desktop");

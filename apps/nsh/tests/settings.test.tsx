@@ -841,11 +841,11 @@ describe("settings", () => {
     await app.clear("id:settings-search");
     await app.type("id:settings-search", "tool groups");
     await app.waitFor("id:settings-result-workspace-setting-w1-tool-groups");
-    expect(app.texts()).toContain("Analytical Engine · Tools");
+    expect(app.texts()).toContain("Analytical Engine · Who can use what");
     await app.submit("id:settings-search");
-    await app.waitFor("id:workspace-tab-tools");
+    await app.waitFor("id:workspace-tab-access");
     await app.waitFor("id:workspace-tool-groups");
-    await app.clear("id:settings-search");
+    await app.press("id:open-settings");
     await app.type("id:settings-search", "analytical members");
     await app.waitFor("id:settings-result-workspace-setting-w1-members");
     expect(app.shows("id:settings-result-workspace-w1")).toBe(false);
@@ -864,9 +864,8 @@ describe("settings", () => {
   test("Advanced settings keep a tab's uncommon settings folded and unloaded until opened, naming what they hold", async () => {
     const app = await openSettings("workspaces");
     await openWorkspacePage(app, "settings");
-    await app.waitFor("id:workspace-schedules");
     await app.waitFor("id:workspace-settings-advanced-toggle");
-    expect(app.texts()).toContain("Attachments · Prompt cache · Build caches · Archived sessions");
+    expect(app.texts()).toContain("Presets · Attachments · Prompt cache · Build caches · Archived sessions · Data export");
     expect(app.shows("id:workspace-cache-warming")).toBe(false);
     expect(app.requests().some(item => item.url.endsWith("/api/workspaces/w1/cache-warming"))).toBe(false);
     await app.press("id:workspace-settings-advanced-toggle");
@@ -875,46 +874,32 @@ describe("settings", () => {
     await app.waitUntil(() => app.requests().some(item => item.url.endsWith("/api/workspaces/w1/cache-warming")));
     await app.press("id:workspace-settings-advanced-toggle");
     await app.waitUntil(() => !app.shows("id:workspace-cache-warming"));
-    expect(app.shows("id:workspace-schedules")).toBe(true);
+    expect(app.shows("id:workspace-room")).toBe(true);
   });
 
-  test("Search opens Advanced settings where the setting found is folded, on the page already shown too", async () => {
-    const app = await openSettings("workspaces");
-    await openWorkspacePage(app, "settings");
-    await app.waitFor("id:workspace-settings-advanced-toggle");
-    expect(app.shows("id:workspace-cache-warming")).toBe(false);
+  test("Search opens Advanced settings where the setting found is folded, and none on a page that folds nothing away", async () => {
+    const app = await openSettings("appearance");
     await app.type("id:settings-search", "prompt cache");
     await app.press("id:settings-result-workspace-setting-w1-prompt-cache");
     await app.waitFor("id:workspace-cache-warming");
-    await app.clear("id:settings-search");
+    await app.press("id:open-settings");
     await app.type("id:settings-search", "relays analytical");
     await app.press("id:settings-result-workspace-setting-w1-relays");
     await app.waitFor("id:workspace-tab-network");
     await app.waitFor("id:workspace-relays");
-    await app.clear("id:settings-search");
+    await showWorkspacePage(app, "settings");
+    await app.waitFor("id:workspace-settings-advanced-toggle");
+    expect(app.shows("id:workspace-cache-warming")).toBe(false);
+    await app.press("id:open-settings");
     await app.type("id:settings-search", "hosts' defaults");
     await app.press("id:settings-result-profile-setting-your-hosts-defaults");
     await app.waitFor("id:profile-host-defaults");
     expect(app.shows("id:profile-person")).toBe(true);
   });
 
-  test("a search result whose page folds nothing away opens no group on the page opened next", async () => {
-    const app = await openSettings("appearance");
-    await app.waitFor("id:appearance-scheme");
-    await app.type("id:settings-search", "relays");
-    await app.press("id:settings-result-profile-setting-relays");
-    await app.waitFor("id:profile-tab-network");
-    await app.press("id:settings-search-clear");
-    await app.press("id:settings-section-workspaces");
-    await openWorkspacePage(app, "network");
-    await app.waitFor("id:workspace-network-advanced-toggle");
-    await app.waitFor("id:workspace-mesh-network");
-    expect(app.shows("id:workspace-relays")).toBe(false);
-  });
-
   test("a workspace has a page of its own, on the tab it was left at, and the settings list none", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
-    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } } });
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, second] } }, [`GET ${ORIGIN}/api/workspaces/w2/room`]: { body: { home: null, posts: true, manages: true, choices: [] } } });
     await openWorkspacePage(app, "memory");
     await app.press("id:place-w2");
     await app.waitFor("text:Difference Engine has no room yet");
@@ -1067,7 +1052,7 @@ describe("settings", () => {
     await app.waitFor("id:relays-workspaces-none");
     const texts = () => app.texts().join("\n");
     await app.waitUntil(() => texts().includes("None of your workspaces names relays: this device uses relay.pikibun.com, or iroh's public relays where its workspaces removed it or it doesn't answer."));
-    expect(texts()).toContain("Settings → Workspaces → the workspace → Network → Advanced settings → Relays");
+    expect(texts()).toContain("Workspaces → the workspace → Network → Relays");
     for (const retired of ["id:relays-save", "id:relays-mode-named", "id:relays-default", "id:relays-url"]) expect(app.shows(retired)).toBe(false);
     await app.waitUntil(() => app.storage()["pikibun.relays"] === undefined);
   });
@@ -1483,8 +1468,8 @@ describe("settings", () => {
     await app.waitFor("id:session-row-s1");
     await app.press("id:place-w2");
     await app.press("id:workspace-new-session");
-    await app.waitFor("id:new-workspace-picker >> text:Difference Engine").catch(() => app.waitFor("id:new-work"));
-    expect(app.texts().slice(app.texts().indexOf("Default")).includes("Difference Engine")).toBe(true);
+    await app.waitFor("id:new-work");
+    expect(app.count("text:Difference Engine")).toBe(2);
   });
 
   test("Workspaces adds a repository by any URL, switching to the account of its host, without listing the account's repositories", async () => {
@@ -2472,16 +2457,17 @@ describe("settings", () => {
     await app.waitFor("text:ccache deleted.");
   });
 
-  test("Workspaces offers no delete to admins, and leaves out personal sessions, which are in no workspace", async () => {
+  test("personal sessions, which are in no workspace, have no page, and stay in the list", async () => {
     const app = await openSettings("workspaces", {
       [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, name: "Personal", personal: true }, { id: "w3", name: "Shared", ownerId: "u9", role: "admin" }] } },
     });
-    await app.waitFor("id:workspace-w3");
-    expect(app.shows("id:workspace-w1")).toBe(false);
-    expect(app.shows("id:settings-workspace-w1")).toBe(false);
-    await app.press("id:workspace-w3");
-    await app.waitFor("id:workspace-rename");
-    expect(app.shows("id:workspace-delete")).toBe(false);
+    await app.waitFor("id:place-w3");
+    expect(app.shows("id:place-w1")).toBe(false);
+    await openWorkspaces(app);
+    await app.waitFor("id:session-row-s1");
+    await app.press("id:workspace-row-w1");
+    await app.waitUntil(() => !app.shows("id:session-row-s1"));
+    expect(app.shows("id:workspace-page")).toBe(false);
   });
 
   test("Workspaces shows members the build caches without letting them change any", async () => {
@@ -2557,7 +2543,7 @@ describe("settings", () => {
   test("Your Auto models stays hidden while auto mode is off", async () => {
     const app = await openSettings("workspaces");
     await openWorkspacePage(app, "agents");
-    await app.waitFor("id:workspace-memory");
+    await app.waitFor("id:workspace-agents");
     expect(app.shows("id:workspace-auto-models")).toBe(false);
     expect(app.requests().some(item => item.url.endsWith("/auto-mode/models"))).toBe(false);
   });

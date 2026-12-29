@@ -604,7 +604,7 @@ function BackupsSection(props: Part) {
           </If>
           <If when={!off() ? listing()?.automaticBackups : null}>
             {automatic => <Row leading={icon(automatic().error ? "info" : "refresh")} title="Automatic backups" hint={!automatic().included
-              ? `The workspace backs up changed sessions ${everyLabel(automatic().minutes)}, but not yours until you confirm its database under Settings → Workspaces → Session database`
+              ? `The workspace backs up changed sessions ${everyLabel(automatic().minutes)}, but not yours until you confirm its database under Workspaces → the workspace → Agents → Memory → Database`
               : `Saved ${everyLabel(automatic().minutes)} when the session changed. ${automatic().error ? `The last attempt failed (${automatic().error}); it is retried within 15 minutes` : automatic().pending ? "Changed since the last one: it is saved once the session is idle and due" : "Up to date"}`} />}
           </If>
           <If when={listing()?.backups.length} else={<If when={!off()}><Row title="No backups yet" hint="Listing and downloading work while the host is offline" /></If>}>

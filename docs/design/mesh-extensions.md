@@ -120,7 +120,7 @@ the starter set too.
 
 ## From the app and the command line
 
-- **The app** (Settings › Workspaces › the workspace › Extensions) asks by the names it had: the list, offering
+- **The app** (Workspaces › the workspace › Tools › Extensions) asks by the names it had: the list, offering
   one (which an owner's or admin's app also accepts, and then disables where it was turned off), and removing one
   (its own offer is withdrawn; another member's is disallowed, by an owner or admin). The list also says which
   offers wait for an answer, and whose they are.

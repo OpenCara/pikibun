@@ -186,16 +186,6 @@ describe("on a device", () => {
     expect(again.storage()["pikibun.language"]).toBe("en");
   });
 
-  test("a workspace's row folds its sessions away and back", async () => {
-    const app = await open("../TestApp.tsx", { network: server(), storage: signedIn });
-    await app.waitFor("id:session-row-s1");
-    await app.press("id:workspace-row-w1");
-    await app.waitUntil(() => !app.shows("id:session-row-s1"));
-    expect(app.shows("text:Analytical Engine")).toBe(true);
-    await app.press("id:workspace-row-w1");
-    await app.waitFor("id:session-row-s1");
-  });
-
   test("a session's panel opens from its header, one tab at a time", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");

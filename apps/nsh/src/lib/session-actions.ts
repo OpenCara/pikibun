@@ -29,7 +29,7 @@ export interface SessionActions {
   pack: () => void;
 }
 
-const archiveMessage = "The session becomes read-only for everyone and is hidden from the sidebar. Its history stays viewable, and nothing is deleted. You can unarchive it later.";
+const archiveMessage = "The session becomes read-only for everyone and leaves Work and the list of sessions. Its history stays viewable, and nothing is deleted. You can unarchive it later.";
 
 export function openDescendants(sessions: readonly SessionRecord[], id: string): SessionRecord[] {
   const byParent = new Map<string, SessionRecord[]>();
@@ -77,7 +77,7 @@ export async function archiveRequest(path: string, choice: ArchiveChoice): Promi
   return `Session archived${also}${left}${more}${away}`;
 }
 
-const archiveManyMessage = "These sessions become read-only for everyone and are hidden from the sidebar. Their history stays viewable, and nothing is deleted. You can unarchive them later.";
+const archiveManyMessage = "These sessions become read-only for everyone and leave Work and the list of sessions. Their history stays viewable, and nothing is deleted. You can unarchive them later.";
 
 export function openDescendantsOfMany(sessions: readonly SessionRecord[], ids: readonly string[]): SessionRecord[] {
   const chosen = new Set(ids);

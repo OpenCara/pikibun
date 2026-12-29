@@ -275,7 +275,7 @@ export function commandExtension(spec: CliSpec, session: PikiSession = noPikiSes
           const writes = rules.writes(args);
           if (writes) {
             throw new Error(`Refused: ${writes}, and ${spec.command} writes only in a message whose sender and session owner both have `
-              + `${forgeWriteTools.join(", ")} in their tool groups (Settings → Workspaces → Tool groups). Nothing ran.`);
+              + `${forgeWriteTools.join(", ")} in their tool groups (Workspaces → the workspace → Tools → Who can use what). Nothing ran.`);
           }
         }
         const timeoutSeconds = params.timeout_seconds ?? DEFAULT_TIMEOUT_SECONDS;

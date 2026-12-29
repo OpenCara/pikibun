@@ -21,7 +21,7 @@ The app has no GitHub or password sign-in, and nothing of Pikibun needs one ([Si
 
 ### Joining a workspace
 
-Join a workspace with a code that one of its owners or admins shows (**Settings → Workspaces →** the workspace **→ Members → Invite**, or `pikibun mesh invite` on a host). Paste it under **Settings → Workspaces → Join by a code**, or open its link. It admits one person, once, within fifteen minutes. It isn't a code that enrols a device: the first screen refuses it, so make the app one of your devices first. **New workspace** on the same page founds one with you as its first owner. See [Quick start](../quick-start.md).
+Join a workspace with a code that one of its owners or admins shows (**Workspaces →** the workspace **→ People → Invite**, or `pikibun mesh invite` on a host). Paste it under **Workspaces → Join by a code**, or open its link. It admits one person, once, within fifteen minutes. It isn't a code that enrols a device: the first screen refuses it, so make the app one of your devices first. **New workspace** on the same page founds one with you as its first owner. See [Quick start](../quick-start.md).
 
 ## 2. Find a host for your sessions
 
@@ -35,7 +35,7 @@ To make another machine one of your hosts (a Linux server, or WSL2), run `npx pi
 
 ## 3. Work in sessions
 
-- **Start a session:** choose the workspace in the sidebar, or **Personal**, for sessions that belong to no workspace and run on your own hosts. Pick the model in the chat box and the **Host** in the row under it, then describe the task and press Enter. See [Sessions](../sessions.md).
+- **Start a session:** choose the workspace under the box at the top of **Work**, or **Personal**, for sessions that belong to no workspace and run on your own hosts. Pick the model in the chat box and the **Host** in the row under it, then describe the task and press Enter. See [Sessions](../sessions.md).
 - **Follow and collaborate:** a session's panel holds its details, files, changes, artifacts, browser, schedules and activity. What each member of its workspace may do in it follows from their role there and from the session roles its owner gives (see [Collaborating on a session](../collaboration.md)).
 - **Attach files:** drop a file on the chat box, or paste one copied in your file manager.
 

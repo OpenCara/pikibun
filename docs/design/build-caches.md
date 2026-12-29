@@ -19,7 +19,7 @@ Pikibun knows nothing about the tools.
 
 ## What a workspace declares
 
-A workspace's owner or an admin declares **build caches** under **Settings → Workspaces →** the workspace **→ Sessions →
+A workspace's owner or an admin declares **build caches** under **Workspaces →** the workspace **→ Settings →
 Advanced settings → Build caches**, at most 16:
 
 | Field | Meaning |

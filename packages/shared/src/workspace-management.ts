@@ -24,7 +24,7 @@ export const workspaceToolDescription = "Manage this Pikibun workspace (the one 
   + "and remove_repository {repository} (its id or owner/name); "
   + "set_extension {extension, enabled?, settings?} (an extension's source as extensions lists it, such as piki:node or npm:<package>@<version>; enabled and settings, a JSON object of its options, never secrets, "
   + "are kept as they are when left out. It adds only Pikibun's own extensions, piki:<name>, which are added on. An npm: or git: source the workspace doesn't list yet, or another version or commit of one it lists, "
-  + "is refused: that is third-party code for every session, which a person adds or updates under Settings → Workspaces → Extensions, so tell them that instead. "
+  + "is refused: that is third-party code for every session, which a person adds or updates under Workspaces → the workspace → Tools → Extensions, so tell them that instead. "
   + "A person decides there too, and the tool refuses: a new https:// URL in piki:context-files' context-files setting (removing one, or changing other entries, is taken), "
   + "and turning off, removing or changing the settings of a guard, piki:prompt-audit or npm:cc-safety-net) and remove_extension {extension}; "
   + "set_network_mode {mode} (off, allowlist or open), allow_domain {domain} and disallow_domain {domain} (a host name, or *.example.com; they matter in allowlist mode). "

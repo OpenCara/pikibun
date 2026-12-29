@@ -48,9 +48,10 @@ describe("reordering workspaces", () => {
     expect(sidebar(app)).toEqual(["Private", "Jacquard Loom", "Analytical Engine", "Difference Engine"]);
 
     await app.drag("id:workspace-row-w0", { y: 400 });
-    await app.drag("id:workspace-row-w2", { y: 4 });
-    expect(orders(app).length).toBe(1);
     expect(sidebar(app)[0]).toBe("Private");
+    await app.drag("id:workspace-row-w2", { y: 4 });
+    await app.waitFor("id:workspace-page");
+    expect(orders(app).length).toBe(1);
   });
 
   test("a workspace dropped between two others lands there, after the list's rows changed and after a first move", async () => {

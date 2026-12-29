@@ -414,8 +414,8 @@ agent's instructions.
 - **The app's part** is `packages/client/src/mesh-room.ts`. It asks a host whether it knows `room` before it makes it
   the home, posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
   that doesn't answer.
-- **The screen** is `apps/nsh/src/screens/Room.tsx`, at `#/w/<workspace>/room`, with the room in the sidebar under its
-  workspace and its host under **Settings → Workspaces → Overview → Room**. A message is shown as Markdown without HTML
+- **The screen** is `apps/nsh/src/screens/Room.tsx`, at `#/w/<workspace>/room`, the first tab of its
+  workspace's page and its host under **Workspaces → the workspace → Settings → Room**. A message is shown as Markdown without HTML
   and without images, so that opening a room asks no address a member wrote.
 - **A room is closed** by taking `room.home` away. Its messages stay on the host, and are there again if the room is
   started on that host. The app doesn't change the home of a room that has one, since [moving it](#where-it-is-kept)
@@ -469,7 +469,7 @@ the host's other secrets do.
 
 | Phase | What | Done when |
 |---|---|---|
-| 1 | Agents: the setting, the host's start, the enforced tools, moves, **Settings → Workspaces → Agents**, the new session's picker | A member starts a session as an agent, and a tool the agent lacks is refused in a message whose sender has it |
+| 1 | Agents: the setting, the host's start, the enforced tools, moves, **Workspaces → the workspace → Agents**, the new session's picker | A member starts a session as an agent, and a tool the agent lacks is refused in a message whose sender has it |
 | 2 | Agents in the `sessions` tool's `create` and in schedules, on other hosts too. To settle first: whether an agent held to some tools may start one with others, which its owners and admins also wrote, and how that one reports back | An agent starts another by name |
 | 3 | The room: its home, messages, mentions that start threads, cards | Two people on two hosts talk, and a mention starts a session on a third |
 | 4 | The room as the first page, notifications of a mention, the `room` tool | A closed app is told of a mention |

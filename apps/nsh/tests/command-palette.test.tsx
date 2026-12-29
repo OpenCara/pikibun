@@ -193,7 +193,7 @@ describe("the command palette", () => {
 
   test("without a session open, only the global commands are offered, and a settings section opens", async () => {
     const app = await open("../TestApp.tsx", { storage: signedIn, platform: "macos", width: 1200, height: 800, network: server(threeSessions) });
-    await app.waitFor("id:home-toolbar");
+    await app.waitFor("id:top-bar");
     await app.press("id:open-commands");
     await app.waitFor("id:palette-command-new-session");
     expect(app.shows("id:palette-command-session-rename")).toBe(false);

@@ -7,7 +7,7 @@ import { RunnerError } from "../../protocol.js";
 import { githubRepository } from "../operations.js";
 import { approvalText, text, type ToolContext } from "./context.js";
 
-const ownerReach = "In a message the session owner sent themselves, it may also name any repository they can access, once they turned their GitHub reach on (Settings → Workspaces); otherwise another repository is refused.";
+const ownerReach = "In a message the session owner sent themselves, it may also name any repository they can access, once they turned their GitHub reach on (Workspaces); otherwise another repository is refused.";
 
 export function githubTools(context: ToolContext): ToolRegistration[] {
   const { binding, calls, config } = context;

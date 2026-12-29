@@ -175,7 +175,7 @@ Google Drive, Dropbox, OneDrive, Tencent Docs and the rest are others.
   in it, as repositories are today. Each read still uses the session owner's own account, so what a session can
   actually see is still limited by that owner's access at the provider.
 - **A general layer** that owns what is the same for every kind: `workspace_sources` (`id`, `workspace_id`, `kind`,
-  display name, `writable`, created by and when). Used by the settings UI (**Settings → Workspaces → Sources → Add
+  display name, `writable`, created by and when). Used by the settings UI (**Workspaces → the workspace → Tools → Repositories and documents → Add
   source**), the setup checklist, the start-session check ("at least one source" replaces "at least one
   repository"), the session grant and instructions, workspace exports and audit.
 - **Per-kind detail tables.** `workspace_repositories` becomes the detail of `kind = git` and keeps everything that
