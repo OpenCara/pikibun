@@ -1822,6 +1822,20 @@ describe("settings", () => {
     expect(app.shows("id:mcp-lent-sign-in-linear")).toBe(false);
   });
 
+  test("Workspaces keeps no new MCP server on a host while the workspace has as many as its sessions use", async () => {
+    const servers = Array.from({ length: 8 }, (_, index) => ({ ...lentServer, id: `o${index}`, name: `S${index}`, prefix: `s${index}`, state: "accepted", used: true }));
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers, answers: true } } });
+    await openWorkspace(app, "tools");
+    await app.waitFor("id:mcp-lent-s7");
+    await app.press("id:mcp-add-server");
+    await app.waitFor("id:mcp-server-sheet");
+    await app.type("id:mcp-server-name", "Linear");
+    await app.type("id:mcp-server-url", "https://mcp.linear.app/mcp");
+    await app.press("id:mcp-server-save");
+    await app.waitFor("text:This workspace has 8 servers already, the most its sessions use: have one turned off first.");
+    expect(app.requests().some(item => item.method === "POST" && item.url.includes("mcp"))).toBe(false);
+  });
+
   test("in a browser, Workspaces lists the MCP servers lent and answers them, and says why it lends none", async () => {
     const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/mcp-servers`]: { body: { servers: [lentServer], answers: true } } }, { host: { params: { browser: true } } });
     await openWorkspace(app, "tools");

@@ -53,7 +53,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
   async function accept(server: LentMcpServer) {
     if (!await confirm({ title: `Accept ${server.name}?`, confirmLabel: "Accept",
       message: `Every member's sessions here then have its tools and call them with ${accountOf(server)} account on ${hostOf(server.origin)}, while ${server.mine ? "your" : "their"} host is on. What a server answers was written by whoever runs it. You can turn it off at any time.` })) return;
-    await answer(server, "accepted", `Accepted. Sessions have ${server.name}'s tools from their next message.`);
+    await answer(server, "accepted", unsigned(server) ? "Accepted. Sessions have its tools once you sign in to it." : `Accepted. Sessions have ${server.name}'s tools from their next message.`);
   }
   async function disallow(server: LentMcpServer) {
     if (!await confirm({ title: `Disallow ${server.name}?`, confirmLabel: "Disallow", destructive: true,
@@ -73,6 +73,7 @@ export function WorkspaceMcpServers(props: { workspace: Workspace; go?: (route: 
       const prefix = mcpPrefix(server.name);
       if (!prefix) throw new Error("Give it a name with a letter from a to z in it: its tools' names start with it.");
       if (resource.data()?.servers.some(item => item.used && item.prefix === prefix)) throw new Error(`This workspace has a server whose tools start with ${prefix}_ already: give this one another name.`);
+      if ((resource.data()?.servers.filter(item => item.used).length ?? 0) >= remoteMcpLimits.servers) throw new Error(`This workspace has ${remoteMcpLimits.servers} servers already, the most its sessions use: have one turned off first.`);
       added = await keepMcpServer(server);
       if (added.error) throw new Error(`${added.connectorName} keeps ${added.name}, but its tools couldn't be listed, so it isn't lent here: ${added.error}. See to it under Settings → Profile → Accounts.`);
       try { accepted = (await session().api<Lent>(`${path()}/mcp-servers/${segment(added.id)}`, { method: "PUT" })).lent.accepted; }
@@ -147,7 +148,7 @@ function LendMineSheet(props: { workspace: Workspace; lent: readonly LentMcpServ
     if (await action.run(async () => {
       const answer = await session().api<Partial<Lent>>(`/api/workspaces/${segment(props.workspace.id)}/mcp-servers/${segment(server.id)}`, { method: on ? "PUT" : "DELETE" });
       accepted = answer.lent?.accepted === true;
-    }, () => (!on ? `${props.workspace.name} no longer has ${server.name}.` : accepted ? `${props.workspace.name}'s sessions have ${server.name}'s tools from their next message.`
+    }, () => (!on ? `${props.workspace.name} no longer has ${server.name}.` : accepted ? awaitsSignIn(server) ? `Lent. ${props.workspace.name}'s sessions have ${server.name}'s tools once you sign in to it.` : `${props.workspace.name}'s sessions have ${server.name}'s tools from their next message.`
       : `${server.name} is offered to ${props.workspace.name}: an owner or admin accepts it.`))) props.changed();
   }
   return (
