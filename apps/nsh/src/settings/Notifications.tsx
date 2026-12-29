@@ -12,7 +12,8 @@ import { SectionPage, type SectionProps } from "./parts";
 const events: { key: keyof NotificationPreferences; title: string; hint: string }[] = [
   { key: "finished", title: "Finished", hint: "A session's agent finished the message it was working on" },
   { key: "failed", title: "Failed", hint: "A session's agent stopped on an error" },
-  { key: "details", title: "Show session titles", hint: "Off, notifications only say what happened, not which session or workspace" },
+  { key: "mentions", title: "Mentions", hint: "Someone mentions you in a workspace's room" },
+  { key: "details", title: "Show details", hint: "Session titles, workspace names, and who mentioned you with what they wrote. Off, notifications only say what happened" },
 ];
 
 const supportHints = {
@@ -83,7 +84,7 @@ export function Notifications(_props: SectionProps) {
   return (
     <SectionPage testID="settings-notifications">
       <Section title="This device" info={<View style={{ gap: 8 }}>
-        <Note>The host that runs a session tells you when it waits for you, finishes or fails: sessions you own, and those you sent the latest message to.</Note>
+        <Note>The host that runs a session tells you when it waits for you, finishes or fails: sessions you own, and those you sent the latest message to. The host that keeps a workspace's room tells you when someone mentions you in it.</Note>
         <Note>Turn notifications on in each browser or app where you want them. One of your own hosts pushes to your browsers through their push service (Google's, Mozilla's, Apple's or Microsoft's), encrypted so that only your browser can read them. The apps ask the hosts for them while they're open.</Note>
         <Note>Nothing pushes to the iPhone and iPad app while it's closed: that needs a sender with the project's key for Apple's push service, which no host has.</Note>
       </View>}>

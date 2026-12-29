@@ -12,6 +12,7 @@ import { HostDirectoryPicker } from "../components/HostDirectoryPicker";
 import { Checkbox, TextField } from "../form";
 import { Composer } from "../components/Composer";
 import { NewWorkspaceSheet } from "../components/NewWorkspaceSheet";
+import { RoomHint } from "../components/RoomHint";
 import { createConnections, hostAsking, HostDetails, UnsandboxedHost } from "../hosts";
 import { agentHosts } from "../lib/agent-hosts";
 import { useAppData, type AutoPreference } from "../lib/app-data";
@@ -449,6 +450,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         </If>
         <If when={foreign() && !action.busy() ? host() : undefined}>{current => <UnsandboxedHost connector={current()} />}</If>
         <Feedback error={action.error()} />
+        <If when={props.home}><RoomHint workspace={props.workspace} go={props.go} /></If>
         <If when={action.busy()}>
           <Small>Resolving repository commits and downloading snapshots to the Pi host's private session cache. The agent starts once every repository is ready.</Small>
         </If>

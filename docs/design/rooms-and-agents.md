@@ -1,9 +1,9 @@
 # A workspace's room, and the agents it mentions
 
 Status: **the direction is decided** ([Decisions](#decisions)). Phase 1, the workspace's agents, is
-[built](#built-phase-1), and so is phase 3, [the room](#built-phase-3-the-room). The room can't move, has no backup and
-notifies nobody yet. What the owner hasn't said is marked **Proposed**. The work goes in [phases](#phases), a pull
-request each.
+[built](#built-phase-1), and so are phase 3, [the room](#built-phase-3-the-room), and phase 4, [its first page, its
+notifications and the tool that reads it](#built-phase-4). The room can't move and has no backup yet. What the owner
+hasn't said is marked **Proposed**. The work goes in [phases](#phases), a pull request each.
 
 What was asked: a name for a device, a model and a reasoning level together; one place where a workspace's members
 chat; and `@name` there to give an agent a task, which it works on in a thread.
@@ -312,7 +312,7 @@ talk about the thread, and never reaches the agent.
 
 A fourth event beside the [three there are](mesh-notifications.md#what-tells-of-what): someone mentioned you. The home
 puts it in its feed and tells the person's own hosts, which push it, as a session's host does. A message that
-mentions nobody notifies nobody.
+mentions nobody notifies nobody, and so does an edit.
 
 ## The first page
 
@@ -406,6 +406,27 @@ Checked by `tests/mesh-room.test.ts`: three members' apps, a host that keeps the
 Taking away the check of a viewer, of a message's author, of who starts a thread, of an older host or the redaction
 each fails it. `apps/nsh/tests/room.test.tsx` checks the screen. Not checked: a room with real people over the public
 relays, and a real model given a task from one.
+
+## Built: phase 4
+
+- **The tool** is `packages/shared/src/room-tool.ts`, a brokered tool switched by `piki:room`, as `memory` is by its own.
+  It is on unless the workspace turns it off, and a host leaves it out where the workspace has no room. The session's
+  host answers it (`#roomTool` in `apps/runner/src/mesh/sessions.ts`): from its own files where it is the home, and with
+  `room` as its own person where it isn't.
+- **Two actions were added to `room`** for it: `around`, a message with the ten before and after it, and `search`, the
+  latest 30 that hold every word. A search looks at the text with its secrets hidden, so that it can't be used to guess
+  one. The app has no search yet.
+- **A mention** is told by `HostNotifications.mentioned`, once the message is kept. The text it carries has its secrets
+  hidden, and is cut to 200 characters. [How the switch for it stays readable to older apps and
+  hosts](mesh-notifications.md#preferences) is with the others.
+- **The first page.** The app keeps which workspace was used last on the device. On a wide screen it opens on that one's
+  room, unless an address names another page. A phone opens on the list, where choosing the workspace opens the room.
+  Someone who joins a workspace with a room goes to it.
+
+Checked by `tests/mesh-room.test.ts` (an agent on one host reads the room another keeps, and one without the tool
+doesn't), `tests/mesh-notifications.test.ts` (a mention reaches a browser with no Pikibun open, through the person's own
+host) and `apps/nsh/tests/room.test.tsx`. Not checked: a real browser's push service, and whether a real model reads the
+room when a task refers to it.
 
 ## Phases
 

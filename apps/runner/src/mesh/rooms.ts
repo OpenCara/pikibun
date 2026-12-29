@@ -117,13 +117,37 @@ export class HostRooms {
       more = messages.length === roomLimits.page && (upTo > wanted || index > 0);
       if (messages.length === roomLimits.page) break;
     }
-    return { messages: messages.map(shownRoomMessage), quoted: this.#quoted(room, messages), more, revision: this.#revision(room) };
+    return this.#shown(room, messages, more);
   }
 
   #quoted(room: Room, messages: readonly RoomMessage[]): RoomMessage[] {
     const here = new Set(messages.map(message => message.id));
     const wanted = new Set(messages.flatMap(message => (message.replyTo && !here.has(message.replyTo) ? [message.replyTo] : [])));
     return [...wanted].flatMap(id => { const found = this.#find(room, id); return found ? [shownRoomMessage(found)] : []; });
+  }
+
+  #around(room: Room, id: unknown): RoomPage {
+    if (!this.#find(room, id)) throw new RoomRefusal(404, "This room has no such message.");
+    const all = room.parts.flatMap(part => part.messages);
+    const at = all.findIndex(message => message.id === id);
+    const from = Math.max(0, at - roomLimits.around);
+    return this.#shown(room, all.slice(from, at + roomLimits.around + 1), from > 0);
+  }
+
+  #search(room: Room, text: unknown): RoomPage {
+    const words = typeof text === "string" && text.length <= roomLimits.query ? text.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    if (!words.length) throw new RoomRefusal(400, `A room is searched for one to ${roomLimits.query} characters.`);
+    const holds = (message: RoomMessage) => { const lower = message.text.toLowerCase(); return words.every(word => lower.includes(word)); };
+    const found: RoomMessage[] = [];
+    for (let index = room.parts.length - 1; index >= 0 && found.length <= roomLimits.found; index--) {
+      const list = room.parts[index]!.messages;
+      for (let at = list.length - 1; at >= 0 && found.length <= roomLimits.found; at--) if (holds(list[at]!) && holds(shownRoomMessage(list[at]!))) found.push(list[at]!);
+    }
+    return this.#shown(room, found.slice(0, roomLimits.found).reverse(), found.length > roomLimits.found);
+  }
+
+  #shown(room: Room, messages: readonly RoomMessage[], more: boolean): RoomPage {
+    return { messages: messages.map(shownRoomMessage), quoted: this.#quoted(room, messages), more, revision: this.#revision(room) };
   }
 
   async #append(workspace: string, room: Room, message: RoomMessage): Promise<void> {
@@ -163,6 +187,8 @@ export class HostRooms {
         if (!validRoomMessageId(input.before)) throw new RoomRefusal(400, "Name the message to read before.");
         return { answer: this.#page(room, input.before), changed: false };
       }
+      if (action === "around") return { answer: this.#around(room, input.id), changed: false };
+      if (action === "search") return { answer: this.#search(room, input.text), changed: false };
       const found = this.#find(room, input.id);
       if (action === "message") {
         if (!found) throw new RoomRefusal(404, "This room has no such message.");

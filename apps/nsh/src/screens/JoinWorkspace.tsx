@@ -22,6 +22,7 @@ export function JoinWorkspace(props: { token: string; onDone: () => void; go?: (
       await data.refreshWorkspaces();
     });
   }
+  const opened = (id: string): PageRoute => (data.workspaces().find(item => item.id === id)?.room ? { name: "room", workspaceId: id } : { name: "settings", section: "workspaces", id });
   const name = () => data.workspaces().find(item => item.id === joined()?.workspaceId)?.name ?? "the workspace";
   const heading = (value: string) => <Text role="header" style={{ fontSize: text.heading, fontWeight: weight.light, textAlign: "center", color: palette().text }}>{value}</Text>;
   const paragraph = (value: string) => <Text style={{ fontSize: text.body, lineHeight: 21, textAlign: "center", color: palette().muted }}>{value}</Text>;
@@ -57,7 +58,7 @@ export function JoinWorkspace(props: { token: string; onDone: () => void; go?: (
               <>
                 <Banner testID="join-done" tone="success" title="You're a member">{`You joined ${name()} as ${done().role === "admin" ? "an" : "a"} ${done().role}.`}</Banner>
                 <Button testID="join-open" block variant="primary" label="Open workspace"
-                  onPress={() => (props.go ? props.go({ name: "settings", section: "workspaces", id: done().workspaceId }) : props.onDone())} />
+                  onPress={() => (props.go ? props.go(opened(done().workspaceId)) : props.onDone())} />
               </>
             )}
           </If>

@@ -3,7 +3,7 @@ import { decodeMeshCode, invitedRoles, meshLimits, parseMeshResponse, type MeshA
 import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
 import { askNotifications, listSessions, newSessionId, type SessionListing } from "../../shared/src/mesh-asks";
 import {
-  defaultNotificationPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences,
+  defaultNotificationPreferences, heardPreferences, MAX_HANDLED_NOTIFICATIONS, notificationKinds, notificationText, notificationWanted, parseNotificationPreferences, sentPreferences,
   type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
 } from "../../shared/src/notifications";
 import { meshLink, meshNetworkNames, type MeshLink, type MeshNetwork } from "../../shared/src/mesh-network";
@@ -1312,20 +1312,32 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
+  async function givePreferences(host: OwnHost, preferences: NotificationPreferences, at: string, mentions = true): Promise<void> {
+    const sent = sentPreferences(preferences);
+    try { await ownAsk(host, "notify-preferences", mentions ? { ...sent, at } : { preferences: sent.preferences, at }); }
+    catch (error) {
+      if (!mentions || !(error instanceof ApiError) || error.status !== 400) throw error;
+      await ownAsk(host, "notify-preferences", { preferences: sent.preferences, at });
+    }
+  }
+
   function newestPreferences(found: readonly NotifyConfig[]): NotificationPreferences {
     let newest: { at: number; preferences: NotificationPreferences } | undefined;
+    let mentions: { at: number; on: boolean } | undefined;
     for (const item of found) {
-      const preferences = parseNotificationPreferences(item.said.preferences);
+      const preferences = heardPreferences(item.said);
       const at = typeof item.said.preferencesAt === "string" ? Date.parse(item.said.preferencesAt) : NaN;
-      if (preferences && Number.isFinite(at) && (!newest || at > newest.at)) newest = { at, preferences };
+      if (!preferences || !Number.isFinite(at)) continue;
+      if (!newest || at > newest.at) newest = { at, preferences };
+      if (item.said.mentions !== undefined && (!mentions || at > mentions.at)) mentions = { at, on: preferences.mentions };
     }
-    const preferences = newest?.preferences ?? { ...defaultNotificationPreferences };
+    const preferences = { ...(newest?.preferences ?? defaultNotificationPreferences), ...(mentions ? { mentions: mentions.on } : {}) };
     notifyPreferences = { at: now(), preferences };
     if (newest) {
       const at = new Date(newest.at).toISOString();
       for (const item of found) {
         if (item.said.preferencesAt === at) continue;
-        void ownAsk(item.host, "notify-preferences", { preferences, at }).catch(() => undefined);
+        void givePreferences(item.host, preferences, at, mentions !== undefined).catch(() => undefined);
       }
     }
     return preferences;
@@ -1347,9 +1359,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   async function feedHosts(): Promise<{ device: string; address: MeshAddress }[]> {
     const found = new Map<string, MeshAddress>();
     for (const host of await client.ownHosts()) if (host.address) found.set(host.device, host.address);
+    const others: WorkspaceHost[] = [];
     for (const workspace of await workspaces()) {
-      for (const host of await client.hosts(workspace.id).catch(() => [] as WorkspaceHost[])) if (host.address && !found.has(host.device)) found.set(host.device, host.address);
+      const home = workspace.room ? roomHome((await client.logs.store.workspace(workspace.id))?.settings ?? {})?.host : undefined;
+      const hosts = await client.hosts(workspace.id).catch(() => [] as WorkspaceHost[]);
+      others.unshift(...hosts.filter(host => host.device === home));
+      others.push(...hosts.filter(host => host.device !== home));
     }
+    for (const host of others) if (host.address && !found.has(host.device)) found.set(host.device, host.address);
     return [...found].slice(0, FEED_HOSTS).map(([device, address]) => ({ device, address }));
   }
 
@@ -1390,10 +1407,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!Object.keys(body).length) throw invalid("Say which preference changes.");
       const found = await notifyConfigs();
       const preferences = parseNotificationPreferences(body, newestPreferences(found));
-      if (!preferences) throw invalid("A preference is approvals, finished, failed or details, each true or false.");
+      if (!preferences) throw invalid("A preference is approvals, finished, failed, mentions or details, each true or false.");
       if (!found.length) throw new ApiError(409, "refused", "Your notification preferences are kept by your hosts, and none of them is reached now.");
       const at = new Date(now()).toISOString();
-      for (const item of found) await ownAsk(item.host, "notify-preferences", { preferences, at }).catch((error: unknown) => { if (!(error instanceof ApiError)) throw error; });
+      for (const item of found) await givePreferences(item.host, preferences, at).catch((error: unknown) => { if (!(error instanceof ApiError)) throw error; });
       notifyPreferences = { at: now(), preferences };
       return { preferences };
     },
@@ -1452,8 +1469,10 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           const kind = item?.kind as NotificationKind;
           if (typeof item?.id !== "string" || !(notificationKinds as readonly unknown[]).includes(kind) || typeof item.createdAt !== "string" || !notificationWanted(kind, preferences)) continue;
           const session = typeof item.session === "string" ? meshSessionName(item.session, host.device) : undefined;
-          const text = notificationText(kind, preferences.details, session ? { title: typeof item.title === "string" ? item.title : "", workspace: typeof item.workspace === "string" ? item.workspace : "" } : undefined);
-          notifications.push({ id: item.id, kind, ...text, ...(session ? { sessionId: session } : {}), createdAt: item.createdAt });
+          const room = kind === "mention" && typeof item.room === "string" && /^[A-Za-z0-9_-]{43}$/.test(item.room) ? item.room : undefined;
+          if (kind === "mention" && !room) continue;
+          const text = notificationText(kind, preferences.details, session || room ? { ...(typeof item.text === "string" ? { text: item.text } : {}), title: typeof item.title === "string" ? item.title : "", workspace: typeof item.workspace === "string" ? item.workspace : "" } : undefined);
+          notifications.push({ id: item.id, kind, ...text, ...(session ? { sessionId: session } : {}), ...(room ? { workspaceId: room } : {}), createdAt: item.createdAt });
           noted.delete(item.id);
           noted.set(item.id, host.device);
           if (noted.size > NOTED_MOST) noted.delete(noted.keys().next().value!);

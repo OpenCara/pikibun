@@ -152,12 +152,12 @@ async function show(notification: PikibunNotification): Promise<void> {
   const path = notificationPath(notification);
   if (inApp()) {
     const at = shownRoute();
-    if (untracked(lifecycle) === "active" && at.name === "session" && at.sessionId === notification.sessionId) return;
+    if (untracked(lifecycle) === "active" && ((at.name === "session" && at.sessionId === notification.sessionId) || (at.name === "room" && at.workspaceId === notification.workspaceId))) return;
     await Notifications.show({ id: `${notification.id} ${path.replace(/^\/#/, "#")}`, title: notification.title, body: notification.body });
     return;
   }
   await host.call("page.notifications.show", { id: notification.id, title: notification.title, body: notification.body,
-    path, sessionId: notification.sessionId ?? null });
+    path, sessionId: notification.sessionId ?? null, workspaceId: notification.workspaceId ?? null });
 }
 
 async function take(notifications: readonly FeedNotification[]): Promise<Set<string> | null> {

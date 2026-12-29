@@ -4,9 +4,9 @@ import { redactSecrets } from "./redaction.js";
 import { validAgentName } from "./workspace-agents.js";
 
 export const ROOM_HOME_SETTING = "room.home";
-export const roomLimits = Object.freeze({ text: 8_000, people: 20, threads: 5, page: 50, partMessages: 500, partBytes: 1024 * 1024, messages: 50_000 });
+export const roomLimits = Object.freeze({ text: 8_000, people: 20, threads: 5, page: 50, around: 10, found: 30, query: 200, partMessages: 500, partBytes: 1024 * 1024, messages: 50_000 });
 
-export const meshRoomActions = ["view", "entries", "message", "post", "edit", "delete", "thread"] as const;
+export const meshRoomActions = ["view", "entries", "message", "around", "search", "post", "edit", "delete", "thread"] as const;
 export type MeshRoomAction = (typeof meshRoomActions)[number];
 
 const MESSAGE_ID = /^[A-Za-z0-9_-]{22}$/;

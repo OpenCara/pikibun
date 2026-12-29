@@ -74,10 +74,14 @@ const hasPage = () => platform.os === "web" && host.available();
 export const pageAvailable = hasPage;
 
 export const pageRoute = signal<PageRoute>({ name: "home" });
+export const pageRead = signal(false);
 
 export function startPage(): void {
-  if (!hasPage()) return;
-  host.call<string>("page.route").then(hash => pageRoute.set(parseRoute(hash ?? "")), () => undefined);
+  if (!hasPage()) {
+    pageRead.set(true);
+    return;
+  }
+  host.call<string>("page.route").then(hash => pageRoute.set(parseRoute(hash ?? "")), () => undefined).finally(() => pageRead.set(true));
   void pageOrigin();
   host.on<string>("page.route", hash => pageRoute.set(parseRoute(hash ?? "")));
 }

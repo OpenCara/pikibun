@@ -54,6 +54,7 @@ interface PushPayload {
   origin?: string;
   path?: string;
   sessionId?: string;
+  workspaceId?: string;
   id?: string;
   kind?: string;
 }
@@ -164,9 +165,9 @@ scope.addEventListener("push", event => {
   const path = safePath(payload.path);
   event.waitUntil((async () => {
     const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const watching = Boolean(payload.sessionId) && windows.some(client => client.focused && client.visibilityState === "visible"
+    const watching = Boolean(payload.sessionId || payload.workspaceId) && windows.some(client => client.focused && client.visibilityState === "visible"
       && new URL(client.url).hash === path.slice(1));
-    const tag = payload.sessionId ? `session:${payload.sessionId}` : `pikibun:${payload.id}`;
+    const tag = payload.sessionId ? `session:${payload.sessionId}` : payload.workspaceId ? `room:${payload.workspaceId}` : `pikibun:${payload.id}`;
     await scope.registration.showNotification(payload.title, {
       body: payload.body,
       icon: "/favicon.svg",

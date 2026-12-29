@@ -27,6 +27,9 @@ the host that runs it, so that host tells them.
   (`ActivityReporter` in `apps/runner/src/activity.ts`), through `activityChanged` in the runner's config, which the
   mesh's runtime gives the host's `MeshSessions`.
 
+- **A mention is a fourth event**, of a room and not a session: the host that keeps a workspace's room tells each member
+  a message mentions, but not its author ([mentioning a person](rooms-and-agents.md#mentioning-a-person)).
+
 ## The feed
 
 The session's host keeps, for each person it told, what it told them: the event, the session, its title and its
@@ -91,6 +94,11 @@ that is reached; `GET /api/notifications/config` reads the newest from those it 
 that has an older choice. A host that was off has the older choice until an app next reads the config. The private
 preferences of [7c](mesh-preferences.md#a-persons-private-preferences), which go between a person's devices and into
 their backup, are built; these could move there (proposed).
+
+**The switch for mentions goes beside the others** (`mentions` next to `preferences`), in what a host answers and in what
+it is given. The others are parsed strictly: an app or a host from before mentions would refuse all of them for one it
+doesn't know, and an app would then show the defaults and save those. An older app that changes its own switches leaves
+this one as it was, and an older host is given the others without it.
 
 ## The phone apps
 
