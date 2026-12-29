@@ -1,5 +1,6 @@
 import { workspaceToolDefinition } from "./workspace-management.js";
 import { memoryToolDefinition } from "./workspace-memory.js";
+import { roomToolDefinition } from "./room-tool.js";
 import { sanitizeInputSchema, type InputSchema } from "./input-schema.js";
 
 export interface ProgramGrammar {
@@ -355,6 +356,7 @@ export const bundledToolDefinitions: readonly ToolDefinition[] = Object.freeze([
   },
   workspaceToolDefinition,
   memoryToolDefinition,
+  roomToolDefinition,
 ] satisfies readonly ToolDefinition[]);
 
 export function bundledToolDefinition(name: string): ToolDefinition | undefined {

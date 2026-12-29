@@ -154,6 +154,11 @@ export const pikiExtensions: readonly PikiExtensionInfo[] = Object.freeze([
     providers: [],
   },
   {
+    name: "room", source: "piki:room", title: "Workspace room", sessionTools: ["room"],
+    description: "The room tool: an agent reads what the workspace's members wrote in its room (the latest messages, those around one, or a search), when a task it was given there refers to something it doesn't say. It only reads, and does nothing in a workspace without a room.",
+    providers: [],
+  },
+  {
     name: "artifacts", source: "piki:artifacts", title: "Artifacts", sessionTools: ["publish_artifact"], optIn: true,
     description: "The publish_artifact tool: the agent publishes something people should look at (a report, a chart, a UI mock, a diagram) as a versioned HTML, SVG, Markdown or text artifact kept with the session, shown as a card in the transcript and in the session panel's Artifacts tab to whoever may read the session. HTML and SVG run sandboxed, with no network. New workspaces start with it; older ones add it here.",
     providers: [],

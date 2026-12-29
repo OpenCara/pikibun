@@ -109,7 +109,8 @@ import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
 import { HostRooms } from "./rooms.js";
-import { roomHome, RoomRefusal } from "../../../../packages/shared/src/workspace-room.js";
+import { parseRoomMessage, parseRoomPage, roomHome, RoomRefusal, type MeshRoomAction, type RoomMessage } from "../../../../packages/shared/src/workspace-room.js";
+import { ROOM_EXTENSION, roomToolAsk, roomToolLimits, roomToolMessage, type RoomToolMessage } from "../../../../packages/shared/src/room-tool.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
 import { agentActivityLimits, agentReachActions, type AgentActivity } from "../../../../packages/shared/src/mesh-agent-activity.js";
@@ -154,6 +155,7 @@ const ACROSS_MS = 60_000;
 const MEMORY_MS = 30_000;
 const WORKSPACE_SCHEDULES_MS = 30_000;
 const DATABASE_MS = 20_000;
+const ROOM_MS = 20_000;
 const COPY_MS = 24 * 3_600_000;
 const SCHEDULE_RETRY_MS = 5 * 60_000;
 const SCHEDULE_RETRY_FOR_MS = 60 * 60_000;
@@ -924,6 +926,47 @@ export class MeshSessions {
     return { action, status: request.status, resolved: done.resolved, pendingNotes: done.view.pendingNotes };
   }
 
+  async #roomTool(followed: Followed, request: Record<string, unknown>): Promise<unknown> {
+    const home = roomHome(followed.state.settings);
+    if (!home) throw new RunnerError(404, "This workspace has no room now. Nothing was read");
+    if (!extensionSwitchOn(ROOM_EXTENSION, workspaceExtensions(followed.state))) throw new RunnerError(403, "Reading the room is turned off in this workspace (piki:room). Its owners and admins turn it on under Settings → Workspaces → Extensions.");
+    if (typeof request.actorId !== "string" || !followed.state.roles[request.actorId]) throw new RunnerError(403, "Only a member's message reads a workspace's room");
+    const ask = roomToolAsk(request);
+    if (typeof ask === "string") throw new RunnerError(400, ask);
+    const me = await this.logs.me();
+    let answer: { status: number; body?: unknown };
+    if (home.host === this.logs.device) answer = await this.#roomAct(followed, me.person, ask.action, ask.body);
+    else {
+      const address = await this.#addressOf(home.host);
+      if (!address || !this.endpoint) throw new RunnerError(502, "The host that keeps this workspace's room can't be reached from here. The room can be read only while it is on");
+      try { answer = await this.endpoint.ask(address, { type: "room", person: me.person, workspace: followed.id, action: ask.action, body: true }, "session", { timeoutMs: ROOM_MS, body: ask.body }); }
+      catch (error) {
+        if (error instanceof MeshError) throw new RunnerError(error.status === 403 || error.status === 404 ? error.status : 502, `The host that keeps this workspace's room: ${plain(error.message, 300, "it couldn't be reached")}`);
+        throw error;
+      }
+    }
+    if (answer.status !== 200) throw new RunnerError(answer.status, plain((answer.body as { error?: unknown } | null)?.error, 600, "The room's host refused that"));
+    const names = new Map<string, string>();
+    const shown = async (message: RoomMessage, whole = false) => {
+      if (!names.has(message.author)) names.set(message.author, plain((await this.logs.store.user(message.author))?.settings.name, 60, "A member"));
+      return roomToolMessage(message, names.get(message.author)!, whole);
+    };
+    const all = async (list: readonly RoomMessage[]) => { const done: RoomToolMessage[] = []; for (const message of list) done.push(await shown(message)); return done; };
+    if (ask.action === "message") {
+      const said = answer.body as { message?: unknown; quoted?: unknown } | null;
+      const message = parseRoomMessage(said?.message);
+      if (!message) throw new RunnerError(502, "The room's host answered with something that isn't a message");
+      const answered = (Array.isArray(said?.quoted) ? said.quoted : []).flatMap(item => parseRoomMessage(item) ?? []);
+      return { message: await shown(message, true), ...(answered.length ? { answered: await all(answered) } : {}) };
+    }
+    const page = parseRoomPage(answer.body);
+    if (!page) throw new RunnerError(502, "The room's host answered with something that isn't a page of messages");
+    const list = ask.action === "view" || ask.action === "entries" ? page.messages.slice(-roomToolLimits.messages) : page.messages;
+    const here = new Set(list.map(message => message.id));
+    const answered = [...page.quoted, ...page.messages].filter(message => !here.has(message.id) && list.some(item => item.replyTo === message.id));
+    return { messages: await all(list), ...(answered.length ? { answered: await all(answered) } : {}), earlier: page.more || list.length < page.messages.length };
+  }
+
   async copyDatabases(): Promise<number> {
     if (!this.endpoint) return 0;
     let sent = 0;
@@ -1215,6 +1258,7 @@ export class MeshSessions {
     const servers = await this.#mcpServers(followed);
     const read = new Set(workspaceSources(followed.state).map(item => item.source.provider));
     const unread = documentKinds.filter(kind => !read.has(kind)).map(kind => ({ source: `piki:${kind}`, enabled: false, tools: "automatic" as const, settings: {} }));
+    if (!roomHome(followed.state.settings)) unread.push({ source: ROOM_EXTENSION, enabled: false, tools: "automatic", settings: {} });
     const own = await this.#ownMcpServers(followed);
     const members = Object.keys(followed.state.roles);
     const { person } = await this.logs.me();
@@ -1321,6 +1365,7 @@ export class MeshSessions {
       return this.#throughLender({ member: lent.offer.member, id: lent.source.id, name: lent.source.title }, followed, session, "source-read", item === null ? {} : { item });
     }
     if (route === "memory") return this.#memoryTool(session, followed, request);
+    if (route === "room") return this.#roomTool(followed, request);
     const args = request.arguments && typeof request.arguments === "object" && !Array.isArray(request.arguments) ? request.arguments as Record<string, unknown> : {};
     const own = ownMcpRoute(route);
     if (own) {
@@ -2022,24 +2067,34 @@ export class MeshSessions {
     await this.#enrolled(request.person, peer, asked);
     const followed = await this.#reached(request.workspace, request.person, peer);
     if (!followed?.state.roles[request.person]) throw new MeshError(404, NO_WORKSPACE);
+    const body = request.body ? await asked.body() : {};
+    const answer = await this.#roomAct(followed, request.person, request.action, body, () => this.#roomReaders.listed(asked.connection, peer, followed.id));
+    return { type: "session", ...answer };
+  }
+
+  async #roomAct(followed: Followed, person: string, action: MeshRoomAction, body: unknown, reading?: () => void): Promise<{ status: number; body: unknown }> {
     const { state } = followed;
     const { person: mine } = await this.logs.me();
-    const body = request.body ? await asked.body() : {};
     try {
       const home = roomHome(state.settings);
       if (!home) throw new RoomRefusal(404, "This workspace has no room: an owner or admin starts one");
       if (home.host !== this.logs.device) throw new RoomRefusal(409, "This host doesn't keep this workspace's room: another host does");
       if (!hostShared(state, mine, this.logs.device) && !this.#admin(state, mine)) throw new RoomRefusal(403, "This host keeps a room only where its person shares it with the workspace, or is an owner or admin of it");
-      this.#roomReaders.listed(asked.connection, peer, followed.id);
+      reading?.();
       const earlier: string[] = [];
       for (const log of (await this.#rooms.kept()).sort()) if (log !== followed.id && await this.#current(log) === followed.id) earlier.push(log);
-      const done = await this.#rooms.act(followed.id, request.action, body, { person: request.person, posts: startsSessions(state, request.person), manages: this.#admin(state, request.person), member: person => state.roles[person] !== undefined }, earlier);
+      const done = await this.#rooms.act(followed.id, action, body, { person, posts: startsSessions(state, person), manages: this.#admin(state, person), member: other => state.roles[other] !== undefined }, earlier);
       if (done.changed) this.#roomReaders.changed(followed.id);
-      return { type: "session", status: 200, body: done.answer };
+      if (done.changed && action === "post") {
+        const { message } = done.answer as { message: RoomMessage };
+        void this.notifications.mentioned({ people: message.people ?? [], author: person, text: message.text, workspace: plain(state.name, 100, "A workspace"), log: followed.id })
+          .catch(error => this.#failures.report(`The room of workspace ${followed.id}: telling the members a message mentions failed`, error));
+      }
+      return { status: 200, body: done.answer };
     } catch (error) {
-      if (error instanceof RoomRefusal) return { type: "session", status: error.status, body: { error: error.message } };
-      this.#failures.report(`The room of workspace ${followed.id}: ${request.action} failed`, error);
-      return { type: "session", status: 500, body: { error: "The host couldn't read or write the room. Its log says why" } };
+      if (error instanceof RoomRefusal) return { status: error.status, body: { error: error.message } };
+      this.#failures.report(`The room of workspace ${followed.id}: ${action} failed`, error);
+      return { status: 500, body: { error: "The host couldn't read or write the room. Its log says why" } };
     }
   }
 

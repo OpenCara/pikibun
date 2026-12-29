@@ -146,9 +146,9 @@ async function unsubscribePush() {
 
 function showNotification(args) {
   if (!page || typeof Notification === "undefined" || Notification.permission !== "granted") return false;
-  const { id, title, body, path, sessionId } = args ?? {};
+  const { id, title, body, path, sessionId, workspaceId } = args ?? {};
   if (typeof title !== "string" || typeof body !== "string" || typeof path !== "string" || !path.startsWith("/#/")) return false;
-  const watching = Boolean(sessionId) && document.visibilityState === "visible" && document.hasFocus() && location.hash === path.slice(1);
+  const watching = Boolean(sessionId || workspaceId) && document.visibilityState === "visible" && document.hasFocus() && location.hash === path.slice(1);
   if (watching) return false;
   const tag = typeof sessionId === "string" && sessionId ? `session:${sessionId}` : typeof id === "string" ? id : undefined;
   const shown = new Notification(title, { body, tag, icon: "/favicon.svg" });

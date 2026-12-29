@@ -145,7 +145,7 @@ test("what a session's activity tells of, in which words, and what a preference 
   assert.deepEqual(notificationText("finished", false, { title: "Fix the parser", workspace: "Team" }), { title: "Pikibun", body: "A session finished." });
   assert.deepEqual(notificationText("test", true), { title: "Pikibun", body: "Notifications work on this device." });
   assert.equal(notificationWanted("finished", { ...defaultNotificationPreferences, finished: false }), false);
-  assert.equal(notificationWanted("test", { approvals: false, finished: false, failed: false, details: false }), true);
+  assert.equal(notificationWanted("test", { approvals: false, finished: false, failed: false, mentions: false, details: false }), true);
   assert.deepEqual(parseNotificationPreferences({ finished: false }), { ...defaultNotificationPreferences, finished: false });
   assert.equal(parseNotificationPreferences({ finished: "no" }), null);
   assert.equal(parseNotificationPreferences({ sound: true }), null);
