@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, signedIn, view } from "./fixtures";
+import { openPart } from "./stage";
 
 const sizes: [string, { width?: number; height?: number }][] = [
   ["phone", {}],
@@ -33,37 +34,36 @@ describe("a session's panel", () => {
       const app = await open("../TestApp.tsx", { network: server({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, forgeAccess: access }, revision: "r1" } } }),
         storage: signedIn, platform: "ios" });
       await app.press("id:session-row-s1");
-      await app.waitFor("id:session-details");
-      await app.press("id:session-details");
+      await openPart(app, "details");
       await app.waitFor("id:session-forge-access");
       expect(app.texts().join(" ")).toContain(badge);
       app.dispose();
     }
     const plain = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios" });
     await plain.press("id:session-row-s1");
-    await plain.waitFor("id:session-details");
-    await plain.press("id:session-details");
+    await openPart(plain, "details");
     await plain.waitFor("id:panel-details");
     expect(plain.shows("id:session-forge-access")).toBe(false);
     plain.dispose();
   });
 });
 
-describe("a session's panel on iOS", () => {
+describe("a session's work on iOS", () => {
   for (const [name, size] of sizes) {
-    test(`opens from the session's header (${name})`, async () => {
+    test(`is a tab away, or beside the conversation where there is room (${name})`, async () => {
       const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "ios", ...size });
       await app.press("id:session-row-s1");
-      await app.waitFor("id:session-details");
-      await app.press("id:session-details");
-      await app.waitFor("id:session-panel");
+      await openPart(app, "details");
       await app.waitFor("id:panel-details");
-      expect(app.shows("id:session-panel-close")).toBe(true);
-      await app.press("id:session-panel-close");
-      await app.waitUntil(() => !app.shows("id:session-panel"));
-      await app.press("id:session-details");
-      await app.waitFor("id:panel-details");
-      await app.press("text:Files");
+      const beside = (size.width ?? 0) >= 1000;
+      expect(app.shows("id:composer-input")).toBe(beside);
+      expect(app.shows("id:stage-tab-chat")).toBe(!beside);
+      if (!beside) {
+        await app.press("id:stage-tab-chat");
+        await app.waitUntil(() => !app.shows("id:session-panel"));
+        expect(app.shows("id:composer-input")).toBe(true);
+      }
+      await openPart(app, "files");
       await app.waitFor("id:file-README.md");
     });
   }

@@ -210,7 +210,7 @@ describe("the chat box's slash commands", () => {
     await app.type("id:composer-input", "/session");
     await app.submit("id:composer-input");
     await app.waitFor("id:session-panel");
-    await app.press("id:session-panel-close");
+    await app.waitFor("id:panel-details");
     await app.type("id:composer-input", "/new");
     await app.submit("id:composer-input");
     await app.waitFor("id:new-work");

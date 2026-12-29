@@ -5,6 +5,7 @@ import { homedir } from "os";
 import nshProcess from "process";
 import { emptyFolder } from "../src/lib/media-files";
 import { host, ORIGIN, server, sessionRecord, signedIn, view, workspace } from "./fixtures";
+import { openPart } from "./stage";
 import { sharesOf } from "./harness/share";
 
 let copies = 0;
@@ -26,9 +27,7 @@ const bodyOf = (app: { requests(): { method: string; url: string; body?: string 
 async function openPanel(routes: Parameters<typeof server>[0] = {}, more: Partial<Parameters<typeof open>[1]> = {}) {
   const app = await open("../TestApp.tsx", { network: server(routes), storage: signedIn, platform: "macos", width: 1280, height: 820, ...more });
   await app.press("id:session-row-s1");
-  await app.waitFor("id:session-details");
-  await app.press("id:session-details");
-  await app.waitFor("id:session-panel");
+  await openPart(app, "details");
   return app;
 }
 
@@ -172,7 +171,7 @@ describe("a session's panel", () => {
 
   test("Files lists the worktree and previews a file", async () => {
     const app = await openPanel();
-    await app.press("text:Files");
+    await openPart(app, "files");
     await app.waitFor("id:file-README.md");
     await app.press("id:file-README.md");
     await app.waitFor("id:file-text");
@@ -201,7 +200,7 @@ describe("a session's panel", () => {
 
     const shown = await openPanel({ ...files,
       [`POST ${ORIGIN}/api/sessions/s1/media`]: () => ({ body: { media: { url: held(pixel, "image/png"), path: "photo.png", kind: "image", mimeType: "image/png" } } }) });
-    await shown.press("text:Files");
+    await openPart(shown, "files");
     await shown.waitFor("id:file-photo.png");
     await shown.press("id:file-photo.png");
     await shown.waitFor("label:Show image at actual size");
@@ -224,7 +223,7 @@ describe("a session's panel", () => {
 
     const refused = await openPanel({ ...files,
       [`POST ${ORIGIN}/api/sessions/s1/media`]: { status: 413, body: { error: "This file is 12 MB: this host previews files up to 10 MB from a session's worktree. Its owner can raise that in the host's settings." } } });
-    await refused.press("text:Files");
+    await openPart(refused, "files");
     await refused.waitFor("id:file-photo.png");
     await refused.press("id:file-photo.png");
     await refused.waitFor("text:Can't preview this image");
@@ -234,7 +233,7 @@ describe("a session's panel", () => {
     const small = await openPanel({ ...files,
       [`GET ${ORIGIN}/api/sessions/s1/files?path=photo.png`]: { body: { files: { type: "file", path: "photo.png", size: 1536 * 1024, truncated: true, binary: true } } },
       [`POST ${ORIGIN}/api/sessions/s1/media`]: { status: 413, body: { error: "This file is 1.5 MB: this host previews files up to 1 MB from a session's worktree. Its owner can raise that in the host's settings." } } });
-    await small.press("text:Files");
+    await openPart(small, "files");
     await small.waitFor("id:file-photo.png");
     await small.press("id:file-photo.png");
     await small.waitFor("text:Can't preview this image");
@@ -246,7 +245,7 @@ describe("a session's panel", () => {
     const played = await openPanel({ ...files,
       [`POST ${ORIGIN}/api/sessions/s1/media`]: { body: { media: { url: held(clip, "video/mp4"), path: "clip.mp4", kind: "video", mimeType: "video/mp4" } } } },
       { modules: { "fs/promises": writes(written), process: { "default.dataDir": "/data/pikibun" } } });
-    await played.press("text:Files");
+    await openPart(played, "files");
     await played.waitFor("id:file-clip.mp4");
     await played.press("id:file-clip.mp4");
     await played.waitFor("text:This app isn't allowed to load this video.");
@@ -278,7 +277,7 @@ describe("a session's panel", () => {
       },
       [`POST ${ORIGIN}/api/sessions/s1/media/release`]: (request: { body?: string | null }) => { released.push(JSON.parse(request.body ?? "{}").url); return { body: { ok: true } }; },
     }, { modules: { "fs/promises": writes(written, ["data.bin"]), os: { homedir: "/Users/ada" }, process: { "default.dataDir": "/data/pikibun" } } });
-    await app.press("text:Files");
+    await openPart(app, "files");
     await app.waitFor("id:file-notes.txt");
     await app.press("id:file-notes.txt");
     await app.waitFor("id:file-actions");
@@ -310,13 +309,13 @@ describe("a session's panel", () => {
 
   test("Browser says when the agent hasn't used it", async () => {
     const app = await openPanel();
-    await app.press("text:Browser");
+    await openPart(app, "browser");
     await app.waitFor("text:No browser calls yet");
   });
 
   test("Schedules creates a scheduled prompt", async () => {
     const app = await openPanel();
-    await app.press("text:Schedules");
+    await openPart(app, "schedules");
     await app.waitFor("id:schedule-new");
     await app.press("id:schedule-new");
     await app.type("id:schedule-content", "Run the tests");
@@ -334,7 +333,7 @@ describe("a session's panel", () => {
         content: "# Shipped\n\nThe login fix.\n\n<script>alert(1)</script>\n\n![tracker](https://tracker.example/pixel.png)" } } },
       [`GET ${ORIGIN}/api/sessions/s1/artifacts?name=notes&version=1`]: { body: { artifact: { name: "notes", ...info, version: 1, kind: "text", title: "Draft", content: "plain draft text" } } },
     });
-    await app.press("text:Artifacts");
+    await openPart(app, "artifacts");
     await app.waitFor("id:artifact-notes");
     await app.press("id:artifact-notes");
     await app.waitFor("text:Version 2 of 2");
@@ -729,11 +728,11 @@ describe("a session's panel", () => {
 
   test("Artifacts says when there are none, and when the host is too old to show them", async () => {
     const none = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/artifacts`]: { body: { artifacts: [] } } });
-    await none.press("text:Artifacts");
+    await openPart(none, "artifacts");
     await none.waitFor("text:No artifacts yet");
     none.dispose();
     const old = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/artifacts`]: { status: 409, body: { error: "This session's host can't show artifacts yet. Its owner can update the pikibun connector there.", code: "artifacts_unsupported" } } });
-    await old.press("text:Artifacts");
+    await openPart(old, "artifacts");
     await old.waitFor("text:This session's host can't show artifacts yet. Its owner can update the pikibun connector there.");
   });
 
@@ -742,7 +741,7 @@ describe("a session's panel", () => {
     const tunnel = { url: link, access: "link", startedBy: "u1", startedAt: "2026-11-22T09:00:00.000Z", expiresAt: "2026-11-22T13:00:00.000Z",
       command: "python3 desktop.py", port: 6080, connected: true };
     const app = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, tunnel }, revision: "r1" } } });
-    await app.press("text:App");
+    await openPart(app, "app");
     await app.waitFor("id:app-frame");
     expect(app.shows("text:quiet-river.trycloudflare.com")).toBe(true);
     expect(app.shows("text:Online")).toBe(true);
@@ -751,19 +750,19 @@ describe("a session's panel", () => {
     expect(app.openedUrls()).toContain(link);
     await app.press("id:app-reload");
     await app.waitFor("id:app-frame");
-    await app.press("id:app-expand");
-    await app.waitFor("label:Back to the side panel");
+    await app.press("id:stage-expand");
+    await app.waitFor("label:Show the conversation");
     expect(app.shows("text:python3 desktop.py on port 6080, in the session's sandbox. Anyone with its link can use it too.")).toBe(false);
     app.dispose();
 
     const elsewhere = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, tunnel: { ...tunnel, url: "https://evil.example/?pikibun_tunnel=x" } }, revision: "r1" } } });
-    await elsewhere.press("text:App");
+    await openPart(elsewhere, "app");
     await elsewhere.waitFor("id:app-unavailable");
     expect(elsewhere.shows("id:app-frame")).toBe(false);
     elsewhere.dispose();
 
     const none = await openPanel();
-    await none.press("text:App");
+    await openPart(none, "app");
     await none.waitFor("text:Nothing online");
     expect(none.shows("id:app-frame")).toBe(false);
   });
@@ -780,7 +779,7 @@ describe("a session's panel", () => {
     expect(app.shows("text:Public address")).toBe(false);
     expect(app.shows("label:Open")).toBe(false);
     expect(app.shows("label:Stop")).toBe(false);
-    await app.press("text:App");
+    await openPart(app, "app");
     await app.waitFor("text:App unavailable");
     expect(app.shows("id:app-frame")).toBe(false);
     expect(app.shows("id:app-open")).toBe(false);
@@ -788,7 +787,7 @@ describe("a session's panel", () => {
     app.dispose();
 
     const idle = await openPanel(reader);
-    await idle.press("text:App");
+    await openPart(idle, "app");
     await idle.waitFor("text:App unavailable");
     expect(idle.shows("text:Nothing online")).toBe(false);
     idle.dispose();
@@ -801,7 +800,7 @@ describe("a session's panel", () => {
     writer.dispose();
 
     const withheld = await openPanel({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, tunnel }, revision: "r1" } } });
-    await withheld.press("text:App");
+    await openPart(withheld, "app");
     await withheld.waitFor("text:App unavailable");
     expect(withheld.shows("id:app-frame")).toBe(false);
     withheld.dispose();
@@ -821,7 +820,7 @@ describe("a session's panel", () => {
       [`GET ${ORIGIN}/api/sessions/s1/schedules`]: { body: { schedules: [schedule], canManage: true, canCreate: true, models, childModels: true } },
       [`PATCH ${ORIGIN}/api/sessions/s1/schedules/sc1`]: { body: { schedule } },
     });
-    await app.press("text:Schedules");
+    await openPart(app, "schedules");
     await app.waitFor("id:schedules-made-here");
     await app.waitFor("id:schedule-sc1");
     expect(app.texts().join(" ")).toContain("on Claude Opus, High reasoning");
@@ -839,7 +838,7 @@ describe("a session's panel", () => {
 
   test("Schedules offers no choice of where a run goes: a new session each run is the workspace's", async () => {
     const app = await openPanel();
-    await app.press("text:Schedules");
+    await openPart(app, "schedules");
     await app.waitFor("id:schedule-new");
     await app.press("id:schedule-new");
     await app.waitFor("id:schedule-content");
@@ -849,7 +848,7 @@ describe("a session's panel", () => {
 
   test("Activity shows the audit log", async () => {
     const app = await openPanel();
-    await app.press("text:Activity");
+    await openPart(app, "activity");
     await app.waitFor("text:session.create");
   });
 });

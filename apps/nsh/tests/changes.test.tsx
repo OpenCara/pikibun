@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, sessionRecord, signedIn } from "./fixtures";
+import { openPart } from "./stage";
 
 const head = "c".repeat(40);
 const first = "e".repeat(40);
@@ -33,10 +34,7 @@ function routes(extra: Parameters<typeof server>[0] = {}) {
 async function openChanges(extra: Parameters<typeof server>[0] = {}, size: { width: number; height: number } = { width: 1280, height: 820 }) {
   const app = await open("../TestApp.tsx", { network: routes(extra), storage: signedIn, platform: "macos", ...size });
   await app.press("id:session-row-s1");
-  await app.waitFor("id:session-details");
-  await app.press("id:session-details");
-  await app.waitFor("id:session-panel");
-  await app.press("text:Changes");
+  await openPart(app, "changes");
   await app.waitFor("id:panel-changes");
   return app;
 }
@@ -108,13 +106,13 @@ describe("the Changes tab of a session's panel", () => {
 
   test("expands to the full window, the files beside a side-by-side diff, and comes back", async () => {
     const app = await openChanges();
-    await app.waitFor("id:changes-expand");
-    await app.press("id:changes-expand");
+    await app.waitFor("id:stage-expand");
+    await app.press("id:stage-expand");
     await app.waitFor("id:changes-full");
     await app.waitFor("id:review-diff");
     expect(app.shows("id:review-tree")).toBe(true);
     expect(app.shows("id:review-revisions")).toBe(true);
-    await app.press("id:review-diff-expand");
+    await app.press("id:stage-expand");
     await app.waitUntil(() => !app.shows("id:changes-full"));
     expect(app.shows("id:review-diff")).toBe(true);
   });

@@ -1,4 +1,4 @@
-import { ORIGIN, server, sessionRecord, workspace } from "./fixtures";
+import { ORIGIN, server, sessionRecord, view, workspace } from "./fixtures";
 
 const now = Date.now();
 export const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -18,5 +18,25 @@ export const everything = (more: Record<string, unknown> = {}) => server({
   [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "The test **races** the cookie. I fixed it in `auth.ts`." } },
   [`GET ${ORIGIN}/api/sessions/s5/reply?at=*`]: { body: { text: null } },
   [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [mention], requests: [request], offers: [offer] } },
+  ...more,
+});
+
+const head = "c".repeat(40);
+const patch = (lines: readonly string[]) => `@@ -1,${lines.filter(line => !line.startsWith("+")).length} +1,${lines.filter(line => !line.startsWith("-")).length} @@\n${lines.join("\n")}`;
+const changes = {
+  repositories: [{ directory: "app", branch: "fix-login", head }], directory: "app", commit: null, additions: 5, deletions: 1,
+  commits: [{ sha: head, message: "Wait for the redirect", author: "Ada", date: ago(100), unpushed: true }],
+  files: [
+    { path: "src/auth/login.ts", status: "modified", additions: 2, deletions: 1, patch: patch([" import { get } from \"./http\";", " ", "-const user = get(\"/api/me\");", "+await redirected();", "+const user = get(\"/api/me\");", " export { user };"]) },
+    { path: "src/auth/redirect.ts", status: "added", additions: 1, deletions: 0, patch: patch(["+export const redirected = () => wait(\"/home\");"]) },
+    { path: "tests/login.test.ts", status: "added", additions: 2, deletions: 0, patch: patch(["+test(\"logs in\", () => {});", "+export {};"]) },
+  ],
+};
+const { pullRequest: _pull, ...unopened } = done;
+export const atWork = (more: Record<string, unknown> = {}) => everything({
+  [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [unopened, asks, failed, working, theirs] } },
+  [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...unopened, viewable: true } } },
+  [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...view, approvals: [], busy: false, queue: [], activity: "done", stoppable: false }, revision: "r1" } },
+  [`GET ${ORIGIN}/api/sessions/s1/changes*`]: { body: { changes } },
   ...more,
 });

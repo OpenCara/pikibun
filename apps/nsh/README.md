@@ -59,7 +59,7 @@ needs a decision stand out:
 
 - **Layout**: wider windows have a sidebar of the sessions (**Work**, with how much waits for you, a search, every session by workspace, and at its foot the
   person and settings) beside the main pane, whose toolbar at its top left has **New
-  session**, **All sessions** and **Commands**, over the home and at the start of a session's header; with no session
+  session**, **All sessions** and **Commands**, over **Work**; a session is a page of its own, without the sidebar. With none
   open, the main pane is **Work** (`src/screens/Work.tsx`): the chat box that starts a session, then what waits for you
   from every workspace, what agents work on, and what rests ([why](../../docs/design/redesign.md#built-step-2-work)). In the box what the first message runs with (model, reasoning, access), under it one quiet row of where
   the session lives (workspace, host, sandbox, visibility), and alerts only when something needs a decision. Phones
@@ -71,19 +71,21 @@ needs a decision stand out:
   ([why](../../docs/design/app-layout.md#settings)). Ctrl/⌘ , opens them.
 - **Session**: a header with where the session lives and runs and its connection; the transcript in one readable column,
   user messages as bubbles, the agent's replies as Markdown, each tool call one quiet line that opens to its exact text;
-  the chat box's pickers (shared or side ask, model, reasoning, access)
+  the chat box's pickers (model, reasoning, access) and **Ask aside**
   along its bottom edge: on a phone one line of them, tighter, that scrolls sideways where it doesn't fit, and any hint
   but "Runs as … (you)" on a line under it; a `/` typed first lists its
   [slash commands](../../docs/sessions.md#slash-commands) inside the box, above the text. On macOS and Linux, typing
   while the transcript or a button has the keyboard goes into the chat box (NSH's `captureKeys="text"`), except while a
-  sudo prompt shows: NSH moves the typing into the first input it finds, which would be the prompt's password field. Details (owner, host, visibility, ID) are in the session's panel.
+  sudo prompt shows: NSH moves the typing into the first input it finds, which would be the prompt's password field. Beside it is the
+  work (`src/session-panel`): four tabs, whose state is `stage.ts`, always mounted so that a file stays open while the
+  conversation is read; under 1,000 points both share one row of tabs.
 - **Commands**: the [command palette](../../docs/sessions.md#command-palette) (Ctrl/⌘ K, Ctrl/⌘ O for Switch session…,
   Ctrl/⌘ Shift O for New session, the main toolbar's button) lists every action by name, and opens a session's ID or
   link pasted into it. Screens contribute their commands as data to one
   registry (`src/lib/commands.ts`, `useCommands`) while they are in front, and `src/components/CommandPalette.tsx`
   draws them all: a dialog on wider windows, a sheet on phones, with choices and a line of text asked in the same box.
   The matcher is `packages/client/src/command-palette.ts`; see [the design](../../docs/design/command-palette.md).
-- **Review**: the panel's Review tab (`src/session-panel/Review.tsx`) is drawn after JetBrains IDEA's pull request
+- **Review**: **Changes → Pull request** (`src/session-panel/Review.tsx`) is drawn after JetBrains IDEA's pull request
   window, which the React client had no counterpart of: the title, branches and state, then the changed files in NSH's
   `Tree`, grouped by directory and coloured as IDEA colours file statuses (blue modified, green added, grey deleted,
   teal renamed), and a file's diff in NSH's `DiffView`, from the hunks GitHub gives, in IDEA's diff colours (green for

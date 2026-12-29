@@ -24,11 +24,11 @@ describe("the command palette", () => {
     const app = await desktop();
     await app.keyboard.press("mod+k");
     await app.waitFor("id:command-palette");
-    for (const id of ["session-rename", "session-archive", "session-copy-id", "panel-open", "sharing-copy-link"]) {
+    for (const id of ["session-rename", "session-archive", "session-copy-id", "panel-details", "sharing-copy-link"]) {
       expect(app.shows(`id:palette-command-${id}`)).toBe(true);
     }
     expect(app.texts()).toContain("Session");
-    expect(app.texts()).toContain("Panel");
+    expect(app.texts()).toContain("The work");
     expect(app.texts()).toContain("Sharing");
     expect(app.shows("id:palette-command-new-session")).toBe(false);
     await app.scroll("id:palette-rows", 2000);

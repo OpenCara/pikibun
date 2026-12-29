@@ -47,10 +47,12 @@ describe("side asks in the session list", () => {
     expect(app.shows("text:Node's own test runner.")).toBe(false);
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(false);
 
+    await app.press("id:header-back");
     await app.press("id:side-ask-row-s1-6");
     await app.waitFor("text:Node's own test runner.");
     expect(app.shows("text:Yes: await the login response before reading it.")).toBe(false);
 
+    await app.press("id:header-back");
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
     expect(app.shows("text:Node's own test runner.")).toBe(false);

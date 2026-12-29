@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { parseRoute, routeHash, sessionIdIn } from "../src/lib/page";
 import { ORIGIN, server, signedIn } from "./fixtures";
+import { openPart } from "./stage";
 
 describe("the web app's addresses", () => {
   test("each route reads back from its address, as links people already have point", () => {
@@ -192,11 +193,9 @@ describe("on a device", () => {
   test("a session's panel opens from its header, one tab at a time", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
-    await app.waitFor("id:session-details");
-    await app.press("id:session-details");
-    await app.waitFor("id:session-panel");
+    await openPart(app, "details");
     await app.waitFor("id:panel-overview");
-    await app.press("text:Files");
+    await openPart(app, "files");
     await app.waitFor("id:panel-files");
   });
 });

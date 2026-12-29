@@ -333,7 +333,7 @@ export function SessionView(props: {
       <View style={{ flex: 1, backgroundColor: palette().background }}>
         <If when={!beside() && live.session()}><StageTabs stage={stage} chat /></If>
         <View style={{ flex: 1 }}>
-        <View testID="session-talk" style={{ flex: 1, marginRight: beside() ? stageWidth() : 0, display: working() || full() ? "none" : "flex" }}>
+        <View testID="session-talk" style={{ flex: 1, marginRight: beside() ? stageWidth() : 0, ...(working() || full() ? { display: "none" as const } : {}) }}>
         <If when={compact() && live.session()}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 6, borderBottomWidth: 1, borderColor: palette().border }}>
             <Badge testID="session-connection" tone={badge().tone} dot={badge().dot}>{badge().text}</Badge>
@@ -391,7 +391,7 @@ export function SessionView(props: {
         </If>
         </View>
         <If when={seen() && live.session()}>
-          <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", display: beside() || working() ? "flex" : "none",
+          <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", ...(beside() || working() ? {} : { display: "none" as const }),
             backgroundColor: palette().background, borderLeftWidth: beside() && !full() ? 1 : 0, borderColor: palette().border }}>
             <If when={beside()}><StageTabs stage={stage} expandable /></If>
             <SessionStage stage={stage} askToMerge={askToMerge()} sessionId={props.id} session={live.session} view={live.view} refresh={() => { live.refresh(); data.refreshSessions(); }} go={props.go}
