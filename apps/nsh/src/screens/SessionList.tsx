@@ -1,4 +1,4 @@
-import { cleanup, computed, createAnimatedValue, effect, List, signal, Text, untracked, View, type AnimatedValue, type PanEvent, type ViewRef } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, List, signal, Text, untracked, View, type AnimatedValue, type JSX, type PanEvent, type ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
 import { canCreateSessions, errorMessage, managesSession, nestSessions, pullRequestStateLabels, sessionStatus, type SessionRecord, type SideAskSummary } from "../shared";
@@ -66,7 +66,7 @@ export function matchesSession(item: Pick<SessionRecord, "title" | "ownerName">,
 export function SessionList(props: {
   selectedId?: string | null; onOpen: (id: string) => void; onNew: () => void; compact?: boolean;
   onNewIn?: (workspaceId: string) => void; onWorkspaceSettings?: (workspaceId: string) => void; onNewWorkspace?: () => void;
-  roomId?: string | null; onRoom?: (workspaceId: string) => void;
+  roomId?: string | null; onRoom?: (workspaceId: string) => void; lead?: (menu: SessionMenu) => JSX.Element;
 }) {
   const data = useAppData();
   const menu = createSessionMenu();
@@ -257,6 +257,7 @@ export function SessionList(props: {
         contentStyle={{ paddingBottom: 16 }} onScrollDragStart={() => { if (untracked(swiped)) swiped.set(null); }}
         header={() => (
           <View style={{ gap: 8, paddingHorizontal: inset(), paddingTop: 4, paddingBottom: 8 }}>
+            {props.lead?.(menu)}
             <SearchField compact={props.compact} value={query()} onChange={value => query.set(value)} placeholder="Search sessions"
               label="Search sessions by title or owner" testID="session-search" />
             <If when={data.sessionsError()}>

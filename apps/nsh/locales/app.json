@@ -2,6 +2,7 @@
   "_version": 2,
 
   "nav.new_session": { "en": "New session", "zh": "新建会话", "zh-Hant": "新增工作階段", "ja": "新しいセッション", "ko": "새 세션" },
+  "nav.work": { "en": "Work", "zh": "工作", "zh-Hant": "工作", "ja": "ワーク", "ko": "작업" },
   "nav.sessions": { "en": "Sessions", "zh": "会话", "zh-Hant": "工作階段", "ja": "セッション", "ko": "세션" },
   "nav.all_sessions": { "en": "All sessions", "zh": "所有会话", "zh-Hant": "所有工作階段", "ja": "すべてのセッション", "ko": "모든 세션" },
   "nav.open_session": { "en": "Open a session", "zh": "打开会话", "zh-Hant": "開啟工作階段", "ja": "セッションを開く", "ko": "세션 열기" },

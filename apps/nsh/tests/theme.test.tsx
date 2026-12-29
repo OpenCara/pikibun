@@ -40,6 +40,7 @@ describe("the light and dark themes", () => {
       expect(contrast(colors["accent-foreground"], colors.accent) >= 4.5).toBe(true);
       expect(contrast(colors["accent-foreground"], colors["accent-hover"]) >= 4.5).toBe(true);
       expect(contrast(colors.background, colors["status-danger"]) >= 4.5).toBe(true);
+      expect(contrast(paletteOf(themes[name]).onTurn, colors.turn) >= 4.5).toBe(true);
       expect(colors.surface3 !== colors.background).toBe(true);
     });
   }

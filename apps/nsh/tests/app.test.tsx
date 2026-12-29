@@ -274,7 +274,7 @@ describe("on a phone", () => {
 describe("on a desktop", () => {
   test("shows the list and the open session side by side", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     expect(app.shows("id:new-start")).toBe(true);
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
@@ -316,16 +316,16 @@ describe("on a desktop", () => {
 
   test("starts a session from the home beside the sidebar, opens it there, and goes back home for another", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     await app.type("id:new-message", "Add a dark mode");
     await app.waitUntil(() => app.enabled("id:new-start"));
     await app.press("id:new-start");
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions`)).toMatchObject({ workspaceId: "w1", title: "Add a dark mode" });
-    await app.waitUntil(() => !app.shows("text:What should we work on?"));
+    await app.waitUntil(() => !app.shows("id:new-work"));
     expect(app.shows("id:session-row-s1")).toBe(true);
     await app.press("id:new-session");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     expect(app.value("id:new-message")).toBe("");
   });
 
@@ -370,7 +370,7 @@ describe("on a desktop", () => {
     await app.press("id:header-back");
     await app.waitFor("id:session-header");
     await app.press("id:new-session");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     await app.waitFor("id:home-toolbar");
   });
 
@@ -379,14 +379,14 @@ describe("on a desktop", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.keyboard.press("mod+shift+o");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-sidebar");
   });
 
   test("keeps its layout through an appearance change", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1280, height: 820 });
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.setColorScheme("dark");

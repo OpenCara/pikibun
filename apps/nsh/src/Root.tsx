@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, keymap, safeArea, setTheme, signal, Storage, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, safeArea, setTheme, signal, Text, untracked, View, windowSize } from "nsh";
 import { createNavStack, NavPage, NavStack } from "nsh/base";
 import { t } from "nsh/i18n";
 import "./font-files";
@@ -11,8 +11,8 @@ import { CommandsContext, createCommandRegistry, type AppCommand, type CommandRe
 import { auth, restore, session } from "./lib/auth";
 import { followNetwork } from "./lib/mesh";
 import { createNotificationDelivery } from "./lib/notifications";
-import { newSessionDraftId, readDraft } from "./lib/drafts";
-import { pageRead, pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
+import { createWork, useWork, WorkContext } from "./lib/work";
+import { pageRoute, sessionIdIn, showRoute, startPage, type PageRoute } from "./lib/page";
 import { firstTab, isTabOf, revealSetting, shownTab, showTab } from "./lib/settings-tabs";
 import { JoinWorkspace } from "./screens/JoinWorkspace";
 import { NewSessionForm } from "./screens/NewSession";
@@ -22,6 +22,7 @@ import { Room } from "./screens/Room";
 import { SessionList } from "./screens/SessionList";
 import { Sessions } from "./screens/Sessions";
 import { SessionView } from "./screens/SessionView";
+import { Work, YourTurnLead } from "./screens/Work";
 import { Enrol, madeRecoveryCode, RecoveryCode, RecoveryReminder } from "./screens/Enrol";
 import { applyStoredLanguage } from "./lib/language";
 import { appearanceAppliers, applyStoredAppearance } from "./settings/Appearance";
@@ -31,11 +32,10 @@ import { resumeThisComputer } from "./lib/this-computer";
 import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
 import { canCreateSessions, shortId, type PaletteSession } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
-import { componentTheme, layout, palette, themePreference } from "./theme";
+import { componentTheme, layout, palette, text, themePreference, weight } from "./theme";
 import { Logo } from "./logo";
-import { IconButton, IdentityBadge, Loading, NavItem } from "./ui";
+import { IconButton, IdentityBadge, Loading, NavItem, TurnCount } from "./ui";
 
-const LAST_WORKSPACE_KEY = "pikibun.lastWorkspace";
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
 const SETTINGS_KEY = "mod+,";
@@ -82,10 +82,11 @@ export function Root() {
 
 function Shell() {
   const data = createAppData();
+  const work = createWork(data);
   createNotificationDelivery(untracked(session).user.id);
   followPreferences({
-    current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null, translation: () => untracked(translationPreference) },
-    apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value), translation: value => translationPreference.set(value ?? null) },
+    current: { ...appearanceAppliers.current, chat: () => untracked(data.lastChat) ?? null, translation: () => untracked(translationPreference), aside: () => untracked(work.aside) },
+    apply: { ...appearanceAppliers.apply, chat: value => data.followChat(value), translation: value => translationPreference.set(value ?? null), aside: value => work.followAside(value) },
     pushed: ["theme", "language"],
   });
   cleanup(() => translationPreference.set(null));
@@ -234,30 +235,6 @@ function Shell() {
     });
   });
 
-  let placed: string | undefined;
-  effect(() => {
-    const top = nav.routes().at(-1);
-    const shown = selected() ?? (top?.name === "session" ? top.id : null);
-    const place = room() ?? (top?.name === "room" ? top.workspaceId : shown ? data.sessions().find(item => item.id === shown)?.workspaceId : undefined);
-    if (!place || place === placed) return;
-    placed = place;
-    Storage.setItem(LAST_WORKSPACE_KEY, place).catch(() => undefined);
-  });
-  const last = signal<string | null | undefined>(undefined);
-  Storage.getItem(LAST_WORKSPACE_KEY).then(value => last.set(value ?? null), () => last.set(null));
-  let begun = false;
-  effect(() => {
-    const asked = last();
-    const workspaces = data.workspaces();
-    if (begun || asked === undefined || !pageRead() || data.workspacesLoading() || !windowSize().width) return;
-    begun = true;
-    untracked(() => {
-      if (!wide() || nav.routes().length > 1 || selected() || room() || homeKey() || pageRoute().name !== "home" || workspaces.some(item => readDraft(newSessionDraftId(item.id)))) return;
-      const first = workspaces.find(item => item.id === asked) ?? workspaces.find(item => !item.personal && !item.hidden);
-      if (first?.room) openRoom(first.id);
-    });
-  });
-
   const currentSession = () => {
     const top = nav.routes().at(-1);
     if (wide()) return nav.routes().length === 1 ? selected() : null;
@@ -282,8 +259,9 @@ function Shell() {
     else nav.push({ name: "open", id });
   }
   const allSessions = () => go({ name: "sessions" });
+  const openWork = () => go({ name: "home" });
   commands.contribute(() => shellCommands({ data, current: currentSession(), startNew, openSession: openFromPalette, openSettings,
-    allSessions, openById, newWorkspace: () => creatingWorkspace.set(true) }));
+    openWork, allSessions, openById, newWorkspace: () => creatingWorkspace.set(true) }));
   bindCommandKeys(commands);
 
   const back = () => nav.pop();
@@ -302,6 +280,7 @@ function Shell() {
 
   return (
     <AppDataContext.Provider value={data}>
+      <WorkContext.Provider value={work}>
       <CommandsContext.Provider value={commands}>
       <NavStack state={nav} style={{ flex: 1 }} testID="nav">
         {route => {
@@ -310,18 +289,18 @@ function Shell() {
               return (
                 <If when={wide()}
                   else={
-                    <Page title={t("nav.sessions")} leading={drawsHeaders ? <Logo size={22} /> : settingsButton()} actions={drawsHeaders ? <>{listActions()}{settingsButton()}</> : listActions()}>
+                    <Page title={t("nav.work")} leading={drawsHeaders ? <Logo size={22} /> : settingsButton()} actions={drawsHeaders ? <>{listActions()}{settingsButton()}</> : listActions()}>
                       <View style={{ flex: 1 }}>
                         <HomeUpdate style={{ paddingHorizontal: 16, paddingTop: 12 }} />
                         <RecoveryReminder style={{ paddingHorizontal: 16, paddingTop: 12 }} />
                         <SessionList onOpen={openSession} onNew={() => startNew()} onNewIn={startNew} onRoom={openRoom} onWorkspaceSettings={workspaceSettings}
-                          onNewWorkspace={() => creatingWorkspace.set(true)} />
+                          onNewWorkspace={() => creatingWorkspace.set(true)} lead={menu => <YourTurnLead menu={menu} openSession={openSession} openRoom={openRoom} go={go} />} />
                       </View>
                     </Page>
                   }>
                   <NavPage title="Pikibun" headerVisible={false} header={drawsHeaders ? <View /> : undefined} style={pageStyle()}>
                     <View style={{ flex: 1, flexDirection: "row" }}>
-                      <Sidebar selectedId={selected()} roomId={room()} onRoom={openRoom} onOpen={openSession} onNew={() => startNew()} onSettings={section => openSettings(section)}
+                      <Sidebar selectedId={selected()} roomId={room()} onWork={openWork} onRoom={openRoom} onOpen={openSession} onNew={() => startNew()} onSettings={section => openSettings(section)}
                         onNewIn={startNew} onWorkspaceSettings={workspaceSettings} onNewWorkspace={() => creatingWorkspace.set(true)} />
                       <View style={{ flex: 1, paddingTop: headerInPage ? safeArea().top : 0, backgroundColor: palette().background }}>
                         <If when={selected()}
@@ -330,14 +309,17 @@ function Shell() {
                               else={
                             <>
                               <View testID="home-toolbar" desktop={{ windowDrag: true }}
-                                style={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingLeft: 16, paddingRight: 12 }}>
+                                style={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingLeft: 20, paddingRight: 12 }}>
+                                <Text role="header" style={{ flex: 1, fontSize: text.title, fontWeight: weight.semibold, color: palette().text }}>{t("nav.work")}</Text>
                                 {toolbar(true)}
                               </View>
-                              <HomeUpdate style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 20 }} />
-                              <RecoveryReminder style={{ width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 20, paddingTop: 20 }} />
-                              <Each of={[homeKey()]} key={value => String(value)}>
-                                {() => <NewSessionForm home workspaceId={untracked(homeWorkspace)} onStarted={openFromPage} go={go} />}
-                              </Each>
+                              <Work openSession={openSession} openRoom={openRoom} go={go} onAll={allSessions}
+                                notices={<><HomeUpdate /><RecoveryReminder /></>}
+                                compose={
+                                  <Each of={[homeKey()]} key={value => String(value)}>
+                                    {() => <NewSessionForm home workspaceId={untracked(homeWorkspace)} onStarted={openFromPage} go={go} />}
+                                  </Each>
+                                } />
                             </>
                               }>
                               {workspace => (
@@ -419,13 +401,14 @@ function Shell() {
       <CommandPalette registry={commands} sessions={paletteSessions} openSession={openFromPalette} openById={openById}
         onSearching={searching => data.searchArchived("palette", searching)} />
       </CommandsContext.Provider>
+      </WorkContext.Provider>
     </AppDataContext.Provider>
   );
 }
 
 function shellCommands(options: {
   data: ReturnType<typeof createAppData>; current: string | null; startNew: (workspaceId?: string) => void; openSession: (id: string) => void;
-  openSettings: (section?: string, id?: string) => void; allSessions: () => void; openById: (id: string) => void; newWorkspace: () => void;
+  openSettings: (section?: string, id?: string) => void; openWork: () => void; allSessions: () => void; openById: (id: string) => void; newWorkspace: () => void;
 }): AppCommand[] {
   const { data } = options;
   const workspaces = data.workspaces();
@@ -433,6 +416,7 @@ function shellCommands(options: {
   const workspaceName = (id: string) => workspaces.find(workspace => workspace.id === id)?.name;
   const sections = visibleSections().filter(section => section.id !== "workspaces");
   return [
+    { id: "work", title: t("nav.work"), group: t("nav.sessions"), scope: "global", icon: "list", keywords: ["home", "your turn", "waiting", "inbox"], run: options.openWork },
     { id: "new-session", title: t("nav.new_session"), group: t("nav.sessions"), scope: "global", icon: "plus", binding: NEW_SESSION_KEY, keywords: ["start", "create"],
       run: () => options.startNew() },
     ...(creatable.length > 1 ? [{
@@ -507,14 +491,16 @@ function MainToolbar(props: { home: boolean; onNew: () => void; onAll: () => voi
 }
 
 function Sidebar(props: {
-  selectedId: string | null; roomId: string | null; onRoom: (workspaceId: string) => void; onOpen: (id: string) => void; onNew: () => void; onSettings: (section?: string) => void;
+  selectedId: string | null; roomId: string | null; onWork: () => void; onRoom: (workspaceId: string) => void; onOpen: (id: string) => void; onNew: () => void; onSettings: (section?: string) => void;
   onNewIn: (workspaceId: string) => void; onWorkspaceSettings: (workspaceId: string) => void; onNewWorkspace: () => void;
 }) {
   const user = () => session().user;
+  const work = useWork();
   return (
     <View testID="sidebar" style={{ width: layout.sidebar, paddingTop: safeArea().top, backgroundColor: palette().sidebar, borderRightWidth: 1, borderColor: palette().border }}>
       <View desktop={{ windowDrag: true }} style={{ gap: 2, paddingTop: 12, paddingHorizontal: 8, paddingBottom: 4 }}>
         <NavItem label="Pikibun" strong leading={<Logo size={20} />} />
+        <NavItem testID="open-work" icon="list" label={t("nav.work")} active={!props.selectedId && !props.roomId} onPress={props.onWork} trailing={<TurnCount testID="work-count" count={work.count()} />} />
       </View>
       <SessionList compact selectedId={props.selectedId} roomId={props.roomId} onRoom={props.onRoom} onOpen={props.onOpen} onNew={props.onNew} onNewIn={props.onNewIn} onWorkspaceSettings={props.onWorkspaceSettings}
         onNewWorkspace={props.onNewWorkspace} />

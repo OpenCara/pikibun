@@ -978,14 +978,15 @@ An account service keeps one sealed backup per account ([design](mesh-account-ba
 ## A person's private preferences
 
 The theme, the language, the order of the workspaces and which are hidden, the environment of the person's sessions,
-their own instructions, the host, model and reasoning level a new session starts with, and their hosts' defaults
+their own instructions, the host, model and reasoning level a new session starts with, their hosts' defaults, how messages are translated, and
+what they put aside in Work
 ([design](mesh-preferences.md#a-persons-private-preferences)).
 
 - **Their own devices only.** A host answers `preferences` for its own person's devices, as every request of the
   `own` kind, and passes them only to its person's other hosts. Another member's host, and every log, never has
   them.
-- **Read strictly and bounded**: eight names (`preferenceNames` in `packages/shared/src/mesh-preferences.ts`), each
-  value of its kind, lists of at most 512 workspaces' IDs; a set with any other value is refused whole. A name a device doesn't
+- **Read strictly and bounded**: ten names (`preferenceNames` in `packages/shared/src/mesh-preferences.ts`), each
+  value of its kind, lists of at most 512 workspaces' IDs and 200 things put aside; a set with any other value is refused whole. A name a device doesn't
   know, from a newer device, is left out of a merge, and a change that sets one is refused.
 - **Not covered:** they aren't encrypted beyond iroh's connections and the devices' storage, since they are private
   but no secret; and the latest wins by each device's clock, so a device whose clock is ahead wins until the others

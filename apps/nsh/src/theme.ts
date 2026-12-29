@@ -33,6 +33,9 @@ export interface Palette {
   backdrop: string;
   shadow: string;
   merged: string;
+  turn: string;
+  turnHover: string;
+  onTurn: string;
   tones: Record<Tone, { text: string; background: string; border: string }>;
   dots: Record<Tone, string>;
 }
@@ -55,7 +58,7 @@ export function paletteOf({ scheme, colors: c, shadow }: ThemeTokens): Palette {
     primary: c.foreground, onPrimary: c.background,
     accent: c.accent, accentHover: c["accent-hover"], accentSoft: wash(c.accent, 14), onAccent: c["accent-foreground"],
     userBubble: c.surface2, onUserBubble: c.foreground,
-    code: c["code-background"], backdrop: "#00000073", shadow, merged: c["status-merged"],
+    code: c["code-background"], backdrop: "#00000073", shadow, merged: c["status-merged"], turn: c.turn, turnHover: mix("#ffffff", c.turn, 18), onTurn: "#1b1730",
     tones: {
       neutral: { text: c["foreground-muted"], background: c.surface3, border: c.border },
       info: tone(c["status-info"]), success: tone(c["status-success"]), warning: tone(c["status-warning"], 45), danger: tone(c["status-danger"], 45),

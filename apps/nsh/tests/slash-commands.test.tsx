@@ -213,7 +213,7 @@ describe("the chat box's slash commands", () => {
     await app.press("id:session-panel-close");
     await app.type("id:composer-input", "/new");
     await app.submit("id:composer-input");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     await app.press("id:session-row-s1");
     await app.waitFor("id:chat-model");
     await app.type("id:composer-input", "/settings");
@@ -287,7 +287,7 @@ describe("the chat box's slash commands", () => {
     await app.waitUntil(() => app.value("id:composer-input") === "");
     await app.type("id:composer-input", "/new");
     await app.submit("id:composer-input");
-    await app.waitFor("text:What should we work on?");
+    await app.waitFor("id:new-work");
     expect(sent(app, "POST", "/api/sessions/s1/submit")).toHaveLength(3);
   });
 

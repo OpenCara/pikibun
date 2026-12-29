@@ -331,6 +331,9 @@ mentions nobody notifies nobody, and so does an edit.
 
 ## The first page
 
+> **Changed since.** The app opens on [Work](redesign.md#built-step-2-work), which lists what waits from every workspace,
+> a mention in a room among it, rather than on the room of the workspace used last. A workspace still leads to its room.
+
 A workspace with a room opens on it, with its sessions listed beside it. One without a room opens as it does today,
 and tells its owners and admins that they can start one. The personal workspace has no room, since nobody else is in
 it.
@@ -435,9 +438,8 @@ relays, and a real model given a task from one.
 - **A mention** is told by `HostNotifications.mentioned`, once the message is kept. The text it carries has its secrets
   hidden, and is cut to 200 characters. [How the switch for it stays readable to older apps and
   hosts](mesh-notifications.md#preferences) is with the others.
-- **The first page.** The app keeps which workspace was used last on the device. On a wide screen it opens on that one's
-  room, unless an address names another page. A phone opens on the list, where choosing the workspace opens the room.
-  Someone who joins a workspace with a room goes to it.
+- **The first page.** Choosing a workspace opens its room, and someone who joins a workspace with a room goes to it. The
+  app itself opened on the room of the workspace used last until [Work](redesign.md#built-step-2-work) took that place.
 
 Checked by `tests/mesh-room.test.ts` (an agent on one host reads the room another keeps, and one without the tool
 doesn't), `tests/mesh-notifications.test.ts` (a mention reaches a browser with no Pikibun open, through the person's own

@@ -56,6 +56,7 @@ The table has 303 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `PUT, DELETE /api/connectors/:host/shares/:workspace` | Offering one of the person's hosts to a workspace, and withdrawing that: an offer in the workspace's log, accepted with it where the person is an owner or admin |
 | `GET /api/workspaces/:workspace/offers` | What a workspace's members offer it, and what its owners and admins answered (new) |
 | `PUT /api/workspaces/:workspace/offers/:offer` | An owner's or admin's answer to an offer: accepted, disabled or disallowed (new) |
+| `GET /api/waiting` | What waits for the person beside their sessions, from every workspace: messages of its room that mention them and they haven't answered, and, for an owner or admin, who asked to join and what members offer (new). It comes from the logs, the rooms' hosts and the owners' and admins' hosts, and one that is slow to answer is left out until it does |
 | `POST /api/sync` | Fetching the logs from the peers that are up, now (new) |
 | `GET, POST /api/workspaces` | The workspaces this device keeps, and founding one, empty or as a copy of one of the person's templates |
 | `POST /api/workspaces/join` | Joining a workspace by a code an owner or admin of it shows (new) |

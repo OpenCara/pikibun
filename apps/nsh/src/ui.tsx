@@ -15,7 +15,7 @@ export function shortcutLabel(binding: string | undefined): string | undefined {
   }
 }
 
-type ButtonVariant = "primary" | "default" | "outline" | "ghost" | "danger" | "accent";
+type ButtonVariant = "primary" | "default" | "outline" | "ghost" | "danger" | "accent" | "turn";
 
 export function Button(props: {
   label: string;
@@ -34,6 +34,7 @@ export function Button(props: {
     switch (props.variant) {
       case "primary":
       case "accent": return { background: p.accent, text: p.onAccent, border: p.accent, hover: p.accentHover };
+      case "turn": return { background: p.turn, text: p.onTurn, border: p.turn, hover: p.turnHover };
       case "danger": return { background: p.tones.danger.text, text: p.background, border: p.tones.danger.text, hover: p.tones.danger.text };
       case "outline": return { background: "transparent", text: p.text, border: p.borderStrong, hover: p.hover };
       case "ghost": return { background: "transparent", text: p.muted, border: "transparent", hover: p.hover };
@@ -221,7 +222,18 @@ export function Row(props: { title: string; hint?: JSX.Element; leading?: JSX.El
   );
 }
 
-export function NavItem(props: { icon?: IconName; leading?: JSX.Element; label: string; onPress?: () => void; active?: boolean; strong?: boolean; testID?: string; style?: ViewStyle }) {
+export function TurnCount(props: { count: number; testID?: string }) {
+  return (
+    <If when={props.count > 0}>
+      <View testID={props.testID} accessibilityLabel={`${props.count} waiting for you`}
+        style={{ minWidth: 20, height: 20, borderRadius: 10, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: palette().turn }}>
+        <Text style={{ fontSize: text.caption, lineHeight: 16, fontWeight: weight.semibold, color: palette().onTurn }}>{String(props.count)}</Text>
+      </View>
+    </If>
+  );
+}
+
+export function NavItem(props: { icon?: IconName; leading?: JSX.Element; trailing?: JSX.Element; label: string; onPress?: () => void; active?: boolean; strong?: boolean; testID?: string; style?: ViewStyle }) {
   const color = () => (props.active || props.strong ? palette().text : palette().muted);
   return (
     <BaseButton testID={props.testID} accessibilityLabel={props.label} selected={props.active} disabled={!props.onPress} onPress={() => props.onPress?.()}
@@ -230,6 +242,7 @@ export function NavItem(props: { icon?: IconName; leading?: JSX.Element; label: 
       hoverStyle={{ backgroundColor: props.active ? palette().selection : palette().hover }} activeStyle={{ opacity: 0.7 }} disabledStyle={{ opacity: 1 }}>
       <If when={props.icon} else={props.leading}>{name => <Icon name={name()} size={16} color={color()} />}</If>
       <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.body, fontWeight: props.strong ? weight.medium : weight.normal, color: color() }}>{props.label}</Text>
+      {props.trailing}
     </BaseButton>
   );
 }
