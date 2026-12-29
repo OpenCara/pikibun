@@ -2154,8 +2154,8 @@ export class MeshSessions {
     const next: KeptPull = { url: pull.url, number: pull.number, state: pull.state, repository, checkedAt: new Date(this.#now()).toISOString() };
     if (!parseMeshSessionPull({ url: next.url, number: next.number, state: next.state })) return;
     if (now.pull?.url === next.url && now.pull.state === next.state) return;
-    const changed = { ...now, pull: next };
-    await this.#saveRecord(session.id, now.pull?.url === next.url && !opened ? changed : this.#noted(changed, session.owner, opened ? "session.pull_request.opened" : "session.pull_request.linked", { url: next.url }));
+    const became = opened ? "opened" : now.pull?.url === next.url ? next.state : "linked";
+    await this.#saveRecord(session.id, this.#noted({ ...now, pull: next }, session.owner, `session.pull_request.${became}`, { url: next.url }));
   }
 
   #searchDue(session: string, kept: KeptSession): boolean {

@@ -880,7 +880,7 @@ test("a pull request opened from the session's branch without git_push is found 
   await searched(stopped + 1, "the host looking once the session stopped");
   assert.equal((await listed()).pullRequest?.number, 163, "an earlier merged one doesn't take its place");
   const events = (await ana.api<{ events: { action: string }[] }>(`/api/sessions/${made.id}/audit`)).events.map(event => event.action).reverse();
-  assert.deepEqual(events, ["session.created", "session.pull_request.linked", "session.pull_request.merged", "session.pull_request.linked", "session.pull_request.closed", "session.pull_request.linked"]);
+  assert.deepEqual(events, ["session.created", "session.pull_request.linked", "session.pull_request.merged", "session.pull_request.linked", "session.pull_request.closed", "session.pull_request.merged", "session.pull_request.linked"]);
 
   down = true;
   const idle = searches;
