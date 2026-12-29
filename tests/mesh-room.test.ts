@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -230,6 +231,28 @@ test("a room is plain in its file until an owner or admin has its messages encry
   const heir = key("n");
   assert.equal((await act<{ message: RoomMessage }>("message", { id: old.id }, ANA, heir, [WORKSPACE])).message.text, "Paint it", "a workspace that was handed over takes its room, and its key, with it");
   assert.deepEqual((await readdir(join(directory, "rooms"))).sort(), [`${heir}.key.json`, `${heir}.sqlite`]);
+});
+
+test("a hand-over after a host was killed in the middle of a write takes the room as it was before that write", async t => {
+  let rooms: HostRooms;
+  const directory = join(await temporary(t, "mesh-room-killed-", () => rooms.close()), "mesh");
+  let at = Date.parse("2026-12-01T10:00:00Z");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  for (let count = 0; count < 40; count++) await rooms.act(WORKSPACE, "post", { id: messageId(), text: `Kept ${count} ${"x".repeat(3_000)}` }, rights(ANA));
+  await rooms.close();
+  const path = join(directory, "rooms", `${WORKSPACE}.sqlite`);
+  const killed = spawnSync(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("PRAGMA cache_size = 1; BEGIN IMMEDIATE; UPDATE messages SET text = 'Lost' || substr(text, 5)");
+    process.kill(process.pid, "SIGKILL");`, path]);
+  assert.notEqual(killed.status, 0);
+  assert.ok((await stat(`${path}-journal`)).size > 0, "a write that was begun and not finished");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  const heir = key("n");
+  const page = (await rooms.act(heir, "view", {}, rights(ANA), [WORKSPACE])).answer as RoomPage;
+  assert.deepEqual([page.messages.length, page.messages.filter(item => item.text.startsWith("Kept ")).length], [40, 40]);
+  assert.deepEqual(await readdir(join(directory, "rooms")), [`${heir}.sqlite`]);
 });
 
 test("a room begun under a workspace's new log before the host heard that it was handed over takes the earlier messages before its own", async t => {

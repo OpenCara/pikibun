@@ -347,7 +347,7 @@ function MessageRow(props: {
 }
 
 function ThreadCard(props: { thread: RoomThreadView; current: boolean; record?: SessionRecord; posted: string; yours: boolean; owner: string; busy: boolean; openSession: (id: string) => void; start: () => void }) {
-  const status = () => threadStatus(props.thread, props.record, props.posted);
+  const status = (): ReturnType<typeof threadStatus> => (props.current || props.record ? threadStatus(props.thread, props.record, props.posted) : { tone: "neutral", label: "Can't tell now", startable: false });
   const finished = () => props.record?.activity === "done" || props.record?.activity === "failed" || props.record?.activity === "idle";
   const reply = createResource<{ text: string | null }>(() => (finished() ? `/api/sessions/${segment(props.thread.sessionId)}/reply` : null));
   return (

@@ -95,7 +95,7 @@ describe("what a room's message says", () => {
   });
 
   test("what a device keeps of a page is its latest messages, with nothing that was only true then", () => {
-    const messages = Array.from({ length: 40 }, (_, index) => ({ id: `m${index}`, author: "u1", at: ago(40 - index), text: "x".repeat(8_000), ...(index === 39 ? { replyTo: "m0", threads: [{ ...thread, state: "not-started" as const, error: "No answer" }] } : {}) }));
+    const messages = Array.from({ length: 40 }, (_, index) => ({ id: `m${index}`, author: "u1", at: ago(40 - index), text: "x".repeat(8_000), ...(index === 39 ? { replyTo: "m0", threads: [{ ...thread, state: "started" as const, error: "No answer", record: { ...sessionRecord, activity: "working" } as never }] } : {}) }));
     const kept = keptRoom({ messages, quoted: [], more: false, revision: "r1" });
     expect(kept.messages.length).toBe(24);
     expect([kept.messages.at(-1)!.id, kept.more, kept.quoted.map(item => item.id)]).toEqual(["m39", true, ["m0"]]);
@@ -259,7 +259,7 @@ describe("a workspace's room", () => {
   });
 
   test("is read from what the device kept, at once and while its host is off", async () => {
-    const stopped = { ...talk[1]!, threads: [{ ...thread, state: "not-started" }] };
+    const stopped = { ...talk[1]!, threads: [{ ...thread, state: "not-started" }, { ...thread, agent: "scout", sessionId: `s9.${key("b")}`, state: "started", record: { ...sessionRecord, id: `s9.${key("b")}`, title: "Look around", activity: "working" } }] };
     const first = await room({ [`GET ${ROOM}/messages`]: { body: { messages: [talk[0], stopped], quoted: [], more: false, revision: "r1" } } });
     await first.waitFor("text:Grace Hopper");
     await first.waitUntil(() => first.storage()["pikibun.keptRooms"]?.includes("The login test fails.") === true);
@@ -268,6 +268,8 @@ describe("a workspace's room", () => {
     const off = await open("../TestApp.tsx", { storage, platform: "macos", width: 1200, height: 800, network: network({ [`GET ${ROOM}/messages`]: () => new Promise(done => { answer = done; }) }) });
     await off.waitFor("text:Grace Hopper");
     await off.waitFor("id:room-checking");
+    expect(off.texts().filter(item => item === "Can't tell now").length).toBe(2);
+    expect(off.texts()).not.toContain("In progress");
     expect(off.texts()).toContain("Showing what this device kept. Asking desk for newer messages…");
     expect(off.shows(`id:room-thread-start-${thread.sessionId}`)).toBe(false);
     answer({ status: 502, body: { error: "It can't be reached." } });

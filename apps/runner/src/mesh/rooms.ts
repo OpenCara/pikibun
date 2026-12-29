@@ -82,6 +82,7 @@ export class HostRooms {
     this.#rooms.delete(log);
     const key = await this.#key(log);
     if (!this.#rooms.has(workspace) && !await stat(this.#path(workspace)).catch(missing)) {
+      new RoomStore(this.#path(log), key ?? await this.#key(workspace)).close();
       if (key) {
         await this.#keepKey(workspace, key);
         await rm(this.#keyPath(log), { force: true });

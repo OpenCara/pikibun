@@ -72,7 +72,7 @@ export function keptRoom(view: RoomView): RoomView {
   let size = 0;
   for (const message of view.messages.toReversed()) {
     const { threads, ...said } = message;
-    const kept = { ...said, ...(threads ? { threads: threads.map(({ error: _error, ...thread }) => ({ ...thread, state: thread.state === "started" ? thread.state : "unknown" as const })) } : {}) };
+    const kept = { ...said, ...(threads ? { threads: threads.map(({ error: _error, record: _record, ...thread }) => ({ ...thread, state: "unknown" as const })) } : {}) };
     size += JSON.stringify(kept).length;
     if (size > KEPT_CHARACTERS) break;
     messages.unshift(kept);
