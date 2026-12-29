@@ -56,7 +56,8 @@ Three things about the second row matter:
 - **An agent's tools aren't enforced.** `binding.agent.tools` decides what the instructions mention and what a side
   ask may use. A message that may act is checked against the owner's and the sender's tool groups alone
   (`ToolCalls.check`).
-- **A move loses them.** `movedBinding` carries the instructions to the new host and sets the tools back to the fixed list.
+- **A move loses them.** `movedBinding` carries the instructions to the new host and sets the tools back to the fixed
+  list.
 - **The fixed list isn't every tool.** It is `toolNames` without the retired ones, and `toolNames` has no `memory`,
   `workspace` or `tunnel`, which are tools of the tool groups. Sessions have those three today only because nothing
   enforces the list. The instructions do read it, so a session's prompt speaks of the workspace's memory as if it had
@@ -157,11 +158,23 @@ The setting `room.home` names a host, and the one it takes over `from` where the
 The host must be one that takes the workspace's sessions: a host of their own, or one whose offer was accepted. Its
 person reads the room in any case, being a member.
 
-The host keeps the messages in `mesh/rooms/`, in files named `<workspace>.<part>.json`. They are as private as its
-other files: read by the host's user, and sealed where the host's keychain is on, for which `SEALED_FILES` has to list
-them. A sealed file is written whole each time, so the room is in parts: a new one begins after 500 messages or 1 MiB,
-and a message rewrites only the part it is in. They are in no log, which holds 8,192 operations and is copied to every
-device.
+The host keeps the messages in `mesh/rooms/<workspace>.sqlite`, one file for a room, which only the host's user may read,
+as a session's own database is. A message is a row of it, so a new one is one small write, and only the messages a page
+shows are read. They are in no log, which holds 8,192 operations and is copied to every device.
+
+- **Plain by default**, as sessions' conversations are: the disk's encryption is what protects both. The owner decided
+  so, since that is enough for most.
+- **An owner or admin can have the text encrypted there** (`encrypt`), with AES-256-GCM under a key of the room's own
+  and the message's ID as additional data. Who wrote a message, when, and whom and what it mentions stay plain. The
+  key is in `<workspace>.key.json`, which `SEALED_FILES` lists, so the host's keychain seals it. A host whose keychain
+  protection is off refuses, since the key would lie beside what it encrypts. That protection is the host's owner's to
+  turn on (`pikibun mesh keychain on`), not the workspace's. If they turn it off later, the room's settings say so.
+- **What was there before is gone from the file**: `secure_delete` overwrites a text that is encrypted or deleted, and
+  the file is written anew when encryption is turned on or off. What an SSD keeps of overwritten blocks is out of its
+  reach.
+- **A search in an encrypted room** opens each message as it goes. There is no index of the words, which would hold them.
+- **On the way**, messages are end to end between each device and the home, whatever is chosen here
+  ([what that means](mesh-e2ee.md#what-end-to-end-can-mean-for-pikibun)). The home reads them, and so can its person.
 
 - **Moving it.** An owner or admin names another host in `room.home`. Hosts hear of that at different times, so the old
   home ends its part before the new one begins:
@@ -193,12 +206,14 @@ device.
 Once a day, where something changed, the home saves the room with the storage provider set on it, as it does session
 backups: a folder, a bucket, or [a cloud drive](mesh-moves.md#cloud-drives-and-object-stores-not-built).
 
-- **What is saved.** The parts that aren't there yet, each named by the digest of what it holds, and a list of the parts
-  that make up the room that day. A list is removed once it is seven days old and a newer one exists, and so is a part
-  that no list names. The home looks each day, whether or not the room changed: otherwise a room that went quiet after a
-  message was deleted would keep that message in its older lists.
-- **An earlier home's backups go too.** Once the new home has made a backup, the old one removes those it made, as only it
-  has the credential for its storage. Where the old home is lost, an owner's host that reaches the storage removes them.
+- **What is saved.** The messages in parts of 500, made from the database, those that aren't there yet, each named by
+  the digest of what it holds, and a list of the parts that make up the room that day. A list is removed once it is
+  seven days old and a newer one exists, and so is a part that no list names. The home looks each day, whether or not
+  the room changed: otherwise a room that went quiet after a message was deleted would keep that message in its older
+  lists.
+- **An earlier home's backups go too.** Once the new home has made a backup, the old one removes those it made, as
+  only it has the credential for its storage. Where the old home is lost, an owner's host that reaches the storage
+  removes them.
 - **How long a deleted message lasts.** About a week after the next backup, if the home is on by then and reaches its
   storage. The backups of a lost home whose
   storage no owner reaches stay until its person removes them, and the room's settings name them. The app doesn't promise
@@ -385,9 +400,10 @@ agent's instructions.
   what to one, and the text an agent is given (`roomTask`).
 - **The home** is `HostRooms` (`apps/runner/src/mesh/rooms.ts`), which `MeshSessions.room` asks once it has checked the
   device, the person, their role and that this host is the home. A host keeps a room only where it takes the workspace's
-  sessions. A part that can't be read stops the room with a message that says so, and nothing is written over it.
-- **A workspace that was handed over keeps its room.** Its new log names the same home, and the parts stay named by the
-  earlier log. The home reads them as one room with its new parts, once that log says it continues as this one.
+  sessions. A file that can't be read stops the room with a message that says so, and nothing is written over it.
+- **A workspace that was handed over keeps its room.** Its new log names the same home, which gives the earlier log's
+  file the new one's name once that log says it continues as this one. Where the new log has a room already, as one
+  written in before the host heard, the earlier messages go before its own.
 - **The room says which threads have their task.** Once a session took it, the author's app marks the thread (`given`),
   and the home then gives that agent's thread to no other session. A session without the mark that its host reports as
   idle never got the task: its card says **Not started**, also after the app was closed in between, and **Start** gives
@@ -427,6 +443,25 @@ Checked by `tests/mesh-room.test.ts` (an agent on one host reads the room anothe
 doesn't), `tests/mesh-notifications.test.ts` (a mention reaches a browser with no Pikibun open, through the person's own
 host) and `apps/nsh/tests/room.test.tsx`. Not checked: a real browser's push service, and whether a real model reads the
 room when a task refers to it.
+
+## Built before the first release: the database, and reading offline
+
+- **The database** is `apps/runner/src/mesh/room-store.ts` ([where it is kept](#where-it-is-kept)). Nothing is
+  converted from the JSON files of phase 3, which no release had.
+- **Each device keeps a room's latest messages**: at most 50, and 200,000 characters, of ten rooms (`keptRooms` in
+  `apps/nsh/src/lib/kept-lists.ts`). The app shows them at once, says that it asks the home for newer ones, and says
+  so when it doesn't answer. A thread that was starting isn't kept as such, and nothing can be started from what was
+  kept. They go when the person signs out, leaves the workspace, or the room is closed. They are as plain as the app's
+  other data.
+- **The app waits eight seconds for the home**, as for any host. It was twenty.
+- **What doesn't need the home**: sessions on other hosts, threads the room started among them, starting an agent from
+  a new session, and closing the room to begin another elsewhere.
+
+Checked by `tests/mesh-room.test.ts`: the file holds no text once it is encrypted, nor a deleted one; a message's text
+put in another's place is refused; every packet between a device and the home is recorded and shows nothing of a
+message, while one sent plain is seen; and with the home stopped, sessions on another host are listed, answered,
+started and archived. Not checked: the macOS, Windows and Linux keychains with a room's key, which goes through what
+the host's other secrets do.
 
 ## Phases
 

@@ -497,10 +497,11 @@ test("an app lists a workspace's hosts and their sessions, starts one, sends it 
 
   const made = await phone.start(to, { workspace: ws, title: "From an app", model: faux });
   assert.match(made.id, /^s[0-9a-f]{32}$/, "the app chooses the session's ID, from 128 random bits");
-  assert.deepEqual({ ...made, id: "", createdAt: "" }, { id: "", workspace: ws, owner: (await phone.identity())!.person, title: "From an app", createdAt: "", model: faux });
-  assert.deepEqual(await phone.start(to, { workspace: ws, title: "From an app", model: faux, session: made.id }), made, "asking twice with one ID starts one session");
-  assert.deepEqual((await where(phone))?.sessions, [made]);
-  assert.deepEqual((await where(reader))?.sessions, [made], "every member's app sees every session of the workspace");
+  const plain = ({ activity: _activity, ...session }: typeof made) => session;
+  assert.deepEqual({ ...plain(made), id: "", createdAt: "" }, { id: "", workspace: ws, owner: (await phone.identity())!.person, title: "From an app", createdAt: "", model: faux });
+  assert.deepEqual(plain(await phone.start(to, { workspace: ws, title: "From an app", model: faux, session: made.id })), plain(made), "asking twice with one ID starts one session");
+  assert.deepEqual((await where(phone))?.sessions.map(plain), [plain(made)]);
+  assert.deepEqual((await where(reader))?.sessions.map(plain), [plain(made)], "every member's app sees every session of the workspace");
   assert.equal((await where(reader))?.creates, false, "and a viewer's is told it starts none");
   await assert.rejects(reader.start(to, { workspace: ws, title: "A viewer's", model: faux }), refused(403, /viewer/));
 

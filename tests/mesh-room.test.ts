@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createSocket } from "node:dgram";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,7 +12,7 @@ import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { HostRooms } from "../apps/runner/src/mesh/rooms.js";
 import { RunnerRuntime } from "../apps/runner/src/mesh/runtime.js";
-import { sealedPath } from "../apps/runner/src/mesh/sealed.js";
+import { isSealed, sealState, StateSeal, unsealState, useKeychains, type Keychain } from "../apps/runner/src/mesh/sealed.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { ApiError, type Api } from "../packages/client/src/api.js";
 import { createMeshDoor, parseMeshSessionName, type MeshDoor, type MeshWorkspace } from "../packages/client/src/mesh-api.js";
@@ -20,7 +23,7 @@ import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
 import type { SessionRecord, SessionView } from "../packages/shared/src/types.js";
 import {
-  parseRoomHome, parseRoomMessage, parseRoomPage, roomHome, roomLimits, RoomRefusal, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomRights,
+  parseRoomHome, parseRoomMessage, parseRoomPage, roomHome, roomLimits, RoomRefusal, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomRights, type RoomStorage,
 } from "../packages/shared/src/workspace-room.js";
 import { roomToolAsk, roomToolMessage } from "../packages/shared/src/room-tool.js";
 import { bash, git } from "./helpers/workspaces.js";
@@ -34,16 +37,20 @@ setTimeout(() => { process.stderr.write("tests/mesh-room.test.ts: still running 
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-room.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
 
 const key = (seed: string) => Buffer.alloc(32, seed).toString("base64url");
+const MANY = 560;
 const messageId = () => randomBytes(16).toString("base64url");
 const [ANA, BO, VI] = [key("a"), key("b"), key("v")];
 const WORKSPACE = key("w");
 const members = new Set([ANA, BO, VI]);
 const rights = (person: string): RoomRights => ({ person, posts: person !== VI, manages: person === ANA, member: other => members.has(other) });
 
-async function temporary(t: TestContext, name: string): Promise<string> {
+async function temporary(t: TestContext, name: string, close: () => unknown = () => undefined): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), name)));
   await chmod(directory, 0o700);
-  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  t.after(async () => {
+    await close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   return directory;
 }
 
@@ -62,11 +69,13 @@ test("a room's home, its messages and the requests for it are parsed strictly", 
   for (const broken of [{ ...request, action: "wipe" }, { ...request, body: false }, { ...request, extra: 1 }, { type: "room-changed" }]) assert.equal(parseMeshRequest(broken), null);
 });
 
-test("a host keeps a room in parts, pages it, and lets each member do what their role and their own messages allow", async t => {
-  const directory = join(await temporary(t, "mesh-room-store-"), "mesh");
+test("a host keeps a room in one file, pages it, and lets each member do what their role and their own messages allow", async t => {
+  let rooms: HostRooms;
+  const directory = join(await temporary(t, "mesh-room-store-", () => rooms.close()), "mesh");
   let at = Date.parse("2026-12-01T10:00:00Z");
-  const open = () => new HostRooms(directory, () => (at += 1000));
-  let rooms = open();
+  rooms = new HostRooms(directory, () => (at += 1000));
+  const reopen = async () => { await rooms.close(); rooms = new HostRooms(directory, () => (at += 1000)); };
+  const files = async () => (await readdir(join(directory, "rooms"))).sort();
   const act = async <T>(action: MeshRoomAction, body: unknown, person = ANA) => (await rooms.act(WORKSPACE, action, body, rights(person))).answer as T;
   const post = async (text: string, person = ANA, more: Record<string, unknown> = {}) => (await act<{ message: RoomMessage }>("post", { id: messageId(), text, ...more }, person)).message;
   const view = (person = ANA) => act<RoomPage>("view", {}, person);
@@ -110,10 +119,9 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
   assert.deepEqual([gone.text, gone.threads, gone.replyTo, typeof gone.deletedAt], ["", [given], first.id, "string"], "a deleted message keeps its place and its threads, and loses its text");
   await assert.rejects(act("edit", { id: tasked.id, text: "Back" }, BO), turned(409, /was deleted/));
 
-  for (let count = 0; count < roomLimits.partMessages + 60; count++) await post(`Message ${count}`);
-  const parts = (await readdir(join(directory, "rooms"))).sort();
-  assert.deepEqual(parts, [`${WORKSPACE}.000001.json`, `${WORKSPACE}.000002.json`], "a new part begins once one is full");
-  for (const part of parts) assert.ok(sealedPath(join(directory, ".."), join(directory, "rooms", part)), "and the host's keychain seals each");
+  for (let count = 0; count < MANY; count++) await post(`Message ${count}`);
+  assert.deepEqual(await files(), [`${WORKSPACE}.sqlite`], "one file, however many messages");
+  if (process.platform !== "win32") assert.equal((await stat(join(directory, "rooms", `${WORKSPACE}.sqlite`))).mode & 0o777, 0o600, "which only the host's user reads");
   const late = await post("About the first one", ANA, { replyTo: first.id });
   const page = await view();
   assert.deepEqual([page.messages.length, page.messages.at(-1)!.id, page.more, page.quoted.map(item => item.id)], [roomLimits.page, late.id, true, [first.id]], "what a message answers comes with it, however old");
@@ -124,7 +132,7 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
     seen.unshift(...older.messages);
     more = older.more;
   }
-  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [roomLimits.partMessages + 66, roomLimits.partMessages + 66, first.id], "paging back reaches every message once");
+  assert.deepEqual([seen.length, new Set(seen.map(item => item.id)).size, seen[0]!.id], [MANY + 6, MANY + 6, first.id], "paging back reaches every message once");
   await assert.rejects(act("entries", { before: messageId() }), turned(404, /no such message/));
   const near = await act<RoomPage>("around", { id: seen[100]!.id }, VI);
   assert.deepEqual([near.messages.map(item => item.id), near.more], [seen.slice(90, 111).map(item => item.id), true], "the messages around one, for whoever may read the room");
@@ -133,34 +141,137 @@ test("a host keeps a room in parts, pages it, and lets each member do what their
   const hits = await act<RoomPage>("search", { text: "MESSAGE  12" }, VI);
   assert.deepEqual([hits.messages.length, hits.more, hits.messages.at(-1)!.text], [16, false, "Message 512"], "those that hold every word, in any case");
   const many = await act<RoomPage>("search", { text: "message" });
-  assert.deepEqual([many.messages.length, many.more, many.messages.at(-1)!.text], [roomLimits.found, true, `Message ${roomLimits.partMessages + 59}`], "the latest of them");
+  assert.deepEqual([many.messages.length, many.more, many.messages.at(-1)!.text], [roomLimits.found, true, `Message ${MANY - 1}`], "the latest of them");
   const hidden = await post(`Use ${secret} for it`, BO);
   assert.deepEqual([(await act<RoomPage>("search", { text: secret.slice(4, 20) })).messages.length, (await act<RoomPage>("search", { text: "use for it" })).messages.map(item => item.id)], [0, [hidden.id]], "a search finds no secret by its text");
   await act("delete", { id: hidden.id }, BO);
   await assert.rejects(act("search", { text: " " }), turned(400, /is searched for/));
   const before = await view();
 
-  rooms = open();
+  await reopen();
   const reopened = await view();
   assert.deepEqual(reopened.messages, before.messages, "a host that starts again has the same room");
-  assert.notEqual(reopened.revision, before.revision, "under a revision of its own");
-  const heir = key("n");
-  const inherited = async <T>(action: MeshRoomAction, body: unknown) => (await rooms.act(heir, action, body, rights(ANA), [WORKSPACE])).answer as T;
-  assert.deepEqual((await inherited<RoomPage>("view", {})).messages, before.messages, "a workspace that was handed over has its room, kept under its earlier log");
-  const after = (await inherited<{ message: RoomMessage }>("post", { id: messageId(), text: "After it", replyTo: first.id })).message;
-  for (let count = 0; count < roomLimits.partMessages; count++) await inherited("post", { id: messageId(), text: `Later ${count}` });
-  assert.ok((await readdir(join(directory, "rooms"))).includes(`${heir}.000001.json`), "a new part is its own");
-  rooms = open();
-  assert.deepEqual((await inherited<RoomPage>("entries", { before: (await inherited<RoomPage>("view", {})).messages[0]!.id })).messages.length, roomLimits.page);
-  assert.deepEqual((await inherited<{ message: RoomMessage; quoted: RoomMessage[] }>("message", { id: after.id })).quoted.map(item => item.id), [first.id], "read again as one room");
+  assert.deepEqual(await act("view", { since: before.revision }), { revision: before.revision, unchanged: true }, "and an app that has it is sent nothing again");
   const other = key("o");
   assert.deepEqual(((await rooms.act(other, "view", {}, rights(ANA))).answer as RoomPage).messages, [], "each workspace has its own");
 
-  await writeFile(join(directory, "rooms", parts[0]!), "{\"version\":1,\"messages\":[{\"id\":7}]}\n");
-  rooms = open();
-  await assert.rejects(view(), /isn't a part of a room this host can read/, "a part that can't be read is said, not passed over");
-  await assert.rejects(post("Over it"), /isn't a part of a room/);
-  assert.match(await readFile(join(directory, "rooms", parts[0]!), "utf8"), /"id":7/, "and nothing is written over it");
+  await rooms.close();
+  const path = join(directory, "rooms", `${WORKSPACE}.sqlite`);
+  const damaged = Buffer.from("this was a room once ".repeat(400));
+  await writeFile(path, damaged);
+  await reopen();
+  await assert.rejects(view(), /not a database/, "a room that can't be read is said, not begun again");
+  await assert.rejects(post("Over it"), /not a database/);
+  assert.deepEqual(await readFile(path), damaged, "and nothing is written over it");
+});
+
+test("a room is plain in its file until an owner or admin has its messages encrypted there, with a key the host's keychain protects", async t => {
+  let rooms: HostRooms;
+  const state = await temporary(t, "mesh-room-sealed-", () => rooms.close());
+  const kept = new Map<string, Uint8Array>();
+  const keychain: Keychain = {
+    kind: "secret-service", name: "a test's keychain", available: async () => true,
+    save: async key => { const account = randomBytes(16).toString("base64url"); kept.set(account, key); return { kind: "secret-service", account }; },
+    load: async record => { const key = kept.get((record as { account: string }).account); if (!key) throw new Error("no such key"); return key; },
+    forget: async record => { kept.delete((record as { account: string }).account); },
+  };
+  const real = useKeychains(() => keychain);
+  t.after(() => { useKeychains(real); StateSeal.forget(state); });
+  const directory = join(state, "mesh");
+  await mkdir(directory, { mode: 0o700 });
+  let at = Date.parse("2026-12-01T10:00:00Z");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  const reopen = async () => { await rooms.close(); StateSeal.forget(state); rooms = new HostRooms(directory, () => (at += 1000)); };
+  const act = async <T>(action: MeshRoomAction, body: unknown = {}, person = ANA, workspace = WORKSPACE, earlier: string[] = []) => (await rooms.act(workspace, action, body, rights(person), earlier)).answer as T;
+  const post = async (text: string) => (await act<{ message: RoomMessage }>("post", { id: messageId(), text })).message;
+  const texts = async () => (await act<RoomPage>("view")).messages.map(item => item.text);
+  const bytes = (workspace = WORKSPACE) => readFile(join(directory, "rooms", `${workspace}.sqlite`));
+  const holds = async (text: string) => (await bytes()).includes(text);
+  const keyFile = join(directory, "rooms", `${WORKSPACE}.key.json`);
+
+  const old = await post("The plan is to paint the shed");
+  await act("delete", { id: (await post(`${"Rung after rung. ".repeat(400)}Forget the ladder`)).id });
+  assert.deepEqual([await holds("paint the shed"), await holds("Forget the ladder")], [true, false], "plain by default, and a deleted text is gone from the file too");
+  const { bytes: size, ...storage } = await act<RoomStorage>("storage", {}, VI);
+  assert.deepEqual([storage, size > 0], [{ encrypted: false, keychain: false, messages: 2 }, true]);
+  await assert.rejects(act("encrypt", { on: true }), turned(409, /keychain protection is off/), "with no keychain the key would lie beside the messages");
+  await rooms.close();
+  await sealState(state, keychain);
+  await reopen();
+  await assert.rejects(act("encrypt", { on: true }, BO), turned(403, /owners and admins/));
+  assert.equal((await act<RoomStorage>("encrypt", { on: true })).encrypted, true);
+  assert.equal(await holds("paint the shed"), false, "what was plain is gone from the file");
+  const long = await post(`${"Plank after plank. ".repeat(400)}Mind the nails`);
+  await act("encrypt", { on: false });
+  assert.deepEqual([await holds("Mind the nails"), await holds("paint the shed")], [true, true], "turned off, it is plain again");
+  await assert.rejects(readFile(keyFile), /ENOENT/, "and has no key");
+  await act("encrypt", { on: true });
+  assert.deepEqual([await holds("Mind the nails"), await holds("Plank after plank")], [false, false]);
+  await act("delete", { id: long.id });
+  await post("Blue, then");
+  assert.deepEqual([await holds("Blue, then"), await texts()], [false, ["The plan is to paint the shed", "", "", "Blue, then"]]);
+  assert.deepEqual((await act<RoomPage>("search", { text: "SHED paint" })).messages.map(item => item.id), [old.id], "a search still finds it");
+  assert.ok(isSealed(await readFile(keyFile, "utf8")), "the key is sealed as the host's other secrets are");
+
+  await reopen();
+  assert.deepEqual(await texts(), ["The plan is to paint the shed", "", "", "Blue, then"], "a host that starts again opens it");
+  const db = new DatabaseSync(join(directory, "rooms", `${WORKSPACE}.sqlite`));
+  const swap = db.prepare("SELECT text FROM messages WHERE id = ?").get(old.id)!.text as Uint8Array;
+  db.prepare("UPDATE messages SET text = ? WHERE text != ? AND deleted_at IS NULL").run(swap, swap);
+  db.close();
+  await assert.rejects(act("view"), /doesn't open with this room's key/, "one message's text put in another's place is refused");
+  await act("edit", { id: old.id, text: "Paint it" }).catch(() => undefined);
+  const last = (await act<{ message: RoomMessage }>("message", { id: old.id })).message;
+  assert.equal(last.text, "Paint it");
+
+  await rooms.close();
+  await unsealState(state);
+  await reopen();
+  assert.deepEqual([(await act<RoomStorage>("storage")).encrypted, (await act<RoomStorage>("storage")).keychain], [true, false], "where the keychain is turned off since, the room says so");
+  const heir = key("n");
+  assert.equal((await act<{ message: RoomMessage }>("message", { id: old.id }, ANA, heir, [WORKSPACE])).message.text, "Paint it", "a workspace that was handed over takes its room, and its key, with it");
+  assert.deepEqual((await readdir(join(directory, "rooms"))).sort(), [`${heir}.key.json`, `${heir}.sqlite`]);
+});
+
+test("a hand-over after a host was killed in the middle of a write takes the room as it was before that write", async t => {
+  let rooms: HostRooms;
+  const directory = join(await temporary(t, "mesh-room-killed-", () => rooms.close()), "mesh");
+  let at = Date.parse("2026-12-01T10:00:00Z");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  for (let count = 0; count < 40; count++) await rooms.act(WORKSPACE, "post", { id: messageId(), text: `Kept ${count} ${"x".repeat(3_000)}` }, rights(ANA));
+  await rooms.close();
+  const path = join(directory, "rooms", `${WORKSPACE}.sqlite`);
+  const killed = spawnSync(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("PRAGMA cache_size = 1; BEGIN IMMEDIATE; UPDATE messages SET text = 'Lost' || substr(text, 5)");
+    process.kill(process.pid, "SIGKILL");`, path]);
+  assert.notEqual(killed.status, 0);
+  assert.ok((await stat(`${path}-journal`)).size > 0, "a write that was begun and not finished");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  const heir = key("n");
+  const page = (await rooms.act(heir, "view", {}, rights(ANA), [WORKSPACE])).answer as RoomPage;
+  assert.deepEqual([page.messages.length, page.messages.filter(item => item.text.startsWith("Kept ")).length], [40, 40]);
+  assert.deepEqual(await readdir(join(directory, "rooms")), [`${heir}.sqlite`]);
+});
+
+test("a room begun under a workspace's new log before the host heard that it was handed over takes the earlier messages before its own", async t => {
+  let rooms: HostRooms;
+  const directory = join(await temporary(t, "mesh-room-heir-", () => rooms.close()), "mesh");
+  let at = Date.parse("2026-12-01T10:00:00Z");
+  rooms = new HostRooms(directory, () => (at += 1000));
+  const heir = key("n");
+  const post = async (workspace: string, text: string, replyTo?: string) => ((await rooms.act(workspace, "post", { id: messageId(), text, ...(replyTo ? { replyTo } : {}) }, rights(ANA))).answer as { message: RoomMessage }).message;
+  const first = await post(WORKSPACE, "One");
+  await post(WORKSPACE, "Two");
+  await post(heir, "Three");
+  await post(heir, "Four");
+  const earlier = await rooms.kept().then(kept => kept.filter(log => log !== heir));
+  assert.deepEqual(earlier, [WORKSPACE]);
+  const page = (await rooms.act(heir, "view", {}, rights(ANA), earlier)).answer as RoomPage;
+  assert.deepEqual(page.messages.map(item => item.text), ["One", "Two", "Three", "Four"]);
+  assert.deepEqual(await rooms.kept(), [heir], "as one room from then on");
+  assert.equal((await post(heir, "Five", first.id)).replyTo, first.id);
 });
 
 test("an agent is given the message, who wrote it, and what it answers as something to read", () => {
@@ -186,8 +297,9 @@ test("what an agent asks of a room, and what it is shown", () => {
 type Host = HostMesh & { directory: string };
 
 async function host(t: TestContext, name: string, serves = false): Promise<Host> {
-  const directory = await temporary(t, "mesh-room-host-");
-  const mesh = await HostMesh.start(directory, {
+  let mesh: HostMesh | undefined;
+  const directory = await temporary(t, "mesh-room-host-", () => mesh?.close());
+  mesh = await HostMesh.start(directory, {
     ...loopback, syncMs: 3_600_000, name,
     ...(serves ? {
       sessions: (authority, device) => new RunnerRuntime({
@@ -197,7 +309,6 @@ async function host(t: TestContext, name: string, serves = false): Promise<Host>
       }, authority),
     } : {}),
   });
-  t.after(() => mesh.close());
   return Object.assign(mesh, { directory });
 }
 
@@ -370,4 +481,86 @@ test("members on different hosts talk in a workspace's room, and one who mention
   assert.equal((await until(() => ana.api<RoomView>(`${heir}/messages`).catch(() => undefined), page => page !== undefined, "the room of the workspace that was handed over"))!.messages.length, 6, "a workspace that was handed over keeps its room's messages");
   await call(ana.api, "POST", `${heir}/messages`, { id: messageId(), text: "Still here" });
   assert.equal((await ana.api<RoomView>(`${heir}/messages`)).messages.at(-1)!.text, "Still here");
+});
+
+test("nothing between a device and the host that keeps a room can read its messages, and only that host answers for it", { timeout: 120_000 }, async t => {
+  const keeper = await host(t, "Keeper");
+  const ws = await keeper.logs.foundWorkspace("Team");
+  await keeper.logs.setWorkspace(ws, "room.home", { host: keeper.device });
+  const storage = memoryStorage();
+  const joining = await MeshClient.open({ transport: irohTransport(), storage, name: "Ana", ...loopback, background: false, here: false });
+  const { person } = await joining.found();
+  await joining.join(await keeper.logs.inviteCode(ws, "member"));
+  await joining.close();
+
+  const listening = keeper.address().direct!.map(address => Number(address.split(":").at(-1)))[0]!;
+  const seen: Buffer[] = [];
+  const [near, far] = [createSocket("udp4"), createSocket("udp4")];
+  t.after(() => { near.close(); far.close(); });
+  await Promise.all([near, far].map(socket => new Promise<void>(done => { socket.bind(0, "127.0.0.1", done); })));
+  let from: { port: number; address: string } | undefined;
+  near.on("message", (packet, sender) => { from = sender; seen.push(packet); far.send(packet, listening, "127.0.0.1"); });
+  far.on("message", packet => { seen.push(packet); if (from) near.send(packet, from.port, from.address); });
+  const wire = () => Buffer.concat(seen);
+
+  const client = await MeshClient.open({ transport: irohTransport(), storage, name: "Ana", ...loopback, background: false, here: false });
+  t.after(() => client.close());
+  const between = { device: keeper.device, direct: [`127.0.0.1:${near.address().port}`] };
+  const text = `The launch is on Thursday ${randomBytes(4_500).toString("base64")}`;
+  const post = (to: typeof between) => client.endpoint.ask(to, { type: "room", person, workspace: ws, action: "post", body: true }, "session", { timeoutMs: 8_000, body: { id: messageId(), text } });
+  await assert.rejects(post({ ...between, device: key("x") }), MeshError, "a host that isn't the one whose key was asked for is told nothing");
+  assert.ok(!wire().includes("The launch is on Thursday"));
+  assert.equal((await post(between)).status, 200);
+  const page = parseRoomPage((await client.endpoint.ask(between, { type: "room", person, workspace: ws, action: "view" }, "session", { timeoutMs: 8_000 })).body);
+  assert.equal(page?.messages.at(-1)?.text, text, "the two ends read it");
+  assert.ok(wire().length > text.length, `the message went by here: ${wire().length} bytes`);
+  for (const part of ["The launch is on Thursday", text.slice(100, 140), text.slice(-40), Buffer.from("The launch is on").toString("base64").slice(0, 20), ws]) assert.ok(!wire().includes(part), `and the network sees no ${part.slice(0, 20)}`);
+  await new Promise<void>(done => { const plain = createSocket("udp4"); plain.send(text.slice(0, 200), near.address().port, "127.0.0.1", () => plain.close(done)); });
+  await until(async () => wire().includes("The launch is on Thursday"), found => found, "what is sent plain being seen here, so that the check above means something");
+});
+
+test("while a room's host is off, its workspace's sessions on other hosts are listed, answered, started and archived, and an owner or admin can begin another room", sessions, async t => {
+  const [keeper, worker] = await Promise.all([host(t, "Keeper"), host(t, "Worker", true)]);
+  const [ana, bo] = await Promise.all([app(t, "Ana"), app(t, "Bo")]);
+  const ws = await keeper.logs.foundWorkspace("Team");
+  await ana.client.join(await keeper.logs.inviteCode(ws, "admin"));
+  await bo.client.join(await keeper.logs.inviteCode(ws, "member"));
+  await worker.logs.join(decodeMeshCode(await keeper.logs.inviteCode(ws, "member")) as never);
+  await worker.sessions.share(ws, true);
+  const synced = () => Promise.all([keeper.logs.sync(), worker.logs.sync(), ana.client.sync(), bo.client.sync()]);
+  await until(async () => { await synced(); return ana.client.offers(ws); }, found => found.some(item => item.name.startsWith("host.")), "the admin hearing of the host's offer");
+  await ana.client.logs.answerOffer(ws, (await ana.client.offers(ws)).find(item => item.name.startsWith("host."))!.id, "accepted");
+  const at = `/api/workspaces/${ws}`;
+  const room = `${at}/room`;
+  for (const door of [ana, bo]) await until(async () => { await synced(); return door.client.hosts(ws); }, found => found.length === 2 && found.every(item => item.address) && found.some(item => item.offer === "accepted"), "every app knowing both hosts");
+  await call(ana.api, "PUT", room, { host: keeper.device });
+  for (const [name, tools] of [["reviewer", ["identity", "read"]], ["scout", ["identity", "room"]]] as const) await call(ana.api, "POST", `${at}/agents`, { name, instructions: "Look.", tools, runs: [faux] });
+  await until(async () => { await synced(); return [(await bo.api<{ agents: unknown[] }>(`${at}/agents`)).agents.length, Object.keys((await worker.logs.store.workspace(ws))?.settings ?? {}).filter(name => name.startsWith("agent.")).length, (await bo.api<RoomInfo>(room)).home]; },
+    ([shown, heard, home]) => shown === 2 && heard === 2 && Boolean(home), "everyone hearing of the room and the agents");
+  const modelId = `${worker.device}/faux/faux-1`;
+  await call(bo.api, "POST", `${room}/messages`, { id: messageId(), text: "@reviewer look", agents: [{ agent: "reviewer", modelId }] });
+  const listed = async (door: App) => (await door.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions;
+  const [thread] = await until(() => listed(ana), found => found[0]?.activity === "done", "the thread the room started being done");
+
+  await keeper.close();
+  const asked = Date.now();
+  await assert.rejects(bo.api(`${room}/messages`), (error: unknown) => error instanceof ApiError && error.status >= 500, "the room can't be read");
+  assert.ok(Date.now() - asked < 6_000, "which the app says as soon as it does of any host, here after two seconds");
+  assert.equal((await bo.api<RoomInfo>(room)).home?.name, "Keeper", "and the app still knows whose host keeps it");
+  assert.deepEqual((await listed(ana)).map(item => item.id), [thread!.id], "the thread it started is still listed");
+  const said = async (door: App, id: string) => (await door.api<{ view: SessionView }>(`/api/sessions/${id}/view`)).view;
+  const settled = (id: string, runs: number) => until(() => said(bo, id), view => !view.busy && view.entries.filter(entry => entry.role === "user").length === runs && view.entries.at(-1)?.role === "assistant", "the session answering");
+  await call(bo.api, "POST", `/api/sessions/${thread!.id}/submit`, { content: "TEST_IDENTITY", requestId: "more" });
+  assert.match(JSON.stringify((await settled(thread!.id, 2)).entries), /Deterministic test provider result/, "and works on");
+  const made = (await call<{ session: SessionRecord }>(bo.api, "POST", "/api/sessions", { workspaceId: ws, modelId, title: "Without the room", agent: "scout" })).session;
+  await call(bo.api, "POST", `/api/sessions/${made.id}/submit`, { content: 'TEST_CALL room {"action":"latest"}', requestId: "ask" });
+  assert.match(JSON.stringify((await settled(made.id, 1)).entries), /host that keeps this workspace's room/, "an agent that asks for the room is told that its host can't be reached");
+  await call(ana.api, "POST", `/api/sessions/${made.id}/archive`);
+  await until(() => listed(bo), found => found.length === 1 && found[0]!.id === thread!.id, "an admin archiving it");
+
+  await call(ana.api, "PUT", room, { host: null });
+  await until(async () => (await worker.logs.store.workspace(ws))?.settings["room.home"], home => home === undefined || home === null, "the other host hearing that the room was closed");
+  await call(ana.api, "PUT", room, { host: worker.device });
+  await call(ana.api, "POST", `${room}/messages`, { id: messageId(), text: "We are here now" });
+  assert.deepEqual((await until(() => bo.api<RoomView>(`${room}/messages`).catch(() => undefined), found => found !== undefined, "the member reading the new room"))!.messages.map(item => item.text), ["We are here now"]);
 });

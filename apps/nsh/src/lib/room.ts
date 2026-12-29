@@ -65,6 +65,22 @@ export function roomMarkdown(text: string, message: Pick<RoomMessageView, "peopl
     .replace(/([^\n])\n(?=[^\n])/g, "$1  \n"))).join("");
 }
 
+const KEPT_CHARACTERS = 200_000;
+
+export function keptRoom(view: RoomView): RoomView {
+  const messages: RoomMessageView[] = [];
+  let size = 0;
+  for (const message of view.messages.toReversed()) {
+    const { threads, ...said } = message;
+    const kept = { ...said, ...(threads ? { threads: threads.map(({ error: _error, record: _record, ...thread }) => ({ ...thread, state: "unknown" as const })) } : {}) };
+    size += JSON.stringify(kept).length;
+    if (size > KEPT_CHARACTERS) break;
+    messages.unshift(kept);
+  }
+  const answered = new Set(messages.map(message => message.replyTo));
+  return { ...view, messages, quoted: [...view.messages.slice(0, -messages.length || undefined), ...view.quoted].filter(message => answered.has(message.id) && !messages.some(item => item.id === message.id)), more: view.more || messages.length < view.messages.length };
+}
+
 export interface RoomShown {
   messages: RoomMessageView[];
   quoted: ReadonlyMap<string, RoomMessage>;

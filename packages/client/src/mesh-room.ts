@@ -7,7 +7,7 @@ import { thinkingLevels, type EntryView, type SessionRecord, type SessionView, t
 import { namedWorkspaceAgent, type NamedAgent } from "../../shared/src/workspace-agents";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import {
-  parseRoomMessage, parseRoomPage, roomHome, roomLimits, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomThread,
+  parseRoomMessage, parseRoomPage, parseRoomStorage, roomHome, roomLimits, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomStorage, type RoomThread,
 } from "../../shared/src/workspace-room";
 import { ApiError } from "./api";
 import type { MeshClient, WorkspaceHost } from "./mesh-client";
@@ -18,6 +18,7 @@ const HEARD_MS = 500;
 const HEARD_TRIES = 12;
 const AGAIN_MS = 1_000;
 const REPLY_CHARACTERS = 600;
+const ENCRYPT_MS = 60_000;
 
 export interface RoomHostRow { device: string; name: string; owner: string; yours: boolean }
 
@@ -56,6 +57,7 @@ interface Chosen {
 
 export interface RoomDoorOptions {
   client: MeshClient;
+  askMs: number;
   person(): Promise<string>;
   sessions(workspace: string): Promise<{ sessions: SessionRecord[]; listed: ReadonlySet<string> }>;
   takesAgents(held: Held, host: WorkspaceHost, agent: string): Promise<void>;
@@ -88,7 +90,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
   const eligible = (held: Held, host: WorkspaceHost) => host.offer === "accepted" || held.state.roles[host.person] === "owner" || held.state.roles[host.person] === "admin";
 
   async function ask(held: Held, action: MeshRoomAction, body: unknown): Promise<Record<string, unknown>> {
-    const answer = await client.askRoom(held.id, action, body);
+    const answer = await client.askRoom(held.id, action, body, { timeoutMs: action === "encrypt" ? ENCRYPT_MS : options.askMs });
     const said = answer.body && typeof answer.body === "object" && !Array.isArray(answer.body) ? answer.body as Record<string, unknown> : {};
     if (answer.status >= 400) throw new ApiError(answer.status, "refused", typeof said.error === "string" ? said.error : "The host that keeps the room refused that.");
     return said;
@@ -186,17 +188,23 @@ export function createRoomDoor(options: RoomDoorOptions) {
       if (home) throw new ApiError(409, "refused", "A room can't move to another host yet. Close it first: its messages stay on the host that kept them, and a room on another host starts empty.");
       const host = (await client.hosts(held.id)).find(item => item.device === device);
       if (!host || !eligible(held, host)) throw new ApiError(404, "not_found", "A room is kept by a host shared with the workspace, or by one of an owner's or admin's.");
-      try { await client.askRoom(held.id, "view", {}, { host }); }
+      try { await client.askRoom(held.id, "view", {}, { host, timeoutMs: options.askMs }); }
       catch (error) {
         if (error instanceof MeshError && error.status === 400) throw new ApiError(409, "connector_update_required", `${host.name}'s connector is older than rooms. Update it (npx pikibun@latest connect), or choose another host.`);
         throw error;
       }
       await client.setRoomHome(held.id, device);
       for (let attempt = 0; attempt < HEARD_TRIES; attempt++) {
-        const answer = await client.askRoom(held.id, "view", {}).catch(() => undefined);
+        const answer = await client.askRoom(held.id, "view", {}, { timeoutMs: options.askMs }).catch(() => undefined);
         if (answer?.status === 200) break;
         await pause(HEARD_MS);
       }
+    },
+
+    async storage(held: Held, on?: unknown): Promise<RoomStorage> {
+      const storage = parseRoomStorage(await ask(held, on === undefined ? "storage" : "encrypt", on === undefined ? {} : { on }));
+      if (!storage) throw new ApiError(502, "invalid_answer", "The room's host answered with something that isn't how it keeps the room.");
+      return storage;
     },
 
     keptBy(host: string, workspace: string): boolean {

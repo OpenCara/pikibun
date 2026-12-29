@@ -148,6 +148,7 @@ export function server(overrides: Record<string, unknown> = {}) {
     [`PATCH ${ORIGIN}/api/sessions/s1`]: (request: Request) => ({ body: { session: { ...sessionRecord, ...JSON.parse(request.body ?? "{}") } } }),
     [`POST ${ORIGIN}/api/workspaces`]: { status: 201, body: { workspace: { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" } } },
     [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [], admin: true } },
+    [`GET ${ORIGIN}/api/workspaces/w1/room/storage`]: { body: { encrypted: false, keychain: false, messages: 0, bytes: 8192 } },
     [`GET ${ORIGIN}/api/workspaces/w1/room`]: { body: { home: null, posts: true, manages: true, choices: [] } },
     [`GET ${ORIGIN}/api/workspaces/w1/tool-groups`]: { body: toolGroups },
     [`POST ${ORIGIN}/api/workspaces/w1/tool-groups`]: (request: Request) => ({ status: 201, body: { ...toolGroups,
