@@ -23,10 +23,12 @@ describe("a session's scroll position", () => {
     await app.waitFor("id:jump-to-latest");
     await app.wait(300);
 
+    await app.press("id:header-back");
     await app.press("id:session-row-s3");
     await app.waitFor("text:Second line 39");
     expect(app.shows("id:jump-to-latest")).toBe(false);
 
+    await app.press("id:header-back");
     await app.press("id:session-row-s1");
     await app.waitFor("text:First line 0");
     await app.wait(300);
@@ -38,8 +40,10 @@ describe("a session's scroll position", () => {
     await app.waitFor("id:session-row-s1");
     await app.press("id:session-row-s1");
     await app.waitFor("text:First line 39");
+    await app.press("id:header-back");
     await app.press("id:session-row-s3");
     await app.waitFor("text:Second line 39");
+    await app.press("id:header-back");
     await app.press("id:session-row-s1");
     await app.waitFor("text:First line 39");
     await app.wait(300);

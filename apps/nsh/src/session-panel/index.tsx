@@ -1,13 +1,13 @@
-import { platform, Scroll, signal, View, windowSize, type JSX } from "nsh";
-import { Dialog, Sheet } from "nsh/base";
+import { Text, View, type JSX } from "nsh";
+import { Button as BaseButton } from "nsh/base";
 import { segment, type ConnectorInfo } from "../shared";
 import { createUsername } from "../lib/people";
 import { relativeTime } from "../lib/format";
 import { createResource } from "../lib/resource";
 import type { SessionActions } from "../lib/session-actions";
 import { withUsernames, type Person } from "../../../../packages/client/src/usernames";
-import { palette, radius } from "../theme";
-import { CollapsibleRow, EmptyState, IconButton, ResourceState, Section, Segmented, Value } from "../ui";
+import { palette, radius, text, weight } from "../theme";
+import { Button, CollapsibleRow, EmptyState, IconButton, ResourceState, Section, Segmented, Value } from "../ui";
 import { App } from "./App";
 import { Artifacts } from "./Artifacts";
 import { Browser } from "./Browser";
@@ -17,19 +17,14 @@ import { Files } from "./Files";
 import type { PanelTabProps } from "./parts";
 import { Review } from "./Review";
 import { Schedules } from "./Schedules";
-import { createPanelBacks, TabPage } from "./parts";
+import { TabPage } from "./parts";
+import type { Stage, StagePartId, StageTabId } from "./stage";
 import { createWorkspacePeople } from "../lib/people";
 
 export interface PanelProps extends PanelTabProps {
   actions: SessionActions;
   hosts: () => ConnectorInfo[] | null;
   hostsLoading: () => boolean;
-}
-
-export interface PanelTab {
-  id: string;
-  label: string;
-  Component: (props: PanelProps) => JSX.Element;
 }
 
 type AuditEvent = { id: string; actorId: string; action: string; detail: unknown; createdAt: string };
@@ -71,67 +66,65 @@ function DetailsTab(props: PanelProps) {
   return <TabPage testID="panel-overview"><Details {...props} /></TabPage>;
 }
 
-export const panelTabs: readonly PanelTab[] = [
-  { id: "details", label: "Details", Component: DetailsTab },
-  { id: "files", label: "Files", Component: Files },
-  { id: "changes", label: "Changes", Component: Changes },
-  { id: "review", label: "Review", Component: Review },
-  { id: "artifacts", label: "Artifacts", Component: Artifacts },
-  { id: "app", label: "App", Component: App },
-  { id: "browser", label: "Browser", Component: Browser },
-  { id: "schedules", label: "Schedules", Component: Schedules },
-  { id: "activity", label: "Activity", Component: Activity },
+const components: Record<StagePartId, (props: PanelProps) => JSX.Element> = {
+  review: Review, changes: Changes, app: App, browser: Browser, artifacts: Artifacts, files: Files, details: DetailsTab, schedules: Schedules, activity: Activity,
+};
+
+export const stageTabs: readonly { id: StageTabId; label: string; parts: readonly { id: StagePartId; label: string }[] }[] = [
+  { id: "changes", label: "Changes", parts: [{ id: "review", label: "Pull request" }, { id: "changes", label: "Worktree" }] },
+  { id: "preview", label: "Preview", parts: [{ id: "app", label: "App" }, { id: "browser", label: "Browser" }, { id: "artifacts", label: "Artifacts" }] },
+  { id: "files", label: "Files", parts: [{ id: "files", label: "Files" }] },
+  { id: "details", label: "Details", parts: [{ id: "details", label: "About" }, { id: "schedules", label: "Schedules" }, { id: "activity", label: "Activity" }] },
 ];
 
-const nativeSheet = platform.os === "ios";
+function Tab(props: { id: string; label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <BaseButton role="tab" testID={`stage-tab-${props.id}`} accessibilityLabel={props.label} selected={props.selected} onPress={props.onPress}
+      style={{ height: 44, justifyContent: "center", paddingHorizontal: 10, borderBottomWidth: 2, borderColor: props.selected ? palette().text : "transparent" }}
+      hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.7 }}>
+      <Text style={{ numberOfLines: 1, fontSize: text.body, fontWeight: props.selected ? weight.semibold : weight.normal, color: props.selected ? palette().text : palette().muted }}>{props.label}</Text>
+    </BaseButton>
+  );
+}
 
-export function SessionPanel(props: PanelProps & { open: boolean; onClose: () => void; tab?: string; onTab?: (id: string) => void }) {
-  const own = signal(panelTabs[0]!.id);
-  const tab = () => props.tab ?? own();
-  const chooseTab = (id: string) => { own.set(id); props.onTab?.(id); };
-  const sideways = () => windowSize().width >= 700;
-  const wide = () => tab() === "files" || tab() === "artifacts" || tab() === "app" || tab() === "browser" || tab() === "review" || tab() === "changes";
-  const expanded = signal(false);
-  const expandable = () => sideways() && !nativeSheet;
-  const full = () => expandable() && expanded() && (tab() === "review" || tab() === "changes" || tab() === "app");
-  const backs = createPanelBacks();
-  const closed = (event: { open: boolean; reason?: string }) => {
-    if (event.open) return;
-    if (event.reason === "cancel" && backs.back()) return;
-    props.onClose();
+export function StageTabs(props: { stage: Stage; chat?: boolean; expandable?: boolean }) {
+  return (
+    <View testID="stage-tabs" role="tablist" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 6, borderBottomWidth: 1, borderColor: palette().border }}>
+      <If when={props.chat}><Tab id="chat" label="Chat" selected={!props.stage.working()} onPress={props.stage.talk} /></If>
+      <Each of={stageTabs} key={tab => tab.id}>
+        {tab => <Tab id={tab().id} label={tab().label} selected={(!props.chat || props.stage.working()) && props.stage.tab() === tab().id} onPress={() => props.stage.show(tab().id)} />}
+      </Each>
+      <View style={{ flex: 1 }} />
+      <If when={props.expandable}>
+        <IconButton testID="stage-expand" icon={props.stage.full() ? "minimize" : "maximize"} size={28} label={props.stage.full() ? "Show the conversation" : "Give the work the whole window"}
+          onPress={() => props.stage.setFull(!props.stage.full())} />
+      </If>
+    </View>
+  );
+}
+
+export function SessionStage(props: PanelProps & { stage: Stage; full: () => boolean; askToMerge?: () => void }) {
+  const parts = () => {
+    const tab = stageTabs.find(item => item.id === props.stage.tab())!;
+    if (tab.parts.length < 2) return [];
+    return tab.id === "changes" && !props.session()?.pullRequest && props.stage.part() === "changes" ? [] : tab.parts;
   };
-  const body = () => (
-    <View testID="session-panel" accessibilityLabel="Session details" style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: palette().border }}>
-        <Scroll horizontal scrollbar={false} style={{ flex: 1 }}>
-          <Segmented small testID="session-panel-tabs" value={tab()} onChange={chooseTab}
-            options={panelTabs.map(item => ({ value: item.id, label: item.label }))} />
-        </Scroll>
-        <IconButton testID="session-panel-close" icon="x" label="Close panel" size={28} onPress={props.onClose} />
-      </View>
-      <Each of={[tab()]} key={id => id}>
+  const merges = () => (props.stage.tab() === "changes" && props.session()?.pullRequest?.state === "open" ? props.askToMerge : undefined);
+  return (
+    <View testID="session-panel" accessibilityLabel="The session's work" style={{ flex: 1 }}>
+      <If when={parts().length}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderColor: palette().border }}>
+          <Segmented<StagePartId> small testID="stage-part" value={props.stage.part()} onChange={props.stage.open} options={parts().map(part => ({ value: part.id, label: part.label }))} />
+          <View style={{ flex: 1 }} />
+          <If when={merges()}>{ask => <Button small variant="outline" label="Ask to merge" testID="stage-ask-merge" onPress={() => ask()()} />}</If>
+        </View>
+      </If>
+      <Each of={[props.stage.part()]} key={id => id}>
         {id => {
-          const Tab = panelTabs.find(item => item.id === id())!.Component;
-          return <Tab {...props} backs={backs} expanded={full} setExpanded={expandable() ? value => expanded.set(value) : undefined} />;
+          const Part = components[id()];
+          return <Part {...props} backs={props.stage.backs} expanded={props.full} />;
         }}
       </Each>
     </View>
-  );
-  if (nativeSheet) {
-    return (
-      <Dialog open={props.open} presentation="pageSheet" onOpenChange={closed}
-        style={{ flex: 1, backgroundColor: palette().background }}>
-        {body()}
-      </Dialog>
-    );
-  }
-  return (
-    <Sheet open={props.open} side={sideways() ? "right" : "bottom"} closeOnSwipe onOpenChange={closed}
-      backdropStyle={{ backgroundColor: palette().backdrop }}
-      popupStyle={sideways()
-        ? { width: full() ? "100%" : wide() ? 720 : 480, maxWidth: "100%", height: "100%", backgroundColor: palette().background, borderLeftWidth: full() ? 0 : 1, borderColor: palette().border }
-        : { height: "92%", borderTopLeftRadius: radius.large, borderTopRightRadius: radius.large, backgroundColor: palette().background }}>
-      {body()}
-    </Sheet>
   );
 }

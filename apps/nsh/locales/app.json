@@ -12,6 +12,8 @@
   "nav.join_workspace": { "en": "Join a workspace", "zh": "加入工作区", "zh-Hant": "加入工作區", "ja": "ワークスペースに参加", "ko": "워크스페이스 참가" },
   "nav.archived": { "en": "Archived", "zh": "已归档", "zh-Hant": "已封存", "ja": "アーカイブ済み", "ko": "보관됨" },
 
+  "commands.next_turn": { "en": "Next that waits for you", "zh": "下一个等你处理的", "zh-Hant": "下一個等你處理的", "ja": "次にあなたを待っているもの", "ko": "다음으로 기다리는 항목" },
+  "commands.nothing_waits": { "en": "Nothing waits for you", "zh": "没有等你处理的内容", "zh-Hant": "沒有等你處理的內容", "ja": "待っているものはありません", "ko": "기다리는 항목이 없습니다" },
   "commands.new_session_in": { "en": "New session in…", "zh": "在…中新建会话", "zh-Hant": "在…中新增工作階段", "ja": "ワークスペースを選んで新しいセッション…", "ko": "다른 워크스페이스에서 새 세션…" },
   "commands.choose_workspace": { "en": "Choose a workspace", "zh": "选择工作区", "zh-Hant": "選擇工作區", "ja": "ワークスペースを選択", "ko": "워크스페이스 선택" },
   "commands.switch_session": { "en": "Switch session…", "zh": "切换会话…", "zh-Hant": "切換工作階段…", "ja": "セッションを切り替え…", "ko": "세션 전환…" },

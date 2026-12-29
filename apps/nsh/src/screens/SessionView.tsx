@@ -1,11 +1,11 @@
-import { cleanup, computed, effect, Keyboard, keyboardFrame, List, platform, safeArea, Scroll, signal, Text, untracked, View, type Accessor, type JSX, type ListRef } from "nsh";
+import { cleanup, computed, effect, Keyboard, keyboardFrame, List, platform, safeArea, Scroll, signal, Text, untracked, View, windowSize, createAnimatedValue, type Accessor, type JSX, type ListRef, type Signal } from "nsh";
 import { Button as BaseButton, NavPage } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
 import {
   activeStatuses, ApiError, autoChatOptionsBody, browserUnavailableText, chatOptionsBody, choosableEntry, compactRefusal, CONNECTOR_UPDATE_HINT, copyText, excerptText, findModel,
   hostCommand, hostCommands, initialSelection, levelLabels, managesSession, messageCut, modelUnavailable, offeredLevels, pairToolResults, parseSlashDraft, preparingRepositories,
   REDACTED, redactSecrets, resendText, rewindable, seesEntryImages, segment, selectModel, slashCommand, slashLevel, slashModel, slashSuggestions,
-  type ChatSelection, type ConnectorInfo, type EntryView, type SessionRecord, type SlashCommandName, type SubmitResult,
+  type ChatSelection, type ConnectorInfo, type EntryView, type SessionRecord, type SlashCommandName, type SubmitResult, type YourTurn,
 } from "../shared";
 import { RenameSheet, sessionLink } from "../components/SessionMenu";
 import { CommandsContext, useCommands, type AppCommand } from "../lib/commands";
@@ -35,13 +35,21 @@ import { palette, radius, text } from "../theme";
 import { Badge, Banner, Button, Chip, confirm, DropdownMenu, EmptyState, Feedback, IconButton, Loading, phoneWidth, Picker, Small, type MenuAction } from "../ui";
 import { drawsHeaders, headerInPage, PageFrame, PageHeader, pageStyle } from "./PageHeader";
 import type { PageRoute } from "../lib/page";
-import { panelTabs, SessionPanel } from "../session-panel";
+import { SessionStage, stageTabs, StageTabs } from "../session-panel";
+import { createStage } from "../session-panel/stage";
+import { NextTurn } from "../components/NextTurn";
+import { maySetAside, useWork } from "../lib/work";
 import { createSessionActions } from "../lib/session-actions";
 import { createTranslations } from "../lib/translation";
 import { isPikiExtensionSource } from "../../../../packages/shared/src/host-extensions";
 import { excerptLimits, type SessionExcerptLink } from "../../../../packages/shared/src/sharing";
 import { CheckControl } from "../form";
 import { shareSheet } from "../lib/share";
+
+const BESIDE = 1000;
+const COMPACT = 700;
+const LEAST = { talk: 380, work: 360 } as const;
+const share = signal(0.52);
 
 const releaseChatBox = platform.desktop ? () => Keyboard.dismiss() : undefined;
 
@@ -57,16 +65,29 @@ function missingExtensionsText(missing: readonly string[], host: string): string
 }
 
 export function SessionView(props: {
-  id: string; page: boolean; front?: () => boolean; openSession: (id: string) => void; onBack?: () => void; go: (route: PageRoute) => void; toolbar?: JSX.Element;
+  id: string; front?: () => boolean; openSession: (id: string) => void; onBack: () => void; onNext: (item: YourTurn) => void; go: (route: PageRoute) => void;
 }) {
   const { user } = untracked(session);
   const data = useAppData();
   const commands = CommandsContext();
   const front = () => props.front?.() ?? true;
   const live = createLiveSession(props.id);
-  const panelOpen = signal(false);
-  const panelTab = signal(panelTabs[0]!.id);
-  const openPanel = (tab = panelTabs[0]!.id) => { panelTab.set(tab); panelOpen.set(true); };
+  const beside = () => windowSize().width >= BESIDE && live.session() !== null;
+  const stage = createStage({ session: live.session, view: live.view, beside });
+  const mode = signal<"write" | "ask">("write");
+  const compact = () => windowSize().width > 0 && windowSize().width < COMPACT;
+  const full = () => beside() && stage.full();
+  const stageWidth = () => Math.round(Math.max(LEAST.work, Math.min(windowSize().width - LEAST.talk, windowSize().width * share())));
+  const working = () => !beside() && stage.working();
+  const holds = () => full() || working() || (beside() && stage.backs.holds());
+  function stepBack() {
+    if (!untracked(holds)) return;
+    if (untracked(full)) stage.setFull(false);
+    else if (!stage.backs.back()) stage.talk();
+  }
+  const work = useWork();
+  const turn = () => work.work().yours.find(item => item.kind === "session" && item.session.id === props.id);
+  const setAside = () => { const item = turn(); return item && maySetAside(item) ? item : undefined; };
   const permissions = () => live.session()?.permissions ?? [];
   const archived = () => live.session()?.status === "archived";
   const readOnly = () => archived() || live.session()?.frozen === true;
@@ -107,12 +128,14 @@ export function SessionView(props: {
   };
   const actions = createSessionActions({ session: live.session, manages, backupBlocked, sessions: data.sessions,
     onChange: () => { live.refresh(); data.refreshSessions(); } });
-  const actionsFeedback = () => (panelOpen() || renaming() ? { error: "", notice: "" } : { error: actions.action.error(), notice: actions.action.notice() });
+  const actionsFeedback = () => (stage.part() === "details" && (beside() || stage.working()) || renaming() ? { error: "", notice: "" } : { error: actions.action.error(), notice: actions.action.notice() });
   const pullRequest = () => data.sessions().find(item => item.id === props.id)?.pullRequest ?? live.session()?.pullRequest;
   const renaming = signal(false);
   const menu = (): (MenuAction | "separator")[] => {
     const current = live.session();
-    const items: (MenuAction | "separator")[] = [{ label: "Copy session ID", icon: "copy", testID: "session-copy-id", onSelect: copyId }];
+    const aside = setAside();
+    const items: (MenuAction | "separator")[] = [...(aside ? [{ label: "Put aside", icon: "check" as const, testID: "session-aside", onSelect: () => void action.run(() => work.putAside([aside]), "Put aside until it stops again") }] : []),
+      { label: "Copy session ID", icon: "copy", testID: "session-copy-id", onSelect: copyId }];
     if (current && manages() && !archived()) {
       items.push({ label: "Rename", icon: "pencil", testID: "session-rename", disabled: actions.action.busy(), onSelect: () => renaming.set(true) });
       if (isOwner() && !current.frozen) {
@@ -197,14 +220,17 @@ export function SessionView(props: {
     add({ id: "session-copy-id", title: "Copy session ID", group: "Session", icon: "copy", run: copyId });
     add({ id: "session-workspace-settings", title: "Open in workspace settings", group: "Session", icon: "settings",
       run: () => props.go({ name: "settings", section: "workspaces", id: current.workspaceId }) });
-    add({ id: "panel-open", title: "Session details", group: "Panel", icon: "panel-right", keywords: ["panel"], run: () => openPanel() });
-    for (const tab of panelTabs.slice(1)) {
-      add({ id: `panel-${tab.id}`, title: tab.label, group: "Panel", icon: "panel-right", keywords: ["panel"], run: () => openPanel(tab.id) });
+    for (const { label, parts } of stageTabs) {
+      for (const part of parts) {
+        add({ id: `panel-${part.id}`, title: parts.length > 1 ? `${label}: ${part.label}` : label, group: "The work", icon: "panel-right", keywords: ["panel", "tab"], run: () => stage.open(part.id) });
+      }
     }
+    const aside = setAside();
+    if (aside) add({ id: "session-aside", title: "Put aside", group: "Session", icon: "check", keywords: ["done", "dismiss"], run: () => void action.run(() => work.putAside([aside]), "Put aside until it stops again") });
     add({ id: "sharing-copy-link", title: "Copy link", group: "Sharing", icon: "link", keywords: ["url", "share"], run: copyLink });
     if (isOwner() || current.linkShared) {
       add({ id: "sharing-link", title: "Share link…", group: "Sharing", icon: "link", hint: current.linkShared ? "Anyone with the link can view" : "Link sharing off",
-        keywords: ["public", "anyone"], run: () => openPanel("details") });
+        keywords: ["public", "anyone"], run: () => stage.open("details") });
     }
     return list;
   };
@@ -225,18 +251,18 @@ export function SessionView(props: {
   };
 
   const headerActions = () => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-      <If when={!props.page}>
-        <View style={{ paddingRight: 6 }}><Badge testID="session-connection" tone={badge().tone} dot={badge().dot}>{badge().text}</Badge></View>
-      </If>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <If when={!compact()}><Badge testID="session-connection" tone={badge().tone} dot={badge().dot}>{badge().text}</Badge></If>
       <If when={live.session() ? pullRequest() : undefined}>
-        {pull => <View style={{ paddingRight: 4 }}><PullRequestLink pull={pull()} compact={props.page} /></View>}
+        {pull => <PullRequestLink pull={pull()} compact={compact()} />}
       </If>
-      <If when={!props.toolbar ? commands : null}>
-        {registry => <IconButton testID="session-commands" icon="command" label="Commands" shortcut="mod+k" onPress={() => registry().open()} />}
-      </If>
-      <DropdownMenu label="Session actions" testID="session-actions" items={menu()} />
-      <IconButton testID="session-details" icon="panel-right" label="Session details" onPress={() => openPanel(panelTab())} active={panelOpen()} />
+      <NextTurn sessionId={props.id} compact={compact()} onNext={props.onNext} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+        <If when={commands}>
+          {registry => <IconButton testID="session-commands" icon="command" label="Commands" shortcut="mod+k" onPress={() => registry().open()} />}
+        </If>
+        <DropdownMenu label="Session actions" testID="session-actions" items={menu()} />
+      </View>
     </View>
   );
   const subtitle = () => {
@@ -247,7 +273,6 @@ export function SessionView(props: {
     }
     return parts.filter(Boolean).join(" · ");
   };
-
 
   const pinned = (
     <View style={{ gap: 10, paddingTop: 4 }}>
@@ -295,20 +320,33 @@ export function SessionView(props: {
     </If>
   );
 
+  const dragged = createAnimatedValue(0);
+  const askToMerge = () => {
+    const pull = pullRequest();
+    if (!pull || readOnly() || !permissions().includes("write")) return undefined;
+    return () => { restoreDraft(props.id, `Merge ${pull.number === undefined ? "the pull request" : `#${pull.number}`} once its checks pass.`); mode.set("write"); stage.talk(); };
+  };
+  const seen = signal(false);
+  effect(() => { if (beside() || stage.working()) seen.set(true); });
+
   const content = (
     <PeopleContext.Provider value={people}>
       <View style={{ flex: 1, backgroundColor: palette().background }}>
-        <If when={!props.page}>
-          <PageHeader title={title()} subtitle={subtitle()} leading={props.toolbar} actions={headerActions()} testID="session-header" />
+        <If when={!beside() && live.session()}><StageTabs stage={stage} chat /></If>
+        <If when={action.error() || action.notice() || actionsFeedback().error || actionsFeedback().notice}>
+          <View testID="session-feedback" style={{ paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
+            <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
+          </View>
         </If>
-        <If when={props.page && live.session()}>
+        <View style={{ flex: 1 }}>
+        <View testID="session-talk" style={{ flex: 1, marginRight: beside() ? stageWidth() : 0, ...(working() || full() ? { display: "none" as const } : {}) }}>
+        <If when={compact() && live.session()}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 6, borderBottomWidth: 1, borderColor: palette().border }}>
             <Badge testID="session-connection" tone={badge().tone} dot={badge().dot}>{badge().text}</Badge>
             <Text style={{ flex: 1, numberOfLines: 1, fontSize: text.caption, color: palette().muted }}>{subtitle()}</Text>
           </View>
         </If>
-        <If when={archived() || live.session()?.frozen || live.session()?.cloneUnavailable || offlineHost() || (live.error() && !startFailed()) || action.error() || action.notice()
-          || actionsFeedback().error || actionsFeedback().notice}>
+        <If when={archived() || live.session()?.frozen || live.session()?.cloneUnavailable || offlineHost() || (live.error() && !startFailed())}>
           <View style={{ gap: 8, paddingHorizontal: 16, paddingTop: 10, width: "100%", maxWidth: 800, alignSelf: "center" }}>
             <If when={offlineHost()}>
               {offline => <OfflineHostBanner host={offline()} openSettings={() => props.go({ name: "settings", section: "desktop" })} />}
@@ -341,7 +379,6 @@ export function SessionView(props: {
                 )}
               </If>
             </If>
-            <Feedback error={action.error() || actionsFeedback().error} notice={action.notice() || actionsFeedback().notice} />
           </View>
         </If>
         <If when={live.view() && live.session()}
@@ -354,31 +391,46 @@ export function SessionView(props: {
           }>
           <Conversation id={props.id} live={live} host={host} pinned={pinned} dock={sudoDock} docked={() => Boolean(!readOnly() && live.view()?.sudo)} front={front}
             openSession={target => { data.refreshSessions(); props.openSession(target); }}
-            go={props.go} manages={manages} onDetails={() => openPanel()} onRename={() => renaming.set(true)} />
+            go={props.go} manages={manages} mode={mode} onTalk={stage.talk} onDetails={() => stage.open("details")} onRename={() => renaming.set(true)} />
         </If>
-        <SessionPanel open={panelOpen()} onClose={() => panelOpen.set(false)} tab={panelTab()} onTab={id => panelTab.set(id)} sessionId={props.id} session={live.session} view={live.view}
-          refresh={() => { live.refresh(); data.refreshSessions(); }} go={route => { panelOpen.set(false); props.go(route); }}
-          actions={actions} hosts={() => hosts.data()?.connectors ?? null} hostsLoading={hosts.loading} />
+        </View>
+        <If when={seen() && live.session()}>
+          <View style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: beside() && !full() ? stageWidth() : "100%", ...(beside() || working() ? {} : { display: "none" as const }),
+            backgroundColor: palette().background, borderLeftWidth: beside() && !full() ? 1 : 0, borderColor: palette().border }}>
+            <If when={beside()}><StageTabs stage={stage} expandable /></If>
+            <SessionStage stage={stage} full={full} askToMerge={askToMerge()} sessionId={props.id} session={live.session} view={live.view} refresh={() => { live.refresh(); data.refreshSessions(); }} go={props.go}
+              actions={actions} hosts={() => hosts.data()?.connectors ?? null} hostsLoading={hosts.loading} />
+          </View>
+          <If when={beside() && !full()}>
+            <View testID="stage-resize" accessibilityLabel="Drag to give the work more or less room" pan={{ x: dragged }}
+              onPanEnd={event => {
+                dragged.set(0);
+                if (!event.cancelled) share.set(untracked(() => Math.max(LEAST.work, Math.min(windowSize().width - LEAST.talk, stageWidth() - event.translation.x)) / windowSize().width));
+              }}
+              style={{ position: "absolute", top: 0, bottom: 0, right: stageWidth() - 4, width: 9, alignItems: "center", cursor: "col-resize", transform: [{ translateX: dragged }] }}
+              hoverStyle={{ backgroundColor: palette().hoverStrong }} />
+          </If>
+        </If>
+        </View>
         <RenameSheet open={renaming()} title={live.session()?.title ?? ""} busy={actions.action.busy()} error={actions.action.error()} onClose={() => renaming.set(false)}
           onSave={title => void actions.rename(title).then(saved => { if (saved) renaming.set(false); })} />
       </View>
     </PeopleContext.Provider>
   );
 
-  if (!props.page) return content;
+  const header = () => <PageHeader title={title()} subtitle={compact() ? undefined : subtitle()} onBack={props.onBack} actions={headerActions()} testID="session-header" />;
   if (headerInPage) {
     return (
-      <NavPage title={title()} headerVisible={false} style={pageStyle()}>
+      <NavPage title={title()} headerVisible={false} style={pageStyle()} popOnBack={!holds()} onBackPress={stepBack}>
         <PageFrame>
-          <PageHeader title={title()} onBack={props.onBack} actions={headerActions()} testID="session-header" />
+          {header()}
           {content}
         </PageFrame>
       </NavPage>
     );
   }
   return (
-    <NavPage title={title()} style={pageStyle()} headerRight={drawsHeaders ? undefined : headerActions()}
-      header={drawsHeaders ? <PageHeader title={title()} onBack={props.onBack} actions={headerActions()} testID="session-header" /> : undefined}>
+    <NavPage title={title()} style={pageStyle()} headerRight={drawsHeaders ? undefined : headerActions()} header={drawsHeaders ? header() : undefined} popOnBack={!holds()} onBackPress={stepBack}>
       {content}
     </NavPage>
   );
@@ -386,7 +438,7 @@ export function SessionView(props: {
 
 function Conversation(props: {
   id: string; live: LiveSessionState; host: Accessor<ConnectorInfo | undefined>; pinned: JSX.Element; dock: JSX.Element; docked: () => boolean; front: () => boolean; openSession: (id: string) => void;
-  go: (route: PageRoute) => void; manages: Accessor<boolean>; onDetails: () => void; onRename: () => void;
+  go: (route: PageRoute) => void; manages: Accessor<boolean>; mode: Signal<"write" | "ask">; onTalk: () => void; onDetails: () => void; onRename: () => void;
 }) {
   const { user } = untracked(session);
   const data = useAppData();
@@ -394,7 +446,7 @@ function Conversation(props: {
   const view = () => props.live.view()!;
   const owner = () => current().ownerId === user.id;
   const selection = signal<ChatSelection>(untracked(() => initialSelection(view())));
-  const mode = signal<"write" | "ask">("write");
+  const mode = untracked(() => props.mode);
   const content = createDraft(props.id);
   const conversationId = signal("");
   const queueOpen = signal(false);
@@ -425,7 +477,8 @@ function Conversation(props: {
   const withdrawNotice = signal("");
   const actualMode = () => (mode() === "ask" && !canAsk() ? "write" : mode());
   const readOnly = () => current().status === "archived" || current().frozen === true;
-  const permitted = () => !readOnly() && (actualMode() === "write" ? canWrite() : canAsk());
+  const permitted = () => !readOnly() && (actualMode() === "write" ? canWrite() || canAsk() : canAsk());
+  const asks = () => actualMode() === "ask" || !canWrite();
   const queue = () => view().queue ?? [];
   const activeQueue = computed(() => queue().filter(item => activeStatuses.includes(item.status)));
   const recentSubmissions = () => queue().filter(item => !activeStatuses.includes(item.status)).slice(-5).reverse();
@@ -488,19 +541,19 @@ function Conversation(props: {
     });
   }
 
-  async function submit() {
+  async function submit(aside = false) {
     const text = content();
     const pasted = untracked(attachments.images);
     const attached = untracked(attachments.files);
     if (!permitted() || (!text.trim() && !pasted.length && !attached.length) || submission.busy()) return;
     commanding.clear();
-    const command = slashCommand(text);
+    const command = aside ? null : slashCommand(text);
     if (command) { runCommand(command.command.name, command.argument, text); return; }
     const uncompactable = compactRefusal(text, view().commands);
     if (uncompactable) { void commanding.run(async () => { throw new Error(uncompactable); }); return; }
     const message = hostCommand(text, hostedCommands())?.text ?? text;
     const host = props.host();
-    const kind = actualMode() === "ask" ? "ask" : "submit";
+    const kind = aside || asks() ? "ask" : "submit";
     const auto = autoChatOn() && host?.capabilities.chatOptions === true;
     const options = auto ? autoChatOptionsBody(host, selection(), kind) : chatOptionsBody(host, selection(), kind);
     const unavailable = auto ? undefined : modelUnavailable(host, selection());
@@ -520,13 +573,18 @@ function Conversation(props: {
         body: { content: withFilesNote(message, note), requestId: pending.id, ...(sending ? { options: sending } : {}), ...(images.length ? { images } : {}) } });
       receipt.set(result);
       if (sending && !auto) data.rememberChat(host, chosen, view().agent);
-      if (kind === "ask") { conversationId.set(result.conversationId); void data.refreshSessions(); }
+      if (kind === "ask") { mode.set("ask"); conversationId.set(result.conversationId); void data.refreshSessions(); }
       forgetSentDraft(props.id, sent);
       attachments.sent(pasted, attached);
       request = null;
       props.live.refresh();
       list()?.scrollToEnd({ animated: true });
     });
+  }
+
+  function askAside() {
+    if (untracked(content).trim() || untracked(attachments.count)) void submit(true);
+    else { conversationId.set(""); mode.set("ask"); }
   }
 
   function edit(submissionId: string) {
@@ -714,11 +772,12 @@ function Conversation(props: {
   const suggestCommands = (draft: string) => (parseSlashDraft(draft)
     ? slashSuggestions(draft, { commands: offeredCommands(), models: hostModels(), levels: reasoningLevels(), host: hostedCommands() }) : []);
 
+  const talking = (run: () => void) => () => { props.onTalk(); run(); };
   const chatCommands = (): AppCommand[] => {
     const list: AppCommand[] = [];
     const add = (command: Omit<AppCommand, "scope">) => list.push({ ...command, scope: "session" });
     const refusal = current().status === "archived" ? "The session is archived" : readOnly() ? "The session is read-only"
-      : !permitted() ? (canAsk() ? "Shared messages need write permission: switch to Side ask" : "Sending needs write permission") : undefined;
+      : !canWrite() && actualMode() === "write" ? "Directing the work needs write permission" : undefined;
     if (hostModels().length) {
       add({ id: "chat-model", title: "Model…", group: "Chat", icon: "sparkles", keywords: ["model"], disabled: refusal,
         hint: autoChatOn() ? "Auto" : chosenModel()?.name,
@@ -728,6 +787,7 @@ function Conversation(props: {
           choose: value => {
             const model = hostModels().find(item => `${item.provider}/${item.modelId}` === value);
             if (!model) return;
+            props.onTalk();
             autoChat.set(false);
             selection.set(selectModel(selection(), model));
             void commanding.run(async () => {}, `Model set to ${model.name}, from your next message.`);
@@ -742,34 +802,35 @@ function Conversation(props: {
           choose: value => {
             const level = reasoningLevels().find(item => item === value);
             if (!level) return;
+            props.onTalk();
             selection.set({ ...selection(), thinkingLevel: level });
             void commanding.run(async () => {}, `Reasoning set to ${levelLabels[level]}, from your next message.`);
           } } });
     }
     if (canAsk()) {
       add(actualMode() === "ask"
-        ? { id: "chat-shared", title: "Send shared messages", group: "Chat", icon: "users", keywords: ["mode", "write"], run: () => mode.set("write") }
-        : { id: "chat-side-ask", title: "Ask on the side", group: "Chat", icon: "message-question", keywords: ["mode", "side ask", "question"], run: () => mode.set("ask") });
+        ? { id: "chat-shared", title: "Back to the conversation", group: "Chat", icon: "message", keywords: ["mode", "write", "side ask"], run: talking(() => mode.set("write")) }
+        : { id: "chat-side-ask", title: "Side asks", group: "Chat", icon: "message-question", keywords: ["mode", "side ask", "question"], run: talking(() => mode.set("ask")) });
     }
     if (canWrite() && !readOnly()) {
       add({ id: "chat-stop", title: "Stop", group: "Chat", icon: "stop", keywords: ["cancel", "interrupt"],
-        disabled: stopPending() ? "Already stopping" : !canStop() ? "Nothing is running" : undefined, run: stop });
+        disabled: stopPending() ? "Already stopping" : !canStop() ? "Nothing is running" : undefined, run: talking(stop) });
     }
     add({ id: "chat-copy-reply", title: "Copy latest reply", group: "Chat", icon: "copy",
       disabled: latestReply() ? undefined : "The agent hasn't replied yet",
-      run: () => { const reply = latestReply(); if (reply) void copying.run(() => writeClipboard(copyText(reply)), "Reply copied"); } });
+      run: talking(() => { const reply = latestReply(); if (reply) void copying.run(() => writeClipboard(copyText(reply)), "Reply copied"); }) });
     add({ id: "chat-share-messages", title: "Share messages…", group: "Sharing", icon: "share", keywords: ["select", "choose", "copy", "link", "excerpt"],
-      disabled: choosing() ? "Already choosing messages" : choosable().length ? undefined : "There are no messages to share yet", run: () => startChoosing() });
+      disabled: choosing() ? "Already choosing messages" : choosable().length ? undefined : "There are no messages to share yet", run: talking(() => startChoosing()) });
     if (!readOnly() && (owner() || canWrite())) {
       add({ id: "chat-fork", title: "Fork from the latest reply", group: "Chat", icon: "git-fork", keywords: ["clone"],
         disabled: cloneRefusal() ?? (clonePoint() ? undefined : "The agent has no finished reply to fork from yet"),
-        run: () => { const reply = clonePoint(); if (reply) void fork(reply, reply.id, false, "the agent's latest finished reply"); } });
+        run: talking(() => { const reply = clonePoint(); if (reply) void fork(reply, reply.id, false, "the agent's latest finished reply"); }) });
     }
     const draft = content();
     const occupied = draft.trim() !== "" && !draft.startsWith("/") ? "The chat box has a message in it" : undefined;
     for (const item of slashSuggestions("/", { commands: offeredCommands(), models: hostModels(), levels: reasoningLevels(), host: hostedCommands() })) {
       add({ id: `slash-${item.key}`, title: item.label, group: "Slash commands", icon: "terminal", keywords: ["slash"], hint: refusal ?? occupied ?? item.hint,
-        disabled: refusal ?? occupied, run: () => content.set(item.draft) });
+        disabled: refusal ?? occupied, run: talking(() => content.set(item.draft)) });
     }
     return list;
   };
@@ -843,7 +904,8 @@ function Conversation(props: {
   const sideIndex = () => sideConversations().findIndex(item => item.id === conversationId());
   const hint = () => current().status === "archived" ? "Read-only · this session is archived"
     : current().frozen ? "Read-only · this session pinned its repositories when it started"
-    : !permitted() ? (canAsk() ? "Read-only · switch to Side ask to ask questions" : "Read-only · submitting needs write permission")
+    : !permitted() ? "Read-only · submitting needs write permission"
+    : actualMode() === "write" && !canWrite() ? "You can read this session and ask aside. Directing its work needs write permission"
     : actualMode() === "ask" ? "Read-only · anyone who can view this session can see side asks"
     : `Runs as ${view().owner.displayName}${view().owner.id === user.id ? " (you)" : ""}`;
   const runsAsYou = () => hint().startsWith("Runs as") && view().owner.id === user.id;
@@ -855,6 +917,18 @@ function Conversation(props: {
 
   return (
     <View style={{ flex: 1 }} captureKeys={props.docked() ? "none" : "text"}>
+      <If when={actualMode() === "ask"}>
+        <View testID="side-ask-bar" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4, paddingHorizontal: 16, paddingVertical: 6, borderBottomWidth: 1, borderColor: palette().border, backgroundColor: palette().hover }}>
+          <Icon name="message-question" size={14} color={palette().muted} />
+          <Text style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, fontSize: text.small, color: palette().text }}>Asked aside: the agent answers and changes nothing</Text>
+          <If when={sideConversations().length > 0}>
+            <Picker<string> title="Side conversation" value={conversationId()} onSelect={value => conversationId.set(value)} placement="bottom"
+              trigger={<Chip small testID="side-ask-pick" label={sideIndex() < 0 ? "All my side asks" : `Side ask ${sideIndex() + 1}`} />}
+              options={[{ value: "", label: "All my side asks" }, ...sideConversations().map((conversation, index) => ({ value: conversation.id, label: `Side ask ${index + 1}`, hint: conversation.id.slice(0, 8) }))]} />
+          </If>
+          <Button small variant="outline" label="Back to the conversation" testID="side-ask-back" onPress={() => mode.set("write")} />
+        </View>
+      </If>
       <View style={{ flex: 1 }} onTouchStart={releaseChatBox}>
       <List each={entries()} keyExtractor={entry => entry.id} ref={list} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 8 }}
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }} testID="transcript"
@@ -991,24 +1065,16 @@ function Conversation(props: {
             onStop={canStop() ? stop : undefined} stopping={stopping.busy()} attachments={attachments}
             onRecall={permitted() && editable().length > 0 && !editBlocked() ? recall : undefined} suggestions={suggestCommands}
             placeholder={!permitted() ? "Read-only" : editable().length && !editBlocked() ? (platform.desktop ? "Press ↑ to edit your queued message" : "Edit your queued message from the queue above")
-              : actualMode() === "ask" ? "Ask a side question without changing anything" : "Message the agent, or / for commands"}
-            sendLabel={actualMode() === "ask" ? "Send side ask" : "Submit to session"}
+              : asks() ? "Ask without changing anything" : "Message the agent, or / for commands"}
+            sendLabel={asks() ? "Ask aside" : "Submit to session"}
+            aside={permitted() && !asks() && canAsk() ? { label: "Ask aside", testID: "composer-aside", onPress: askAside } : undefined}
             hint={hint()}
             phoneHint={runsAsYou() ? "" : undefined}
             tools={
               <If when={canAsk() || permitted()}>
-                <If when={canAsk()}>
-                  <Picker<"write" | "ask"> title="Send as" value={actualMode()} onSelect={value => mode.set(value)}
-                    trigger={<Chip testID="composer-mode" dense={phoneWidth()} icon={actualMode() === "ask" ? "message-question" : "users"} label={actualMode() === "ask" ? "Side ask" : "Shared"} />}
-                    options={[
-                      { value: "write", label: "Shared", icon: "users", hint: "Goes into the shared conversation; the agent can change the work" },
-                      { value: "ask", label: "Side ask", icon: "message-question", hint: "A question on the side that doesn't change the work" },
-                    ]} />
-                </If>
-                <If when={actualMode() === "ask" && sideConversations().length > 0}>
-                  <Picker<string> title="Side conversation" value={conversationId()} onSelect={value => conversationId.set(value)}
-                    trigger={<Chip dense={phoneWidth()} label={sideIndex() < 0 ? "All my side asks" : `Side ask ${sideIndex() + 1}`} />}
-                    options={[{ value: "", label: "All my side asks" }, ...sideConversations().map((conversation, index) => ({ value: conversation.id, label: `Side ask ${index + 1}`, hint: conversation.id.slice(0, 8) }))]} />
+                <If when={actualMode() === "write" && sideConversations().length > 0}>
+                  <Chip testID="composer-side-asks" dense={phoneWidth()} icon="message-question" label={sideConversations().length === 1 ? "1 side ask" : `${sideConversations().length} side asks`} expanded={false}
+                    onPress={() => { conversationId.set(""); mode.set("ask"); }} />
                 </If>
                 <If when={permitted()}>
                   <ChatOptionsBar host={props.host()} value={selection()} onChange={value => selection.set(value)}

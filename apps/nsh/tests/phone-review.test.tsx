@@ -1,6 +1,8 @@
 import { describe, expect, open, test } from "nsh/test";
 import { swipedBack } from "../src/session-panel/parts";
 import { ORIGIN, server, sessionRecord, signedIn } from "./fixtures";
+import type { StagePartId } from "../src/session-panel/stage";
+import { openPart } from "./stage";
 
 const pull = { url: "https://github.com/OpenCara/pikibun/pull/345", number: 345, state: "open" };
 const head = "c".repeat(40);
@@ -34,23 +36,20 @@ const routes = () => server({
   [`GET ${ORIGIN}/api/sessions/s1/changes?directory=app&commit=${head}`]: { body: { changes: committed } },
 });
 
-async function openTab(tab: string, platform: "android" | "ios" | "macos" = "android", size: { width?: number; height?: number } = {}) {
+async function openTab(part: StagePartId, platform: "android" | "ios" | "macos" = "android", size: { width?: number; height?: number } = {}) {
   const app = await open("../TestApp.tsx", { network: routes(), storage: signedIn, platform, ...size });
   await app.press("id:session-row-s1");
-  await app.waitFor("id:session-details");
-  await app.press("id:session-details");
-  await app.waitFor("id:session-panel");
-  await app.press(`text:${tab}`);
+  await openPart(app, part);
   return app;
 }
 
 describe("Review and Changes on a phone", () => {
   test("list the files by directory in rows a finger can press, without the tree", async () => {
-    const app = await openTab("Review");
+    const app = await openTab("review");
     await app.waitFor("id:review-list");
     expect(app.shows("id:review-tree")).toBe(false);
     expect(app.shows("id:review-expand-all")).toBe(false);
-    expect(app.shows("id:review-expand")).toBe(false);
+    expect(app.shows("id:stage-expand")).toBe(false);
     expect(app.shows("text:apps/nsh/src")).toBe(true);
     expect(app.shows("label:apps/nsh/src/ui.tsx, Modified")).toBe(true);
     const texts = app.texts();
@@ -62,7 +61,7 @@ describe("Review and Changes on a phone", () => {
   });
 
   test("show a diff in one column with its controls under the thumb", async () => {
-    const app = await openTab("Review");
+    const app = await openTab("review");
     await app.waitFor("id:review-file:apps/nsh/src/icons.tsx");
     await app.press("id:review-file:apps/nsh/src/icons.tsx");
     await app.waitFor("id:review-diff-bar");
@@ -81,7 +80,7 @@ describe("Review and Changes on a phone", () => {
   });
 
   test("go back from a diff to the files with a swipe to the right, and not with a short or a leftward one", async () => {
-    const app = await openTab("Review");
+    const app = await openTab("review");
     await app.waitFor("id:review-file:README.md");
     await app.press("id:review-file:README.md");
     await app.waitFor("id:review-diff-header");
@@ -94,8 +93,8 @@ describe("Review and Changes on a phone", () => {
     expect(app.shows("id:session-panel")).toBe(true);
   });
 
-  test("the back button steps back through the diff, then closes the panel", async () => {
-    const app = await openTab("Review");
+  test("the back button steps back through the diff, then to the chat, then to Work", async () => {
+    const app = await openTab("review");
     await app.waitFor("id:review-file:README.md");
     await app.press("id:review-file:README.md");
     await app.waitFor("id:review-diff");
@@ -104,10 +103,13 @@ describe("Review and Changes on a phone", () => {
     expect(app.shows("id:session-panel")).toBe(true);
     await app.back();
     await app.waitUntil(() => !app.shows("id:session-panel"));
+    expect(app.shows("id:composer-input")).toBe(true);
+    await app.back();
+    await app.waitFor("id:session-row-s1");
   });
 
   test("Changes goes back from a diff to a commit's files, then to the uncommitted changes, by swipe and by the back button", async () => {
-    const app = await openTab("Changes");
+    const app = await openTab("changes");
     await app.waitFor("id:review-list");
     await app.press("text:Commits 2");
     await app.press("id:changes-commit-ccccccc");
@@ -129,7 +131,7 @@ describe("Review and Changes on a phone", () => {
   });
 
   test("Files goes back from a file with a swipe", async () => {
-    const app = await openTab("Files");
+    const app = await openTab("files");
     await app.waitFor("id:file-README.md");
     await app.press("id:file-README.md");
     await app.waitFor("id:file-text");
@@ -137,8 +139,8 @@ describe("Review and Changes on a phone", () => {
     await app.waitFor("id:file-README.md");
   });
 
-  test("on an iPhone's sheet too", async () => {
-    const app = await openTab("Review", "ios");
+  test("on an iPhone too", async () => {
+    const app = await openTab("review", "ios");
     await app.waitFor("id:review-list");
     await app.press("id:review-file:README.md");
     await app.waitFor("id:review-diff-bar");
@@ -147,7 +149,7 @@ describe("Review and Changes on a phone", () => {
   });
 
   test("a desktop keeps the tree and the toolbar, and a drag there goes nowhere", async () => {
-    const app = await openTab("Review", "macos", { width: 1280, height: 820 });
+    const app = await openTab("review", "macos", { width: 1280, height: 820 });
     await app.waitFor("id:review-tree");
     expect(app.shows("id:review-list")).toBe(false);
     await app.press("id:review-file:README.md");
@@ -160,7 +162,7 @@ describe("Review and Changes on a phone", () => {
     await app.waitFor("id:review-tree");
     expect(app.shows("id:session-panel")).toBe(true);
     await app.keyboard.press("escape");
-    await app.waitUntil(() => !app.shows("id:session-panel"));
+    await app.waitFor("id:work");
   });
 
   test("a swipe goes back once it is long or fast enough, rightward, and not cancelled", () => {

@@ -1,4 +1,4 @@
-import { cleanup, createAnimatedValue, platform, Scroll, View, windowSize, type Accessor, type JSX, type PanEvent } from "nsh";
+import { cleanup, createAnimatedValue, platform, signal, untracked, Scroll, View, windowSize, type Accessor, type JSX, type PanEvent } from "nsh";
 import type { PageRoute } from "../lib/page";
 import type { SessionRecord, SessionView } from "../shared";
 import { EmptyState } from "../ui";
@@ -10,7 +10,6 @@ export interface PanelTabProps {
   refresh: () => void;
   go: (route: PageRoute) => void;
   expanded?: Accessor<boolean>;
-  setExpanded?: (expanded: boolean) => void;
   backs?: PanelBacks;
 }
 
@@ -27,20 +26,24 @@ export function swipedBack(event: Pick<PanEvent, "cancelled" | "translation" | "
 }
 
 export interface PanelBacks {
-  add(handler: () => boolean): void;
+  add(active: () => boolean, back: () => void): void;
+  holds(): boolean;
   back(): boolean;
 }
 
 export function createPanelBacks(): PanelBacks {
-  const handlers: (() => boolean)[] = [];
+  const handlers = signal<readonly { active: () => boolean; back: () => void }[]>([]);
   return {
-    add(handler) {
-      handlers.push(handler);
-      cleanup(() => { const at = handlers.indexOf(handler); if (at >= 0) handlers.splice(at, 1); });
+    add(active, back) {
+      const handler = { active, back };
+      handlers.update(current => [...current, handler]);
+      cleanup(() => handlers.update(current => current.filter(item => item !== handler)));
     },
+    holds: () => handlers().some(handler => handler.active()),
     back() {
-      for (let index = handlers.length - 1; index >= 0; index--) if (handlers[index]!()) return true;
-      return false;
+      const handler = untracked(() => handlers().findLast(item => item.active()));
+      handler?.back();
+      return handler !== undefined;
     },
   };
 }

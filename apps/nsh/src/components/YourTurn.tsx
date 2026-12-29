@@ -13,7 +13,7 @@ import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { plainWords, useWork, waited } from "../lib/work";
 import type { WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import type { AssignableWorkspaceRole } from "../../../../packages/shared/src/types";
-import { pullRequestStateLabels, segment, shortId, type WaitingOfferKind, type YourTurn } from "../shared";
+import { pullRequestStateLabels, segment, shortId, type WaitingOffer, type WaitingOfferKind, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker } from "../ui";
 import { Composer } from "./Composer";
@@ -45,6 +45,8 @@ const offers: Record<WaitingOfferKind, OfferKind> = {
   database: { what: name => name, gives: () => "You choose which host keeps the workspace's database in its settings.", tab: "sessions" },
   other: { what: name => name, gives: usable },
 };
+
+export const offerTitle = (offer: WaitingOffer): string => `${offer.memberName} offers ${offers[offer.kind].what(offer.name)}`;
 
 const roles = assignableRoles(false);
 
@@ -275,7 +277,7 @@ function OfferTurn(props: TurnProps & { item: Of<"offer"> }) {
     });
   };
   return (
-    <Frame title={`${offer().memberName} offers ${kind().what(offer().name)} to ${place()}`} place={place()}
+    <Frame title={`${offerTitle(offer())} to ${place()}`} place={place()}
       words={kind().gives(place())}>
       <Actions>
         <If when={!kind().tab}

@@ -105,9 +105,8 @@ describe("a message's actions", () => {
     });
     app.onDialog(dialog => (dialog.title === "Continue in a new session?" ? "Start session" : null));
     await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-mode");
-    await app.press("id:composer-mode");
-    await app.press("text:Side ask");
+    await app.waitFor("id:composer-side-asks");
+    await app.press("id:composer-side-asks");
     await app.waitFor("id:message-fork-5-4");
     expect(app.shows("id:message-revert-5-4")).toBe(false);
     expect(app.shows("id:message-fork-5-3")).toBe(true);
@@ -119,9 +118,8 @@ describe("a message's actions", () => {
   test("don't offer continuing a side ask where the host can't fork one", async () => {
     const app = await desktop({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: { ...asked, askForks: undefined }, revision: "r1" } } });
     await app.press("id:session-row-s1");
-    await app.waitFor("id:composer-mode");
-    await app.press("id:composer-mode");
-    await app.press("text:Side ask");
+    await app.waitFor("id:composer-side-asks");
+    await app.press("id:composer-side-asks");
     await app.waitFor("id:message-copy-5-4");
     for (const id of ["message-fork-5-3", "message-fork-5-4", "message-revert-5-4"]) expect(app.shows(`id:${id}`)).toBe(false);
   });

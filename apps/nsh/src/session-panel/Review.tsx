@@ -89,11 +89,7 @@ function Reviewer(props: PanelTabProps & { url: string }) {
     const first = order()[0];
     if (expanded() && first !== undefined && !untracked(file)) selected.set(first);
   });
-  props.backs?.add(() => {
-    if (expanded() || selected() === null) return false;
-    selected.set(null);
-    return true;
-  });
+  props.backs?.add(() => !expanded() && selected() !== null, () => selected.set(null));
   let seen: string | undefined;
   effect(() => {
     const state = props.session()?.pullRequest?.state ?? "";
@@ -106,7 +102,7 @@ function Reviewer(props: PanelTabProps & { url: string }) {
   const sidebar = (current: () => PullRequestReview) => (
     <Sidebar review={current()} session={props.session()} tab={tab()} onTab={value => tab.set(value)} grouped={grouped()} onGrouped={value => grouped.set(value)}
       tree={tree()} collapsed={collapsed()} onCollapsed={value => collapsed.set(value)} selected={selected()} onSelect={select}
-      loading={resource.loading()} onRefresh={() => void resource.refresh()} expanded={expanded()} setExpanded={props.setExpanded} />
+      loading={resource.loading()} onRefresh={() => void resource.refresh()} />
   );
   const diff = (current: () => PullRequestReview, open: () => PullRequestFileView, back: boolean) => (
     <SwipeBack testID="review-swipe" edge onBack={back ? () => selected.set(null) : undefined}>
@@ -115,7 +111,7 @@ function Reviewer(props: PanelTabProps & { url: string }) {
           <DiffPane file={open()} layout={layout()}
             oldTitle={revision(current().pull.pullRequest?.base.ref, current().pull.pullRequest?.base.sha)} newTitle={revision(current().pull.pullRequest?.head.ref, current().pull.pullRequest?.head.sha)}
             external={{ label: `Open on ${forgeName(current().pull.url)}`, url: pullRequestFilesUrl(current().pull.url) }} onLayout={value => chosenLayout.set(value)} onBack={back ? () => selected.set(null) : undefined}
-            index={order().indexOf(open().path)} count={order().length} onStep={step} expanded={expanded()} setExpanded={props.setExpanded} />
+            index={order().indexOf(open().path)} count={order().length} onStep={step} expanded={expanded()} />
         )}
       </Each>
     </SwipeBack>
@@ -211,8 +207,6 @@ interface SidebarProps {
   onSelect: (path: string) => void;
   loading: boolean;
   onRefresh: () => void;
-  expanded: boolean;
-  setExpanded?: (expanded: boolean) => void;
 }
 
 function Sidebar(props: SidebarProps) {
@@ -237,10 +231,6 @@ function Sidebar(props: SidebarProps) {
           <View style={{ flexDirection: "row", alignItems: "center" }}>
             <IconButton icon="refresh" label="Refresh the pull request" size={28} disabled={props.loading} onPress={props.onRefresh} testID="review-refresh" />
             <IconButton icon="external-link" label={`Open on ${forgeName(pull().url)}`} size={28} onPress={() => openExternal(pull().url)} />
-            <If when={props.setExpanded}>
-              {set => <IconButton testID="review-expand" icon={props.expanded ? "minimize" : "maximize"} size={28}
-                label={props.expanded ? "Back to the side panel" : "Expand to the full window"} onPress={() => set()(!props.expanded)} />}
-            </If>
           </View>
         </View>
         <If when={pull().pullRequest}>
@@ -576,7 +566,7 @@ function Separator(props: { value: DiffSeparator }) {
 export function DiffPane(props: {
   file: PullRequestFileView; layout: DiffLayout; onLayout: (layout: DiffLayout) => void; onBack?: () => void; oldTitle: string; newTitle: string;
   external?: { label: string; url: string };
-  index: number; count: number; onStep: (by: number) => void; expanded: boolean; setExpanded?: (expanded: boolean) => void;
+  index: number; count: number; onStep: (by: number) => void; expanded: boolean;
 }) {
   let view: DiffViewRef | undefined;
   const stats = signal<DiffStats | null>(null);
@@ -622,10 +612,6 @@ export function DiffPane(props: {
         <IconButton testID="review-previous-file" icon="chevron-up" label="Previous file" size={28} disabled={props.index <= 0} onPress={() => props.onStep(-1)} />
         <Text style={{ flexShrink: 0, fontSize: text.caption, color: palette().muted }}>{`${props.index + 1}/${props.count}`}</Text>
         <IconButton testID="review-next-file" icon="chevron-down" label="Next file" size={28} disabled={props.index < 0 || props.index >= props.count - 1} onPress={() => props.onStep(1)} />
-        <If when={props.setExpanded}>
-          {set => <IconButton testID="review-diff-expand" icon={props.expanded ? "minimize" : "maximize"} size={28}
-            label={props.expanded ? "Back to the side panel" : "Expand to the full window"} onPress={() => set()(!props.expanded)} />}
-        </If>
       </View>
       </If>
       <If when={props.file.redacted}>

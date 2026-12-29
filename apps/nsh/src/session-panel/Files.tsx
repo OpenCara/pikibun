@@ -42,11 +42,10 @@ export function Files(props: PanelTabProps) {
   const file = signal<string | null>(null);
   const open = (path: string) => { directory.set(path); file.set(null); };
   const back = () => {
-    if (file() !== null) { file.set(null); return true; }
-    if (directory() !== ".") { directory.set(parentPath(directory())); return true; }
-    return false;
+    if (file() !== null) file.set(null);
+    else if (directory() !== ".") directory.set(parentPath(directory()));
   };
-  props.backs?.add(back);
+  props.backs?.add(() => file() !== null || directory() !== ".", back);
   return (
     <SwipeBack testID="files-swipe" onBack={file() !== null || directory() !== "." ? () => { back(); } : undefined}>
     <TabPage testID="panel-files">

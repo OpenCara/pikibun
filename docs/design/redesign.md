@@ -1,7 +1,7 @@
 # The app, designed again
 
 Status: **the direction is decided**, and it is built in [steps](#steps), a pull request each. Step 1, colours and type, is
-[built](#built-step-1-colours-and-type), and so is step 2, [Work](#built-step-2-work). Until a step is built, the app works as [the layout note](app-layout.md) says.
+[built](#built-step-1-colours-and-type), and so are step 2, [Work](#built-step-2-work), and step 3, [the session](#built-step-3-the-session). Until a step is built, the app works as [the layout note](app-layout.md) says.
 
 ## What it is built around
 
@@ -57,7 +57,7 @@ macOS, Windows, Linux, Android and iOS apps.
 
 The app opens on Work (`src/screens/Work.tsx`): the chat box that starts a session, then **Your turn**, **Working** and
 **At rest**, from every workspace or the one picked. A phone's session list is headed by Your turn, three at a time. The
-sidebar stays until step 3 and 4 replace it, with a row for Work that says how much waits.
+sidebar stays until steps 3 and 4 replace it, with a row for Work that says how much waits.
 
 **Whose turn it is** is `sessionTurn` in `packages/client/src/turns.ts`:
 
@@ -93,6 +93,31 @@ Checked in `tests/turns.test.ts`, `tests/mesh-waiting.test.ts` (over iroh, betwe
 `apps/nsh/tests/work.test.tsx`, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android and
 iOS apps.
 
+## Built: step 3, the session
+
+A session is a page at every width (`src/screens/SessionView.tsx`), pushed over what it was opened from, so Back leads
+there. Before, a wide window drew it beside the sidebar and a narrow one as a page, which were two ways through the app.
+
+- **The work sits beside the conversation** from 1,000 points on. Below that, one row of tabs holds both, Chat first.
+  Both stay mounted, so a diff stays open and a message stays typed while the other is looked at, and while the window
+  changes width.
+- **Nine tabs became four.** The pull request and the worktree are both changes. What the agent put online, looked at
+  and published are all things to look at. The schedules and the record of what happened are details. A tab with more
+  than one part has a small switch, and opens on the likely one: the pull request once there is one, the app while it is
+  online, else what the agent looked at or published last (`lastShown` in `src/session-panel/stage.ts`).
+- **Someone who may not see the files** gets Details first, and nothing asks the host for changes it would refuse.
+- **One button gives the work the window**, where each view had its own.
+- **Next** goes round what waits, from this session on, and takes its place in the stack, so that ten sessions answered
+  in a row are still one Back from Work.
+- **Ask aside is a button, not a mode.** With a mode, what the chat box did depended on a chip pressed some time before,
+  and a question could be sent as an instruction. Now the button pressed says which it is.
+- **Asking to merge writes a message** in the chat box and doesn't send it: the agent merges, with what it knows of the
+  pull request, and the person reads the words first.
+- **Back, Escape and a swipe undo one step at a time**: a diff, the full window, the tab, then the page.
+
+Checked in `apps/nsh/tests/session-page.test.tsx`, the panel's tests at the widths of a phone, a tablet and a desktop, a
+terminal, and by looking at it in a browser. Not checked: the macOS, Windows, Linux, Android and iOS apps.
+
 ## Steps
 
 | Step | What |
@@ -107,3 +132,5 @@ iOS apps.
 
 - **A strip of the day beside each session**, saying when it worked and when it waited. A host says when a session's
   activity last changed, and keeps none of the changes before it.
+- **A file's name in a reply as a link to its diff.** A reply names files in many ways, and a wrong guess would open
+  nothing.

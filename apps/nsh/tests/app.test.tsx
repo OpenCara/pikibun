@@ -272,12 +272,16 @@ describe("on a phone", () => {
 });
 
 describe("on a desktop", () => {
-  test("shows the list and the open session side by side", async () => {
+  test("opens a session on a page of its own, beside its work, and Back leads to Work", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("id:new-work");
     expect(app.shows("id:new-start")).toBe(true);
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
+    await app.waitFor("id:session-panel");
+    expect(app.shows("id:sidebar")).toBe(false);
+    await app.press("id:header-back");
+    await app.waitFor("id:new-work");
     expect(app.shows("id:session-row-s1")).toBe(true);
   });
 
@@ -286,35 +290,38 @@ describe("on a desktop", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     expect(app.shows("id:composer-tools")).toBe(true);
-    expect(app.shows("id:composer-mode")).toBe(true);
+    expect(app.shows("id:composer-aside")).toBe(true);
     expect(app.shows("text:Runs as Ada Lovelace (you)")).toBe(false);
     expect(app.shows("id:composer-hint")).toBe(false);
-    await app.press("id:composer-mode");
-    await app.press("text:Side ask");
+    await app.press("id:composer-aside");
     await app.waitFor("text:Read-only · anyone who can view this session can see side asks");
-    await app.press("id:composer-mode");
-    await app.press("text:Shared");
+    expect(app.shows("id:composer-aside")).toBe(false);
+    await app.press("id:side-ask-back");
     await app.waitUntil(() => !app.shows("id:composer-hint"));
     await app.setViewport(1200, 800);
     await app.waitFor("text:Runs as Ada Lovelace (you)");
     expect(app.shows("id:composer-tools")).toBe(false);
-    expect(app.shows("id:composer-mode")).toBe(true);
+    expect(app.shows("id:composer-aside")).toBe(true);
   });
 
-  test("a session opened on a narrow window moves beside the list when the window widens, and back", async () => {
+  test("a session opened on a narrow window gets its work beside it when the window widens, and tabs again when it narrows, with what was typed", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 500, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("text:Why does the login test fail on CI?");
-    expect(app.shows("id:session-row-s1")).toBe(false);
+    await app.type("id:composer-input", "Wait for the redirect");
+    expect(app.shows("id:stage-tab-chat")).toBe(true);
+    expect(app.shows("id:session-panel")).toBe(false);
     await app.setViewport(1200, 800);
-    await app.waitFor("id:session-row-s1");
+    await app.waitFor("id:session-panel");
+    expect(app.shows("id:stage-tab-chat")).toBe(false);
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
     await app.setViewport(500, 800);
-    await app.waitUntil(() => !app.shows("id:session-row-s1"));
-    expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
+    await app.waitFor("id:stage-tab-chat");
+    expect(app.shows("id:session-panel")).toBe(false);
+    expect(app.value("id:composer-input")).toBe("Wait for the redirect");
   });
 
-  test("starts a session from the home beside the sidebar, opens it there, and goes back home for another", async () => {
+  test("starts a session from Work, opens it, and goes back to Work for another", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("id:new-work");
     await app.type("id:new-message", "Add a dark mode");
@@ -323,17 +330,16 @@ describe("on a desktop", () => {
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions`)).toMatchObject({ workspaceId: "w1", title: "Add a dark mode" });
     await app.waitUntil(() => !app.shows("id:new-work"));
-    expect(app.shows("id:session-row-s1")).toBe(true);
-    await app.press("id:new-session");
+    await app.keyboard.press("mod+shift+o");
     await app.waitFor("id:new-work");
     expect(app.value("id:new-message")).toBe("");
   });
 
-  test("settings take the sidebar's place, switch sections in place under the section's title, and Back to app leaves them for the session", async () => {
+  test("settings take the sidebar's place, switch sections in place under the section's title, and Back to app leaves them for the session they were opened over", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
-    await app.press("id:open-settings");
+    await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-sidebar");
     expect(app.shows("id:sidebar")).toBe(false);
     expect(app.shows("id:header-back")).toBe(false);
@@ -344,12 +350,12 @@ describe("on a desktop", () => {
     await app.press("id:settings-section-profile");
     await app.waitFor("id:profile-display-name");
     await app.press("id:settings-back");
-    await app.waitFor("id:sidebar");
+    await app.waitFor("id:session-header");
     await app.waitUntil(() => !app.shows("id:settings-sections"));
     expect(app.shows("text:Why does the login test fail on CI?")).toBe(true);
   });
 
-  test("the sidebar lists only the sessions: New session, All sessions and Commands are in the main pane's toolbar, on the home and over a session", async () => {
+  test("the sidebar lists only the sessions: New session, All sessions and Commands are in Work's toolbar, and a session has Commands", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("id:home-toolbar");
     for (const id of ["new-session", "all-sessions", "open-commands"]) expect(app.count(`id:${id}`)).toBe(1);
@@ -359,19 +365,16 @@ describe("on a desktop", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("id:session-header");
     expect(app.shows("id:home-toolbar")).toBe(false);
-    expect(app.shows("id:main-toolbar")).toBe(true);
-    expect(app.shows("id:session-commands")).toBe(false);
-    await app.press("id:open-commands");
+    await app.press("id:session-commands");
     await app.waitFor("id:command-palette");
     await app.keyboard.press("escape");
     await app.waitFor("id:command-palette", { state: "gone" });
+    await app.press("id:header-back");
+    await app.waitFor("id:home-toolbar");
     await app.press("id:all-sessions");
     await app.waitFor("id:sessions-screen");
     await app.press("id:header-back");
-    await app.waitFor("id:session-header");
-    await app.press("id:new-session");
     await app.waitFor("id:new-work");
-    await app.waitFor("id:home-toolbar");
   });
 
   test("Ctrl/⌘ Shift O starts a new session, and Ctrl/⌘ , opens the settings", async () => {
@@ -390,7 +393,7 @@ describe("on a desktop", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     await app.setColorScheme("dark");
-    expect(app.shows("id:session-row-s1")).toBe(true);
-    expect(app.shows("id:header-back")).toBe(false);
+    expect(app.shows("id:session-panel")).toBe(true);
+    expect(app.shows("id:composer-input")).toBe(true);
   });
 });

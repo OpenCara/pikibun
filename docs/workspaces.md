@@ -87,7 +87,7 @@ A workspace has at most 50 agents. They are settings of its log, so a host that 
 
 ## The room
 
-A workspace's **room** is one conversation of all its members, and the workspace's first page: once it has one, choosing the workspace in the sidebar opens it. Choosing it again folds its sessions, which are listed below **Room**; on a phone, where the room is a page of its own, **Collapse** in the workspace's menu does. On a computer or in a browser, Pikibun opens on the room of the workspace you used last.
+A workspace's **room** is one conversation of all its members, and the workspace's first page: once it has one, choosing the workspace in the sidebar opens it. Choosing it again folds its sessions, which are listed below **Room**; on a phone, where the room is a page of its own, **Collapse** in the workspace's menu does. Pikibun itself opens on **Work**, which lists what waits for you in every workspace, a room's mention of you among it.
 
 An owner or admin starts it under **Settings → Workspaces →** the workspace **→ Overview → Room**, by choosing the host that keeps it: one of their own, or one [shared with the workspace](hosts.md#sharing-a-host). That host keeps every message, and its owner can read them. It can't be moved to another host yet, and it has no backup, so choose a host that stays on. **Close it** ends the room for everyone, and the same host has its messages again if you start it there again.
 

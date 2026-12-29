@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { server, signedIn } from "./fixtures";
-import { everything } from "./work-fixtures";
+import { atWork, everything } from "./work-fixtures";
 
 const out = ".nsh/screenshots";
 
@@ -36,7 +36,7 @@ test("desktop, light and dark", async () => {
   await shot(app, "desktop-session");
   await app.setColorScheme("dark");
   await shot(app, "desktop-session-dark");
-  await app.press("id:new-session");
+  await app.press("id:header-back");
   await app.waitFor("id:new-start");
   await shot(app, "desktop-dark-new-session");
   await app.press("id:open-settings");
@@ -61,4 +61,30 @@ test("work, on a desktop and a phone", async () => {
   await phone.waitFor("id:turn-session:s4");
   await phone.setColorScheme("light");
   await shot(phone, "phone-work");
+});
+
+test("a session, beside its work and on a phone", async () => {
+  const app = await open("../TestApp.tsx", { network: atWork(), storage: signedIn, platform: "macos", width: 1360, height: 860 });
+  await app.press("id:turn-open-s1");
+  await app.waitFor("id:review-file:src/auth/login.ts");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-session-work");
+  await app.press("id:review-file:src/auth/login.ts");
+  await app.waitFor("id:review-diff");
+  await app.setColorScheme("dark");
+  await shot(app, "desktop-session-diff-dark");
+  await app.press("id:stage-expand");
+  await app.waitFor("id:changes-full");
+  await app.setColorScheme("light");
+  await shot(app, "desktop-session-full");
+  app.dispose();
+
+  const phone = await open("../TestApp.tsx", { network: atWork(), storage: signedIn, safeArea: { top: 47, bottom: 34 } });
+  await phone.press("id:session-row-s1");
+  await phone.waitFor("id:composer-input");
+  await phone.setColorScheme("light");
+  await shot(phone, "phone-session-chat");
+  await phone.press("id:stage-tab-changes");
+  await phone.waitFor("id:panel-changes");
+  await shot(phone, "phone-session-changes");
 });

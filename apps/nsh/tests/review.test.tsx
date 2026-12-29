@@ -1,5 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, server, sessionRecord, signedIn } from "./fixtures";
+import { openPart } from "./stage";
 
 const pull = { url: "https://github.com/OpenCara/pikibun/pull/345", number: 345, state: "open" };
 const headSha = "c".repeat(40);
@@ -42,13 +43,15 @@ function routes(extra: Parameters<typeof server>[0] = {}) {
   });
 }
 
-async function openReview(extra: Parameters<typeof server>[0] = {}, size: { width: number; height: number } = { width: 1280, height: 820 }) {
+async function openPlain(extra: Parameters<typeof server>[0] = {}, size: { width: number; height: number } = { width: 1280, height: 820 }) {
   const app = await open("../TestApp.tsx", { network: routes(extra), storage: signedIn, platform: "macos", ...size });
   await app.press("id:session-row-s1");
-  await app.waitFor("id:session-details");
-  await app.press("id:session-details");
-  await app.waitFor("id:session-panel");
-  await app.press("text:Review");
+  return app;
+}
+
+async function openReview(extra: Parameters<typeof server>[0] = {}, size?: { width: number; height: number }) {
+  const app = await openPlain(extra, size);
+  await openPart(app, "review");
   await app.waitFor("id:panel-review");
   return app;
 }
@@ -103,8 +106,8 @@ describe("the Review tab of a session's panel", () => {
 
   test("expands to the full window, the files beside a side-by-side diff of the first one, and comes back", async () => {
     const app = await openReview();
-    await app.waitFor("id:review-expand");
-    await app.press("id:review-expand");
+    await app.waitFor("id:stage-expand");
+    await app.press("id:stage-expand");
     await app.waitFor("id:review-full");
     await app.waitFor("id:review-diff");
     expect(app.shows("id:review-tree")).toBe(true);
@@ -113,7 +116,7 @@ describe("the Review tab of a session's panel", () => {
     expect(app.shows("id:review-back")).toBe(false);
     await app.press("id:review-file:README.md");
     await app.waitFor("label:README.md, Deleted");
-    await app.press("id:review-diff-expand");
+    await app.press("id:stage-expand");
     await app.waitUntil(() => !app.shows("id:review-full"));
     expect(app.shows("id:review-diff")).toBe(true);
     expect(app.shows("id:review-back")).toBe(true);
@@ -152,10 +155,15 @@ describe("the Review tab of a session's panel", () => {
   });
 
   test("says when the session has no pull request, when it is hosted elsewhere, and when the reader is a viewer", async () => {
-    const none = await openReview({
+    const none = await openPlain({
       [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [sessionRecord] } },
       [`GET ${ORIGIN}/api/sessions/s1`]: { body: { session: { ...sessionRecord, viewable: true } } },
     });
+    await openPart(none, "changes");
+    expect(none.shows("id:stage-part-review")).toBe(false);
+    await none.keyboard.press("mod+k");
+    await none.type("id:palette-input", "pull request");
+    await none.press("id:palette-command-panel-review");
     await none.waitFor("text:No pull request yet");
     expect(none.requests().some(request => request.url.endsWith("/pull-request"))).toBe(false);
     none.dispose();
@@ -201,6 +209,6 @@ describe("the Review tab of a session's panel", () => {
   test("has no full-window button in a narrow window, where the panel is a bottom sheet", async () => {
     const app = await openReview({}, { width: 640, height: 820 });
     await app.waitFor("id:review-title");
-    expect(app.shows("id:review-expand")).toBe(false);
+    expect(app.shows("id:stage-expand")).toBe(false);
   });
 });

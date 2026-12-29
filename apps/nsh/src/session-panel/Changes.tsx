@@ -70,11 +70,9 @@ function LocalChangesView(props: PanelTabProps) {
     const first = order()[0];
     if (expanded() && first !== undefined && !untracked(file)) selected.set(first);
   });
-  props.backs?.add(() => {
-    if (expanded()) return false;
-    if (selected() !== null) { selected.set(null); return true; }
-    if (commit() !== null) { scope(directory(), null); return true; }
-    return false;
+  props.backs?.add(() => !expanded() && (selected() !== null || commit() !== null), () => {
+    if (selected() !== null) selected.set(null);
+    else scope(directory(), null);
   });
   let seen: string | undefined;
   effect(() => {
@@ -90,7 +88,7 @@ function LocalChangesView(props: PanelTabProps) {
     <Sidebar changes={current()} tab={tab()} onTab={value => tab.set(value)} grouped={grouped()} onGrouped={value => grouped.set(value)} tree={tree()}
       collapsed={collapsed()} onCollapsed={value => collapsed.set(value)} selected={selected()} onSelect={path => selected.set(path)}
       onRepository={value => scope(value, null)} onCommit={value => scope(current().directory, value)}
-      loading={resource.loading()} error={resource.error()} onRefresh={() => void resource.refresh()} expanded={expanded()} setExpanded={props.setExpanded} />
+      loading={resource.loading()} error={resource.error()} onRefresh={() => void resource.refresh()} />
     </SwipeBack>
   );
   const titles = (current: LocalChanges) => {
@@ -103,7 +101,7 @@ function LocalChangesView(props: PanelTabProps) {
         {() => (
           <DiffPane file={open()} layout={layout()} onLayout={value => chosenLayout.set(value)} onBack={back ? () => selected.set(null) : undefined}
             oldTitle={titles(current()).old} newTitle={titles(current()).new}
-            index={order().indexOf(open().path)} count={order().length} onStep={step} expanded={expanded()} setExpanded={props.setExpanded} />
+            index={order().indexOf(open().path)} count={order().length} onStep={step} expanded={expanded()} />
         )}
       </Each>
     </SwipeBack>
@@ -148,7 +146,7 @@ function Sidebar(props: {
   changes: LocalChanges; tab: SideTab; onTab: (tab: SideTab) => void; grouped: boolean; onGrouped: (grouped: boolean) => void;
   tree: ReturnType<typeof reviewTree>; collapsed: string[]; onCollapsed: (ids: string[]) => void; selected: string | null; onSelect: (path: string) => void;
   onRepository: (directory: string) => void; onCommit: (commit: string | null) => void;
-  loading: boolean; error: string; onRefresh: () => void; expanded: boolean; setExpanded?: (expanded: boolean) => void;
+  loading: boolean; error: string; onRefresh: () => void;
 }) {
   const repository = () => props.changes.repositories.find(item => item.directory === props.changes.directory);
   const shownCommit = () => props.changes.commits.find(item => item.sha === props.changes.commit);
@@ -179,10 +177,6 @@ function Sidebar(props: {
           </View>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
             <IconButton icon="refresh" label="Read the changes again" size={28} disabled={props.loading} onPress={props.onRefresh} testID="changes-refresh" />
-            <If when={props.setExpanded}>
-              {set => <IconButton testID="changes-expand" icon={props.expanded ? "minimize" : "maximize"} size={28}
-                label={props.expanded ? "Back to the side panel" : "Expand to the full window"} onPress={() => set()(!props.expanded)} />}
-            </If>
           </View>
         </View>
         <View testID="changes-branch" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>

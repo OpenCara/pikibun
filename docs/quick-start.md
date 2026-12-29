@@ -20,7 +20,7 @@ Pikibun needs no server. You run a host, which is also where you become someone;
    gh auth token | npx pikibun@latest mesh credential github.com
    ```
 
-5. **Start a session**: select the workspace in the sidebar, choose your host in **Host**, describe the task and press Enter. Watch the agent's commands and commits run in the transcript; send a **Side ask** for a question that should change nothing.
+5. **Start a session**: select the workspace in the sidebar, choose your host in **Host**, describe the task and press Enter. Watch the agent's commands and commits run in the transcript; press **Ask aside** instead of the arrow for a question that should change nothing.
 
 To bring in a teammate, show them a code: **Settings → Workspaces → Members → Invite**, or `pikibun mesh invite "My team" --role collaborator`. It admits one person, once, within fifteen minutes, while your host or app stays open. They use it on their own host (`pikibun mesh join CODE`) or in their app. Or let people ask: each workspace is a network named by its ID, and with `pikibun mesh requests "My team" --open` (or **Network → Requests to join** on its page) anyone given its link (`pikibun mesh link "My team"`) asks to join with `pikibun mesh join LINK`, and you answer with `pikibun mesh admit` or **Who waits**. The name a request shows is one the asker chose, so it is marked as not verified: go by the start of their ID beside it, which they can tell you.
 

@@ -65,7 +65,7 @@ describe("Pikibun in a terminal (nsh test tests/terminal.test.tsx --target tui),
       expect([session.width, session.height]).toEqual([120, 40]);
       expect(screen(session).includes("login test")).toBe(true);
     }
-    await app.press("id:new-session");
+    await app.press("id:header-back");
     await app.waitFor("id:new-start");
     await cells(app, "new-session");
     await app.press("id:open-settings");

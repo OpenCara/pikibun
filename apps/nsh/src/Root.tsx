@@ -30,7 +30,8 @@ import { followPreferences } from "./lib/preferences";
 import { translationPreference } from "./lib/translation";
 import { resumeThisComputer } from "./lib/this-computer";
 import { findSection, resolveTarget, scopeTitle, SectionList, SettingsSidebar, visibleSections, type SettingsTarget } from "./settings";
-import { canCreateSessions, shortId, type PaletteSession } from "./shared";
+import { nextTurn, turnTitle } from "./components/NextTurn";
+import { canCreateSessions, shortId, type PaletteSession, type YourTurn } from "./shared";
 import { SharedSession } from "./screens/SharedSession";
 import { componentTheme, layout, palette, text, themePreference, weight } from "./theme";
 import { Logo } from "./logo";
@@ -39,6 +40,7 @@ import { IconButton, IdentityBadge, Loading, NavItem, TurnCount } from "./ui";
 const NEW_SESSION_KEY = "mod+shift+o";
 const COMMANDS_KEY = "mod+k";
 const SETTINGS_KEY = "mod+,";
+const NEXT_KEY = "mod+j";
 
 type Route =
   | { name: "sessions" }
@@ -93,9 +95,7 @@ function Shell() {
   resumeThisComputer();
   const nav = createNavStack<Route>([{ name: "sessions" }]);
   const wide = () => windowSize().width >= WIDE;
-  const selected = signal<string | null>(null);
   const room = signal<string | null>(null);
-  const select = (id: string | null) => { selected.set(id); room.set(null); };
   const homeWorkspace = signal<string | undefined>(undefined);
   const homeKey = signal(0);
   const settingsAt = signal<{ section?: string; id?: string }>({});
@@ -103,35 +103,31 @@ function Shell() {
   const commands = createCommandRegistry();
 
   function openSession(id: string) {
-    if (wide()) {
-      select(id);
-      nav.popToRoot();
-    } else {
-      nav.push({ name: "session", id });
-    }
+    const top = untracked(nav.routes).at(-1);
+    if (top?.name !== "session" || top.id !== id) nav.push({ name: "session", id });
   }
   function openRoom(workspaceId: string) {
     if (wide()) {
       nav.popToRoot();
-      select(null);
       room.set(workspaceId);
     } else {
       nav.push({ name: "room", workspaceId });
     }
   }
   function openFromPage(id: string) {
-    if (wide()) {
-      nav.popToRoot();
-      select(id);
-    } else {
-      nav.replace({ name: "session", id });
-    }
+    if (untracked(nav.routes).length > 1) nav.replace({ name: "session", id });
+    else openSession(id);
+  }
+  function openNext(item: YourTurn) {
+    if (item.kind === "session") openFromPage(item.session.id);
+    else if (item.kind === "mention") { nav.popToRoot(); openRoom(item.workspaceId); }
+    else go({ name: "home" });
   }
   function startNew(workspaceId?: string) {
     if (wide()) {
       nav.popToRoot();
       homeWorkspace.set(workspaceId);
-      select(null);
+      room.set(null);
       homeKey.update(value => value + 1);
     } else {
       nav.push({ name: "new", ...(workspaceId ? { workspaceId } : {}) });
@@ -167,7 +163,7 @@ function Shell() {
   }
   function go(route: PageRoute) {
     switch (route.name) {
-      case "home": nav.popToRoot(); select(null); break;
+      case "home": nav.popToRoot(); room.set(null); break;
       case "sessions": nav.popToRoot(); nav.push({ name: "all-sessions" }); break;
       case "session": nav.popToRoot(); openSession(route.sessionId); break;
       case "new": nav.popToRoot(); startNew(route.workspaceId); break;
@@ -178,7 +174,7 @@ function Shell() {
         nav.popToRoot(); openSettings(target.section, target.id); break;
       }
       case "join": nav.popToRoot(); nav.push({ name: "join", token: route.token }); break;
-      case "enrol": nav.popToRoot(); select(null); break;
+      case "enrol": nav.popToRoot(); room.set(null); break;
       case "shared": break;
     }
   }
@@ -188,7 +184,6 @@ function Shell() {
   });
   effect(() => {
     const top = nav.routes().at(-1);
-    const beside = selected();
     const besideRoom = room();
     const at = settingsAt();
     const shown = shownTab();
@@ -197,7 +192,7 @@ function Shell() {
       if (!top) return;
       switch (top.name) {
         case "session": return showRoute({ name: "session", sessionId: top.id });
-        case "sessions": return showRoute(beside && wide() ? { name: "session", sessionId: beside } : besideRoom && wide() ? { name: "room", workspaceId: besideRoom } : { name: "home" });
+        case "sessions": return showRoute(besideRoom && wide() ? { name: "room", workspaceId: besideRoom } : { name: "home" });
         case "room": return showRoute({ name: "room", workspaceId: top.workspaceId });
         case "new": return showRoute(top.workspaceId ? { name: "new", workspaceId: top.workspaceId } : { name: "home" });
         case "settings": return showRoute(wide() ? { name: "settings", ...at, ...tabOf(at.section, at.id) } : { name: "settings" });
@@ -212,43 +207,36 @@ function Shell() {
     const isWide = wide();
     untracked(() => {
       const top = nav.routes()[nav.routes().length - 1];
-      if (!isWide && selected()) {
-        const id = selected()!;
-        select(null);
-        nav.push({ name: "session", id });
-      } else if (!isWide && room()) {
+      if (!isWide && room()) {
         const workspaceId = room()!;
-        select(null);
-        nav.push({ name: "room", workspaceId });
-      } else if (isWide && top?.name === "session") {
-        nav.popToRoot();
-        select(top.id);
+        room.set(null);
+        if (nav.routes().length === 1) nav.push({ name: "room", workspaceId });
       } else if (isWide && top?.name === "room") {
         nav.popToRoot();
-        select(null);
         room.set(top.workspaceId);
       } else if (isWide && top?.name === "new") {
         nav.popToRoot();
         homeWorkspace.set(top.workspaceId);
-        select(null);
+        room.set(null);
       }
     });
   });
 
   const currentSession = () => {
     const top = nav.routes().at(-1);
-    if (wide()) return nav.routes().length === 1 ? selected() : null;
     return top?.name === "session" ? top.id : null;
   };
   const sessionInFront = (id: string) => currentSession() === id;
   function openFromPalette(id: string) {
     const top = untracked(nav.routes).at(-1);
-    if (!wide() && top?.name === "session") {
+    if (top?.name === "session") {
       if (top.id !== id) nav.replace({ name: "session", id });
     } else {
+      if (wide()) nav.popToRoot();
       openSession(id);
     }
   }
+  const upNext = () => nextTurn(work.work().yours.filter(item => work.listed(item.workspaceId)), currentSession() ?? "");
   const workspaceName = (id: string) => data.workspaces().find(workspace => workspace.id === id)?.name;
   const paletteSessions = computed((): PaletteSession[] => data.sessions().map(item => ({
     id: item.id, title: item.title, hint: [workspaceName(item.workspaceId), item.status === "archived" ? t("nav.archived") : undefined].filter(Boolean).join(" · ") || undefined,
@@ -261,7 +249,7 @@ function Shell() {
   const allSessions = () => go({ name: "sessions" });
   const openWork = () => go({ name: "home" });
   commands.contribute(() => shellCommands({ data, current: currentSession(), startNew, openSession: openFromPalette, openSettings,
-    openWork, allSessions, openById, newWorkspace: () => creatingWorkspace.set(true) }));
+    openWork, next: upNext(), openNext, allSessions, openById, newWorkspace: () => creatingWorkspace.set(true) }));
   bindCommandKeys(commands);
 
   const back = () => nav.pop();
@@ -300,11 +288,9 @@ function Shell() {
                   }>
                   <NavPage title="Pikibun" headerVisible={false} header={drawsHeaders ? <View /> : undefined} style={pageStyle()}>
                     <View style={{ flex: 1, flexDirection: "row" }}>
-                      <Sidebar selectedId={selected()} roomId={room()} onWork={openWork} onRoom={openRoom} onOpen={openSession} onNew={() => startNew()} onSettings={section => openSettings(section)}
+                      <Sidebar roomId={room()} onWork={openWork} onRoom={openRoom} onOpen={openSession} onNew={() => startNew()} onSettings={section => openSettings(section)}
                         onNewIn={startNew} onWorkspaceSettings={workspaceSettings} onNewWorkspace={() => creatingWorkspace.set(true)} />
                       <View style={{ flex: 1, paddingTop: headerInPage ? safeArea().top : 0, backgroundColor: palette().background }}>
-                        <If when={selected()}
-                          else={
                             <If when={room() ? data.workspaces().find(item => item.id === room()) : undefined}
                               else={
                             <>
@@ -329,18 +315,13 @@ function Shell() {
                                 </>
                               )}
                             </If>
-                          }>
-                          <Each of={selected() ? [selected()!] : []} key={id => id}>
-                            {id => <SessionView id={id()} page={false} front={() => sessionInFront(id())} openSession={openSession} go={go} toolbar={toolbar(false)} />}
-                          </Each>
-                        </If>
                       </View>
                     </View>
                   </NavPage>
                 </If>
               );
             case "session":
-              return <SessionView id={route.id} page front={() => sessionInFront(route.id)} openSession={openSession} onBack={back} go={go} />;
+              return <SessionView id={route.id} front={() => sessionInFront(route.id)} openSession={openSession} onBack={back} onNext={openNext} go={go} />;
             case "new":
               return (
                 <Page title={t("nav.new_session")} onBack={back}>
@@ -408,7 +389,7 @@ function Shell() {
 
 function shellCommands(options: {
   data: ReturnType<typeof createAppData>; current: string | null; startNew: (workspaceId?: string) => void; openSession: (id: string) => void;
-  openSettings: (section?: string, id?: string) => void; openWork: () => void; allSessions: () => void; openById: (id: string) => void; newWorkspace: () => void;
+  openSettings: (section?: string, id?: string) => void; openWork: () => void; next: YourTurn | undefined; openNext: (item: YourTurn) => void; allSessions: () => void; openById: (id: string) => void; newWorkspace: () => void;
 }): AppCommand[] {
   const { data } = options;
   const workspaces = data.workspaces();
@@ -417,6 +398,8 @@ function shellCommands(options: {
   const sections = visibleSections().filter(section => section.id !== "workspaces");
   return [
     { id: "work", title: t("nav.work"), group: t("nav.sessions"), scope: "global", icon: "list", keywords: ["home", "your turn", "waiting", "inbox"], run: options.openWork },
+    { id: "next-turn", title: t("commands.next_turn"), group: t("nav.sessions"), scope: "global", icon: "arrow-down", binding: NEXT_KEY, keywords: ["waiting", "your turn"],
+      ...(options.next ? { hint: turnTitle(options.next) } : { disabled: t("commands.nothing_waits") }), run: () => { if (options.next) options.openNext(options.next); } },
     { id: "new-session", title: t("nav.new_session"), group: t("nav.sessions"), scope: "global", icon: "plus", binding: NEW_SESSION_KEY, keywords: ["start", "create"],
       run: () => options.startNew() },
     ...(creatable.length > 1 ? [{
@@ -491,7 +474,7 @@ function MainToolbar(props: { home: boolean; onNew: () => void; onAll: () => voi
 }
 
 function Sidebar(props: {
-  selectedId: string | null; roomId: string | null; onWork: () => void; onRoom: (workspaceId: string) => void; onOpen: (id: string) => void; onNew: () => void; onSettings: (section?: string) => void;
+  roomId: string | null; onWork: () => void; onRoom: (workspaceId: string) => void; onOpen: (id: string) => void; onNew: () => void; onSettings: (section?: string) => void;
   onNewIn: (workspaceId: string) => void; onWorkspaceSettings: (workspaceId: string) => void; onNewWorkspace: () => void;
 }) {
   const user = () => session().user;
@@ -500,9 +483,9 @@ function Sidebar(props: {
     <View testID="sidebar" style={{ width: layout.sidebar, paddingTop: safeArea().top, backgroundColor: palette().sidebar, borderRightWidth: 1, borderColor: palette().border }}>
       <View desktop={{ windowDrag: true }} style={{ gap: 2, paddingTop: 12, paddingHorizontal: 8, paddingBottom: 4 }}>
         <NavItem label="Pikibun" strong leading={<Logo size={20} />} />
-        <NavItem testID="open-work" icon="list" label={t("nav.work")} active={!props.selectedId && !props.roomId} onPress={props.onWork} trailing={<TurnCount testID="work-count" count={work.count()} />} />
+        <NavItem testID="open-work" icon="list" label={t("nav.work")} active={!props.roomId} onPress={props.onWork} trailing={<TurnCount testID="work-count" count={work.count()} />} />
       </View>
-      <SessionList compact selectedId={props.selectedId} roomId={props.roomId} onRoom={props.onRoom} onOpen={props.onOpen} onNew={props.onNew} onNewIn={props.onNewIn} onWorkspaceSettings={props.onWorkspaceSettings}
+      <SessionList compact roomId={props.roomId} onRoom={props.onRoom} onOpen={props.onOpen} onNew={props.onNew} onNewIn={props.onNewIn} onWorkspaceSettings={props.onWorkspaceSettings}
         onNewWorkspace={props.onNewWorkspace} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, borderTopWidth: 1, borderColor: palette().border, padding: 8, paddingBottom: Math.max(8, safeArea().bottom) }}>
         <NavItem testID="open-profile" style={{ flex: 1 }} label={user().displayName || shortId(user().id)}
