@@ -26,6 +26,9 @@ const refusedOptions: Readonly<Record<string, string>> = Object.freeze({
   "--stdin": "pass the text as an argument",
 });
 
+const surfaceCommands: readonly unknown[] = ["snapshot", "find", "wait"];
+const surfaces: readonly (string | undefined)[] = ["window", "focused", "menu", "menubar", "sheet", "popover", "alert", "toolbar", "any"];
+
 const screenshotOptions: readonly string[] = ["--app", "--window-id", "--screen"];
 
 export function computerHelp(args: readonly string[]): boolean {
@@ -42,9 +45,14 @@ export function computerRequest(value: unknown): ComputerRequest {
   if (typeof headed !== "boolean") throw new Error("headed is true or false");
   const list = args as string[];
   const end = list.indexOf("--");
-  for (const arg of end < 0 ? list : list.slice(0, end)) {
+  const options = end < 0 ? list : list.slice(0, end);
+  for (const [index, arg] of options.entries()) {
     const name = arg.split("=", 1)[0]!;
     if (Object.hasOwn(refusedOptions, name)) throw new Error(`${name} isn't taken: ${refusedOptions[name]}`);
+    if (command === "wait" && name === "--notification") throw new Error("--notification isn't taken: the tool doesn't read the notifications");
+    if (surfaceCommands.includes(command) && name === "--surface" && !surfaces.includes(arg === name ? options[index + 1] : arg.slice(name.length + 1))) {
+      throw new Error(`--surface is one of ${surfaces.join(", ")}: the tool reads the surfaces of a window and its app, not the system's`);
+    }
   }
   if (command === "screenshot" && !computerHelp(list)) {
     for (let index = 0; index < list.length; index++) {

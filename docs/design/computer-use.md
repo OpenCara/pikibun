@@ -22,7 +22,9 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
    the ones that serve or script others (`mcp`, `batch`, `sandbox`), keep state (`session`, `trace`,
    `cursor-overlay`), hold a key or button down, and read the clipboard or the notifications, which hold what the
    person copied and was sent. The options that write files (`--trace`, `--debug`, `--screenshot`, a screenshot's path)
-   or read standard input are refused, and `--headed` is the tool's own `headed`, so the record shows it.
+   or read standard input are refused, and `--headed` is the tool's own `headed`, so the record shows it. Refused
+   too are the options with which a command it takes reads the notifications: `wait --notification`, and any `--surface`
+   but those of a window and its app (so not `notification-center`, `action-center` or the system's others).
 4. **It gives no new authority, and is narrower than what a session on the host has.** Such a session already runs any
    program as the host's owner, agent-desktop included. The tool still answers only messages of the host's owner, in
    their own session: a member granted host commands may run commands there, but the desktop has the owner's accounts
