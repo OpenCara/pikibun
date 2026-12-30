@@ -40,6 +40,8 @@ export const NSH_TUI_HOSTS = Object.freeze({
   "win32-arm64": "nsh-tui-windows-arm64.tar.gz",
 });
 
+export const TUI_PACKAGE_HOSTS = Object.freeze(["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]);
+
 export const NSH_COMPONENTS = Object.freeze({
   web: { asset: "nsh-web.tar.gz", paths: ["runtime/web"] },
   android: {

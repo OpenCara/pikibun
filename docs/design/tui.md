@@ -33,12 +33,13 @@ from npm (`npx --yes`) when none is, saying so (`packages/cli/src/tui.ts`).
 
 - `tui/`, **`@pikibun/tui`**: the launcher (`bin/pikibun-tui.js`, `packages/tui/src`, bundled by esbuild, Node.js 18 or
   newer) and the app as `nsh build App.tsx --release` writes it (`app/bundle.js`, its source map, `capabilities.json` and
-  `assets/`), with an `app.json` naming its own id, `com.pikibun.tui`. Its optional dependencies are the six hosts, at its
+  `assets/`), with an `app.json` naming its own id, `com.pikibun.tui`. Its optional dependencies are the four hosts, at its
   own version.
-- `hosts/<platform>-<arch>/`, **`@pikibun/tui-<platform>-<arch>`** for `linux-x64`, `linux-arm64`, `darwin-arm64`,
-  `darwin-x64`, `win32-x64` and `win32-arm64`: `bin/nsh-tui-host`, [built with the mesh's module](#the-host-is-built-with-iroh),
+- `hosts/<platform>-<arch>/`, **`@pikibun/tui-<platform>-<arch>`** for `linux-x64`, `linux-arm64`, `darwin-arm64`
+  and `win32-x64` (`TUI_PACKAGE_HOSTS` in `scripts/nsh.mjs`): `bin/nsh-tui-host`, [built with the mesh's module](#the-host-is-built-with-iroh),
   with `os` and `cpu` set so npm installs only the computer's own. Native Shell is Apache-2.0, and each carries its
-  license.
+  license. Native Shell also publishes a terminal host for macOS on Intel and Windows on Arm (`NSH_TUI_HOSTS`), which
+  the terminal app has no package for: the releases don't build or start it there, and the launcher says so.
 
 This is how esbuild ships its binaries: npm skips the optional dependencies whose `os` and `cpu` don't match, so an
 install downloads one host. The launcher resolves `@pikibun/tui-<platform>-<arch>/bin/nsh-tui-host` from its own
@@ -74,8 +75,8 @@ terminal app's hosts are built here:
 
 - **`apps/nsh/tui`** is the Cargo workspace of the host: Native Shell's `nsh-tui-host` with the module registered,
   as Native Shell itself writes it for an app with a Rust module (`.nsh/rust/tui`), and `Cargo.lock`, which pins its
-  710 crates. It is kept in the repository because Native Shell's CLI, which would write it, runs on three of the six
-  kinds of computer. A terminal build through `scripts/nsh.mjs` fails where Native Shell writes another host than
+  710 crates. It is kept in the repository because Native Shell's CLI, which would write it, doesn't run on every
+  kind of computer a host is built on. A terminal build through `scripts/nsh.mjs` fails where Native Shell writes another host than
   the one kept, and `PIKIBUN_NSH_UPDATE_LOCKS=1` writes it again.
 - **`packages/tui/scripts/host.mjs`** builds it for the computer it runs on, with plain Cargo: the Rust the module
   pins, `--locked`, symbols stripped. It reads what the file it built is for from the file itself (ELF, Mach-O or
@@ -145,10 +146,10 @@ shows colors as the terminal theme's meanings, and draws `nsh/base`'s controls i
   packaged app in a pseudo-terminal (`script`), where a bundle the host can't load ends the run at once.
 - `tests/tui.test.ts` covers the launcher, `pikibun tui`, the package layout with a stand-in bundle, and that a host
   is packed only under the name of the computer its file is built for.
-- An `app-v` tag's run (`release-app.yml`) builds each of the six hosts on a runner of its kind (`tui-host`), builds
+- An `app-v` tag's run (`release-app.yml`) builds each of the four hosts on a runner of its kind (`tui-host`), builds
   the packages from them and packs them where the hosts keep their executable bit (`tui`), starts what npm would
-  install on each of the six kinds of runner (`tui-start`, with `start.mjs`), and only then publishes them
+  install on each of the four kinds of runner (`tui-start`, with `start.mjs`), and only then publishes them
   (`npm-tui`): the hosts first, then `@pikibun/tui`, skipping what npm already has, with provenance. A pull request
   that changes how the app is packaged runs all of it but the publishing. A prerelease goes to the `next` dist-tag. npm needs a trusted publisher for `release-app.yml` and
-  the `release` environment on each of the seven packages, or the `NPM_TOKEN` secret; a package's first publication
+  the `release` environment on each of the five packages, or the `NPM_TOKEN` secret; a package's first publication
   takes the token, as npm sets trusted publishing up only for a package that exists.

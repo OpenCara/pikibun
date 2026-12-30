@@ -11,7 +11,7 @@ pikibun-tui
 
 With the connector installed, `pikibun tui` starts it too, and runs it from npm when it isn't installed.
 
-It needs Linux, macOS or Windows on x64 or arm64, and Node.js 18 or newer. npm installs the part for your computer
+It needs Linux on x64 or arm64, macOS on Apple silicon or Windows on x64, and Node.js 18 or newer. npm installs the part for your computer
 (`@pikibun/tui-<platform>-<arch>`) as an optional dependency: an install with `--omit=optional` leaves it out, and
 `pikibun-tui` then says so.
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { NSH_TUI_HOSTS } from "../scripts/nsh.mjs";
+import { NSH_TUI_HOSTS, TUI_PACKAGE_HOSTS } from "../scripts/nsh.mjs";
 import { binaryKind, glibcNeeded, glibcTooNew, hostFile, hostOf, LINUX_GLIBC } from "../packages/tui/scripts/binary.mjs";
 import { executableOf } from "../packages/tui/scripts/host.mjs";
 import { exitCode, findHost, forwardedSignals, hostArguments, hostBinary, hostInOwnSession, hostKey, hostPackage, logFile, TUI_HOSTS } from "../packages/tui/src/launcher.js";
@@ -13,13 +13,16 @@ import { findOnPath, TUI_COMMAND, tuiLaunch } from "../packages/cli/src/tui.js";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 
-test("the launcher knows a host package for each platform Native Shell publishes a terminal host for, and no other", () => {
-  assert.deepEqual([...TUI_HOSTS].sort(), Object.keys(NSH_TUI_HOSTS).sort());
+test("the launcher knows a host package for each platform the terminal app is built for, and no other", () => {
+  assert.deepEqual([...TUI_HOSTS], [...TUI_PACKAGE_HOSTS]);
+  for (const host of TUI_HOSTS) assert.ok(NSH_TUI_HOSTS[host], `Native Shell publishes a terminal host for ${host}`);
+  assert.equal(hostKey("darwin", "x64"), null);
+  assert.equal(hostKey("win32", "arm64"), null);
   assert.equal(hostKey("linux", "x64"), "linux-x64");
   assert.equal(hostKey("darwin", "arm64"), "darwin-arm64");
   assert.equal(hostKey("freebsd", "x64"), null);
   assert.equal(hostKey("linux", "ia32"), null);
-  assert.equal(hostPackage("win32-arm64"), "@pikibun/tui-win32-arm64");
+  assert.equal(hostPackage("linux-arm64"), "@pikibun/tui-linux-arm64");
   assert.equal(hostBinary("win32"), "nsh-tui-host.exe");
   assert.equal(hostBinary("linux"), "nsh-tui-host");
 });

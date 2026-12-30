@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { constants as osConstants, homedir } from "node:os";
 import path from "node:path";
 
-export const TUI_HOSTS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"] as const;
+export const TUI_HOSTS = ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"] as const;
 export type TuiHost = (typeof TUI_HOSTS)[number];
 
 export const USAGE = `Usage: pikibun-tui [options]
@@ -41,7 +41,7 @@ export function findHost(options: { env?: NodeJS.ProcessEnv; platform?: string; 
   const arch = options.arch ?? process.arch;
   const host = hostKey(platform, arch);
   if (!host) {
-    return { error: `Pikibun's terminal app has no build for ${platform}-${arch}: it runs on Linux, macOS and Windows, on x64 and arm64.` };
+    return { error: `Pikibun's terminal app has no build for ${platform}-${arch}: it runs on Linux (x64 and arm64), macOS (Apple silicon) and Windows (x64).` };
   }
   try {
     return { path: options.resolve(`${hostPackage(host)}/bin/${hostBinary(platform)}`) };

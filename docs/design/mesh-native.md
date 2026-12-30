@@ -30,14 +30,14 @@ what trying it found.
   key from a secret, which the engine can't ([The rules in Native Shell's engine](#the-rules-in-native-shells-engine)).
 - **Building from source is less of a change than decision 11 feared.** A release's macOS, Windows and iPhone apps
   are built from source on CI's runners already. The module adds about 8 MB to a stripped binary, measured on macOS
-  alone, and nothing on the web as long as the web build doesn't list it. What does change: Linux, Android and the terminal app's six hosts, which are
+  alone, and nothing on the web as long as the web build doesn't list it. What does change: Linux, Android and the terminal app's four hosts, which are
   prebuilt today, and every job that tests the app ([What it costs](#what-it-costs)).
 - **An app has nowhere good to keep its key yet.** Native Shell's storage is one plain file. The module could keep the
   key in the system's keychain, which nothing here builds
   ([Where an app keeps its key and its logs](#where-an-app-keeps-its-key-and-its-logs)).
 - **The app itself reaches the mesh where it is built with the module** (part 5d): its own screens were enrolled by
   a host's code and started a session, headless and in a terminal, on Linux. Every package of it but the web's is
-  built with it, and so are the terminal app's six hosts ([The app itself](#the-app-itself)).
+  built with it, and so are the terminal app's four hosts ([The app itself](#the-app-itself)).
 
 ## The module
 
@@ -547,7 +547,7 @@ the key alone.
 
 **The releases** (`release-app.yml`) build every package with the module: each job installs the Rust the module
 pins, Linux's also GTK's and WebKitGTK's headers, Android's also Rust's two Android targets, the iPhone's also its
-own. The terminal app's six hosts are built on runners of their six kinds, packed, and started on each kind before
+own. The terminal app's four hosts are built on runners of their four kinds, packed, and started on each kind before
 anything is published ([the terminal app](tui.md#the-host-is-built-with-iroh)). What those jobs did is in the pull
 request that added them, not here: none of it ran on this computer but the Linux x64 host and its start. No release
 was made from it, so nothing signed, notarized or uploaded was built this way. The Linux package needs the C library
