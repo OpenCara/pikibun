@@ -31,6 +31,49 @@ describe("Work", () => {
     expect(app.shows("id:turn-session:s1")).toBe(true);
   });
 
+  test("what was said opens in full in its row, as Markdown, and closes again", async () => {
+    const reply = `## What I found\n\n${"The cookie is read too early. ".repeat(40)}\n\n\`\`\`ts\nawait redirected();\n\`\`\`\n\nThe very end.`;
+    const asked = { ...mention, text: "@ada which of these?\n\n- **1 October**\n- 1 November" };
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: reply } }, [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [asked], requests: [], offers: [] } } });
+    await app.waitFor("id:turn-expand-s1");
+    expect((app.requests() as Asked[]).some(item => item.url.includes("/api/sessions/s1/reply?") && item.url.endsWith("&full=1"))).toBe(true);
+    expect(app.shows("id:turn-message-s1")).toBe(false);
+    expect(app.shows("label:Copy code")).toBe(false);
+    await app.press("id:turn-expand-s1");
+    await app.waitFor("id:turn-message-s1");
+    await app.waitFor("label:Copy code");
+    expect(app.shows("id:turn-s1-input")).toBe(true);
+    await app.press("id:turn-expand-s1");
+    await app.waitUntil(() => !app.shows("id:turn-message-s1"));
+    await app.press(`id:turn-expand-${mention.messageId}`);
+    await app.waitFor(`id:turn-message-${mention.messageId}`);
+    expect(app.shows("id:turn-message-s1")).toBe(false);
+  });
+
+  test("messages open in full stay as they are drawn while the lists behind them are read again", async () => {
+    const text = Array.from({ length: 40 }, (_, index) => `- item **${index}**`).join("\n");
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text } }, [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [{ ...mention, text }], requests: [], offers: [] } } }, { clock: {} });
+    for (const id of ["s1", mention.messageId]) {
+      await app.press(`id:turn-expand-${id}`);
+      await app.waitFor(`id:turn-message-${id}`);
+    }
+    const reads = (path: string) => (app.requests() as Asked[]).filter(item => item.url.startsWith(`${ORIGIN}${path}`)).length;
+    const before = { mounted: app.workCounts().mountItems, waiting: reads("/api/waiting"), reply: reads("/api/sessions/s1/reply") };
+    await app.clock!.runFor(60_000);
+    expect(reads("/api/waiting")).toBeGreaterThan(before.waiting);
+    expect(reads("/api/sessions/s1/reply")).toBeGreaterThan(before.reply);
+    expect(app.workCounts().mountItems - before.mounted).toBeLessThan(100);
+    for (const id of ["s1", mention.messageId]) expect(app.shows(`id:turn-message-${id}`)).toBe(true);
+  });
+
+  test("a short message, which its row shows whole, has nothing to open", async () => {
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "All done." } } });
+    await app.waitFor("text:All done.");
+    expect(app.shows("id:turn-expand-s1")).toBe(false);
+    expect(app.shows("id:turn-expand-s4")).toBe(false);
+    expect(app.shows(`id:turn-expand-${mention.messageId}`)).toBe(false);
+  });
+
   test("a session is answered from the list, and leaves it at once", async () => {
     const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: { body: { submissionId: "q", conversationId: "0", status: "queued" } } });
     await app.type("id:turn-s1-input", "Merge it.");

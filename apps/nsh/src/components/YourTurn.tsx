@@ -1,24 +1,26 @@
-import { signal, Text, untracked, View, type JSX } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import { computed, signal, Text, untracked, View, type JSX } from "nsh";
+import { Button as BaseButton, TextView } from "nsh/base";
 import { randomToken } from "../../../../packages/shared/src/mesh-keys";
 import { createDraft, forgetSentDraft } from "../lib/drafts";
 import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { randomId } from "../lib/format";
 import type { PageRoute } from "../lib/page";
+import { openMessageLink } from "../lib/links";
 import { createAction, createResource } from "../lib/resource";
 import type { WorkspaceAt } from "../lib/workspace-tabs";
-import { mentionsIn, roomHandles, type RoomMember } from "../lib/room";
+import { mentionsIn, roomHandles, roomMarkdown, type RoomMember } from "../lib/room";
 import { assignableRoles, roleHint, roleLabel } from "../lib/roles";
 import { plainWords, useWork, waited } from "../lib/work";
 import type { WorkspaceAgentList } from "../../../../packages/shared/src/workspace-agents";
 import type { AssignableWorkspaceRole } from "../../../../packages/shared/src/types";
-import { pullRequestStateLabels, segment, shortId, type WaitingOffer, type WaitingOfferKind, type YourTurn } from "../shared";
+import { pullRequestStateLabels, seesEntryImages, segment, shortId, type WaitingOffer, type WaitingOfferKind, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker, RowMenu, swipesRows } from "../ui";
 import { Composer } from "./Composer";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "./PullRequest";
 import type { SessionMenu } from "./SessionMenu";
+import { messageCodeBlockActions, messageImage } from "./TranscriptEntry";
 
 type Of<K extends YourTurn["kind"]> = Extract<YourTurn, { kind: K }>;
 
@@ -83,7 +85,16 @@ export function YourTurnList(props: TurnListProps) {
   );
 }
 
-function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
+const SURELY_SHOWN = 120;
+const MENTIONED = { html: false, images: false } as const;
+
+interface FullMessage { id: string; markdown: string }
+
+const hasMore = (full: FullMessage, words: string): boolean => full.markdown.replace(/\*\*|__|`/g, "").trim() !== words || words.length > SURELY_SHOWN;
+
+function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; full?: FullMessage | null; message?: JSX.Element; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
+  const opened = signal(false);
+  const full = () => (props.full && hasMore(props.full, props.words ?? "") ? props.full : null);
   const place = () => (
     <View style={{ flexShrink: 0, flexDirection: phoneWidth() ? "row" : "column", alignItems: phoneWidth() ? "center" : "flex-end", columnGap: 8, rowGap: 2, maxWidth: phoneWidth() ? "100%" : 200 }}>
       <If when={props.since}><Text style={{ fontSize: text.caption, color: palette().text }}>{props.since}</Text></If>
@@ -92,7 +103,17 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
   );
   const said = () => (
     <View style={{ gap: 4 }}>
-      <If when={props.words}>{words => <Text style={{ numberOfLines: 3, fontSize: text.body, lineHeight: 22, maxWidth: 640, color: palette().text }}>{words()}</Text>}</If>
+      <If when={opened() && full() !== null}
+        else={<If when={props.words}>{words => <Text style={{ numberOfLines: 3, fontSize: text.body, lineHeight: 22, maxWidth: 640, color: palette().text }}>{words()}</Text>}</If>}>
+        <View testID={`turn-message-${props.full?.id}`}>{props.message}</View>
+      </If>
+      <If when={full()}>
+        {message => (
+          <View style={{ flexDirection: "row", marginLeft: -8 }}>
+            <Chip small testID={`turn-expand-${message().id}`} label={opened() ? "Show less" : "Show full message"} expanded={opened()} onPress={() => opened.update(open => !open)} />
+          </View>
+        )}
+      </If>
       {props.facts}
     </View>
   );
@@ -156,11 +177,19 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   const record = () => props.item.session;
   const place = usePlace(() => record().workspaceId);
   const prompts = () => record().activity === "waiting";
-  const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}`));
+  const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}&full=1`));
   const words = () => (prompts() ? "It asks for something only you can give, such as a password for sudo. Open it to see what, and answer there." : plainWords(reply.data()?.text ?? ""));
+  const imagesOf = computed(() => (seesEntryImages(record()) ? record().id : undefined));
+  const full = (): FullMessage | null => {
+    const markdown = reply.data()?.text;
+    return markdown ? { id: record().id, markdown } : null;
+  };
   const open = () => props.openSession(record().id);
   return (
-    <Frame title={record().title} onOpen={open} openID={`session-row-${record().id}`} words={words()} since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
+    <Frame title={record().title} onOpen={open} openID={`session-row-${record().id}`} words={words()} full={full()}
+      message={<TextView markdown={reply.data()?.text ?? ""} selectable onLinkPress={event => openMessageLink(event.url)} codeBlockActions={messageCodeBlockActions}
+        renderImage={image => messageImage(image, imagesOf())} />}
+      since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
       place={[place(), ...(record().agent ? [`@${record().agent}`] : [])].join(" · ")}
       trailing={<DropdownMenu label={`${record().title} options`} testID={`turn-menu-${record().id}`} items={props.menu.items(record())} />}
       facts={
@@ -205,7 +234,9 @@ function MentionTurn(props: TurnProps & { item: Of<"mention"> }) {
   const place = usePlace(() => props.item.workspaceId);
   let id: { request: string; message: string } | undefined;
   return (
-    <Frame title={`${mention().authorName} mentioned you`} words={plainWords(mention().text)} since={`Waiting ${waited(props.item.at, props.now)}`} place={`${place()} · Room`}
+    <Frame title={`${mention().authorName} mentioned you`} words={plainWords(mention().text)} full={{ id: mention().messageId, markdown: mention().text }}
+      message={<TextView markdown={roomMarkdown(mention().text, {}, [])} selectable options={MENTIONED} codeBlockActions={messageCodeBlockActions} onLinkPress={event => openMessageLink(event.url)} />}
+      since={`Waiting ${waited(props.item.at, props.now)}`} place={`${place()} · Room`}
       onOpen={() => props.openRoom(props.item.workspaceId)} openID={`turn-room-${mention().messageId}`}>
       <Answer draftId={`mention:${mention().messageId}`} name={`turn-${mention().messageId}`} placeholder={`Answer ${mention().authorName} in the room`}
         asideID={`turn-aside-${mention().messageId}`} asideBusy={props.asideBusy} onAside={() => props.putAside(props.item)}

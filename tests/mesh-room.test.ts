@@ -282,6 +282,7 @@ test("an agent is given the message, who wrote it, and what it answers as someth
   const view = { conversations: [{ id: "0", mode: "write" }, { id: "1", mode: "ask" }], entries: [{ id: "1", kind: "pi.assistant", role: "assistant", text: "First", conversationId: "0" }, { id: "2", kind: "pi.assistant", role: "assistant", text: ` ${"y".repeat(700)}\nread({"path":"a"})`, conversationId: "0" },
     { id: "3", kind: "pi.toolResult", role: "toolResult", text: "PASS", conversationId: "0" }, { id: "4", kind: "pi.assistant", role: "assistant", text: "read({\"path\":\"b\"})", conversationId: "0" }, { id: "5", kind: "pi.assistant", role: "assistant", text: "On the side", conversationId: "1" }] } as unknown as SessionView;
   assert.deepEqual([lastReply(view), lastReply({ ...view, entries: [] })], [`${"y".repeat(600)}…`, null], "a card shows the start of the shared conversation's last reply");
+  assert.equal(lastReply(view, true), "y".repeat(700), "and all of it when asked, without its tool calls");
 });
 
 test("what an agent asks of a room, and what it is shown", () => {
@@ -402,6 +403,7 @@ test("members on different hosts talk in a workspace's room, and one who mention
   const opening = view.entries.find(entry => entry.role === "user")!.text;
   assert.match(opening, new RegExp(`^\\[From this workspace's room · by Bo · message ${id}\\]\\n\\n@reviewer is that right\\?\\n\\n\\[It answers this message by Ana, quoted to be read\\.[^\\]]*\\]\\n\\n> Hello, @Bo$`));
   assert.match((await ana.api<{ text: string | null }>(`/api/sessions/${running.sessionId}/reply`)).text ?? "", /Deterministic test provider only accepts/);
+  assert.match((await ana.api<{ text: string | null }>(`/api/sessions/${running.sessionId}/reply?full=1`)).text ?? "", /Deterministic test provider only accepts/);
   const binding = JSON.parse(await readFile(join(worker.directory, "mesh", "runner", "sessions", thread!.session, "binding.json"), "utf8")) as { workspaceAgent: { name: string; tools: string[] }; owner: { id: string } };
   assert.deepEqual([binding.workspaceAgent.name, binding.workspaceAgent.tools, binding.owner.id], ["reviewer", ["identity", "read"], bo.person]);
   await call(bo.api, "POST", `${room}/messages`, { id, text: "@reviewer is that right?", replyTo: hello.id, agents });

@@ -73,11 +73,11 @@ const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve,
 export const tasked = (thread: Pick<RoomThread, "given">, record: Pick<SessionRecord, "status" | "activity">): boolean =>
   thread.given === true || record.status === "archived" || (record.activity !== undefined && record.activity !== "idle");
 
-export function lastReply(view: Pick<SessionView, "entries" | "conversations">): string | null {
+export function lastReply(view: Pick<SessionView, "entries" | "conversations">, full = false): string | null {
   const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
   const text = view.entries.filter((entry: EntryView) => entry.role === "assistant" && (entry.conversationId === undefined || shared.has(entry.conversationId)))
     .map(entry => splitToolCalls(entry.text).prose.trim()).filter(Boolean).at(-1);
-  return text ? text.length > REPLY_CHARACTERS ? `${text.slice(0, REPLY_CHARACTERS).trimEnd()}…` : text : null;
+  return text ? !full && text.length > REPLY_CHARACTERS ? `${text.slice(0, REPLY_CHARACTERS).trimEnd()}…` : text : null;
 }
 
 export function createRoomDoor(options: RoomDoorOptions) {
