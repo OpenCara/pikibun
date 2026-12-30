@@ -156,7 +156,8 @@ export class SubAgentsState {
     const placement = record(result.placement) ? result.placement : undefined;
     const host = placement && record(placement.host) ? placement.host : undefined;
     const message = record(result.message) ? result.message : undefined;
-    const where = host ? ` on host ${String(host.name ?? host.id)} (${String(placement!.activeSessions)} active sessions, the fewest of the ${String(placement!.qualified)} hosts that met its placement)` : "";
+    const agent = record(result.agent) && result.agent.inherited !== true ? String(result.agent.name ?? "") : "";
+    const where = host && agent ? ` as @${agent} on host ${String(host.name ?? host.id)}, by the agent's own choices` : host ? ` on host ${String(host.name ?? host.id)} (${String(placement!.activeSessions)} active sessions, the fewest of the ${String(placement!.qualified)} hosts that met its placement)` : "";
     const left = settings.maxSubAgents - this.started;
     const collect = message
       ? (call.input.notify === true ? `It reports back when it finishes; meanwhile carry on, and before you answer, collect its result with sessions wait {session: "${String(session.id ?? "")}", message_id: "${String(message.id ?? "")}"}.`

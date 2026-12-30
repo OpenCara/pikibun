@@ -29,6 +29,8 @@ const UNATTENDED_DAYS_MS = 7 * 24 * 3600_000;
 const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
 const ARCHIVING_KEPT = 500;
+const STARTED_AWAY_FILE = "started-away.json";
+const STARTED_AWAY_KEPT = 10_000;
 const BYTES = 8 * 1024 * 1024;
 const KEPT = 2000;
 const LISTED = 200;
@@ -600,13 +602,35 @@ export class SessionsBetween {
   }
 
   async #startedThere(origin: Origin, target: string, device: string): Promise<boolean> {
-    return (await this.#read()).some(item => item.kind === "create" && item.away === device && item.originSessionId === origin.id && item.targetSessionId === `${target}.${device}`);
+    return (await this.#startedAwayNow()).includes(`${origin.id}\0${target}.${device}`);
+  }
+
+  #startedAway?: string[];
+
+  async #startedAwayNow(): Promise<string[]> {
+    if (this.#startedAway) return this.#startedAway;
+    let listed: unknown = [];
+    try { listed = (JSON.parse(await readFile(join(dirname(this.#path), STARTED_AWAY_FILE), "utf8")) as { sessions?: unknown }).sessions; }
+    catch { listed = []; }
+    return this.#startedAway ??= Array.isArray(listed) ? listed.filter((item): item is string => typeof item === "string" && item.length <= 400 && item.includes("\0")).slice(-STARTED_AWAY_KEPT) : [];
+  }
+
+  async #keepStartedAway(origin: Origin, session: string): Promise<void> {
+    await this.#serial(async () => {
+      const sessions = [...await this.#startedAwayNow(), `${origin.id}\0${session}`].slice(-STARTED_AWAY_KEPT);
+      this.#startedAway = sessions;
+      await writePrivate(join(dirname(this.#path), STARTED_AWAY_FILE), JSON.stringify({ version: 1, sessions }), "replace");
+    });
   }
 
   async #sentAway(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
     const across = this.host.across!;
     const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
     const shown = qualified(result, device, this.host.device);
+    const made = request.action === "create" && handsOn(origin.local?.agent) ? (shown as { session?: CrossSessionSummary }).session?.id : undefined;
+    if (made !== undefined && SESSION.test(made) && splitSession(made).host === device) {
+      await this.#keepStartedAway(origin, made).catch(error => this.host.report("Keeping which session an agent started on another host failed", error));
+    }
     const sent = (shown as { message?: CrossSessionMessage }).message;
     if (sent && ["ask", "send", "create"].includes(request.action) && MESSAGE.test(sent.id) && SESSION.test(sent.targetSessionId)) {
       const kept: Kept = {

@@ -155,7 +155,8 @@ list narrows and never adds: a member who can't merge can't merge by mentioning 
     the list. `heldWithin` asks the same before a message that may act is sent to another session.
   - A listed agent starts on any host it runs on, since that host reads it from its own copy of the log.
   - It sends more work to a session it started so, on either host, and to no other session of that agent, whose
-    conversation is someone else's.
+    conversation is someone else's. The asking host keeps which sessions a held one started on others in
+    `started-away.json`, with an opening message or without, apart from the messages, whose oldest go.
   - The list is kept in the binding with the tools, so a change is for sessions started after. It names agents, and
     follows no rename.
   - It reports back as any session does: with its reply (`notify`), or by asking the one that started it.

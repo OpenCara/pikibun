@@ -606,6 +606,13 @@ test("a create that names an agent starts it on the first of its choices that ca
   await at.between.ask(held(["builder"]), request("app-81", { targetSessionId: `sfar.${GPU_BOX}`, message: "Go on" }));
   assert.equal(created.length, 2, "and it follows up on the session it started there");
   await assert.rejects(at.between.ask(held(["builder"]), request("app-82", { targetSessionId: `sother.${GPU_BOX}`, message: "Push it" })), refusal(403, /only what changes nothing/), "but on no other there");
+  const idle = await create(held(["builder"]), "app-100", "builder", { message: undefined }) as unknown as { session: { id: string }; message?: unknown };
+  assert.equal(idle.message, undefined);
+  const again = await at.again();
+  at.between.close();
+  await again.between.ask(held(["builder"]), request("app-101", { targetSessionId: idle.session.id, message: "Its task" }));
+  await assert.rejects(again.between.ask({ ...held(["builder"]), id: "starget" }, request("app-102", { sessionId: "starget", admissionId: admission("starget", PERSON, "app-102"), targetSessionId: idle.session.id, message: "Push it" })),
+    refusal(403, /only what changes nothing/), "a session started without a message is given its task by the one that started it, after a restart too, and by no other");
 
   await assert.rejects(create(held(), "app-83", "builder"), refusal(403, /starts @builder only once an owner or admin lists @builder among the agents @dispatcher may start/));
   await assert.rejects(create(held(), "app-84", "relay"), refusal(403, /lists @relay/), "nor one that would start it in its place");
