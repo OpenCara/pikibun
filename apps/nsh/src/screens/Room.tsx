@@ -219,11 +219,15 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
     await acting.run(async () => {
       if (!run) throw new Error(`@${thread.agent} can't run now: ${"lacks" in chosen.choice && chosen.choice.lacks.length ? chosen.choice.lacks.join(". ") : "its hosts haven't answered yet"}.`);
       const elsewhere = "host" in chosen.choice && chosen.choice.host !== thread.host ? connector(chosen.choice.host)?.name ?? "another host" : undefined;
-      if (elsewhere && !await confirm({ title: `Start @${thread.agent} on ${elsewhere} instead?`, confirmLabel: "Start it there",
-        message: `${thread.hostName} can't take it now. If the task had reached ${thread.hostName} already, that host goes on with it beside the new thread.` })) return;
+      const answered = message.replyTo ? quoted(message.replyTo) : undefined;
+      const answers = answered && !answered.deletedAt && answered.text.trim() ? answered : undefined;
+      const moving = elsewhere ? `${thread.hostName} can't take it now. If the task had reached ${thread.hostName} already, that host goes on with it beside the new thread.\n\n` : "";
+      const task = `It is given this message as your own words:\n\n${message.text}${answers ? `\n\nWith the one it answers, by ${name(answers.author)}, quoted to be read:\n\n${answers.text}` : ""}`;
+      if (!await confirm({ title: elsewhere ? `Start @${thread.agent} on ${elsewhere} instead?` : `Give @${thread.agent} this task?`, confirmLabel: elsewhere ? "Start it there" : "Start", message: `${moving}${task}` })) return;
       if (!await trusts([chosen])) return;
       const { agent: _agent, ...body } = run;
-      await session().api(`${messagePath(message.id)}/threads/${segment(thread.agent)}`, { method: "POST", body });
+      await session().api(`${messagePath(message.id)}/threads/${segment(thread.agent)}`, { method: "POST",
+        body: { ...body, text: message.text, host: thread.host, session: thread.session, ...(answers ? { answers: answers.text } : {}) } });
       await page.refresh();
     });
   }

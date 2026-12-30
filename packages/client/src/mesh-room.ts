@@ -7,7 +7,7 @@ import { thinkingLevels, type EntryView, type SessionRecord, type SessionView, t
 import { namedWorkspaceAgent, type NamedAgent } from "../../shared/src/workspace-agents";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import {
-  parseRoomMessage, parseRoomPage, parseRoomStorage, roomHome, roomLimits, roomTask, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomStorage, type RoomThread,
+  parseRoomMessage, parseRoomPage, parseRoomStorage, roomHome, roomLimits, roomTask, shownRoomText, validRoomMessageId, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomStorage, type RoomThread,
 } from "../../shared/src/workspace-room";
 import { ApiError } from "./api";
 import type { MeshClient, WorkspaceHost } from "./mesh-client";
@@ -19,6 +19,7 @@ const HEARD_TRIES = 12;
 const AGAIN_MS = 1_000;
 const REPLY_CHARACTERS = 600;
 const ENCRYPT_MS = 60_000;
+const SENT_KEPT = 50;
 
 export interface RoomHostRow { device: string; name: string; owner: string; yours: boolean }
 
@@ -48,6 +49,8 @@ export interface RoomView {
 
 interface Held { id: string; state: WorkspaceLogState }
 
+interface Task { id: string; text: string; replied?: { author: string; text: string } }
+
 interface Chosen {
   agent: NamedAgent;
   host: WorkspaceHost;
@@ -68,6 +71,13 @@ export interface RoomDoorOptions {
 
 const invalid = (message: string): ApiError => new ApiError(400, "invalid_input", message);
 const hostRow = (host: WorkspaceHost): RoomHostRow => ({ device: host.device, name: host.name, owner: host.owner ?? "A member", yours: host.yours });
+const answeredOther = (): ApiError => new ApiError(502, "invalid_answer", "The room's host answered with another message than the one sent, so no agent was given it. Read the room before you send it again.");
+
+function replied(message: RoomMessage, quoted: readonly RoomMessage[]): Pick<Task, "replied"> {
+  const answers = message.replyTo ? quoted.find(item => item.id === message.replyTo) : undefined;
+  return answers && !answers.deletedAt && answers.text.trim() ? { replied: { author: answers.author, text: answers.text } } : {};
+}
+
 const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
 export const tasked = (thread: Pick<RoomThread, "given">, record: Pick<SessionRecord, "status" | "activity">): boolean =>
@@ -85,6 +95,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
   const pages = new Map<string, RoomPage>();
   const homes = new Map<string, string>();
   const starting = new Map<string, { error?: string }>();
+  const sent = new Map<string, RoomThread[]>();
   const key = (message: string, agent: string) => `${message} ${agent}`;
 
   const eligible = (held: Held, host: WorkspaceHost) => host.offer === "accepted" || held.state.roles[host.person] === "owner" || held.state.roles[host.person] === "admin";
@@ -130,13 +141,13 @@ export function createRoomDoor(options: RoomDoorOptions) {
     return { agent: { name: agent.name, digest: agent.digest }, host, model: { provider: model[2]!, modelId: model[3]! }, ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel as ThinkingLevel } : {}) };
   }
 
-  async function begin(held: Held, message: RoomMessage, quoted: readonly RoomMessage[], thread: RoomThread, chosen: Chosen): Promise<void> {
-    const at = key(message.id, thread.agent);
+  async function begin(held: Held, task: Task, thread: RoomThread, chosen: Chosen): Promise<void> {
+    const at = key(task.id, thread.agent);
     starting.set(at, {});
     options.changed();
     try {
       const address = chosen.host.address!;
-      const title = fallbackTitle(message.text.replace(/^\s*@[a-z][a-z0-9-]*[\s,:]*/, "")) || `@${thread.agent}`;
+      const title = fallbackTitle(task.text.replace(/^\s*@[a-z][a-z0-9-]*[\s,:]*/, "")) || `@${thread.agent}`;
       const start = () => client.start(address, { workspace: held.id, session: thread.session, title, model: chosen.model, name: true, agent: chosen.agent });
       await start().catch(async (error: unknown) => {
         if (!(error instanceof MeshError) || error.status !== 409) throw error;
@@ -144,12 +155,11 @@ export function createRoomDoor(options: RoomDoorOptions) {
         await pause(AGAIN_MS);
         return start();
       });
-      const answers = message.replyTo ? quoted.find(item => item.id === message.replyTo) : undefined;
-      const content = roomTask(message, await options.name(message.author), answers && !answers.deletedAt ? { author: await options.name(answers.author), text: answers.text } : undefined);
-      const sent = await client.act(address, thread.session, "submit", { content, requestId: `room-${message.id}`, options: { model: chosen.model, ...(chosen.thinkingLevel ? { thinkingLevel: chosen.thinkingLevel } : {}) } });
+      const content = roomTask(task, await options.name(await options.person()), task.replied ? { author: await options.name(task.replied.author), text: task.replied.text } : undefined);
+      const sent = await client.act(address, thread.session, "submit", { content, requestId: `room-${task.id}`, options: { model: chosen.model, ...(chosen.thinkingLevel ? { thinkingLevel: chosen.thinkingLevel } : {}) } });
       const said = (sent.body as { error?: unknown } | null)?.error;
       if (sent.status >= 400 && !(sent.status === 409 && typeof said === "string" && said.startsWith("requestId reused"))) throw new ApiError(sent.status, "refused", typeof said === "string" ? said : "The session's host refused the task.");
-      await ask(held, "thread", { id: message.id, thread: { agent: thread.agent, host: thread.host, session: thread.session, given: true } }).catch(() => undefined);
+      await ask(held, "thread", { id: task.id, thread: { agent: thread.agent, host: thread.host, session: thread.session, given: true } }).catch(() => undefined);
       starting.delete(at);
     } catch (error) {
       starting.set(at, { error: error instanceof Error ? error.message : "The session couldn't be started." });
@@ -232,15 +242,29 @@ export function createRoomDoor(options: RoomDoorOptions) {
     async post(held: Held, body: Record<string, unknown>): Promise<{ message: RoomMessage }> {
       const agents = body.agents === undefined ? [] : body.agents;
       if (!Array.isArray(agents) || agents.length > roomLimits.threads) throw invalid(`A message mentions at most ${roomLimits.threads} agents.`);
+      if (!validRoomMessageId(body.id) || typeof body.text !== "string" || (body.replyTo !== undefined && !validRoomMessageId(body.replyTo))) throw invalid("That isn't a message for a room.");
       const chosen = await Promise.all(agents.map(item => choice(held, item)));
-      const threads = chosen.map(item => ({ agent: item.agent.name, host: item.host.device, session: newSessionId() }));
+      const at = `${held.id} ${body.id}`;
+      const earlier = sent.get(at) ?? [];
+      const threads = chosen.map(item => earlier.find(found => found.agent === item.agent.name && found.host === item.host.device) ?? { agent: item.agent.name, host: item.host.device, session: newSessionId() });
+      sent.delete(at);
+      sent.set(at, threads);
+      if (sent.size > SENT_KEPT) sent.delete(sent.keys().next().value!);
+      const person = await options.person();
       const { message, quoted } = one(await ask(held, "post", { id: body.id, text: body.text, ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }), ...(Array.isArray(body.people) && body.people.length ? { people: body.people } : {}),
         ...(threads.length ? { threads } : {}) }));
-      for (const thread of message.deletedAt ? [] : message.threads ?? []) {
-        const item = chosen.find(found => found.agent.name === thread.agent && found.host.device === thread.host);
-        if (item) void begin(held, message, quoted, thread, item).catch(() => undefined);
-      }
       options.changed();
+      if (message.id !== body.id || message.author !== person) throw answeredOther();
+      if (message.deletedAt) return { message };
+      const text = shownRoomText(body.text);
+      const named = message.threads ?? [];
+      if (message.text !== text || message.replyTo !== body.replyTo || named.length !== threads.length
+        || !threads.every(thread => named.some(item => item.agent === thread.agent && item.host === thread.host && item.session === thread.session))) throw answeredOther();
+      const task: Task = { id: message.id, text, ...replied(message, quoted) };
+      for (const thread of threads) {
+        if (named.find(item => item.agent === thread.agent)!.given) continue;
+        void begin(held, task, thread, chosen.find(item => item.agent.name === thread.agent)!).catch(() => undefined);
+      }
       return { message };
     },
 
@@ -258,17 +282,25 @@ export function createRoomDoor(options: RoomDoorOptions) {
 
     async start(held: Held, id: string, agent: string, body: Record<string, unknown>): Promise<{ sessionId: string }> {
       if (starting.has(key(id, agent)) && !starting.get(key(id, agent))!.error) throw new ApiError(409, "refused", `@${agent} is being started already.`);
+      const shown = typeof body.text === "string" ? body.text : undefined;
+      if (shown === undefined || typeof body.host !== "string" || typeof body.session !== "string" || (body.answers !== undefined && typeof body.answers !== "string")) {
+        throw invalid("Start gives the task as its card showed it: the message's text, what it answers, and its thread's host and session.");
+      }
       const chosen = await choice(held, { ...body, agent });
       const found = one(await ask(held, "message", { id }));
       if (found.message.author !== await options.person()) throw new ApiError(403, "refused", "Only the author of a message starts the threads of the agents it mentions.");
       let thread = found.message.threads?.find(item => item.agent === agent);
       if (!thread || found.message.deletedAt) throw new ApiError(404, "not_found", "This message mentions no such agent.");
       if (thread.given) throw new ApiError(409, "refused", `@${agent} was given this task already: its thread is on the host that took it.`);
+      const task: Task = { id, text: shown, ...replied(found.message, found.quoted) };
+      if (thread.host !== body.host || thread.session !== body.session || found.message.text !== shown || (task.replied?.text ?? "") !== (body.answers ?? "")) {
+        throw new ApiError(409, "refused", "The room's host now says something else of this message than its card showed: read the room again before you start it.");
+      }
       if (thread.host !== chosen.host.device) {
         thread = { agent, host: chosen.host.device, session: newSessionId() };
         await ask(held, "thread", { id, thread });
       }
-      await begin(held, found.message, found.quoted, thread, chosen);
+      await begin(held, task, thread, chosen);
       return { sessionId: meshSessionName(thread.session, thread.host) };
     },
   };

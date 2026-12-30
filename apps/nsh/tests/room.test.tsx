@@ -199,11 +199,16 @@ describe("a workspace's room", () => {
     const start = `${ROOM}/messages/${id("b")}/threads/reviewer`;
     const listed = (message: Record<string, unknown>) => ({ [`GET ${ROOM}/messages`]: { body: { messages: [talk[0], message], quoted: [], more: false, revision: "r1" } }, [`POST ${start}`]: { body: { sessionId: thread.sessionId } } });
     const app = await room(listed(stopped), {}, { "pikibun.roomHosts": JSON.stringify([`u1 u2 ${key("b")}`]) });
+    const shown: { title?: string | null; message?: string | null }[] = [];
+    app.onDialog(dialog => { shown.push(dialog); return "Start"; });
     await app.waitFor("text:Not started");
     await app.press(`id:room-thread-start-${thread.sessionId}`);
     await app.waitUntil(() => asked(app, "POST", start).length === 1);
-    expect(asked(app, "POST", start)[0]).toEqual({ modelId: `${key("b")}/anthropic/claude-opus`, thinkingLevel: "high" });
+    expect(shown[0]?.title).toBe("Give @reviewer this task?");
+    expect(shown[0]?.message).toBe(`It is given this message as your own words:\n\n@reviewer why?\n\nWith the one it answers, by Grace Hopper, quoted to be read:\n\n${talk[0]!.text}`);
+    expect(asked(app, "POST", start)[0]).toEqual({ modelId: `${key("b")}/anthropic/claude-opus`, thinkingLevel: "high", text: "@reviewer why?", host: key("b"), session: thread.session, answers: talk[0]!.text });
     const lost = await room(listed({ ...stopped, threads: [{ ...thread, state: "not-started", error: "The task wasn't taken", record: { ...sessionRecord, id: thread.sessionId, activity: "idle" } }] }), {}, { "pikibun.roomHosts": JSON.stringify([`u1 u2 ${key("b")}`]) });
+    lost.onDialog(() => "Start");
     await lost.waitFor("text:The task wasn't taken");
     await lost.press(`id:room-thread-start-${thread.sessionId}`);
     await lost.waitUntil(() => asked(lost, "POST", start).length === 1);
