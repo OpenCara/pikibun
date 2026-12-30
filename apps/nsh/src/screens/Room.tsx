@@ -29,8 +29,6 @@ const STARTING_MS = 60_000;
 const SAID = { html: false, images: false } as const;
 const WIDTH = { width: "100%", maxWidth: 760, alignSelf: "center" } as const;
 
-const UNSENT = new Set(["not_found", "invalid_input", "host_unreachable", "connector_update_required"]);
-
 interface Run { agent: string; modelId: string; thinkingLevel?: string }
 interface Planned { agent: string; choice: AgentChoice }
 
@@ -182,7 +180,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
       const sent = pending;
       await session().api(`${base}/room/messages`, { method: "POST", body: { id: sent.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } })
         .catch((reason: unknown) => {
-          if (reason instanceof ApiError && UNSENT.has(reason.code)) delete sent.runs;
+          if (reason instanceof ApiError && reason.code === "not_sent") delete sent.runs;
           throw reason;
         });
       pending = undefined;

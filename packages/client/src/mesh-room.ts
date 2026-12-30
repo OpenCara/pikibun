@@ -244,7 +244,9 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const agents = body.agents === undefined ? [] : body.agents;
       if (!Array.isArray(agents) || agents.length > roomLimits.threads) throw invalid(`A message mentions at most ${roomLimits.threads} agents.`);
       if (!validRoomMessageId(body.id) || typeof body.text !== "string" || (body.replyTo !== undefined && !validRoomMessageId(body.replyTo))) throw invalid("That isn't a message for a room.");
-      const chosen = await Promise.all(agents.map(item => choice(held, item)));
+      const chosen = await Promise.all(agents.map(item => choice(held, item))).catch((error: unknown) => {
+        throw new ApiError(error instanceof ApiError || error instanceof MeshError ? error.status : 502, "not_sent", error instanceof Error ? error.message : "The message's agents couldn't be given it.");
+      });
       const at = `${held.id} ${body.id}`;
       const earlier = sent.get(at) ?? [];
       const threads = chosen.map(item => earlier.find(found => found.agent === item.agent.name && found.host === item.host.device) ?? { agent: item.agent.name, host: item.host.device, session: newSessionId() });
