@@ -67,7 +67,8 @@ in it.
 - `pikibun mesh account backup`: seal a backup as [`backup`](mesh-backup.md#making-one) does, and keep it in the
   account. Where the account keeps one already, it is replaced only with `--replace`: on a new host, whose identity
   is still the one it made for itself, a backup before `restore` would put that empty identity in place of the only
-  copy.
+  copy. Replacing it names the person's other hosts whose backup key this host doesn't hold, and refuses until it
+  is also given `--leave-out-keys` (#777, [why](mesh-e2ee.md#where-it-isnt-worst-first)).
 - `pikibun mesh account restore`: fetch it and restore it as [`restore`](mesh-backup.md#restoring) does: on a new
   host, sign in first.
 - `pikibun mesh account forget` deletes it there; `pikibun mesh account sign-out` ends the host's sign-in and leaves
@@ -92,7 +93,9 @@ with `pikibun mesh account sign-in`, and the app works through it.
 - **Keeping one there** seals the backup on the device, as making the file does, and hands the sealed text to that
   host (`account-backup`), which saves it with its session. The passphrase stays on the device: the host, though
   it is the person's own, gets only what the service gets. A backup the account keeps is replaced only once the
-  person confirms it.
+  person confirms it, in a dialog that names the hosts that didn't answer and whose backup key none of those that
+  did holds (`GET /api/me/backup/keys`); the replacement is refused (409, `keys_left_out`) until those hosts are
+  sent back as confirmed (`leaveOut`).
 - **A sealed backup over 1 MiB**, the most a request to a host carries, is refused there with the reason, and kept
   as a file or from the host instead.
 - **Not built: restoring from the account on the app's first screen.** A device that is nobody's has no host to ask,
@@ -122,6 +125,10 @@ with `pikibun mesh account sign-in`, and the app works through it.
   again leaves one session; a backup is kept in the account, and another replaces it only with `--replace`; signing
   out where the service can't be told keeps the session, and trying again ends it; a new host signs in, refuses a wrong passphrase, restores from it and keeps the workspace;
   forgetting it twice; signing out.
+- Replacing it while a host is off (#777): with two hosts that aren't trusted, the app's and the command line's
+  replacement is refused, naming the host that is off, and the account keeps the backup that holds its key; once
+  trusted, they give each other their keys, so both replacements made while it is off hold its key, and a new host
+  restored from the newest brings in its session backups.
 - From the app, through a host: no host signed in, and keeping refused; once the host signs in, the account and its
   empty backup are named; a service that fails to say what it keeps leaves the host named as signed in, with why; a
   service without the summary is asked for the backup, and another 404 is an error, not none; a short passphrase and a host that isn't the person's are refused; a backup sealed on the

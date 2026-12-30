@@ -446,7 +446,7 @@ a person's private preferences too (#794); the fourth is how hosts read two sett
   (`host-config`, `host-model`, `host-grant`, `host-grant-remove`, `host-extension`, `host-storage`), accounts
   (`account`, `account-backup`), former sessions (`former-sessions`, `former-bring`), what agents did on a host
   (`agent-activity`, read from its ledger, which names sessions of every workspace on it), and the backup keys that open
-  the session backups a host saved in a folder or a bucket (`backup-keys`): a script in the page that had one would
+  the session backups a host saved in a folder or a bucket (`backup-keys`, and `backup-keys-sync` between hosts): a script in the page that had one would
   read those backups straight from the folder or the bucket, with no host asked again ([why they go into a person's
   backup](mesh-e2ee.md#where-it-isnt-worst-first)); a backup of the person made in a browser holds none. The web app
   leaves out the screens and controls that need a refused action, or shows them disabled, with the reason and

@@ -38,7 +38,7 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 306 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 80 are new: 50 the logs', 27 asked of a host, and 3 the device's.
+The table has 307 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 81 are new: 50 the logs', 28 asked of a host, and 3 the device's.
 
 ### Asked of the logs this device keeps (105)
 
@@ -112,12 +112,13 @@ The table has 306 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `PATCH /api/connectors/:host` | Renaming or describing one of the person's hosts: settings in their log that name the device, shown instead of the name it was enrolled with, and say what it is for |
 | `PUT, DELETE /api/workspaces/:workspace/connectors/:host/description` | An owner's or admin's word on what a workspace says a host is for: accepting its owner's description, replacing it, or neither, a setting in the workspace's log ([host descriptions](host-descriptions.md)) (new) |
 
-### Asked of a host (120)
+### Asked of a host (121)
 
 | The app asks | What it is |
 |---|---|
 | `GET /api/waiting` | What waits for the person beside their sessions, from every workspace: messages of its room that mention them and they haven't answered, and, for an owner or admin, who asked to join and what members offer (new) |
 | `GET, POST /api/me/backup/account` | A person's backup kept by their account: which of their hosts is signed in to an account service and what it keeps, and a backup sealed on this device kept there through that host (new) |
+| `GET /api/me/backup/keys` | Which of a person's hosts didn't answer for their backup keys, and whose key none of those that did holds (`backup-keys`) (new) |
 | `GET, POST /api/git/accounts` | A person's tokens for Git hosts, each kept by their own hosts and asked of them |
 | `PUT, DELETE /api/git/accounts/github` | A person's token for github.com, kept by their own hosts |
 | `POST /api/git/accounts/github/device` | Signing in to GitHub by a code shown on a device: one of the person's hosts asks GitHub for the code with Pikibun's OAuth app, which needs no secret, and keeps the token it grants |

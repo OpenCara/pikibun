@@ -1,9 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import { meshLimits } from "../../../../packages/shared/src/mesh.js";
-import { backupLimits as personBackupLimits, parseBackupKeys, type BackupKey } from "../../../../packages/shared/src/mesh-backup.js";
+import { backupLimits as personBackupLimits, parseBackupKeys, parseKeyHolders, type BackupKey, type KeyHolders } from "../../../../packages/shared/src/mesh-backup.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import { StateSeal } from "./sealed.js";
@@ -195,17 +194,6 @@ export const backupKeyId = (key: Uint8Array): string => createHash("sha256").upd
 
 export const backupIndexName = (keyId: string): string => `index-${keyId}.json`;
 
-export type KeyHolders = Record<string, string | null>;
-
-const HOLDERS_KEPT = 256;
-
-export function parseKeyHolders(value: unknown): KeyHolders | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length > HOLDERS_KEPT || entries.some(([host, key]) => !IDENTITY_KEY.test(host) || (key !== null && !text(key, LOG_ID)))) return undefined;
-  return Object.fromEntries(entries) as KeyHolders;
-}
-
 function heldBy(hosts: KeyHolders, said: { from: string; device: string; hosts: KeyHolders }): KeyHolders {
   const merged: KeyHolders = { ...hosts };
   for (const [host, key] of Object.entries(said.hosts)) {
@@ -213,7 +201,7 @@ function heldBy(hosts: KeyHolders, said: { from: string; device: string; hosts: 
     if (host === said.from || !(host in merged) || (merged[host] === null && key !== null)) merged[host] = key;
   }
   const kept = Object.entries(merged);
-  return Object.fromEntries(kept.slice(Math.max(0, kept.length - HOLDERS_KEPT)));
+  return Object.fromEntries(kept.slice(Math.max(0, kept.length - personBackupLimits.holders)));
 }
 
 const keyBytes = (key: BackupKey): Uint8Array => new Uint8Array(Buffer.from(key.key, "base64url"));

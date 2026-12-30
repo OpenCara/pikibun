@@ -185,6 +185,31 @@ describe("settings", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toEqual({ host: "h1", passphrase: PASSPHRASE, replace: true });
   });
 
+  test("Replacing the account's backup names the hosts whose backup keys the new one would leave out, and leaves them out only once confirmed", async () => {
+    const app = await openSettings("profile", {
+      [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: null, user: { username: "ada" },
+        backup: { size: 2048, savedAt: "2026-12-01T10:00:00.000Z" } }, hosts: 3, unreachable: [] } },
+      [`GET ${ORIGIN}/api/me/backup/keys`]: { body: { keys: 1, unanswered: [{ device: "h2", name: "Desk" }, { device: "h3", name: "Attic" }], leftOut: [{ device: "h2", name: "Desk" }] } },
+      [`POST ${ORIGIN}/api/me/backup/account`]: { body: { origin: "https://accounts.example", size: 3000, savedAt: "2026-12-03T10:00:00.000Z" } },
+    });
+    await openTab(app, "profile", "devices");
+    await app.waitFor("id:backup-keep");
+    await app.type("id:backup-passphrase", PASSPHRASE);
+    await app.type("id:backup-passphrase-again", PASSPHRASE);
+    app.onDialog(() => "Cancel");
+    await app.press("id:backup-keep");
+    await app.waitUntil(() => app.dialogs().length > 0);
+    const asked = app.dialogs()[0]!;
+    expect(asked.title).toBe("Replace it without the backup key of Desk?");
+    expect(asked.message).toContain("It holds no backup key of Desk, which didn't answer");
+    expect(asked.message).toContain("Attic didn't answer, and its key is held by your hosts that did.");
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toBeUndefined();
+    app.onDialog(dialog => (dialog.title === "Replace it without the backup key of Desk?" ? "Replace it" : null));
+    await app.press("id:backup-keep");
+    await app.waitUntil(() => app.texts().some(text => text.includes("https://accounts.example keeps your backup now")));
+    expect(bodyOf(app, "POST", `${ORIGIN}/api/me/backup/account`)).toEqual({ host: "h1", passphrase: PASSPHRASE, replace: true, leaveOut: ["h2"] });
+  });
+
   test("Profile's backup keeps nothing in an account whose backup couldn't be read, and says why", async () => {
     const app = await openSettings("profile", {
       [`GET ${ORIGIN}/api/me/backup/account`]: { body: { account: { host: "h1", hostName: "Laptop", origin: "https://accounts.example", expiresAt: null, user: { username: "ada" }, backup: null, backupError: "Unavailable" }, hosts: 1, unreachable: [] } },

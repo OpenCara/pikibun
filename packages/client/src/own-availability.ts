@@ -22,7 +22,7 @@ export const browserRefusals = {
   templates: { actions: ["templates", "template-save", "template-get", "template-remove", "templates-sync"], what: "Your workspace templates aren't shown in a browser" },
   skills: { actions: ["bundle-put"], what: "A skill or a plugin isn't offered to a workspace from a browser" },
   accountBackup: { actions: ["account", "account-backup"], what: "A backup isn't kept in your account from a browser" },
-  backupKeys: { actions: ["backup-keys"], what: "A backup made in a browser holds none of your hosts' backup keys" },
+  backupKeys: { actions: ["backup-keys", "backup-keys-sync"], what: "A backup made in a browser holds none of your hosts' backup keys" },
   hostConfig: { actions: ["host-config"], what: "A host's configuration isn't changed from a browser" },
   hostModels: { actions: ["host-model"], what: "Which models a host offers isn't changed from a browser" },
   hostGrants: { actions: ["host-grant", "host-grant-remove"], what: "Host command access isn't granted or removed from a browser" },

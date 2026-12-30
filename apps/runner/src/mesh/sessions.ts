@@ -525,7 +525,7 @@ export class MeshSessions {
         : OWN_TEMPLATES.includes(action) ? this.templates.perform(action, body, peer)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer)
         : action === "agent-activity" ? this.agentActivity().then(activity => ({ activity })) : this.#ownBackups(action as "backups", body)),
-    }, this.claims, undefined, this.modelKeys);
+    }, this.claims, undefined, this.modelKeys, this.backups);
     const hosting = this.#betweenHost();
     this.#unattended = new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error));
     const between = recordingUnattended(hosting, this.#unattended);
@@ -2936,7 +2936,7 @@ export class MeshSessions {
   async #ownBackups(action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "backup-keys" | "host-storage", body: unknown): Promise<unknown> {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const me = await this.logs.me();
-    if (action === "backup-keys") return { keys: await this.backups.keys() };
+    if (action === "backup-keys") return this.backups.held(this.logs.device);
     if (action === "host-storage") return { storage: "storage" in input ? await this.backups.setStorage(input.storage) : await this.backups.storage() };
     if (action === "backups") return { backups: (await this.backups.list()).filter(backup => backup.owner === me.person), storage: await this.backups.storage() };
     if (action === "backup-remove") {

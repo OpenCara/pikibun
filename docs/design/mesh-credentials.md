@@ -87,7 +87,9 @@ proved it, and only for the actions a browser may ask for, none of those below a
 | `github-device-check` | Whether GitHub granted that sign-in yet; once it has, the host keeps the token as a github.com credential and answers with it, without the token |
 
 A person's keys for model providers are kept the same way, by actions of their own (`model-keys`, `model-key-add`,
-`model-key-remove`, `model-keys-sync`), between the same trusted hosts: [model keys](mesh-model-keys.md).
+`model-key-remove`, `model-keys-sync`), between the same trusted hosts: [model keys](mesh-model-keys.md). So are the
+backup keys that open the session backups a host saved in a folder or a bucket (`backup-keys-sync`, #777), which
+only ever grow: [why](mesh-e2ee.md#where-it-isnt-worst-first).
 
 The app's Git accounts (You › Accounts) ask every host of the person that says where it is reached, and show
 each credential once with the hosts that keep it. A token typed there goes to the first host the person trusts,

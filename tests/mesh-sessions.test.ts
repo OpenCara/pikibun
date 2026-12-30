@@ -1020,6 +1020,12 @@ test("a person's devices keep tokens on their hosts, and the hosts that person t
   assert.deepEqual([await kept(b), await kept(c)], [[["github.com", token, "first"]], []], "the hosts a person trusts keep the same tokens");
   assert.deepEqual(await ask(c, a, "credentials-sync", { credentials: [], removed: {} }), [403, { error: "Credentials go between the hosts their person trusts with them, and this isn't between two of those" }]);
   assert.equal((await ask(b, a, "credentials-sync", { credentials: [{ id: "zz" }], removed: {} }))[0], 400);
+  assert.deepEqual(await ask(c, a, "backup-keys-sync", { keys: [], hosts: {} }), [403, { error: "Backup keys go between the hosts their person trusts with their tokens, and this isn't between two of those" }],
+    "backup keys go between the same hosts as tokens");
+  assert.equal((await ask(b, a, "backup-keys-sync", { keys: [{ key: "short", madeAt: "2026-12-01T10:00:00.000Z" }], hosts: {} }))[0], 400);
+  assert.equal((await ask(b, a, "backup-keys-sync", { keys: [], hosts: { nobody: null } }))[0], 400);
+  assert.deepEqual(await ask(b, a, "backup-keys-sync", { keys: [], hosts: {} }), [200, { keys: [], hosts: { [a.device]: null, [b.device]: null } }],
+    "a host that sealed nothing has no key of its own to give, and heard as it synced that the other has none either");
 
   const own = `glpat-${"b".repeat(20)}`;
   const second = ((await ask(a, b, "credential-add", { host: "gitlab.com", token: own }))[1] as { credential: { id: string } }).credential.id;

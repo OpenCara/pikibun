@@ -27,8 +27,10 @@ backup is one file that holds all of it, and a passphrase that keeps it from who
 - **Their private preferences**, as the device that makes it keeps them, where it keeps any: an optional field,
   added by [7c](mesh-preferences.md#in-the-backup), in a file that is still version 1.
 - **The backup keys of their hosts** (`backupKeys`, at most 64, each 32 bytes and when it was made), which open the
-  session backups those hosts saved in a folder or a bucket: the making host's own and those it was restored with on
-  the command line, and those of the person's hosts that are up in the app. Another optional field of version 1
+  session backups those hosts saved in a folder or a bucket: the making host's own, those it was restored with and
+  those the person's other hosts gave it (#777) on the command line, and those of the person's hosts that are up in
+  the app. Their IDs aren't in the header (below), so a backup that replaces another is compared with what the
+  person's hosts say they hold instead ([why](mesh-e2ee.md#where-it-isnt-worst-first)). Another optional field of version 1
   (#752, [why](mesh-e2ee.md#where-it-isnt-worst-first)); a host restored from the backup keeps them, and brings those
   backups in with `pikibun mesh backups bring`.
 - **Nothing else.** No device key: restoring enrols a new device rather than copying one. No credential, session or
@@ -58,7 +60,9 @@ One line of JSON, whose keys are in order:
   last for ever nor be sealed with almost nothing.
 - **The header says nothing of whose it is.** The person's ID, their code and the logs are all sealed: an
   [account service](mesh-account-backup.md) learns a backup's size and when it was saved, and that is all it is
-  meant to.
+  meant to. Nor does it name the backup keys inside, which #777 asked for so that a replacement could be compared
+  without the passphrase: every Pikibun so far reads the header's keys exactly, and rebuilds the additional data
+  from the fields it knows, so one more field would make each of them refuse the file as no backup at all.
 - **A passphrase is 12 to 1,024 characters.** Nothing else is asked of it. It is all that protects the file from
   whoever has it.
 - **Bounds**: a file is at most 64 MiB and holds at most 4,096 logs. Its header is read strictly: another format, an

@@ -21,7 +21,7 @@ import { RunnerError } from "../apps/runner/src/protocol.js";
 import { runnerModels } from "../apps/runner/src/provider.js";
 import { decodeMeshCode, meshSlowRequest, parseMeshRequest, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
 import { askOwn } from "../packages/shared/src/mesh-asks.js";
-import { openBackup as openPersonBackup } from "../packages/shared/src/mesh-backup.js";
+import { backupKeyIdOf, openBackup as openPersonBackup } from "../packages/shared/src/mesh-backup.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import type { ModelDefinition, SessionRecord, SessionView } from "../packages/shared/src/types.js";
 import { bash, git, linuxSandboxMissing } from "./helpers/workspaces.js";
@@ -309,6 +309,25 @@ test("backups in a folder outlive their host: another host given its backup key 
   assert.deepEqual(Buffer.from((await restored.read(inBucket.id))!.bytes), bytes);
 });
 
+test("a host records whose backup key each is from what the hosts that gave it say, believing each about its own", bounded, async t => {
+  const directory = await temporary(t);
+  const [me, desk, attic, cellar] = [identity("m"), identity("d"), identity("a"), identity("c")];
+  const key = (seed: number) => ({ key: Buffer.alloc(32, seed).toString("base64url"), madeAt: "2026-12-01T10:00:00.000Z" });
+  const id = (seed: number) => backupKeyId(Buffer.alloc(32, seed));
+  assert.equal(await backupKeyIdOf(key(1)), id(1), "the app names a key as a host does");
+  const backups = new HostBackups(join(directory, "host"));
+  assert.deepEqual(await backups.held(me), { keys: [], hosts: { [me]: null } });
+  await backups.keep([key(1), key(2)], { from: desk, device: me, hosts: { [desk]: id(1), [attic]: id(2), [me]: id(9) } });
+  assert.deepEqual((await backups.held(me)).hosts, { [desk]: id(1), [attic]: id(2), [me]: null }, "what another host says of this one is left out");
+  await backups.keep([key(3)], { from: cellar, device: me, hosts: { [cellar]: null, [desk]: id(3), [attic]: null } });
+  assert.deepEqual((await backups.held(me)).hosts, { [desk]: id(1), [attic]: id(2), [cellar]: null, [me]: null }, "a host is believed about its own key, and not over what its own host said");
+  await backups.keep([], { from: desk, device: me, hosts: { [desk]: id(4) } });
+  assert.equal((await backups.held(me)).hosts[desk], id(4), "a host that made its key since says so");
+  assert.deepEqual((await backups.keys()).map(item => item.key), [key(1), key(2), key(3)].map(item => item.key), "and the keys only grow");
+  await backups.put({ sessionId: "s1", workspace: identity("w"), owner: identity("p"), title: "t", createdAt: "2026-12-01T10:00:00.000Z", from: me }, Buffer.from("{}"));
+  assert.equal((await backups.held(me)).hosts[me], await backups.ownKeyId());
+});
+
 test("pikibun mesh storage shows and sets where a host saves backups", bounded, async t => {
   const directory = await temporary(t);
   const said: string[] = [];
@@ -416,7 +435,8 @@ test("a session's owner backs it up to their own host, which keeps it and makes 
   assert.equal((await own("backup-take", parcel))[0], 404, "what was set aside is taken once");
   assert.deepEqual(((await own("backups"))[1] as { backups: { id: string }[] }).backups.map(item => item.id), [backup.id]);
   const keys = await bo.sessions.backups.keys();
-  assert.deepEqual([keys.length, await own("backup-keys")], [1, [200, { keys }]], "a host gives its person's devices the backup key it sealed their backups with, for their own backup");
+  assert.deepEqual([keys.length, await own("backup-keys")], [1, [200, { keys, hosts: { [bo.device]: backupKeyId(Buffer.from(keys[0]!.key, "base64url")) } }]],
+    "a host gives its person's devices the backup key it sealed their backups with, for their own backup, and says it is its own");
   assert.equal((await phone.sessions.listAt(at(ana), ws)).sessions.find(item => item.id === id)?.archived, undefined, "a backup leaves the session as it was");
 
   const handed = await own("backup-hand", { id: backup.id, to: bo.device });

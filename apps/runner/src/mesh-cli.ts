@@ -18,7 +18,7 @@ import { ACCOUNT_FILE, accountCodeLink, AccountBackups, accountOrigin, accountSe
 import { FileKeep } from "./mesh/storage.js";
 import { createInterface } from "node:readline/promises";
 import { backupLimits, checkBackup, keepBackup, openBackup, sealBackup, type PersonBackup } from "../../../packages/shared/src/mesh-backup.js";
-import { HostBackups } from "./mesh/backups.js";
+import { backupKeyId, HostBackups } from "./mesh/backups.js";
 import { extensionOfferName, mcpPrefix, type OfferedExtension, offeredBundle, offeredCredential, offeredExtension, offeredHost, offeredMcp, offeredModelKey, offeredSource, type LentSource, type OfferedBundle } from "../../../packages/shared/src/mesh-offers.js";
 import { documentKindNames, type DocumentKind, type SourceAccount } from "../../../packages/shared/src/sources.js";
 import type { McpSummary } from "./mesh/mcp/store.js";
@@ -120,7 +120,9 @@ it never sees):
                           with --username NAME and its password, or, given a
                           pikibun://auth/code link made where you are signed in, by it
   account backup          Seal a backup, as "backup" does, and keep it in the account.
-                          Where it keeps one already, --replace puts this one in its place
+                          Where it keeps one already, --replace puts this one in its place;
+                          where this host holds no backup key of another of your hosts,
+                          it names them, and --leave-out-keys replaces it all the same
   account restore         Restore from the backup the account keeps, as "restore" does
   account forget          Delete the backup the account keeps
   account sign-out        Sign this host out; the backup stays
@@ -1017,6 +1019,15 @@ const heldKeys = (made: PersonBackup): string => (made.backupKeys?.length
     + "another host restored from it lists them with \"pikibun mesh backups bring\".\n"
   : "");
 
+async function keysLeftOut(context: Context, logs: HostLogs, made: PersonBackup): Promise<string[]> {
+  const { hosts } = await new HostBackups(meshDirectory(context.directory)).held(logs.device);
+  const ids = new Set((made.backupKeys ?? []).map(item => backupKeyId(new Uint8Array(Buffer.from(item.key, "base64url")))));
+  return (await logs.me()).state.devices.filter(device => device.kind === "host" && device.key !== logs.device).filter(device => {
+    const id = hosts[device.key];
+    return id === undefined || (id !== null && !ids.has(id));
+  }).map(device => device.name || device.key.slice(0, 12));
+}
+
 async function keptKeys(context: Context, backup: PersonBackup): Promise<string> {
   if (!backup.backupKeys?.length) return "";
   await new HostBackups(meshDirectory(context.directory)).keep(backup.backupKeys);
@@ -1062,7 +1073,7 @@ async function asked(input: () => Promise<string>, question: string, secret: boo
   finally { prompt.close(); }
 }
 
-interface AccountValues { username?: string; "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string; replace?: boolean }
+interface AccountValues { username?: string; "recovery-code"?: string; "recovery-code-file"?: string; "passphrase-file"?: string; replace?: boolean; "leave-out-keys"?: boolean }
 
 async function accountCommand(context: Context, rest: readonly string[], values: AccountValues, input: () => Promise<string>, fetcher: AccountFetch): Promise<void> {
   const [what, ...more] = rest;
@@ -1120,10 +1131,17 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
     }
+    const leftOut = existing ? await keysLeftOut(context, logs, made) : [];
+    if (leftOut.length && !values["leave-out-keys"]) {
+      throw new ConnectorSetupError(`This backup would hold no backup key of ${leftOut.join(", ")}: this host has none from ${leftOut.length === 1 ? "that host" : "those hosts"}. `
+        + `If the backup ${backups.session.origin} keeps holds one, the session backups ${leftOut.length === 1 ? "that host" : "those hosts"} saved in a folder or a bucket can't be brought back once ${leftOut.length === 1 ? "it is" : "they are"} lost. `
+        + "Start them, and trust them with your tokens, so that your hosts give each other their keys, and try again; or --leave-out-keys replaces it all the same.");
+    }
     const sealed = await refusing(async () => sealBackup(made, await passphraseOf(values["passphrase-file"], input, true)));
     const saved = await refusing(() => backups.save(sealed));
     write(`${backups.session.origin} keeps a backup of person ${made.person} now, saved on ${saved.savedAt}, in place of any before it.\n`
       + heldKeys(made)
+      + (leftOut.length ? `It holds no backup key of ${leftOut.join(", ")}.\n` : "")
       + "It is sealed with your passphrase, which the account service never sees: don't make it your account's password. Without the passphrase nobody restores it, the service included.\n"
       + "On a new host, \"pikibun mesh account sign-in\" and then \"pikibun mesh account restore\" make it one of your devices.\n");
     return;
@@ -1175,7 +1193,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     set: { type: "string", multiple: true }, integrity: { type: "string" }, name: { type: "string" }, plugin: { type: "boolean" },
     region: { type: "string" }, endpoint: { type: "string" }, prefix: { type: "string" }, "access-key": { type: "string" }, gist: { type: "string" },
     header: { type: "string" }, oauth: { type: "boolean" }, "no-sign-in": { type: "boolean" }, address: { type: "string" }, reads: { type: "string", multiple: true },
-    "passphrase-file": { type: "string" }, replace: { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
+    "passphrase-file": { type: "string" }, replace: { type: "boolean" }, "leave-out-keys": { type: "boolean" }, lark: { type: "boolean" }, new: { type: "boolean" }, off: { type: "boolean" }, keep: { type: "boolean" }, at: { type: "string", multiple: true }, "no-tailscale": { type: "boolean" },
     delete: { type: "boolean" }, on: { type: "boolean" }, open: { type: "boolean" }, close: { type: "boolean" }, all: { type: "boolean" }, clear: { type: "boolean" }, none: { type: "boolean" },
     local: { type: "boolean" },
   } });

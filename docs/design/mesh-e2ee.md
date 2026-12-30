@@ -72,6 +72,40 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      each of the person's hosts that is up for its keys (`own`, action `backup-keys`, which a host answers for its
      own person's devices only, and never for a browser's key: [why](mesh-browser.md)), so a backup made in a
      browser holds none. A host gives its own key and the ones it was given.
+   - **A person's hosts give each other their keys** (#777). Which keys a backup of the person held was decided
+     afresh each time, from the hosts that answered at that minute, and the account keeps one backup that the next
+     replaces: a backup made while a host was off, or on a host that never had its key, dropped the only copy, and
+     the folder's backups were ciphertext for good once that host was lost. Now the hosts their person trusts with
+     their tokens pass their keys to each other as they pass credentials (`own`, action `backup-keys-sync`, in the
+     same round, between the same two trusted hosts, and refused otherwise), and each keeps the others' in
+     `other-keys.json`. A host never forgets one it was given, not even when its person stops trusting it: that
+     would take nothing back that it already read, and would bring the loss back. So any host's keys are all of
+     them, 64 at most, the host's own and the newest it was given, and a backup made on any host, or in the app with
+     one host up, holds every one.
+   - **Who holds whose.** Beside the keys, `other-keys.json` records for each of the person's hosts the ID of its
+     own key, or that it has none, as that host said in the last round with it; what another host says of a third
+     one fills in only where nothing was heard from that one. `backup-keys` answers with the same record
+     (`hosts`, beside `keys`). With it the app's `hostBackupKeys` returns the hosts that didn't answer, and of
+     those the ones whose key none of the hosts that did holds; `pikibun mesh account backup` reads the host's own
+     record against the person's hosts.
+   - **Replacing the account's backup says what it leaves out.** #777 proposed the key IDs in the sealed file's
+     readable header, to compare the backup kept with the new one without the passphrase. Every Pikibun so far
+     reads that header's keys exactly and authenticates it as additional data rebuilt from the fields it knows, so
+     any field added there would make all of them refuse the file as no backup at all ([the file](mesh-backup.md#the-file)).
+     So the comparison is with what the hosts say instead: the app's **Replace it** asks `GET /api/me/backup/keys`
+     first, names in its dialog the hosts whose key the new backup would leave out, and sends them back as
+     `leaveOut` once confirmed; `POST /api/me/backup/account` with `replace` refuses (409, `keys_left_out`) while one
+     of them isn't named there. `account backup --replace` on a host refuses the same way, naming them, until it is
+     given `--leave-out-keys`. A host named this way may have had no key in the backup it replaces either: the
+     warning says what the new one lacks, and the old one isn't read without the passphrase. A backup made as a
+     file in the app names the same hosts beside what it holds.
+   - **Why each host holding every other's key is acceptable** (decided by the owner on 2026-12-30): those hosts
+     are the ones their person already trusts with every token and model key, which reach far more than the
+     session backups; any of them can already have any of those backups handed to it (`backup-hand`) while the host
+     that keeps it is up; and the keys travel over the same iroh connection, between the same two hosts, and are
+     sealed at rest like the host's own. What it adds is that a trusted host that is compromised reads the folder's
+     backups of the person's other hosts without asking them, including after they are gone, which is the point of
+     the change.
    - **Another host brings them in.** `pikibun mesh restore` and `account restore` keep the backup's keys on the
      restored host (`backups/other-keys.json`, sealed by the keychain like `key.json`); once the same folder or
      bucket is set on it (`pikibun mesh storage`, the bucket with the same prefix; the folder may be mounted at
@@ -83,18 +117,28 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      set since; removing one saved in another place drops it from the host's list and leaves its file there. A
      person's backup takes the host's own key and the newest of those it was given, 64 in all.
    - **What is still lost with a host:** the backups it kept in its own state; those of a folder or a bucket where no
-     backup of the person made since holds the key; and, until its next backup or removal there, the list of what it
+     backup of the person made since holds the key, which now happens only where the host wasn't trusted with the
+     person's tokens, or was lost before it first met another of their hosts, and a replacement that left its key out
+     was confirmed; and, until its next backup or removal there, the list of what it
      saved in a folder or a bucket before this change, which it writes there only then. `pikibun mesh storage` says so.
    - **Who learns the key:** whoever opens the person's backup reads those session backups too, as whoever opens it
-     can already act as the person; and the person's devices but browsers can ask a host for it, as they can already
-     ask it to hand any of those backups to a host of theirs.
+     can already act as the person; the person's devices but browsers can ask a host for it, as they can already
+     ask it to hand any of those backups to a host of theirs; and each of the person's other trusted hosts keeps it
+     (above).
    With the keychain (gap 6) the backup keys are sealed too. Sessions moved host to host need nothing: their parcel
    travels over iroh. Checked by `tests/mesh-moves.test.ts`: what a host and a folder keep shows nothing of the
    backup, a backup sealed by another key and another backup's file in its place are refused, and moves, backups and
    restores through the app work as before; hosts given a lost host's key bring in, read and remove its backups from a
    folder and from a bucket (a stand-in for S3), a list sealed otherwise is refused, a host's own key goes to the
-   app's backup through `backup-keys`; and by `tests/mesh-backup.test.ts`: the keys sealed in a person's backup and
-   strictly parsed, and the command line carrying a host's key from `backup` through `restore` to `backups bring`.
+   app's backup through `backup-keys`, and a host records whose key each is, believing each host about its own; by
+   `tests/mesh-backup.test.ts`: the keys sealed in a person's backup and strictly parsed, and the command line
+   carrying a host's key from `backup` through `restore` to `backups bring`; by `tests/mesh-sessions.test.ts` and
+   `tests/mesh-browser.test.ts`: `backup-keys-sync` refused but between two trusted hosts, and to a browser's key;
+   and by `tests/mesh-account.test.ts`: with two hosts that aren't trusted, the app's and the command line's
+   replacement made while one is off is refused, naming it; once trusted, they give each other their keys, and a
+   backup made in the app or on the other host while it is off still holds its key, from which a new host brings
+   its session backups in; and, in `apps/nsh/tests/settings.test.tsx`, the **Replace it** dialog naming the host
+   and sending `leaveOut` once confirmed.
 3. **Relays learn who talks to whom.** By default a workspace names Pikibun's public relay, `relay.pikibun.com`, for its members' hosts and apps. They
    read nothing, but learn the graph of a team's devices, their addresses and their activity. A private relay
    (`pikibun connect --serve-relay`) narrows that to whoever runs it.

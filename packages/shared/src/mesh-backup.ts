@@ -18,6 +18,7 @@ export const backupLimits = {
   saltBytes: { made: 16, fewest: 16, most: 64 },
   ivBytes: 12,
   keys: 64,
+  holders: 256,
   unknown: { fields: 16, bytes: 1024 * 1024 },
 } as const;
 
@@ -105,6 +106,25 @@ export function parseBackupKeys(value: unknown): BackupKey[] | undefined {
     keys.push({ key: input.key, madeAt: input.madeAt });
   }
   return keys;
+}
+
+export type KeyHolders = Record<string, string | null>;
+
+export function parseKeyHolders(value: unknown): KeyHolders | undefined {
+  const input = record(value);
+  if (!input) return undefined;
+  const entries = Object.entries(input);
+  if (entries.length > backupLimits.holders || entries.some(([host, key]) => !IDENTITY_KEY.test(host) || (key !== null && (typeof key !== "string" || !BACKUP_KEY.test(key))))) return undefined;
+  return Object.fromEntries(entries) as KeyHolders;
+}
+
+export async function backupKeyIdOf(key: BackupKey): Promise<string> {
+  const label = encoder.encode("pikibun backup key v1\n");
+  const bytes = fromBase64url(key.key);
+  const joined = new Uint8Array(label.length + bytes.length);
+  joined.set(label);
+  joined.set(bytes, label.length);
+  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", joined)));
 }
 
 export function backupPassphrase(passphrase: string): string {
