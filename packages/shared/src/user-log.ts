@@ -461,7 +461,7 @@ function foundingPredecessor(founding: UserFounding): string | undefined {
   return typeof log === "string" ? log : undefined;
 }
 
-export async function followPerson(person: string, read: (log: string) => Promise<ChainedLog | undefined>): Promise<FollowedPerson | undefined> {
+export async function followPerson(person: string, read: (log: string) => Promise<ChainedLog | null | undefined>): Promise<FollowedPerson | undefined> {
   const start = await read(person);
   if (!start?.state) return undefined;
   const logs: string[] = [];
@@ -475,6 +475,7 @@ export async function followPerson(person: string, read: (log: string) => Promis
     const missing: string[] = [];
     for (const log of named) {
       const next = await read(log);
+      if (next === null) continue;
       if (!next) { missing.push(log); continue; }
       if (foundingPredecessor(next.founding) !== at.state.log) continue;
       if (next.state && !at.state.recovery && !next.founding.devices?.some(device => device.key === at.first)) continue;

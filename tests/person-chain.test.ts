@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { UnknownRules } from "../packages/shared/src/log-rules.js";
 import type { LogEntry } from "../packages/shared/src/mesh-log.js";
 import {
   followPerson, personSuccessor, resolveUser, SUCCESSOR_SETTING, USER_RULES, vouchFor, vouching,
@@ -52,7 +53,9 @@ async function follow(person: string, logs: readonly Log[], order: (entries: Ent
     const item = held.get(log);
     if (!item) return undefined;
     const founding = item.entries.find(entry => entry.id === log)!;
-    return { log, first: founding.operation.device, founding: founding.operation.action as UserFounding, state: item.state(order(item.entries)) };
+    let state: UserLogState | undefined;
+    try { state = item.state(order(item.entries)); } catch (error) { if (!(error instanceof UnknownRules)) throw error; }
+    return { log, first: founding.operation.device, founding: founding.operation.action as UserFounding, ...(state ? { state } : {}) };
   });
   assert.ok(followed);
   return followed;
@@ -144,6 +147,12 @@ test("a successor the host lacks stops the chain until it has it, and the person
   assert.deepEqual(chain, { person: fay.log, logs: [fay.log], missing: [successor.log] });
   assert.deepEqual([state.devices, vouchFor(state, laptop, ws), vouchFor(state, desktop, ws)], [[], { kept: [early] }, { kept: [early] }]);
   assert.equal((await follow(fay.log, [fay, successor])).chain.current, successor.log);
+
+  const newer = await Log.from({ type: "found", kind: "user", rules: 3, nonce, predecessor: { log: successor.log, heads: successor.heads() } } as unknown as UserFounding, laptop);
+  await successor.name(renewed, newer.log);
+  const unread = await follow(fay.log, [fay, successor, newer]);
+  assert.deepEqual(unread.chain, { person: fay.log, logs: [fay.log, successor.log], unknown: [newer.log] }, "a successor of rules this host doesn't know stops the chain too");
+  assert.deepEqual(unread.state.devices, []);
 });
 
 test("a chain goes on through each hand-over, and the answers of its logs add up", async () => {

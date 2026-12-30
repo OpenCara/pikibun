@@ -140,10 +140,11 @@ export class LogStore {
 
   async userLog(log: string): Promise<UserLogState | undefined> { return (await this.#judged(log))?.judged.user; }
 
-  async #chained(log: string): Promise<ChainedLog | undefined> {
+  async #chained(log: string): Promise<ChainedLog | null | undefined> {
     const held = await this.#load(log);
     const founding = held?.entries.get(log);
-    if (!held || held.kind !== "user" || !founding) return undefined;
+    if (!held || !founding) return undefined;
+    if (held.kind !== "user") return null;
     let state: UserLogState | undefined;
     try { state = await this.userLog(log); } catch (error) { if (!(error instanceof UnknownRules)) throw error; }
     return { log, first: founding.operation.device, founding: founding.operation.action as UserFounding, ...(state ? { state } : {}) };

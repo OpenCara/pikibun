@@ -818,8 +818,8 @@ on:
   five minutes ahead of its clock, so none is pinned by a time in the future. Entries between hosts and from apps
   aren't signed, and their `by` isn't checked.
 - **A browser's key trusts no host with its person's tokens** (#773,
-  [design](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A person's log has no successor, so its rules
-  still count a browser's `trusted.` and `served.` settings; the log's state records who wrote each, and hosts and
+  [design](mesh-browser.md#what-else-limits-a-browsers-key-proposed)). A person's log keeps its rules until it is handed over, which
+  nothing does yet ([the design](mesh-person-successor.md)), so its rules still count a browser's `trusted.` and `served.` settings; the log's state records who wrote each, and hosts and
   apps read only a full device's. Git tokens and model keys go to no host only a browser trusted, and no other
   member's host serves a person because a browser said so. Such a host isn't untrusted either: it keeps what
   other hosts gave it while a browser's trust still counted, and forgets it only once an app, a host or the
