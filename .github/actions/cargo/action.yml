@@ -149,7 +149,11 @@ runs:
         echo "RUSTC=$rustc" >> "$GITHUB_ENV"
 
     # The registry's index and the fork's builds of the dependencies, one zstd tarball an object, cargo/<key>.tar.zst:
-    # the job's own key, or else the newest of the job's name. The keys reach this step and the save alone, never the
+    # the job's own key, or else the newest of the job's name, either written after the job's last new generation (an
+    # empty cargo/<prefix>fresh, which the save writes when the job's archive outgrew its limit, so the next run builds
+    # from nothing once rather than restoring the last archive that fit on every run until the month ends). It tells
+    # the save what it restored and how large it was, packed and unpacked, so the save can tell an oversize archive
+    # before packing it. The keys reach this step and the save alone, never the
     # build's steps, whose build scripts could read them. Only runs on main or a tag save (.github/actions/cargo/save),
     # and only those have the write keys, which are secrets of the rust-cache-write environment (its deployment
     # branches are main and the release tags): a pull request's run restores with a read-only key what those built and

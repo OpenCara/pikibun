@@ -2,7 +2,9 @@ name: Cargo, save
 description: >
   Stores the dependency builds that .github/actions/cargo restored and the job added to, as cargo/<key>.tar.zst in the
   repository's R2 bucket, unless that object was restored as it is and the job's builds compiled nothing into it, or
-  there are no keys. Only a run on main or on a tag saves: a pull request's run, or one by hand on another branch,
+  there are no keys. One over CARGO_CACHE_MAX_BYTES (4 GB) isn't saved: it starts a new generation for the job (the
+  next run builds from nothing once), told in the job's summary, and isn't packed first where its size on disk already
+  says it would be over. Only a run on main or on a tag saves: a pull request's run, or one by hand on another branch,
   reads the cache and writes nothing, so what its code built never reaches a release's build. Lists the crates the
   builds compiled. Runs after the job's builds, with the write keys, which only a run on main or a tag has: they are
   secrets of the rust-cache-write environment.

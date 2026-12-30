@@ -37,6 +37,12 @@ merges them into the run's `test-timings` artifact. The table only balances the 
 not correctness: when the shards' times drift apart, replace it with `test-timings` from a recent run on `main`.
 `tests/test-shards.test.ts` fails while it names a file that no longer exists.
 
+The `platforms` job runs the files whose code differs by platform on macOS and Windows. On a push to `main` its macOS
+part runs on our own Mac when the variable `MAC_RUNNER` names it and it is idle; every pull request's run, a run by
+hand and the CI a release calls run on GitHub's `macos-latest`, and a release doesn't count a run that used the Mac.
+What that machine is, the settings it depends on, what to read before approving a fork's run, and what isn't reset
+between its jobs: [CI's own Mac](security-rationale.md#cis-own-mac).
+
 Per-file selection from a pull request's diff was considered and left out: the slow files depend on
 `packages/shared`, so a typical pull request still selected 150-185 of the 233 files, and tests that spawn processes,
 read migrations or scan the repository need rules an import graph can't give.
