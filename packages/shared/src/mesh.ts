@@ -5,6 +5,7 @@ import { validHostDirectory } from "./host-directory.js";
 import { sessionActivities, thinkingLevels, type SessionActivity, type StartClone, type ThinkingLevel } from "./types.js";
 import { parseNamedAgent, validAgentName, type NamedAgent } from "./workspace-agents.js";
 import { meshRoomActions, type MeshRoomAction } from "./workspace-room.js";
+import { validVersion } from "./version.js";
 
 export const MESH_ALPN = "pikibun/mesh/1";
 
@@ -177,7 +178,7 @@ export type MeshRequest =
   | { type: "join-asks"; workspace: string }
   | { type: "join-refuse"; workspace: string; person: string }
   | { type: "relay-vouch"; relay: string; devices: string[] }
-  | { type: "sessions"; person: string; workspace: string; active?: true; agents?: true; times?: true }
+  | { type: "sessions"; person: string; workspace: string; active?: true; agents?: true; times?: true; version?: true }
   | { type: "sessions-changed"; workspace: string }
   | { type: "room-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
@@ -255,7 +256,7 @@ export type MeshResponse =
   | { type: "joined"; workspace: string; role: (typeof invitedRoles)[number] }
   | { type: "join-asked"; workspace: string; state: JoinAskState; role?: (typeof joinedRoles)[number] }
   | { type: "join-asks"; workspace: string; requests: JoinRequest[] }
-  | { type: "sessions"; workspace: string; sessions: MeshSessionSummary[]; creates: boolean; models: MeshModel[]; archived?: number; agents?: true }
+  | { type: "sessions"; workspace: string; sessions: MeshSessionSummary[]; creates: boolean; models: MeshModel[]; archived?: number; agents?: true; version?: string }
   | { type: "session"; status: number; body: unknown }
   | { type: "error"; status: number; error: string };
 
@@ -464,10 +465,11 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
     && input.devices.every(device => text(device, IDENTITY_KEY))) {
     return { type: "relay-vouch", relay: input.relay, devices: [...new Set(input.devices as string[])] };
   }
-  if (input.type === "sessions" && only(input, ["type", "person", "workspace"], ["active", "agents", "times"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
-    && (input.active === undefined || input.active === true) && (input.agents === undefined || input.agents === true) && (input.times === undefined || input.times === true)) {
+  if (input.type === "sessions" && only(input, ["type", "person", "workspace"], ["active", "agents", "times", "version"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && (input.active === undefined || input.active === true) && (input.agents === undefined || input.agents === true) && (input.times === undefined || input.times === true)
+    && (input.version === undefined || input.version === true)) {
     return { type: "sessions", person: input.person, workspace: input.workspace, ...(input.active === true ? { active: true as const } : {}), ...(input.agents === true ? { agents: true as const } : {}),
-      ...(input.times === true ? { times: true as const } : {}) };
+      ...(input.times === true ? { times: true as const } : {}), ...(input.version === true ? { version: true as const } : {}) };
   }
   if (input.type === "sessions-changed" && only(input, ["type", "workspace"]) && text(input.workspace, LOG_ID)) return { type: "sessions-changed", workspace: input.workspace };
   if (input.type === "lent" && only(input, ["type", "person", "workspace", "offer", "action"], ["session", "owner", "body"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
@@ -669,7 +671,8 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
   if (input.type === "session" && only(input, ["type", "status", "body"]) && Number.isInteger(input.status) && (input.status as number) >= 200 && (input.status as number) <= 599) {
     return { type: "session", status: input.status as number, body: input.body };
   }
-  if (input.type === "sessions" && only(input, ["type", "workspace", "sessions", "creates", "models"], ["archived", "agents"]) && (input.agents === undefined || input.agents === true) && typeof input.workspace === "string" && LOG_ID.test(input.workspace)
+  if (input.type === "sessions" && only(input, ["type", "workspace", "sessions", "creates", "models"], ["archived", "agents", "version"]) && (input.agents === undefined || input.agents === true) && typeof input.workspace === "string" && LOG_ID.test(input.workspace)
+    && (input.version === undefined || (typeof input.version === "string" && validVersion(input.version) === input.version))
     && Array.isArray(input.sessions) && input.sessions.length <= meshLimits.sessions && typeof input.creates === "boolean"
     && Array.isArray(input.models) && input.models.length <= meshLimits.models
     && (input.archived === undefined || (Number.isSafeInteger(input.archived) && (input.archived as number) >= 0))) {
@@ -677,7 +680,8 @@ export function parseMeshResponse(value: unknown): MeshResponse | null {
     const models = input.models.map(parseMeshModel);
     if (sessions.every(item => item !== null) && models.every(item => item !== null)) {
       return { type: "sessions", workspace: input.workspace, sessions: sessions as MeshSessionSummary[], creates: input.creates, models: models as MeshModel[],
-        ...(input.archived === undefined ? {} : { archived: input.archived as number }), ...(input.agents === true ? { agents: true as const } : {}) };
+        ...(input.archived === undefined ? {} : { archived: input.archived as number }), ...(input.agents === true ? { agents: true as const } : {}),
+        ...(typeof input.version === "string" ? { version: input.version } : {}) };
     }
   }
   return null;
