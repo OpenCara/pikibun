@@ -81,7 +81,7 @@ An **agent** is a name, such as `@reviewer`, for instructions, tools, and the mo
 
 Owners and admins add them under **Workspaces →** the workspace **→ Agents → New agent**:
 
-- **Name**: 1 to 32 lowercase letters, digits and dashes, starting with a letter. Change it later with **Edit** in the agent's menu: members then mention and choose it by the new name, and the old one is free for another agent. A task in the room that hadn't started under the old name can't be started any more, so mention the agent again.
+- **Name**: 1 to 32 lowercase letters, digits and dashes, starting with a letter. Change it later with **Edit** in the agent's menu: members then mention and choose it by the new name, and the old one is free for another agent. A task in the room that hadn't started under the old name can't be started, so mention the agent again. If another agent takes the old name, starting that task runs it as that one.
 - **Description**: a line shown where members choose an agent.
 - **Instructions**: what it is told in every message, at most 12 KiB. They come after the session's own rules and before the [workspace memory](extensions.md#workspace-memory-pikimemory). Every member can read them, so never put a secret there.
 - **Runs on**: up to eight choices of a model, a host and a reasoning level, in order. The first that can run when the session starts is used, so an agent on a laptop that is asleep runs on its next choice. **Any host that offers it** takes the host with the fewest sessions at work. Naming a host gives nobody access to it: a member's host takes other people's sessions only once it is [shared with the workspace](hosts.md#sharing-a-host).

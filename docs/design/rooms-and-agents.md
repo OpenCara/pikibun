@@ -75,8 +75,9 @@ with a letter. As it is the setting's key, no two agents of a workspace share on
 
 Renaming one writes its value under the new key, and then clears the old one: two operations, in that order, so that
 one that stops in between leaves the agent under both names rather than under none. A name another agent has is
-refused. Nothing follows the old name: sessions and threads keep it, as they keep the rest of the agent, and a thread
-that hadn't started under it can't be started. The digest is of the value alone, so a rename doesn't change it.
+refused. Nothing follows the old name: sessions and threads keep it, as they keep the rest of the agent. A thread that
+hadn't started under it can't be started, unless another agent takes the name: it then runs as that one, since a
+waiting thread names its agent and nothing more. The same goes for an agent that was removed. The digest is of the value alone, so a rename doesn't change it.
 
 | Field | What it is |
 |---|---|
