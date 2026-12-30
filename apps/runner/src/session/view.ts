@@ -14,7 +14,7 @@ import { settleToolNames } from "../extensions/adapter.js";
 import type { SessionBuiltins } from "../extensions/builtin.js";
 import type { LoadedSource } from "../extensions/load.js";
 import { contextTokens } from "../model-failure.js";
-import { autoView, commandView, endView, entryView, refusedView } from "./entries.js";
+import { autoView, commandView, endView, entryView, fallbackView, refusedView } from "./entries.js";
 import { holdsQueue, tellsActivity, type Branch, type Metadata, type Run } from "./state.js";
 
 function modelFailed(entry: EntryRecord): boolean {
@@ -71,6 +71,10 @@ export async function sessionView(source: ViewSource): Promise<SessionView> {
       previous = run;
       entries.push(entryView(entry, snapshot.branch.id, run?.initiatedBy));
       if (starts && run.auto) entries.push(autoView(run, snapshot.branch.id));
+      for (const moved of Object.values(state.runs)) {
+        if (moved.conversationId !== entry.conversationId) continue;
+        for (const fallback of moved.fallbacks ?? []) if (fallback.after === entry.id) entries.push(fallbackView(moved, fallback, snapshot.branch.id));
+      }
       const next = snapshot.entries[snapshot.entries.indexOf(entry) + 1];
       refusedAt(run => run.startEntry >= entry.id && (!next || run.startEntry < next.id));
     }

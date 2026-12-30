@@ -5,12 +5,12 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { getSupportedThinkingLevels, type Message, type Models } from "@earendil-works/pi-ai";
-import { ConversationIdle, createRegistry, defineExtension, Harness, InboxDoc, recordUsage, type AgentChange, type CompactionSettings, type Cursor, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Extension, type Registry, type Storage, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
+import { configure, ConversationIdle, createRegistry, defineExtension, Harness, InboxDoc, recordUsage, type AgentChange, type CompactionSettings, type Cursor, type Conversation, type ConversationId, type EntryId, type EntryRecord, type Extension, type Registry, type Storage, type SubmissionId, type ToolRegistration } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { ImageLimits } from "@earendil-works/pi-durable/tools";
 import type { AuthorizationRequest, AuthorizationResult, ChatOptions, GitHubCommentRequest, GitHubIssueRequest, GitHubIssueResult, GitHubIssueView, GitHubMergeRequest, GitHubMergeResult, GitHubReadRequest, HostPushCredential, ModelDefinition, Operation, Permission, PushCompleteRequest, PushCompletionResult, PushCredential, PushCredentialRequest, RunnerBinding, RunnerTicket, ScheduleToolRequest, ScheduleToolResult, SessionActivity, SessionBranch, SessionFiles, SessionView, SubmitInput, SubmitResult, ThinkingLevel, WithdrawResult } from "../../../packages/shared/src/types.js";
 import { accessModes, sessionToolNames, thinkingLevels } from "../../../packages/shared/src/types.js";
-import { agentToolGroup } from "../../../packages/shared/src/workspace-agents.js";
+import { agentFallbacks, agentToolGroup } from "../../../packages/shared/src/workspace-agents.js";
 import type { SessionsToolRequest, SessionsToolResult } from "../../../packages/shared/src/cross-session.js";
 import type { RestoreDescriptor } from "../../../packages/shared/src/connector.js";
 import { bindingRemote } from "../../../packages/shared/src/repositories.js";
@@ -79,7 +79,7 @@ import { definedTool } from "./session/tools/defined.js";
 import { SessionDefinitions } from "./session/definitions.js";
 import { ToolAvailability } from "./session/availability.js";
 import { SessionPiki } from "./session/piki.js";
-import { requeue, RunQueue, submissionRequestId, type RunContent } from "./session/run-queue.js";
+import { requeue, RunQueue, submissionRequestId, type ModelRef, type NextModel, type RunContent } from "./session/run-queue.js";
 import { COMPACTED, COMPACTION_STOPPED, compactionFailed, NOTHING_TO_COMPACT, parseCommand, SessionCommands, type ExtensionCommand } from "./session/commands.js";
 import { piText } from "./session/pi-text.js";
 import { SessionSkills, type Skill } from "./session/skills.js";
@@ -167,7 +167,7 @@ export type RunnerConfig = {
   pushCredential?: (request: PushCredentialRequest) => Promise<PushCredential | HostPushCredential>;
   pushComplete?: (request: PushCompleteRequest) => Promise<PushCompletionResult>;
   hostGitCredential?: (remote: string, signal?: AbortSignal) => Promise<string>;
-  resolveModels?: (model: ModelDefinition, session?: { binding: RunnerBinding; use: "open" | "reopen" | "choose" }) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel; unavailable?: true }>;
+  resolveModels?: (model: ModelDefinition, session?: { binding: RunnerBinding; use: "open" | "reopen" | "choose" | "fallback" }) => Promise<{ models: Models; provider: string; modelId: string; thinkingLevel?: ThinkingLevel; unavailable?: true }>;
   readBackup?: (restore: RestoreDescriptor, targetSessionId: string) => Promise<Uint8Array>;
   compaction?: CompactionSettings;
   repositoryCache?: RepositoryCache;
@@ -442,6 +442,8 @@ export class RunnerSession {
       modelRefusal: (run, conversation) => this.modelRefusal(run.options, conversation, run.auto),
       extensionChoice: () => this.extensionChoice(), applyOptions: (conversation, run, content) => this.applyOptions(conversation, run, content),
       imageLimits: run => this.uploadImageLimits(run.options),
+      nextModel: (run, failed, tried) => this.nextModel(run, failed, tried),
+      continueOn: (conversation, run, next, change) => this.continueOn(conversation, run, next, change),
       drain: () => this.drainQueue(),
       settled: conversationId => this.#releases?.touch(conversationId),
     });
@@ -1040,6 +1042,36 @@ export class RunnerSession {
   private async offers(model: { provider: string; modelId: string }): Promise<boolean> {
     if (!this.config.resolveModels) return true;
     return !(await this.config.resolveModels({ ...this.binding.model, provider: model.provider, modelId: model.modelId }, { binding: this.binding, use: "reopen" })).unavailable;
+  }
+
+  private async nextModel(run: Run, failed: ModelRef, tried: readonly ModelRef[]): Promise<NextModel | undefined> {
+    if (!this.config.resolveModels) return undefined;
+    for (const { provider, modelId, thinkingLevel } of agentFallbacks(this.binding.workspaceAgent?.runs, this.config.connectorId, failed, tried)) {
+      const resolved = await this.config.resolveModels({ ...this.binding.model, provider, modelId }, { binding: this.binding, use: "fallback" }).catch(() => undefined);
+      if (!resolved || resolved.unavailable || resolved.provider !== provider || resolved.modelId !== modelId) continue;
+      const model = this.models.getModel(provider, modelId);
+      if (!model || (run.images && Array.isArray(model.input) && !model.input.includes("image"))) continue;
+      if (thinkingLevel && !getSupportedThinkingLevels(model).includes(thinkingLevel)) continue;
+      const level = thinkingLevel ?? resolved.thinkingLevel;
+      return { provider, modelId, ...(level ? { thinkingLevel: level } : {}) };
+    }
+    return undefined;
+  }
+
+  private async continueOn(conversation: Conversation, run: Run, { provider, modelId, thinkingLevel }: NextModel,
+    change: (state: Metadata, submissionId: SubmissionId) => void): Promise<SubmissionId> {
+    const submissionId = await this.root.commit(async tx => {
+      await configure(tx, conversation.id, { model: { provider, modelId }, ...(thinkingLevel ? { thinkingLevel } : {}) });
+      const id = await conversation.admit(tx, { type: "continue" });
+      const doc = await tx.doc(RunnerState);
+      const state = JSON.parse(doc.json) as Metadata;
+      change(state, id);
+      doc.json = JSON.stringify(state);
+      return id;
+    }, context);
+    this.#activity?.changed();
+    if (run.mode === "write") await this.noteCurrentModel(conversation);
+    return submissionId;
   }
 
   private async offeredCandidates(request: AutoModelRequest): Promise<AutoModelRequest> {

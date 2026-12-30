@@ -42,6 +42,7 @@ export interface SessionAgent extends NamedAgent {
   instructions: string;
   tools?: string[];
   starts?: string[];
+  runs?: WorkspaceAgentRun[];
 }
 
 export interface ListedWorkspaceAgent extends WorkspaceAgent {
@@ -73,6 +74,12 @@ function parseRun(value: unknown): WorkspaceAgentRun | undefined {
     ...(typeof input.host === "string" ? { host: input.host } : {}) };
 }
 
+function parseRuns(value: unknown): WorkspaceAgentRun[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > workspaceAgentLimits.runs) return undefined;
+  const runs = value.map(parseRun);
+  return runs.some(run => !run) ? undefined : runs as WorkspaceAgentRun[];
+}
+
 function parseTools(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > workspaceAgentLimits.tools || value.some(tool => typeof tool !== "string" || !TOOL.test(tool))) return undefined;
   return canonicalToolNames(value as string[]);
@@ -94,10 +101,9 @@ export function parseWorkspaceAgent(name: string, value: unknown): WorkspaceAgen
   if (input.tools !== undefined && !tools) return undefined;
   const starts = input.starts === undefined ? undefined : parseStarts(input.starts);
   if (input.starts !== undefined && !starts) return undefined;
-  if (!Array.isArray(input.runs) || !input.runs.length || input.runs.length > workspaceAgentLimits.runs) return undefined;
-  const runs = input.runs.map(parseRun);
-  if (runs.some(run => !run)) return undefined;
-  return { name, description, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}), runs: runs as WorkspaceAgentRun[] };
+  const runs = parseRuns(input.runs);
+  if (!runs) return undefined;
+  return { name, description, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}), runs };
 }
 
 export function workspaceAgentValue(agent: Omit<WorkspaceAgent, "name">): Json {
@@ -139,18 +145,20 @@ export function parseNamedAgent(value: unknown): NamedAgent | undefined {
 
 export function parseSessionAgent(value: unknown): SessionAgent | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { instructions, tools: listed, starts: startable, ...named } = value as Record<string, unknown>;
+  const { instructions, tools: listed, starts: startable, runs: choices, ...named } = value as Record<string, unknown>;
   const agent = parseNamedAgent(named);
   const tools = listed === undefined ? undefined : parseTools(listed);
   const starts = startable === undefined ? undefined : parseStarts(startable);
   if (startable !== undefined && !starts) return undefined;
+  const runs = choices === undefined ? undefined : parseRuns(choices);
+  if (choices !== undefined && !runs) return undefined;
   if (!agent || typeof instructions !== "string" || instructions.includes("\0") || bytes(instructions) > workspaceAgentLimits.instructionsBytes || (listed !== undefined && !tools)) return undefined;
-  return { ...agent, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}) };
+  return { ...agent, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}), ...(runs ? { runs } : {}) };
 }
 
 export const sessionAgent = (agent: ListedWorkspaceAgent): SessionAgent =>
   ({ name: agent.name, digest: agent.digest, instructions: agent.instructions, ...(agent.tools ? { tools: [...agent.tools] } : {}),
-    ...(agent.starts?.length ? { starts: [...agent.starts] } : {}) });
+    ...(agent.starts?.length ? { starts: [...agent.starts] } : {}), ...(agent.runs.length > 1 ? { runs: agent.runs.map(run => ({ ...run })) } : {}) });
 
 export function agentToolGroup(agent: Pick<SessionAgent, "name" | "tools"> | undefined): MemberToolGroup | undefined {
   const off = agent?.tools ? toolsOff(agent.tools) : [];
@@ -181,6 +189,15 @@ export function agentInstructionsText(agent: Pick<SessionAgent, "name" | "instru
 
 export const agentRunsOn = (agent: Pick<WorkspaceAgent, "runs">, device: string, model: { provider: string; modelId: string }): boolean =>
   agent.runs.some(run => run.provider === model.provider && run.modelId === model.modelId && (run.host === undefined || run.host === device));
+
+type AgentModel = Pick<WorkspaceAgentRun, "provider" | "modelId">;
+
+export function agentFallbacks(runs: readonly WorkspaceAgentRun[] | undefined, device: string | undefined, failed: AgentModel, tried: readonly AgentModel[] = []): WorkspaceAgentRun[] {
+  const same = (left: AgentModel, right: AgentModel) => left.provider === right.provider && left.modelId === right.modelId;
+  const here = (runs ?? []).filter(run => run.host === undefined || run.host === device);
+  const at = here.findIndex(run => same(run, failed));
+  return at < 0 ? [] : [...here.slice(at + 1), ...here.slice(0, at)].filter(run => !same(run, failed) && !tried.some(model => same(run, model)));
+}
 
 export interface AgentHost {
   device: string;

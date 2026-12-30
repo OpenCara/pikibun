@@ -288,6 +288,7 @@ export class RunnerRuntime implements SessionRuntime {
     const hosted = session ? hostedSession(session.binding, session.binding.session.id) : undefined;
     const access = hosted && authority.modelKey ? (provider: string, modelId: string) => authority.modelKey!(hosted, provider, modelId) : undefined;
     const reopens = session?.use === "reopen";
+    if (session?.use === "fallback" && (await this.options.host?.disabled())?.has(modelKey(model.provider, model.modelId))) throw new RunnerError(409, "That model is turned off on this host");
     if (!parseKeyedProvider(model.provider)) {
       const offered = !reopens || (await this.options.models.manifest()).some(item => item.provider === model.provider && item.modelId === model.modelId);
       const resolved = offered ? await this.options.models.resolve(model)
@@ -299,7 +300,7 @@ export class RunnerRuntime implements SessionRuntime {
       if (!reopens) throw new RunnerError(404, "That key's provider has no such model");
       return { models: withModelKeys(this.options.models.catalog, access), provider: model.provider, modelId: model.modelId, unavailable: true };
     }
-    if (session?.use === "choose") await access(model.provider, model.modelId);
+    if (session?.use === "choose" || session?.use === "fallback") await access(model.provider, model.modelId);
     const thinkingLevel = keyedThinkingLevel(model.provider, model.modelId);
     return { models: withModelKeys(this.options.models.catalog, access), provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}) };
   }

@@ -157,7 +157,7 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
       <Field label="Instructions" hint="What it is told in every message, before the workspace's memory. Every member can read them, so never put a secret here" error={instructionsError()}>
         <TextField testID="agent-instructions" multiline minHeight={140} value={instructions()} onChange={value => instructions.set(value)} placeholder="Review only: read the change, run its tests, and say what you didn't check." />
       </Field>
-      <Field label="Runs on" hint="In order: the first that can run when a session starts is used, and the next where it can't">
+      <Field label="Runs on" hint="In order: the first that can run when a session starts is used. If its model then fails, the session goes on with the next one its host offers">
         <View style={{ gap: 10 }}>
           <Each of={runs()} key={run => run.id}>
             {(run, index) => (
