@@ -228,7 +228,7 @@ export interface RunnerBinding {
   owner: UserProfile;
   agent: AgentVersion;
   model: ModelDefinition;
-  workspaceAgent?: { name: string; digest: string; instructions: string; tools?: string[] };
+  workspaceAgent?: { name: string; digest: string; instructions: string; tools?: string[]; runs?: { provider: string; modelId: string; thinkingLevel?: ThinkingLevel; host?: string }[] };
 }
 export type RunnerAction = "create" | "view" | "submit" | "ask" | "backup" | "restart" | "restore" | "stop" | "files" | "changes"
   | "revert" | "fork" | "pack" | "unpack" | "withdraw" | "upload" | "tunnel" | "image" | "sudo" | "artifacts" | "title" | "translate" | "resources";

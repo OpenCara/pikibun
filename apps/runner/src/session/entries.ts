@@ -2,7 +2,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { entryImageLimits } from "../../../../packages/shared/src/entry-images.js";
 import type { SessionView } from "../../../../packages/shared/src/types.js";
 import { modelFailureCause } from "../model-failure.js";
-import type { Run } from "./state.js";
+import type { ModelFallback, Run } from "./state.js";
 import { autoChoiceText } from "../../../../packages/shared/src/auto-dispatch.js";
 
 export const CRASHED_TEXT = "Stopped: the host crashed repeatedly while working on this message. Send it again to retry.";
@@ -62,6 +62,11 @@ export function endView(run: Run, branch: number): SessionView["entries"][number
 
 export function autoView(run: Run, branch: number): SessionView["entries"][number] {
   return { id: `${branch}:auto:${run.key}`, kind: "workspace.run-auto", role: "system", text: autoChoiceText(run.auto!), actorId: run.initiatedBy, conversationId: String(branch) };
+}
+
+export function fallbackView(run: Run, { from, to, after }: ModelFallback, branch: number): SessionView["entries"][number] {
+  return { id: `${branch}:fallback:${run.key}:${after}`, kind: "workspace.run-fallback", role: "system",
+    text: `${from.provider}/${from.modelId} failed. Continuing with ${to.provider}/${to.modelId}, the agent's next choice.`, actorId: run.initiatedBy, conversationId: String(branch) };
 }
 
 export function refusedView(run: Run, branch: number): SessionView["entries"][number] {

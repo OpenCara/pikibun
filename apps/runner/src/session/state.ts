@@ -3,6 +3,8 @@ import type { ChatOptions, CompactionFailure, ModelFailureCause, RunnerBinding }
 import type { StoredOperation } from "../operation-record.js";
 import type { AutoRunChoice } from "../../../../packages/shared/src/auto-dispatch.js";
 
+export type ModelFallback = { from: { provider: string; modelId: string }; to: { provider: string; modelId: string }; after: number };
+
 export type Run = {
   key: string; initiatedBy: string; ownerId: string; mode: "write" | "ask";
   conversationId: number; content: string; contentHash: string; submissionId?: number;
@@ -18,6 +20,7 @@ export type Run = {
   inputsLost?: true;
   failure?: { reason: "model_error" | "no_model" | "compaction_failed"; provider?: string; modelId?: string; compaction?: CompactionFailure;
     cause?: ModelFailureCause; compacting?: true };
+  fallbacks?: ModelFallback[];
   stopped?: { by: string; pending?: true };
   crashed?: true;
   modelGone?: string;

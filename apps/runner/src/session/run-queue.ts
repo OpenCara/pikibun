@@ -5,7 +5,7 @@ import type { ImageLimits } from "@earendil-works/pi-durable/tools";
 import { parseChatImages } from "../../../../packages/shared/src/chat-images.js";
 import type { HostCompaction } from "../../../../packages/shared/src/host-config.js";
 import type { ChosenExtension } from "../../../../packages/shared/src/host-extensions.js";
-import type { ModelFailureCause } from "../../../../packages/shared/src/types.js";
+import type { ModelFailureCause, ThinkingLevel } from "../../../../packages/shared/src/types.js";
 import { compactionFailure, configuredCompaction } from "../compaction.js";
 import type { InputOutcome, SessionExtensions } from "../extensions/adapter.js";
 import { compactionEnabled, compactsAfterFailure, contextTokens, modelFailureCause } from "../model-failure.js";
@@ -56,6 +56,9 @@ function sameEnd(a: Settlement, b: Settlement): boolean {
   return a.status === "unanswered" && a.reason === b.reason && JSON.stringify(a.detail ?? null) === JSON.stringify(b.detail ?? null);
 }
 
+export type ModelRef = { provider: string; modelId: string };
+export type NextModel = ModelRef & { thinkingLevel?: ThinkingLevel };
+
 export interface RunQueueOptions {
   sessionId: string;
   connectorOwnerId: string | undefined;
@@ -77,6 +80,8 @@ export interface RunQueueOptions {
   extensionChoice(): Promise<{ chosen: ChosenExtension[] }>;
   applyOptions(conversation: Conversation, run: Run, content: RunContent): Promise<RunContent>;
   imageLimits?(run: Run): Promise<ImageLimits>;
+  nextModel?(run: Run, failed: ModelRef, tried: readonly ModelRef[]): Promise<NextModel | undefined>;
+  continueOn?(conversation: Conversation, run: Run, next: NextModel, change: (state: Metadata, submissionId: SubmissionId) => void): Promise<SubmissionId>;
   drain(): void;
   settled?(conversationId: number): void;
 }
@@ -113,6 +118,9 @@ export class RunQueue {
       const crashed = settled.status === "unanswered" && (settled.reason === "restart_limit" || settled.reason === "interrupted");
       await this.options.exclusive(async () => {
         if (generation !== this.options.generation() || this.options.closing()) return;
+        const moved = (await this.options.metadata()).runs[key];
+        if (moved?.submissionId !== undefined && Number(moved.submissionId) !== Number(submissionId)) return;
+        if (failed && conversation && model && await this.#fallBack(key, conversation, settled, model)) return;
         await this.#unstick(observed.conversationId, key);
         if (compacts && !(await this.options.metadata()).runs[key]?.stopped) {
           try { await conversation!.compact(undefined, context); failure!.compacting = true; }
@@ -128,6 +136,38 @@ export class RunQueue {
       });
       if (generation === this.options.generation() && !this.options.closing()) this.options.drain();
     })().catch(() => { });
+  }
+
+  async #fallBack(key: string, conversation: Conversation, settled: SettledSubmissionRecord, failed: ModelRef): Promise<boolean> {
+    if (!this.options.nextModel || !this.options.continueOn) return false;
+    try {
+      const { runs } = await this.options.metadata();
+      const run = runs[key];
+      if (!run || run.status !== "running" || run.stopped) return false;
+      const root = run.steered !== undefined && runs[run.steered] ? run.steered : key;
+      const images = run.images ?? runs[root]!.images;
+      const next = await this.options.nextModel({ ...run, ...(images ? { images } : {}) }, failed, (runs[root]!.fallbacks ?? []).map(item => item.from));
+      if (!next) return false;
+      await this.options.authorize(run.initiatedBy, run.mode === "ask" ? "ask" : "write");
+      const together: string[] = [];
+      for (const other of Object.values(runs)) {
+        if (other.key !== key && (other.status !== "running" || other.stopped || other.submissionId === undefined || (other.key !== root && other.steered !== root))) continue;
+        const submission = await this.options.harness().submission(other.submissionId as SubmissionId, context);
+        if (submission && sameEnd(await submission.status(context), settled)) together.push(other.key);
+      }
+      const after = (await conversation.context(context)).entries.at(-1)?.id ?? 0;
+      const submissionId = await this.options.continueOn(conversation, run, next, (meta, id) => {
+        for (const other of together) meta.runs[other]!.submissionId = id;
+        const first = meta.runs[root]!;
+        first.fallbacks = [...first.fallbacks ?? [], { from: { provider: failed.provider, modelId: failed.modelId }, to: { provider: next.provider, modelId: next.modelId }, after }];
+      });
+      for (const other of together) this.observe(other, submissionId);
+      return true;
+    }
+    catch (error) {
+      process.stderr.write(`Session ${this.options.sessionId}: couldn't go on with the agent's next model: ${String(error instanceof Error ? error.message : error).replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 300)}\n`);
+      return false;
+    }
   }
 
   async #joined(run: Run, settled: SettledSubmissionRecord, state: Metadata): Promise<boolean> {
