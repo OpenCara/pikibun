@@ -127,7 +127,7 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
       runs: runs().map(run => { const model = models.get(run.model)!; return { provider: model.provider, modelId: model.modelId, ...(run.level ? { thinkingLevel: run.level } : {}), ...(run.host !== ANY ? { host: run.host } : {}) }; }),
     };
     void action.run(async () => {
-      if (props.agent) await session().api(`${props.path}/${segment(props.agent.name)}`, { method: "PUT", body });
+      if (props.agent) await session().api(`${props.path}/${segment(props.agent.name)}`, { method: "PUT", body: { ...(name() !== props.agent.name ? { name: name() } : {}), ...body } });
       else await session().api(props.path, { method: "POST", body: { name: name(), ...body } });
       props.saved();
       props.close();
@@ -139,11 +139,9 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
         <Button label="Cancel" disabled={action.busy()} onPress={props.close} />
         <Button variant="primary" testID="agent-save" label={action.busy() ? "Saving…" : "Save"} disabled={!ready()} onPress={save} />
       </>}>
-      <If when={!given}>
-        <Field label="Name" hint="Lowercase letters, digits and dashes. It can't be changed later" error={nameError()}>
-          <TextField testID="agent-name" value={name()} onChange={value => name.set(value)} placeholder="reviewer" autoCapitalize="none" autoCorrect={false} autoFocus maxLength={workspaceAgentLimits.name} />
-        </Field>
-      </If>
+      <Field label="Name" hint={given ? "Lowercase letters, digits and dashes. Sessions started before a change keep the old name" : "Lowercase letters, digits and dashes"} error={nameError()}>
+        <TextField testID="agent-name" value={name()} onChange={value => name.set(value)} placeholder="reviewer" autoCapitalize="none" autoCorrect={false} autoFocus={!given} maxLength={workspaceAgentLimits.name} />
+      </Field>
       <Field label="Description" hint="One line, shown where members choose an agent">
         <TextField testID="agent-description" value={description()} onChange={value => description.set(value.replace(/[\r\n]+/g, " "))} placeholder="Reviews pull requests" maxLength={workspaceAgentLimits.description} />
       </Field>

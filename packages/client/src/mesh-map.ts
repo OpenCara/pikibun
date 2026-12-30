@@ -67,7 +67,7 @@ logs("GET POST", `${W}/tool-groups`, "A workspace's tool groups, settings in its
 logs("PATCH DELETE", `${W}/tool-groups/:group`, "A workspace's tool groups, settings in its log");
 logs("GET PUT", `${W}/room`, "A workspace's room: which host keeps it, a setting in its log, starting it on one and closing it ([the room](rooms-and-agents.md#the-room))", true);
 logs("GET POST", `${W}/agents`, "A workspace's agents, each a setting in its log: a name for instructions, tools, and the models, reasoning levels and hosts it runs on ([a workspace's agents](rooms-and-agents.md#a-workspaces-agents))", true);
-logs("PUT DELETE", `${W}/agents/:agent`, "Changing one of a workspace's agents, and removing it: sessions started as it before keep what it was", true);
+logs("PUT DELETE", `${W}/agents/:agent`, "Changing one of a workspace's agents, its name too, and removing it: sessions started as it before keep what it was", true);
 logs("PUT", `${W}/members/:person/tool-group`, "The tool group a member is in, a setting in the workspace's log");
 logs("GET PUT", `${W}/transcripts`, "Whether a workspace's new sessions show brief tool output, a setting in its log. A session is always sent with its latest entries first");
 logs("GET PUT", `${W}/child-sessions`, "Whether the sessions that sessions start choose their models, a setting in the workspace's log");

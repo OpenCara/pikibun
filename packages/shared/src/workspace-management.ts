@@ -25,7 +25,7 @@ export const workspaceToolDescription = "Manage Pikibun's settings: this session
   + "A session in a workspace manages that one alone. "
   + "Changes are taken only for a message the host's owner sent themselves in their own session, not a Read-only one; those of the workspace need them to be its owner or admin. "
   + "add_agent {name, settings} and update_agent {name, settings}: settings is {description, instructions, tools, runs}; runs is a list of {provider, modelId, thinkingLevel?, host?} in order of preference, which add_agent needs; "
-  + "tools is a list of tool names it is held to, or null for all; update_agent keeps what is left out. remove_agent {name}. "
+  + "tools is a list of tool names it is held to, or null for all; update_agent keeps what is left out, and a name in its settings renames the agent. remove_agent {name}. "
   + "set_setting {name, settings}: name is one that settings lists, settings the fields to change. set_profile {settings}: any of display_name, git_name, git_email, instructions (text or null) and environment ({APP_NAME: value}, null removes one). "
   + "rename {name}; set_role {user, role} and remove_member {user}; accept_join_request {user, role?} (member by default) and decline_join_request {user}; "
   + "set_tool_group {user, group} (an id from tool_groups, or role for their role's tools). Someone new joins with an invitation, which a person makes on the workspace's People page. "

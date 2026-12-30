@@ -2257,7 +2257,12 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PUT /api/workspaces/:workspace/agents/:agent": async ({ params, body }) => {
       const held = await state(params.workspace!);
       if (!validAgentName(params.agent) || held.state.settings[agentSettingKey(params.agent)] === undefined) throw new ApiError(404, "not_found", "This workspace has no such agent.");
-      await client.setSetting(held.id, agentSettingKey(params.agent), agentSetting(params.agent, body));
+      const { name = params.agent, ...change } = body;
+      if (!validAgentName(name)) throw invalid(`An agent's name is ${workspaceAgentNameRule}.`);
+      const value = agentSetting(name, change);
+      if (name !== params.agent && held.state.settings[agentSettingKey(name)] !== undefined) throw new ApiError(409, "refused", `This workspace has an agent @${name} already.`);
+      await client.setSetting(held.id, agentSettingKey(name), value);
+      if (name !== params.agent) await client.setSetting(held.id, agentSettingKey(params.agent), null);
       return agentList(held.id);
     },
     "DELETE /api/workspaces/:workspace/agents/:agent": async ({ params }) => {

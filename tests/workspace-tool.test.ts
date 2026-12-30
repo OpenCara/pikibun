@@ -70,8 +70,17 @@ test("an owner's agent adds, changes and removes the workspace's agents", onHost
   await assert.rejects(call({ action: "add_agent", name: "other", settings: "runs" }), refused(400, /JSON object/));
   const changed = await call({ action: "update_agent", name: "reviewer", settings: JSON.stringify({ instructions: "Be brief.", tools: null }) });
   assert.deepEqual([changed.agent.description, changed.agent.instructions, changed.agent.tools, changed.agent.runs], ["Reviews", "Be brief.", undefined, runs], "what is left out is kept, and null lifts the tools");
-  await call({ action: "remove_agent", name: "reviewer" });
-  assert.equal((await state()).settings["agent.reviewer"], undefined);
+  await call({ action: "add_agent", name: "taken", settings: JSON.stringify({ runs }) });
+  const rename = (name: unknown) => call({ action: "update_agent", name: "reviewer", settings: JSON.stringify({ name }) });
+  await assert.rejects(rename("taken"), refused(409, /has an agent @taken already/));
+  for (const name of ["Bad Name", null]) await assert.rejects(rename(name), refused(400, /lowercase letters/));
+  await assert.rejects(call({ action: "add_agent", name: "other", settings: JSON.stringify({ name: "another", runs }) }), refused(400, /not name/));
+  assert.ok((await state()).settings["agent.reviewer"], "a refused rename changes nothing");
+  const renamed = await rename("critic");
+  assert.deepEqual([renamed.renamed, renamed.agent], ["reviewer", { ...changed.agent, name: "critic" }], "a rename keeps the rest");
+  assert.deepEqual((await call({ action: "agents" })).agents.map((agent: { name: string }) => agent.name), ["critic", "taken"]);
+  await call({ action: "remove_agent", name: "critic" });
+  assert.equal((await state()).settings["agent.critic"], undefined);
   await assert.rejects(call({ action: "update_agent", name: "reviewer", settings: JSON.stringify({ runs }) }), refused(404, /no agent @reviewer/));
 });
 

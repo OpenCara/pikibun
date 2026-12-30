@@ -19,7 +19,7 @@ The Pikibun server's routes went with it, and every call to the tool was refused
 3. **Read-only is kept per action.** The definition names the actions that change something (`writes`), and the runner
    refuses those in a Read-only message before it asks the host.
 4. **More than the workspace.** People asked for agents and their profile too, so the tool has `add_agent`,
-   `update_agent`, `remove_agent`, `set_setting` and `set_profile`. Their fields travel in `settings`, as an
+   `update_agent` (which also renames one), `remove_agent`, `set_setting` and `set_profile`. Their fields travel in `settings`, as an
    extension's do, since a definition has at most 16 flat parameters. The profile is read only into its person's own
    session: a transcript is read by others.
 5. **An agent held to some tools passes none on.** It changes no agents, tool groups, extensions or profile, and

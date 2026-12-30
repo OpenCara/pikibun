@@ -159,10 +159,14 @@ async function setAgent(host: WorkspaceToolHost, { id, state }: Followed, action
     return { removed: name };
   }
   if (!known && workspaceAgents(state.settings).length >= workspaceAgentLimits.agents) throw new RunnerError(409, `A workspace has at most ${workspaceAgentLimits.agents} agents.`);
-  const change = fieldsOf(given.settings, ["description", "instructions", "tools", "runs"]);
-  const value = parsed(() => workspaceAgentChange(name, { ...(known ? state.settings[key] as Given : {}), ...change }), "That isn't an agent.");
-  await host.logs.setWorkspace(id, key, value);
-  return { agent: await namedWorkspaceAgent({ [key]: value }, name) };
+  const { name: next = name, ...change } = fieldsOf(given.settings, [...(known ? ["name"] : []), "description", "instructions", "tools", "runs"]);
+  if (!validAgentName(next)) throw new RunnerError(400, `An agent's name is ${workspaceAgentNameRule}. Nothing changed.`);
+  const nextKey = agentSettingKey(next);
+  if (next !== name && state.settings[nextKey] !== undefined) throw new RunnerError(409, `This workspace has an agent @${next} already. Nothing changed.`);
+  const value = parsed(() => workspaceAgentChange(next, { ...(known ? state.settings[key] as Given : {}), ...change }), "That isn't an agent.");
+  await host.logs.setWorkspace(id, nextKey, value);
+  if (next !== name) await host.logs.setWorkspace(id, key, null);
+  return { agent: await namedWorkspaceAgent({ [nextKey]: value }, next), ...(next !== name ? { renamed: name } : {}) };
 }
 
 async function setToolGroup(host: WorkspaceToolHost, { id, state }: Followed, given: Given): Promise<Given> {
