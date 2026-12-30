@@ -492,6 +492,10 @@ test("members on different hosts talk in a workspace's room, and one who mention
   await assert.rejects(call(bo.api, "POST", `${room}/messages/${pending}/threads/reviewer`, await shown(bo, pending)), refused(409, "refused", /read the room again/), "nor to a session other than the one its card showed");
   await assert.rejects(call(bo.api, "POST", `${room}/messages/${pending}/threads/reviewer`, { ...await shown(bo, pending), session: ownSession }), /wasn't started as @reviewer/,
     "and a home that showed another session of its author's on the card too is refused by that session's host");
+  bo.client.start = (async () => ({ id: ownSession, workspace: ws, owner: bo.person, title: "Bo's own" })) as unknown as typeof begin;
+  await assert.rejects(call(bo.api, "POST", `${room}/messages/${pending}/threads/reviewer`, { ...await shown(bo, pending), session: ownSession }), refused(409, "refused", /isn't @reviewer's/),
+    "by the app too, where a host from before that check answers with a session of no agent");
+  bo.client.start = begin;
   lie = undefined;
   bo.client.askRoom = askRoom;
   await delay(1_000);
@@ -504,6 +508,20 @@ test("members on different hosts talk in a workspace's room, and one who mention
   await assert.rejects(bo.client.start(workerAddress, { workspace: ws, session: reviewing, title: "Again", model: faux, name: true, agent: { name: reviewer.name, digest: key("d") } }),
     (error: unknown) => error instanceof MeshError && error.status === 409 && /another version of @reviewer/.test(error.message), "and as the same version of it");
   assert.equal((await bo.client.start(workerAddress, { workspace: ws, session: reviewing, title: "Again", model: faux, name: true, agent: { name: reviewer.name, digest: reviewer.digest } })).id, reviewing, "where it was, it is answered with that session");
+
+  bo.client.act = ((...given: Parameters<typeof deliver>) => (given[2] === "submit" ? Promise.reject(new MeshError(504, "The task wasn't taken in time")) : deliver(...given))) as typeof deliver;
+  const stale = messageId();
+  await call(bo.api, "POST", `${room}/messages`, { id: stale, text: "@reviewer and after the edit?", agents });
+  const cardOf = async (message: string) => (await bo.api<RoomView>(`${room}/messages`)).messages.find(item => item.id === message)?.threads?.[0];
+  const made = (await until(() => cardOf(stale), item => item?.record?.activity === "idle" && item.error !== undefined, "a session made without its task"))!;
+  bo.client.act = deliver;
+  await call(ana.api, "PUT", `${at}/agents/reviewer`, { instructions: "Review, briefly.", tools: ["identity", "read"], runs: [faux] });
+  await until(async () => { await synced(); return [(await bo.api<{ agents: { name: string; digest: string }[] }>(`${at}/agents`)).agents.find(item => item.name === "reviewer")!.digest, JSON.stringify((await worker.logs.store.workspace(ws))?.settings["agent.reviewer"])]; },
+    ([digest, heard]) => digest !== reviewer.digest && heard!.includes("briefly"), "the member and the worker hearing of the edited agent");
+  const { sessionId: restarted } = await call<{ sessionId: string }>(bo.api, "POST", `${room}/messages/${stale}/threads/reviewer`, await shown(bo, stale));
+  assert.notEqual(restarted, made.sessionId, "Start after the agent was edited gives the task to a new session of the agent as it is now");
+  await until(() => cardOf(stale), item => item?.sessionId === restarted && item.state === "started", "the new thread");
+  assert.equal((await bo.api<{ view: SessionView }>(`/api/sessions/${made.sessionId}/view`)).view.entries.filter(entry => entry.role === "user").length, 0, "and none to the one made as it was");
 
   const sessionCount = async () => (await ana.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.length;
   const count = await sessionCount();
@@ -524,12 +542,12 @@ test("members on different hosts talk in a workspace's room, and one who mention
   await call(ana.api, "PUT", room, { host: keeper.device });
   await until(async () => { await synced(); return offers(); }, found => found === undefined, "and having it again once there is one");
   await assert.rejects(worker.sessions.brokered({ workspace: ws } as never, "room", { action: "latest", actorId: key("z") }), /Only a member's message/);
-  assert.equal((await messages(ana)).messages.length, 9, "opened again on the same host, it has its messages");
+  assert.equal((await messages(ana)).messages.length, 10, "opened again on the same host, it has its messages");
 
   const { successor } = await keeper.logs.handOver(ws, keeper.person, "owner");
   const heir = `/api/workspaces/${successor}/room`;
   await until(async () => { await synced(); return ana.client.logs.current(ws); }, now => now === successor, "the member's app following the hand-over");
-  assert.equal((await until(() => ana.api<RoomView>(`${heir}/messages`).catch(() => undefined), page => page !== undefined, "the room of the workspace that was handed over"))!.messages.length, 9, "a workspace that was handed over keeps its room's messages");
+  assert.equal((await until(() => ana.api<RoomView>(`${heir}/messages`).catch(() => undefined), page => page !== undefined, "the room of the workspace that was handed over"))!.messages.length, 10, "a workspace that was handed over keeps its room's messages");
   await call(ana.api, "POST", `${heir}/messages`, { id: messageId(), text: "Still here" });
   assert.equal((await ana.api<RoomView>(`${heir}/messages`)).messages.at(-1)!.text, "Still here");
 });

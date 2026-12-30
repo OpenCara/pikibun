@@ -4,7 +4,7 @@ import { startsSessions } from "../../shared/src/mesh-sessions";
 import { fallbackTitle } from "../../shared/src/session-titles";
 import { splitToolCalls } from "../../shared/src/transcript";
 import { thinkingLevels, type EntryView, type SessionRecord, type SessionView, type ThinkingLevel } from "../../shared/src/types";
-import { namedWorkspaceAgent, type NamedAgent } from "../../shared/src/workspace-agents";
+import { agentSessionRefusal, namedWorkspaceAgent, type NamedAgent } from "../../shared/src/workspace-agents";
 import type { WorkspaceLogState } from "../../shared/src/workspace-log";
 import {
   parseRoomMessage, parseRoomPage, parseRoomStorage, roomHome, roomLimits, roomTask, shownRoomText, validRoomMessageId, type MeshRoomAction, type RoomMessage, type RoomPage, type RoomStorage, type RoomThread,
@@ -149,12 +149,13 @@ export function createRoomDoor(options: RoomDoorOptions) {
       const address = chosen.host.address!;
       const title = fallbackTitle(task.text.replace(/^\s*@[a-z][a-z0-9-]*[\s,:]*/, "")) || `@${thread.agent}`;
       const start = () => client.start(address, { workspace: held.id, session: thread.session, title, model: chosen.model, name: true, agent: chosen.agent });
-      await start().catch(async (error: unknown) => {
-        if (!(error instanceof MeshError) || error.status !== 409) throw error;
+      const made = await start().catch(async (error: unknown) => {
+        if (!(error instanceof MeshError) || error.status !== 409 || [true, false].some(version => error.message === agentSessionRefusal(thread.agent, version))) throw error;
         await client.logs.announce([held.id]);
         await pause(AGAIN_MS);
         return start();
       });
+      if (made.agent !== thread.agent) throw new ApiError(409, "refused", `The session's host answered with a session that isn't @${thread.agent}'s, so it wasn't given the task.`);
       const content = roomTask(task, await options.name(await options.person()), task.replied ? { author: await options.name(task.replied.author), text: task.replied.text } : undefined);
       const sent = await client.act(address, thread.session, "submit", { content, requestId: `room-${task.id}`, options: { model: chosen.model, ...(chosen.thinkingLevel ? { thinkingLevel: chosen.thinkingLevel } : {}) } });
       const said = (sent.body as { error?: unknown } | null)?.error;
@@ -300,7 +301,13 @@ export function createRoomDoor(options: RoomDoorOptions) {
         thread = { agent, host: chosen.host.device, session: newSessionId() };
         await ask(held, "thread", { id, thread });
       }
-      await begin(held, task, thread, chosen);
+      try { await begin(held, task, thread, chosen); }
+      catch (error) {
+        if (!(error instanceof MeshError) || error.message !== agentSessionRefusal(agent, true)) throw error;
+        thread = { agent, host: chosen.host.device, session: newSessionId() };
+        await ask(held, "thread", { id, thread });
+        await begin(held, task, thread, chosen);
+      }
       return { sessionId: meshSessionName(thread.session, thread.host) };
     },
   };

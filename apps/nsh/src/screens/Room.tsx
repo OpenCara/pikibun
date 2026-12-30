@@ -122,7 +122,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
   const list = signal<ListRef>();
   const trusted = signal<string[]>([]);
   Storage.getItem(TRUSTED_KEY).then(raw => trusted.set(parseTrusted(raw)), () => undefined);
-  let pending: { key: string; id: string } | undefined;
+  let pending: { key: string; id: string; runs: Run[] } | undefined;
 
   const agents = () => agentList.data()?.agents ?? [];
   const handles = computed(() => roomHandles(agents(), members.data()?.members ?? []));
@@ -175,8 +175,8 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
     await sending.run(async () => {
       if (!await trusts(plans)) return;
       const key = JSON.stringify([message, answers?.id ?? null]);
-      if (pending?.key !== key) pending = { key, id: randomToken(16) };
-      const runs = plans.map(runOf).filter((item): item is Run => item !== null);
+      if (pending?.key !== key) pending = { key, id: randomToken(16), runs: plans.map(runOf).filter((item): item is Run => item !== null) };
+      const { runs } = pending;
       await session().api(`${base}/room/messages`, { method: "POST", body: { id: pending.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } });
       pending = undefined;
       forgetSentDraft(draftId, typed);

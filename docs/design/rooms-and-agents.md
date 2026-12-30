@@ -325,7 +325,11 @@ room's home with their account.
   their task would have spared the question, at the cost of a store that has to outlive the app and be cleaned up.
   The words are still the home's to show, so a home that lies shows its lie to the author, who may refuse it. A
   session the card names is held by [its host](#starting-a-session-as-one), which answers only with a session of the
-  same agent.
+  same agent, and by the app, which gives no task to a session its host says is of another agent or of none. Where
+  the agent was edited since the session was made without its task, its host refuses it as another version: **Start**
+  then gives the task to a new session, with an ID the app chooses, and tells the room (`thread`).
+- **The same message sent again goes to the same hosts.** The app keeps the agents' runs it chose with the message's
+  ID until it is sent, and the door keeps the threads it made for that ID.
 
 - **An app that stops in between loses nothing.** The message is there, and its card says **Not started**, with
   **Start** for its author. Each step can be repeated: the ID makes one session, and the request ID one message.
@@ -411,7 +415,8 @@ of it is refused. So a new field goes only to a side that asked for it.
   mention gives an agent is what the author's app sent, and **Start** gives only what its confirmation showed the
   author. A changed home can still show the author other words on a card they then choose to start, quote another
   text as the message one answers (marked as something to read, not to obey), or point **Start** at another session
-  of the same agent of the author's. It can't have a task given to a session of no agent, or of another (#900).
+  of the same agent of the author's. It can't have a task given to a session of no agent, or of another (#900). A
+  session's host from before that check still answers for another version of the same agent's session.
 - **A removed member** reads the room until its home hears of the removal. A former owner's hosts keep the key of the
   backups made while they were one, and open those they can still reach.
 - **Cost.** A mention spends the subscription or key of the host's person, as a session there does today. The room
