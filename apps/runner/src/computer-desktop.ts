@@ -59,9 +59,15 @@ export function lookResult(envelope: Fields | undefined, characters: number): Fi
 
 export interface DesktopHolder {
   session: string;
+  workspace: string;
   title: string;
   run: string;
   working(): Promise<boolean>;
+}
+
+export function desktopBusy(holder: DesktopHolder, workspace: string): string {
+  const who = holder.workspace === workspace ? `Another session of yours, "${holder.title}",` : "A session of yours in another workspace";
+  return `${who} is using this computer's desktop now. Nothing ran. Looking still works; to act, wait until its message is done or stop it, or tell the user it is busy.`;
 }
 
 export class DesktopTurns {

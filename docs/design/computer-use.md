@@ -57,7 +57,9 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
     and `look: false` leaves it out for quick steps in a row. Moving and resizing windows has none.
 11. **One session at a time acts on the desktop.** Two agents clicking in the same apps undo each other. The first
     acting call of a message takes the desktop for its session, until that message ends or it hasn't acted for ten
-    minutes; another session's action is refused meanwhile, naming the session that has it. Looking is never refused.
+    minutes; another session's action is refused meanwhile, naming the session that has it only where both are in one
+    workspace: a refusal is read by its workspace's members, whom a personal session's title is none of the business of.
+    Looking is never refused.
     The turn is kept in the connector's memory, so it doesn't hold between two hosts on one computer (one in WSL and one
     in Windows, say), nor against the person, whose own clicks come first.
 12. **Done means seen.** The agent is told to say something is done only when it saw it on the screen after its last

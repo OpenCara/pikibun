@@ -5,7 +5,7 @@ import { defineTool, type ToolExecutionResult, type ToolRegistration } from "@ea
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { computerActCommands, computerCommands, computerHelp, computerLimits, computerLookedAfter, computerReadCommands, computerRequest, computerUnavailableText, type ComputerRequest } from "../../../../../packages/shared/src/computer.js";
 import { EXTENSION_ARGUMENTS_SHOWN, type ExtensionToolOperation } from "../../../../../packages/shared/src/types.js";
-import { ComputerWindows, desktopTurns, envelopeOf, lookResult, type DesktopHolder } from "../../computer-desktop.js";
+import { ComputerWindows, desktopBusy, desktopTurns, envelopeOf, lookResult, type DesktopHolder } from "../../computer-desktop.js";
 import { runComputer, type ComputerAnswer } from "../../computer-driver.js";
 import { CONNECTOR_ENVIRONMENT } from "../../connector-environment.js";
 import { conversationImageLimits, prepareImage } from "../../images.js";
@@ -46,9 +46,9 @@ async function lookAfter(target: string[], run: (request: ComputerRequest, secon
 }
 
 async function desktopHolder(context: ToolContext, taskId: string): Promise<DesktopHolder> {
-  const { id, title } = context.binding.session;
+  const { id, title, workspaceId } = context.binding.session;
   const run = (await context.metadata()).toolActors[taskId]?.runKey ?? "";
-  return { session: id, title, run, working: async () => ["admitting", "running"].includes((await context.metadata()).runs[run]?.status ?? "") };
+  return { session: id, workspace: workspaceId, title, run, working: async () => ["admitting", "running"].includes((await context.metadata()).runs[run]?.status ?? "") };
 }
 
 export function computerTool(context: ToolContext): ToolRegistration {
@@ -80,7 +80,7 @@ export function computerTool(context: ToolContext): ToolRegistration {
       const holder = await desktopHolder(context, String(api.taskId));
       if (acts) {
         const busy = await desktopTurns.take(holder);
-        if (busy) throw new RunnerError(409, `Another session of yours, "${busy.title}", is using this computer's desktop now. Nothing ran. Looking still works; to act, wait until its message is done or stop it, or tell the user it is busy.`);
+        if (busy) throw new RunnerError(409, desktopBusy(busy, holder.workspace));
       }
       const { limits } = await calls.commandOptions(args.timeout_seconds ?? computerLimits.timeoutSeconds.default);
       const json = JSON.stringify(request);

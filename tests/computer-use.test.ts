@@ -160,7 +160,7 @@ test("what is seen after an action is the snapshot, or why there is none", () =>
 test("one session at a time acts on the desktop: it has it while its message works, and no longer than ten minutes after its last action", async () => {
   let now = 0;
   const working = new Set(["a", "b"]);
-  const holder = (session: string): DesktopHolder => ({ session, title: session.toUpperCase(), run: "r", working: async () => working.has(session) });
+  const holder = (session: string): DesktopHolder => ({ session, workspace: "w", title: session.toUpperCase(), run: "r", working: async () => working.has(session) });
   const turns = new DesktopTurns(() => now);
   const a = holder("a");
   const b = holder("b");
@@ -262,11 +262,15 @@ test("the computer tool is off until the workspace adds it, then runs agent-desk
   assert.match(await send("closed", { command: "press", args: ["alt+f4", "--window-id", "w-gone"] }), /WINDOW_NOT_FOUND\): it may have closed/);
   assert.doesNotMatch((await send("quick", { command: "press", args: ["tab", "--window-id", "w-1"], look: false })).split("alt+f4").at(-1)!, /after\W+snapshot_id/);
 
-  const elsewhere: DesktopHolder = { session: "elsewhere", title: "Pay the bills", run: "r", working: async () => true };
+  const elsewhere: DesktopHolder = { session: "elsewhere", workspace: "workspace", title: "Pay the bills", run: "r", working: async () => true };
   const untouched = (await calls(root)).length;
   assert.equal(await desktopTurns.take(elsewhere), undefined, "this session's message is over, so another may act");
   assert.match(await send("busy", { command: "press", args: ["tab", "--window-id", "w-1"] }), /Pay the bills.{1,4}, is using this computer's desktop now\. Nothing ran/);
   assert.equal((await calls(root)).length, untouched);
+  elsewhere.workspace = "personal";
+  const hidden = (await send("busy-private", { command: "press", args: ["esc", "--window-id", "w-1"] })).split("\"esc\"").at(-1)!;
+  assert.match(hidden, /A session of yours in another workspace is using this computer's desktop now\. Nothing ran/);
+  assert.doesNotMatch(hidden, /Pay the bills/, "this workspace's members read the refusal, and not that session's title");
   assert.match(await send("busy-look", { command: "list-windows" }), /Notes/, "looking works meanwhile");
   elsewhere.working = async () => false;
   await send("free", { command: "press", args: ["tab", "--window-id", "w-1"], look: false });
