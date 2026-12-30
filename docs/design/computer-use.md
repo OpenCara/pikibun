@@ -49,10 +49,29 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
    publishes or deletes. Those are instructions, not a boundary: a page or a message on the screen can still mislead a
    model ([the rationale](security-rationale.md#computer-use)).
 
+10. **An action answers with the window after it.** Each command that acts on a window's content is followed by a snapshot
+    of that window, 0.3 seconds later, given as `after` with new refs: checking costs no call of its own, and isn't
+    skipped. The window is the one the call names, the one its ref was read from (the tool keeps the windows of its last
+    64 snapshots), or the one agent-desktop's answer names; `--app` is used where only that is known. A window that
+    closed, or one of more than 24,000 characters, is said to be unseen, with how to look. It costs about 0.6 seconds,
+    and `look: false` leaves it out for quick steps in a row. Moving and resizing windows has none.
+11. **One session at a time acts on the desktop.** Two agents clicking in the same apps undo each other. The first
+    acting call of a message takes the desktop for its session, until that message ends or it hasn't acted for ten
+    minutes; another session's action is refused meanwhile, naming the session that has it only where both are in one
+    workspace: a refusal is read by its workspace's members, whom a personal session's title is none of the business of.
+    Looking is never refused.
+    The turn is kept in the connector's memory, so it doesn't hold between two hosts on one computer (one in WSL and one
+    in Windows, say), nor against the person, whose own clicks come first.
+12. **Done means seen.** The agent is told to say something is done only when it saw it on the screen after its last
+    action, to say what it saw, and to say what it couldn't confirm. It is an instruction: nothing checks the claim.
+    Decisions 10 to 12 follow [NVIDIA's NOCA](https://github.com/NVIDIA/NOCA), which returns a new observation with each
+    action, gives a machine one task at a time and ends a task only on cited evidence, in code. NOCA itself is a whole
+    agent with a sandbox and servers of its own, so it isn't what drives the desktop here.
+
 ## Checked
 
 - `tests/computer-use.test.ts`, with a stand-in for agent-desktop: the commands and options taken and refused, how the
-  program is found, stopping, the environment, and a session's calls: off until added, the host's owner alone, Read
+  program is found, stopping, the environment, the look after an action, whose turn the desktop is, and a session's calls: off until added, the host's owner alone, Read
   only, a host without it, and a screenshot reaching the model.
 - By hand, with agent-desktop 1.4.1, in the background (`headed` false), each time on a small window made for it:
   listing windows, reading its elements, typing in its field, pressing its button and taking its screenshot.
@@ -61,7 +80,9 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
   - On macOS 27.3 (arm64) and Windows 11 (x64), through `computerDriver` and `runComputer` alone, in sessions on those
     hosts: 0.04 to 0.8 seconds a call, but for the first read of a window on the Mac, 2.2 seconds. On the Mac,
     Pikibun.app started the connector, and Accessibility and Screen Recording were allowed already.
-  - A click is often `delivered_unverified` though it worked: the tool's description says to look again, not to repeat it.
+  - On that WSL2 host again, through a session's tool, the look after an action: the typed text and the changed title
+    were in `after`, its refs were used for the next action, and a button that closed its window said so.
+  - A click is often `delivered_unverified` though it worked: the tool's description says to see in `after`, not to repeat it.
 - Not checked: `headed` calls, a permission that is denied, a Linux desktop, apps run as an administrator, a locked
   screen, and a real model at work.
 

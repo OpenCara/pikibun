@@ -5,6 +5,9 @@ export const computerActCommands = Object.freeze(["click", "double-click", "trip
 export const computerCommands = Object.freeze([...computerReadCommands, ...computerActCommands] as const);
 export type ComputerCommand = (typeof computerCommands)[number];
 
+export const computerLookedAfter: readonly ComputerCommand[] = Object.freeze(["click", "double-click", "triple-click", "right-click", "type", "set-value", "clear", "focus", "select", "toggle",
+  "check", "uncheck", "expand", "collapse", "scroll", "scroll-to", "press", "hover", "drag", "mouse-click", "mouse-wheel", "launch"]);
+
 export const computerLimits = Object.freeze({ arguments: 64, argument: 10_000, timeoutSeconds: Object.freeze({ min: 1, max: 300, default: 60 }) });
 
 export interface ComputerRequest {

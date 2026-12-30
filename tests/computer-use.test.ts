@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { ComputerWindows, DESKTOP_IDLE_MS, DesktopTurns, desktopTurns, LOOK_CHARACTERS, lookResult, type DesktopHolder } from "../apps/runner/src/computer-desktop.js";
 import { computerAnswer, computerDriver, runComputer, runsInWsl } from "../apps/runner/src/computer-driver.js";
 import { RunnerService } from "../apps/runner/src/server.js";
 import type { RunnerSession } from "../apps/runner/src/session.js";
@@ -37,13 +38,16 @@ async function executable(path: string, start = "\x7fELF"): Promise<string> {
 async function fakeDesktop(root: string): Promise<string> {
   const path = join(root, "fake-agent-desktop");
   await writeFile(path, `#!${process.execPath}
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, readFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(root, "calls.jsonl"))}, JSON.stringify({ args, secret: process.env.PIKIBUN_TEST_SECRET ?? null }) + "\\n");
 const command = args.find(arg => !arg.startsWith("--"));
 const say = (value, code = 0) => { process.stdout.write(JSON.stringify({ version: "2.7", command, ...value })); process.exitCode = code; };
 if (command === "screenshot") say({ ok: true, data: { format: "png", width: 1, height: 1, data: "${PIXEL}" } });
 else if (command === "click") say({ ok: false, error: { code: "STALE_REF", disposition: { retry: "safe" } } }, 1);
+else if (command === "snapshot") say(args.includes("w-gone") ? { ok: false, error: { code: "WINDOW_NOT_FOUND" } }
+  : { ok: true, data: { snapshot_id: "s" + (readFileSync(${JSON.stringify(join(root, "calls.jsonl"))}, "utf8").split("\\n").length), window: { id: "w-1", title: "Notes" }, tree: { role: "window" } } });
+else if (command === "press") say({ ok: true, data: { action: "press" } });
 else if (command === "wait") setTimeout(() => {}, 60_000);
 else say({ ok: true, data: [{ id: "w-1", title: "Notes" }] });
 `, { mode: 0o755 });
@@ -125,6 +129,62 @@ test("a call that is stopped or takes too long ends agent-desktop, and apps it s
   assert.deepEqual(computerEnvironment({ PATH: "/bin", DISPLAY: ":0", PIKIBUN_TOKEN: "x", OWN_SECRET: "y" }, ["own_secret"]), { PATH: "/bin", DISPLAY: ":0" });
 });
 
+test("an action is followed by a look at the window it was on: the one named, the one its ref was read from, or the one the answer names", () => {
+  const windows = new ComputerWindows();
+  const request = (command: string, ...args: string[]) => computerRequest({ command, args });
+  windows.note(request("snapshot", "--app", "Notes"), { ok: true, data: { snapshot_id: "s1", window: { id: "w-1" } } });
+  windows.note(request("find", "--window-id", "w-2", "--role", "button"), { ok: true, data: { snapshot_id: "s2" } });
+  windows.note(request("list-apps"), { ok: true, data: [] });
+  assert.deepEqual(windows.target(request("click", "@s1:e4"), undefined), ["--window-id", "w-1"]);
+  assert.deepEqual(windows.target(request("type", "@s2:e1", "mail @s1:e4"), undefined), ["--window-id", "w-2"]);
+  assert.deepEqual(windows.target(request("press", "ctrl+s", "--window-id=w-3"), undefined), ["--window-id", "w-3"]);
+  assert.deepEqual(windows.target(request("press", "ctrl+s", "--app", "Notes"), undefined), ["--app", "Notes"]);
+  assert.deepEqual(windows.target(request("click", "@s9:e1"), { data: { surfaces: [{ type: "menu", id: "m" }, { type: "window", id: "w-4" }] } }), ["--window-id", "w-4"]);
+  assert.deepEqual(windows.target(request("launch", "Notes"), { data: { window: { id: "w-5" } } }), ["--window-id", "w-5"]);
+  assert.equal(windows.target(request("click", "@s9:e1"), { data: {} }), undefined);
+  assert.equal(windows.target(request("type", "@s9:e1", "--", "--app", "Notes"), { data: {} }), undefined, "text isn't an option");
+  for (let index = 0; index < 100; index++) windows.note(request("snapshot"), { data: { snapshot_id: `n${index}`, window: { id: "w-9" } } });
+  assert.equal(windows.target(request("click", "@s1:e4"), undefined), undefined, "old snapshots are forgotten");
+});
+
+test("what is seen after an action is the snapshot, or why there is none", () => {
+  const data = { snapshot_id: "s1", window: { id: "w-1" }, tree: { role: "window" } };
+  assert.deepEqual(lookResult({ ok: true, data }, 100), data);
+  const large = lookResult({ ok: true, data }, LOOK_CHARACTERS + 1);
+  assert.equal(large.tree, undefined);
+  assert.equal(large.snapshot_id, "s1");
+  assert.match(String(large.unseen), /too much in it/);
+  assert.match(String(lookResult({ ok: false, error: { code: "WINDOW_NOT_FOUND" } }, 10).unseen), /\(WINDOW_NOT_FOUND\): it may have closed/);
+});
+
+test("one session at a time acts on the desktop: it has it while its message works, and no longer than ten minutes after its last action", async () => {
+  let now = 0;
+  const working = new Set(["a", "b"]);
+  const holder = (session: string): DesktopHolder => ({ session, workspace: "w", title: session.toUpperCase(), run: "r", working: async () => working.has(session) });
+  const turns = new DesktopTurns(() => now);
+  const a = holder("a");
+  const b = holder("b");
+  assert.equal(await turns.take(a), undefined);
+  assert.equal(await turns.take(b), a, "the other session is told who has it");
+  assert.equal(await turns.take(holder("a")), undefined, "its own next message goes on");
+  working.delete("a");
+  assert.equal(await turns.take(b), undefined, "free once that message ended");
+  now += DESKTOP_IDLE_MS - 1;
+  turns.used(b);
+  now += DESKTOP_IDLE_MS - 1;
+  working.add("a");
+  assert.equal(await turns.take(a), b);
+  now += 1;
+  assert.equal(await turns.take(a), undefined, "a message that left the desktop alone for ten minutes gives it up");
+  const together = new DesktopTurns(() => now);
+  const answers = await Promise.all([together.take(a), together.take(b)]);
+  assert.equal(answers.filter(answer => answer === undefined).length, 1, "two at once: one gets it");
+  const lost = { ...a, working: async () => { throw new Error("closed"); } };
+  const after = new DesktopTurns(() => now);
+  await after.take(lost);
+  assert.equal(await after.take(b), undefined, "a session that is gone holds nothing");
+});
+
 function binding(id: string, owner = "test:alice"): RunnerBinding {
   return {
     session: { id, workspaceId: "workspace", ownerId: owner, agentVersionId: "version-1", title: "Desktop", policyVersion: 1, status: "ready", createdAt: "2026-01-01T00:00:00Z",
@@ -193,6 +253,28 @@ test("the computer tool is off until the workspace adds it, then runs agent-desk
   assert.match(shot, /"type":"image"/, "the model sees the screenshot");
   assert.match(await send("stale", { command: "click", args: ["@s1:e1"], headed: true }), /STALE_REF/);
   assert.deepEqual((await calls(root)).slice(1).map(call => call.args), [["screenshot", "--window-id", "w-1"], ["--headed", "click", "@s1:e1"]]);
+
+  await send("read-notes", { command: "snapshot", args: ["--app", "Notes"] });
+  const before = (await calls(root)).length;
+  const pressed = await send("press", { command: "press", args: ["ctrl+s", "--window-id", "w-1"] });
+  assert.match(pressed, /after\W+snapshot_id/, "an action answers with the window after it");
+  assert.deepEqual((await calls(root)).slice(before).map(call => call.args), [["press", "ctrl+s", "--window-id", "w-1"], ["snapshot", "--window-id", "w-1", "-i", "--compact"]]);
+  assert.match(await send("closed", { command: "press", args: ["alt+f4", "--window-id", "w-gone"] }), /WINDOW_NOT_FOUND\): it may have closed/);
+  assert.doesNotMatch((await send("quick", { command: "press", args: ["tab", "--window-id", "w-1"], look: false })).split("alt+f4").at(-1)!, /after\W+snapshot_id/);
+
+  const elsewhere: DesktopHolder = { session: "elsewhere", workspace: "workspace", title: "Pay the bills", run: "r", working: async () => true };
+  const untouched = (await calls(root)).length;
+  assert.equal(await desktopTurns.take(elsewhere), undefined, "this session's message is over, so another may act");
+  assert.match(await send("busy", { command: "press", args: ["tab", "--window-id", "w-1"] }), /Pay the bills.{1,4}, is using this computer's desktop now\. Nothing ran/);
+  assert.equal((await calls(root)).length, untouched);
+  elsewhere.workspace = "personal";
+  const hidden = (await send("busy-private", { command: "press", args: ["esc", "--window-id", "w-1"] })).split("\"esc\"").at(-1)!;
+  assert.match(hidden, /A session of yours in another workspace is using this computer's desktop now\. Nothing ran/);
+  assert.doesNotMatch(hidden, /Pay the bills/, "this workspace's members read the refusal, and not that session's title");
+  assert.match(await send("busy-look", { command: "list-windows" }), /Notes/, "looking works meanwhile");
+  elsewhere.working = async () => false;
+  await send("free", { command: "press", args: ["tab", "--window-id", "w-1"], look: false });
+  assert.equal((await calls(root)).length, untouched + 2);
 
   const ran = (await calls(root)).length;
   assert.match(await send("file", { command: "screenshot", args: ["/tmp/x.png"] }), /never a file\. Nothing ran/);
