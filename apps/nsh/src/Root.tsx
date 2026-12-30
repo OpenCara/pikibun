@@ -145,9 +145,9 @@ function Shell() {
     if (untracked(nav.routes).length > 1) nav.replace({ name: "session", id });
     else openSession(id);
   }
-  function sessionStarted(id: string, unsent: boolean) {
+  function sessionStarted(id: string, unsent: boolean, page?: Route) {
     if (unsent) openFromPage(id);
-    else if (untracked(nav.routes).at(-1)?.name === "new") nav.pop();
+    else if (page && untracked(nav.routes).at(-1) === page) nav.pop();
   }
   function openNext(item: YourTurn) {
     if (item.kind === "session") openFromPage(item.session.id);
@@ -354,7 +354,7 @@ function Shell() {
             case "new":
               return (
                 <Page title={t("nav.new_session")} onBack={back}>
-                  <NewSessionForm workspaceId={route.workspaceId} onStarted={sessionStarted} openSession={openFromPage} go={go} />
+                  <NewSessionForm workspaceId={route.workspaceId} onStarted={(id, unsent) => sessionStarted(id, unsent, route)} openSession={openFromPage} go={go} />
                 </Page>
               );
             case "place": {

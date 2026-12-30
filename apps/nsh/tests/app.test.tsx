@@ -282,6 +282,27 @@ describe("on a phone", () => {
     await app.waitFor("id:session-row-s1");
     expect(app.requests().some(item => item.url.startsWith(`${ORIGIN}/api/sessions/s3/view`))).toBe(false);
   });
+
+  test("a start that ends after its page was left closes no other new-session page", async () => {
+    let answer = () => {};
+    const held = new Promise<void>(done => { answer = done; });
+    const app = await open("../TestApp.tsx", { network: server({ [`POST ${ORIGIN}/api/sessions/s3/submit`]: async () => { await held; return { body: { submissionId: "q9", conversationId: "0", status: "queued" } }; } }), storage: signedIn });
+    await app.press("id:new-session");
+    await app.waitFor("id:new-message");
+    await app.type("id:new-message", "Add a dark mode");
+    await app.waitUntil(() => app.enabled("id:new-start"));
+    await app.press("id:new-start");
+    await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`) !== undefined);
+    await app.back();
+    await app.waitFor("id:session-row-s1");
+    await app.press("id:new-session");
+    await app.waitFor("id:new-message");
+    const listed = () => app.requests().filter(item => item.method === "GET" && item.url === `${ORIGIN}/api/sessions`).length;
+    const before = listed();
+    answer();
+    await app.waitUntil(() => listed() > before);
+    expect(app.shows("id:new-message")).toBe(true);
+  });
 });
 
 describe("on a desktop", () => {
