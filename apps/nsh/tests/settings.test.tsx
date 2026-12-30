@@ -1901,7 +1901,7 @@ describe("settings", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/tool-groups`)).toEqual({ name: "Releasers", tools: ["read", "git", "git_push", "github_merge"] });
   });
 
-  test("Agents are added with a fallback and only the tools picked, changed under the name they keep, and read by members who don't manage them", async () => {
+  test("Agents are added with a fallback and only the tools picked, changed and renamed, and read by members who don't manage them", async () => {
     const key = (letter: string) => letter.repeat(43);
     const opus = { provider: "anthropic", modelId: "claude-opus", name: "Claude Opus", thinkingLevels: ["off", "high"] };
     const sonnet = { provider: "anthropic", modelId: "claude-sonnet", name: "Claude Sonnet", thinkingLevels: ["off", "low"] };
@@ -1946,11 +1946,24 @@ describe("settings", () => {
     await app.waitFor("id:agent-edit-reviewer");
     await app.press("id:agent-edit-reviewer");
     await app.waitFor("id:agent-editor");
-    expect(app.shows("id:agent-name")).toBe(false);
+    expect(app.value("id:agent-name")).toBe("reviewer");
     await app.press("id:tool-write");
     await app.press("id:agent-save");
     await app.waitUntil(() => bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/agents/reviewer`) !== undefined);
     expect(bodyOf(app, "PUT", `${ORIGIN}/api/workspaces/w1/agents/reviewer`)).toEqual({ description: "Reviews pull requests", instructions: "Review only.", tools: ["read", "grep", "write", "tool_of_later"], runs: reviewer.runs });
+
+    await app.waitUntil(() => !app.shows("id:agent-editor"));
+    await app.press("id:agent-menu-reviewer");
+    await app.waitFor("id:agent-edit-reviewer");
+    await app.press("id:agent-edit-reviewer");
+    await app.waitFor("id:agent-editor");
+    await app.clear("id:agent-name");
+    expect(app.enabled("id:agent-save")).toBe(false);
+    await app.type("id:agent-name", "critic");
+    await app.press("id:agent-save");
+    const changes = () => app.requests().filter(item => item.method === "PUT" && item.url === `${ORIGIN}/api/workspaces/w1/agents/reviewer`);
+    await app.waitUntil(() => changes().length === 2);
+    expect(JSON.parse(changes()[1]!.body!)).toEqual({ name: "critic", description: "Reviews pull requests", instructions: "Review only.", tools: reviewer.tools, runs: reviewer.runs });
     app.dispose();
 
     const member = await openSettings("workspaces", { ...network, [`GET ${ORIGIN}/api/workspaces/w1/agents`]: { body: { agents: [reviewer], admin: false } } });

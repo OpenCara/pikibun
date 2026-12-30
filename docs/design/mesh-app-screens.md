@@ -76,7 +76,7 @@ The table has 304 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET, POST /api/workspaces/:workspace/tool-groups`<br>`PATCH, DELETE /api/workspaces/:workspace/tool-groups/:group` | A workspace's tool groups, settings in its log |
 | `GET, PUT /api/workspaces/:workspace/room` | A workspace's room: which host keeps it, a setting in its log, starting it on one and closing it ([the room](rooms-and-agents.md#the-room)) (new) |
 | `GET, POST /api/workspaces/:workspace/agents` | A workspace's agents, each a setting in its log: a name for instructions, tools, and the models, reasoning levels and hosts it runs on ([a workspace's agents](rooms-and-agents.md#a-workspaces-agents)) (new) |
-| `PUT, DELETE /api/workspaces/:workspace/agents/:agent` | Changing one of a workspace's agents, and removing it: sessions started as it before keep what it was (new) |
+| `PUT, DELETE /api/workspaces/:workspace/agents/:agent` | Changing one of a workspace's agents, its name too, and removing it: sessions started as it before keep what it was (new) |
 | `PUT /api/workspaces/:workspace/members/:person/tool-group` | The tool group a member is in, a setting in the workspace's log |
 | `GET, PUT /api/workspaces/:workspace/transcripts` | Whether a workspace's new sessions show brief tool output, a setting in its log. A session is always sent with its latest entries first |
 | `GET, PUT /api/workspaces/:workspace/child-sessions` | Whether the sessions that sessions start choose their models, a setting in the workspace's log |

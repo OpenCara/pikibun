@@ -81,7 +81,7 @@ An **agent** is a name, such as `@reviewer`, for instructions, tools, and the mo
 
 Owners and admins add them under **Workspaces →** the workspace **→ Agents → New agent**:
 
-- **Name**: 1 to 32 lowercase letters, digits and dashes, starting with a letter. It can't be changed later.
+- **Name**: 1 to 32 lowercase letters, digits and dashes, starting with a letter. Change it later with **Edit** in the agent's menu: members then mention and choose it by the new name, and the old one is free for another agent. A task in the room that hadn't started under the old name can't be started, so mention the agent again. If another agent takes the old name, starting that task runs it as that one.
 - **Description**: a line shown where members choose an agent.
 - **Instructions**: what it is told in every message, at most 12 KiB. They come after the session's own rules and before the [workspace memory](extensions.md#workspace-memory-pikimemory). Every member can read them, so never put a secret there.
 - **Runs on**: up to eight choices of a model, a host and a reasoning level, in order. The first that can run when the session starts is used, so an agent on a laptop that is asleep runs on its next choice. **Any host that offers it** takes the host with the fewest sessions at work. Naming a host gives nobody access to it: a member's host takes other people's sessions only once it is [shared with the workspace](hosts.md#sharing-a-host).
@@ -91,7 +91,7 @@ The tools you pick from are Pikibun's own. The tools of other extensions and of 
 
 A session held to an agent's tools passes them on. A session it starts, itself or by a schedule, is the same agent, held to the same tools, and starts on the same host only. It may ask any session a question or send one a message that changes nothing, but it has no session with other tools act for it, and it makes and changes no schedule of the workspace or of another session.
 
-A session keeps the agent as it was when it started, also when it is moved, restored or forked. Changing or removing an agent is for sessions started after. A session's **Details** shows which agent it was started as. Someone who writes in the session may still choose another model for a message.
+A session keeps the agent as it was when it started, also when it is moved, restored or forked. Changing, renaming or removing an agent is for sessions started after. A session's **Details** shows which agent it was started as. Someone who writes in the session may still choose another model for a message.
 
 A workspace has at most 50 agents. They are settings of its log, so a host that was off when one changed says so and starts no session as it until it has caught up. Hosts need a connector that knows agents: the app doesn't start one on an older host, where it would run without its instructions and tools, and names the host as one to update. Agents can't be chosen yet in a schedule, or by an agent that starts a session ([what comes next](design/rooms-and-agents.md#phases)).
 

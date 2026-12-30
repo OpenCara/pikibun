@@ -2138,6 +2138,22 @@ test("an owner or admin names an agent of the workspace, and a member's session 
     "a host starts none as an agent that isn't what the asker read");
   await assert.rejects(direct({ name: "nobody", digest }), (error: unknown) => error instanceof MeshError && error.status === 409 && /knows no agent @nobody/.test(error.message));
 
+  const current = { ...reviewer, instructions: "Review, and say what you didn't check.", tools: null };
+  const heard = (name: string) => until(async () => [(await bo.api<WorkspaceAgentList>(path)).agents.map(agent => agent.name).join(), Object.keys((await shared.logs.store.workspace(ws))?.settings ?? {}).filter(key => key.startsWith("agent.")).join()],
+    ([app, held]) => app === name && held === `agent.${name}`, `the member's app and the host hearing that the agent is @${name}`);
+  await post(ana.api, path, { name: "critic", runs: [faux] });
+  await assert.rejects(put(ana.api, `${path}/reviewer`, { ...current, name: "critic" }), refused(409, "refused", /has an agent @critic already/));
+  await assert.rejects(put(ana.api, `${path}/reviewer`, { ...current, name: "Re viewer" }), refused(400, "invalid_input", /lowercase letters/));
+  await ana.api(`${path}/critic`, { method: "DELETE" });
+  const renamed = await put<WorkspaceAgentList>(ana.api, `${path}/reviewer`, { ...current, name: "critic" });
+  assert.deepEqual(renamed.agents.map(agent => [agent.name, agent.digest]), [["critic", digest]], "a renamed agent is the same one under another name");
+  await heard("critic");
+  assert.equal((await start("critic")).session.agent, "critic");
+  await assert.rejects(start("reviewer"), refused(404, "not_found", /no such agent/));
+  assert.deepEqual(await bound(made), kept, "a session started before keeps the old name");
+  await put(ana.api, `${path}/critic`, { ...current, name: "reviewer" });
+  await heard("reviewer");
+
   await post(ana.api, path, { name: "elsewhere", runs: [{ ...faux, host: ana.client.device }] });
   await until(async () => [(await bo.api<WorkspaceAgentList>(path)).agents.length, (await shared.logs.store.workspace(ws))?.settings["agent.elsewhere"] !== undefined], ([count, heard]) => count === 2 && heard === true, "both hearing of the second agent");
   await assert.rejects(start("elsewhere"), refused(400, "refused", /@elsewhere doesn't run on faux\/faux-1 on this host/));

@@ -73,6 +73,12 @@ So the list in a binding made until now says nothing about what its session may 
 A setting `agent.<name>` of the workspace's log. The name is 1 to 32 lowercase letters, digits and dashes, and starts
 with a letter. As it is the setting's key, no two agents of a workspace share one.
 
+Renaming one writes its value under the new key, and then clears the old one: two operations, in that order, so that
+one that stops in between leaves the agent under both names rather than under none. A name another agent has is
+refused. Nothing follows the old name: sessions and threads keep it, as they keep the rest of the agent. A thread that
+hadn't started under it can't be started, unless another agent takes the name: it then runs as that one, since a
+waiting thread names its agent and nothing more. The same goes for an agent that was removed. The digest is of the value alone, so a rename doesn't change it.
+
 | Field | What it is |
 |---|---|
 | `description` | One line, at most 200 characters, shown where a person picks an agent |
