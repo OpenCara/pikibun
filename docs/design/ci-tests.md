@@ -43,6 +43,13 @@ hand and the CI a release calls run on GitHub's `macos-latest`, and a release do
 What that machine is, the settings it depends on, what to read before approving a fork's run, and what isn't reset
 between its jobs: [CI's own Mac](security-rationale.md#cis-own-mac).
 
+The Mac is moving to a throwaway macOS VM for each job (#870), set up from `scripts/mac-runner`: a launchd loop on the
+Mac clones a clean image with tart, registers a just-in-time runner in it for one job, and deletes the VM afterwards,
+so the Mac itself never runs a job's code. Its runner keeps the label `MAC_RUNNER` names, so routing and the `changes`
+job don't change; until the owner installs it, the runner above keeps running as it is. How it works, the VM's
+network, and where the registration credential lives: [Each job in a throwaway
+VM](security-rationale.md#each-job-in-a-throwaway-vm).
+
 Per-file selection from a pull request's diff was considered and left out: the slow files depend on
 `packages/shared`, so a typical pull request still selected 150-185 of the 233 files, and tests that spawn processes,
 read migrations or scan the repository need rules an import graph can't give.
