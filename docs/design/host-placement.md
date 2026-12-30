@@ -170,7 +170,8 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   submitted. Recording first means a host
   that stops between submitting and recording can't make a relay look like a person's message (finding 84).
 - **`send` and `ask`** from a sandboxed session to one outside a sandbox are refused unless a person sent the message,
-  as above.
+  as above, or the asking session started that one itself
+  ([A session's own children](mesh-between-sessions.md#a-sessions-own-children-outside-the-sandbox)).
 - **Across hosts.** The asking host says, in its `between` request, whether the asking session runs in a sandbox
   (`sandboxed`) and whether a person sent the message (`person`), and the host asked applies the rule to its own
   session. A request that says neither, as one from an older host, is taken as a sandboxed session's relay: an older
@@ -187,7 +188,8 @@ the same rule there (finding 107 of #654, which the mesh had lost):
   person, or a member granted sessions on it; on a host without a sandbox, an ordinary session there). Left out,
   the sub-session of a session directly on its host stays on the host where the host's own person sent the message,
   and `host_environment: false` keeps it in the sandbox. The result says `hostEnvironment: true` when the new session
-  runs without a sandbox.
+  runs without a sandbox. Where the host's own person turned off `agentHostSessions`, that host refuses both with 403
+  ([The host's switch](mesh-between-sessions.md#the-hosts-switch)).
 - **Recorded, not approved.** No approval shows the target, as the Pikibun server's did. The host that starts the
   session records it instead: `session.created` in the new session's activity says `hostEnvironment: asked` or
   `inherited` where it runs directly on a host that has a sandbox, and `unsandboxed` on a host without one, where

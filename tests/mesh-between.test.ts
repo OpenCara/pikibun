@@ -13,7 +13,7 @@ import { allowedLine, keptLine, meshMain } from "../apps/runner/src/mesh-cli.js"
 import { agentActivityLine, parseAgentActivities } from "../packages/shared/src/mesh-agent-activity.js";
 import { crossSessionLimits, placementRefusals, type PlacementHostSummary, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
 import { describedHardware, type HostHardware } from "../packages/shared/src/hardware.js";
-import { defaultHostConfig } from "../packages/shared/src/host-config.js";
+import { defaultHostConfig, type HostConfig } from "../packages/shared/src/host-config.js";
 import { permissions, type SessionActivity, type SessionView } from "../packages/shared/src/types.js";
 import type { ListedWorkspaceAgent, NamedAgent } from "../packages/shared/src/workspace-agents.js";
 import { SubAgentsState, readSettings } from "../extensions/sub-agents/sub-agents.ts";
@@ -136,6 +136,29 @@ test("a sandboxed session's agent messages or asks a session outside a sandbox o
   const unknown = await stand(t, { sandboxed: { sorigin: true } });
   await scheduled(unknown, "schedule:x:4");
   await assert.rejects(unknown.between.ask(unknown.sessions.get("sorigin")!, request("schedule:x:4", { targetSessionId: "starget", message: "To a session of no known sandbox" })), refusal(403, /runs without one/));
+});
+
+test("a sandboxed session's agent messages or asks a session outside a sandbox that it started itself in any message, and no other one", async t => {
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: false, schild1: false } });
+  const origin = at.sessions.get("sorigin")!;
+  const made = await at.between.ask(origin, request("app-1", { action: "create", title: "On the host", hostEnvironment: true, placement: { hosts: [DEVICE] } })) as { session: { id: string } };
+  assert.equal(made.session.id, "schild1");
+
+  await scheduled(at, "schedule:x:1");
+  await at.between.ask(origin, request("schedule:x:1", { targetSessionId: "schild1", message: "A follow-up from a scheduled run" }));
+  await at.between.ask(origin, request("schedule:x:1", { action: "ask", targetSessionId: "schild1", message: "A side question" }));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:1", { targetSessionId: "starget", message: "To another session on the host" })), refusal(403, /runs without one/));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:1", { action: "ask", targetSessionId: "starget", message: "A side question" })), refusal(403, /doesn't ask that session/));
+
+  const relayed = await at.between.ask(at.sessions.get("starget")!, request("app-2", { sessionId: "starget", admissionId: admission("starget", PERSON, "app-2"), targetSessionId: "sorigin", message: "Follow up" }));
+  const id = (relayed as { message: { id: string } }).message.id;
+  await at.between.ask(origin, request(`xs:${id}`, { targetSessionId: "schild1", message: "A follow-up from another session's message" }));
+  const other = await stand(t, { sandboxed: { sorigin: true, starget: false, schild1: false } });
+  await other.between.ask(other.sessions.get("starget")!, request("app-3", { sessionId: "starget", admissionId: admission("starget", PERSON, "app-3"), action: "create", title: "Not sorigin's" }));
+  await scheduled(other, "schedule:x:2");
+  await assert.rejects(other.between.ask(other.sessions.get("sorigin")!, request("schedule:x:2", { targetSessionId: "schild1", message: "To another session's child" })), refusal(403, /runs without one/),
+    "a session another one started on the host is refused as before");
+  assert.deepEqual(at.submitted.map(item => item.session).filter(session => session === "schild1").length, 3);
 });
 
 test("a session messages or asks the one that started it from any message, past the hop limit too, and nothing else goes back or further", async t => {
@@ -734,6 +757,7 @@ interface Hosting {
   directory: string;
   sessions: Map<string, HostedSession>;
   submitted: string[];
+  config: Partial<HostConfig>;
   workspace: string;
   other: string;
   session(id: string, workspace: string, onHost?: boolean): HostedSession;
@@ -770,7 +794,8 @@ async function hosting(t: TestContext, options: { unsandboxed?: boolean } = {}):
     sandboxed: async id => options.unsandboxed !== true && !outside.has(id),
     close: async () => {},
   };
-  const facet = { unsandboxed: options.unsandboxed === true, config: async () => defaultHostConfig } as unknown as HostFacet;
+  const config: Partial<HostConfig> = {};
+  const facet = { unsandboxed: options.unsandboxed === true, config: async () => ({ ...defaultHostConfig, ...config }) } as unknown as HostFacet;
   const mesh = await HostMesh.start(directory, { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000, name: "Host", host: facet, sessions: () => runtime });
   t.after(async () => {
     await mesh.close();
@@ -778,7 +803,7 @@ async function hosting(t: TestContext, options: { unsandboxed?: boolean } = {}):
   });
   const authority = mesh.sessions.authority();
   return {
-    mesh, directory, sessions, submitted, workspace: await mesh.logs.foundWorkspace("Team"), other: await mesh.logs.foundWorkspace("Other"),
+    mesh, directory, sessions, submitted, config, workspace: await mesh.logs.foundWorkspace("Team"), other: await mesh.logs.foundWorkspace("Other"),
     session: (id, workspace, onHost = false) => made(id, workspace, mesh.person, id, onHost),
     ask: (origin, requestId, change) => authority.crossSessions(origin,
       { sessionId: origin.id, actorId: mesh.person, admissionId: admission(origin.id, mesh.person, requestId), callId: `call-${requestId}`, action: "send", ...change } as SessionsToolRequest),
@@ -876,6 +901,31 @@ test("a session an agent started directly on its host, asked for or beside its p
   output = "";
   await meshMain(["allowed", "--state-dir", at.directory], text => { output += text; });
   assert.equal(output, "Nothing: this host's logs refuse nothing it allowed in the last seven days.\n", "without --all, it lists what the logs refuse, as before");
+});
+
+test("a host lets agents start sessions directly on it by default, and refuses them, asked for or beside their parent, while its owner turns that off", bounded, async t => {
+  const at = await hosting(t);
+  const origin = at.session("sorigin", at.workspace);
+  const outside = at.session("soutside", at.workspace, true);
+  const id = (result: SessionsToolResult) => (result as { session: { id: string } }).session.id;
+  const onHost = (result: SessionsToolResult) => (result as { hostEnvironment?: true }).hostEnvironment === true;
+  const asked = { action: "create" as const, title: "On the host", hostEnvironment: true, placement: { hosts: [at.mesh.device] } };
+  assert.equal(defaultHostConfig.agentHostSessions, true);
+  assert.equal(onHost(await at.ask(origin, "app-1", asked)), true, "on by default, an agent starts one it asks for");
+  assert.equal(onHost(await at.ask(outside, "app-1", { action: "create", title: "Beside it" })), true, "and one beside its own session on the host");
+
+  at.config.agentHostSessions = false;
+  const before = at.sessions.size;
+  await assert.rejects(at.ask(origin, "app-2", asked), refusal(403, /owner turned off agents starting sessions directly on it.*host_environment false, or tell the person/));
+  await assert.rejects(at.ask(outside, "app-2", { action: "create", title: "Beside it", message: "Go" }), refusal(403, /turned off agents starting sessions directly on it.*and this session runs there/));
+  assert.equal(at.sessions.size, before, "and starts nothing");
+  const kept = await at.ask(outside, "app-3", { action: "create", title: "In the sandbox", hostEnvironment: false });
+  assert.equal(onHost(kept), false, "host_environment false still starts one in the sandbox");
+  assert.deepEqual(await at.created(id(kept)), { parent: "soutside", fromTitle: "soutside" });
+  assert.equal(onHost(await at.ask(origin, "app-4", { action: "create", title: "Sandboxed child" })), false, "and a sandboxed session's child is started as before");
+
+  at.config.agentHostSessions = true;
+  assert.equal(onHost(await at.ask(origin, "app-5", asked)), true, "turned on again, it starts one");
 });
 
 test("a session an agent started on a host without a sandbox says that it runs on the host, in its activity and in its host's ledger", bounded, async t => {

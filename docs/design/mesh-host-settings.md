@@ -28,6 +28,7 @@ by the same code. What takes effect on a host of the mesh:
 | `commandTimeoutSeconds`, `commandTimeoutUnlimited`, `serviceLifetimeSeconds` | How long a session's commands and services run |
 | `gpu` | Whether sandboxed commands get the computer's GPU |
 | `hostSessions`, `ownerForgeAccess` | Whether the host's own person's sessions may run directly on the computer, and reach forges as its user does |
+| `agentHostSessions` | Whether a session's agent may start a session directly on the computer, asked for or beside a parent there, on by default ([The host's switch](mesh-between-sessions.md#the-hosts-switch)) |
 | `compaction` | When a conversation is compacted, for all models or one |
 | `builtinExtensions`, `requiredExtensions`, `extensionFiles` | Pi's own extensions, the ones every session on the host runs, and the files of the host shared with an extension |
 | `modelExtensions` | The extensions whose model providers the host loads |

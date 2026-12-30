@@ -44,6 +44,7 @@ export interface HostConfig {
   gitCredentials: boolean;
   repositoryCache: RepositoryCacheMode;
   hostSessions: boolean;
+  agentHostSessions: boolean;
   compaction: HostCompaction;
   builtinExtensions: BuiltinExtensionName[];
   requiredExtensions: RequiredExtension[];
@@ -102,7 +103,7 @@ export function commandSeconds(config: Pick<HostConfig, "commandTimeoutSeconds" 
 }
 
 export const defaultHostConfig: Readonly<HostConfig> = Object.freeze({
-  commandTimeoutSeconds: 3600, commandTimeoutUnlimited: false, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, compaction: Object.freeze({}),
+  commandTimeoutSeconds: 3600, commandTimeoutUnlimited: false, gpu: false, gitCredentials: false, repositoryCache: "off", hostSessions: false, agentHostSessions: true, compaction: Object.freeze({}),
   builtinExtensions: Object.freeze([]) as unknown as BuiltinExtensionName[],
   requiredExtensions: Object.freeze([]) as unknown as RequiredExtension[],
   browser: defaultHostBrowserConfig as HostBrowserConfig,
@@ -276,7 +277,7 @@ export function parseHostCompaction(value: unknown): HostCompaction {
   return Object.keys(overrides).length ? { ...compaction, modelOverrides: overrides } : compaction;
 }
 
-export const ownerOnlyHostConfig: readonly (keyof HostConfig)[] = Object.freeze(["gitCredentials", "repositoryCache", "hostSessions", "requiredExtensions", "browser", "tunnel", "fakeIpTunnels", "buildCaches", "buildCacheGiB", "modelExtensions", "cacheWarming", "extensionFiles", "ownerForgeAccess", "previewMiB"]);
+export const ownerOnlyHostConfig: readonly (keyof HostConfig)[] = Object.freeze(["gitCredentials", "repositoryCache", "hostSessions", "agentHostSessions", "requiredExtensions", "browser", "tunnel", "fakeIpTunnels", "buildCaches", "buildCacheGiB", "modelExtensions", "cacheWarming", "extensionFiles", "ownerForgeAccess", "previewMiB"]);
 
 export function parseHostConfig(value: unknown): HostConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid host configuration");
@@ -295,6 +296,7 @@ export function parseHostConfig(value: unknown): HostConfig {
   if (typeof input.gitCredentials !== "boolean") throw new Error("Invalid Git credentials setting");
   if (!repositoryCacheModes.includes(input.repositoryCache as RepositoryCacheMode)) throw new Error("Invalid repository cache setting");
   if (typeof input.hostSessions !== "boolean") throw new Error("Invalid host sessions setting");
+  if (typeof input.agentHostSessions !== "boolean") throw new Error("Invalid agents' sessions on the host setting");
   if (typeof input.fakeIpTunnels !== "boolean") throw new Error("Invalid fake-IP tunnels setting");
   if (typeof input.cacheWarming !== "boolean") throw new Error("Invalid prompt cache warming setting");
   if (typeof input.ownerForgeAccess !== "boolean") throw new Error("Invalid forge access setting");
@@ -314,7 +316,7 @@ export function parseHostConfig(value: unknown): HostConfig {
     throw new Error(`The service lifetime is between ${lifetimes.min} and ${lifetimes.max} seconds`);
   }
   return { commandTimeoutSeconds: timeout, commandTimeoutUnlimited: input.commandTimeoutUnlimited, gpu: input.gpu, gitCredentials: input.gitCredentials, repositoryCache: input.repositoryCache as RepositoryCacheMode,
-    hostSessions: input.hostSessions, compaction: parseHostCompaction(input.compaction), builtinExtensions: parseBuiltinExtensions(input.builtinExtensions),
+    hostSessions: input.hostSessions, agentHostSessions: input.agentHostSessions, compaction: parseHostCompaction(input.compaction), builtinExtensions: parseBuiltinExtensions(input.builtinExtensions),
     requiredExtensions: parseRequiredExtensions(input.requiredExtensions), browser: parseHostBrowserConfig(input.browser),
     serviceLifetimeSeconds: lifetime, tunnel: parseHostTunnelConfig(input.tunnel), fakeIpTunnels: input.fakeIpTunnels,
     buildCaches: input.buildCaches as BuildCacheMode, buildCacheGiB: gib, modelExtensions: parseModelExtensions(input.modelExtensions), cacheWarming: input.cacheWarming,

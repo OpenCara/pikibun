@@ -81,6 +81,7 @@ How the host runs sessions is its own, in a file in its state directory. `pikibu
 - `gitCredentials`: your own sessions on this host use the credentials Git on the computer has (after `gh auth setup-git`, say), where the host keeps no token of yours for the Git host.
 - `repositoryCache`: `off`, `shared` or `owner` (see below); applies at the next start.
 - `hostSessions`: members you granted it may start sessions directly on this machine.
+- `agentHostSessions`: a session's agent may start a session directly on this machine, outside the sandbox (`true` by default); `pikibun mesh host agentHostSessions false` refuses that.
 - `browser`, `tunnel`: where the session browser's Chromium and cloudflared come from.
 - `requiredExtensions`, `modelExtensions`, `extensionFiles`, `builtinExtensions`, `compaction`, `cacheWarming`, `serviceLifetimeSeconds`.
 
