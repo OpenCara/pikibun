@@ -114,6 +114,9 @@ the asker's device holds it.
   binding, which is never changed. A later edit is for new sessions. The session's **Details** shows which agent it
   is. That the agent has changed or gone since isn't shown yet.
 - **A move, a backup and a fork keep all of it.**
+- **An ID that names a session already** is answered with it only where that session is the asker's, of this
+  workspace, and was started as the same agent with the same digest. Otherwise the host refuses (409), so no request
+  can have a task meant for an agent given to a session of no agent, or of another (#900).
 
 The reasoning level goes with the opening message, as it does today. A person may still choose another model for a
 message in the thread, as in any session: the agent's model is where it starts, and no limit.
@@ -310,6 +313,24 @@ room's home with their account.
 3. It asks the host for `session-create`, with the agent and that ID.
 4. It submits the task to the session, with the message's ID as the request's.
 
+- **The task is what the app sent**, never what the home answers: the text as typed, redacted as the home redacts it
+  (`shownRoomText`), to the sessions the app chose. The home's answer is only taken as saying the message is there.
+  Where its ID, author, text, what it answers, or any thread's agent, host or session differ from what was sent, the
+  app starts nothing and says that the home answered with another message (#900). An app sending the same message
+  again sends the same threads, so an answer that is the message kept from the first time still matches.
+- **Start shows the task**, after the app was closed in between, when the device no longer has what it sent. Its
+  confirmation shows the message's text and the one it answers as they will be given, and the app submits exactly
+  that. Before it does, it asks the home for the message once more, and refuses where the text, what it answers, or
+  the thread's host and session aren't what the card showed. Keeping each post on the device until its threads have
+  their task would have spared the question, at the cost of a store that has to outlive the app and be cleaned up.
+  The words are still the home's to show, so a home that lies shows its lie to the author, who may refuse it. A
+  session the card names is held by [its host](#starting-a-session-as-one), which answers only with a session of the
+  same agent, and by the app, which gives no task to a session its host says is of another agent or of none. Where
+  the agent was edited since the session was made without its task, its host refuses it as another version: **Start**
+  then gives the task to a new session, with an ID the app chooses, and tells the room (`thread`).
+- **The same message sent again goes to the same hosts.** The app keeps the agents' runs it chose with the message's
+  ID until it is sent, and the door keeps the threads it made for that ID.
+
 - **An app that stops in between loses nothing.** The message is there, and its card says **Not started**, with
   **Start** for its author. Each step can be repeated: the ID makes one session, and the request ID one message.
 - **Start tries the host the message names first**, which finds a session that was made after all. Where that host
@@ -390,7 +411,12 @@ of it is refused. So a new field goes only to a side that asked for it.
 - **A message can still mislead an agent.** What a member wrote is marked as read and not to be obeyed, which a model
   may ignore. What holds is the tools, the sandbox and the sender's own permissions.
 - **The home's person can read and change the room's files**, as any host's person can with sessions. A message isn't
-  signed by its author. Nothing decides by what the room says: a thread is judged by its session's host.
+  signed by its author. Nothing decides by what the room says: a thread is judged by its session's host. What a
+  mention gives an agent is what the author's app sent, and **Start** gives only what its confirmation showed the
+  author. A changed home can still show the author other words on a card they then choose to start, quote another
+  text as the message one answers (marked as something to read, not to obey), or point **Start** at another session
+  of the same agent of the author's. It can't have a task given to a session of no agent, or of another (#900). A
+  session's host from before that check still answers for another version of the same agent's session.
 - **A removed member** reads the room until its home hears of the removal. A former owner's hosts keep the key of the
   backups made while they were one, and open those they can still reach.
 - **Cost.** A mention spends the subscription or key of the host's person, as a session there does today. The room
@@ -472,7 +498,9 @@ another. Not checked: a real model choosing among agents.
 
 Checked by `tests/mesh-room.test.ts`: three members' apps, a host that keeps the room, and one that runs the thread.
 Taking away the check of a viewer, of a message's author, of who starts a thread, of an older host or the redaction
-each fails it. `apps/nsh/tests/room.test.tsx` checks the screen. Not checked: a room with real people over the public
+each fails it. So does taking away the app's check of the home's answer to a post, or the session host's check of the
+agent an existing session was started as: a home that answers with other text, or with the ID of another session of
+the author's, starts and submits nothing. `apps/nsh/tests/room.test.tsx` checks the screen. Not checked: a room with real people over the public
 relays, and a real model given a task from one.
 
 ## Built: phase 4

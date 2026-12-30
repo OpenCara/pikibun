@@ -19,7 +19,7 @@ import type { PageRoute } from "../lib/page";
 import { keptRooms } from "../lib/kept-lists";
 import { createAction, createResource, refreshWhenTold } from "../lib/resource";
 import { againRoom, changedRoom, followsOn, keptRoom, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
-import { errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
+import { ApiError, errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Banner, Button, confirm, DropdownMenu, EmptyState, Feedback, FormSheet, IconButton, IdentityBadge, Loading, Small, StatusDot, type MenuAction } from "../ui";
 
@@ -122,7 +122,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
   const list = signal<ListRef>();
   const trusted = signal<string[]>([]);
   Storage.getItem(TRUSTED_KEY).then(raw => trusted.set(parseTrusted(raw)), () => undefined);
-  let pending: { key: string; id: string } | undefined;
+  let pending: { key: string; id: string; runs?: Run[] } | undefined;
 
   const agents = () => agentList.data()?.agents ?? [];
   const handles = computed(() => roomHandles(agents(), members.data()?.members ?? []));
@@ -176,8 +176,13 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
       if (!await trusts(plans)) return;
       const key = JSON.stringify([message, answers?.id ?? null]);
       if (pending?.key !== key) pending = { key, id: randomToken(16) };
-      const runs = plans.map(runOf).filter((item): item is Run => item !== null);
-      await session().api(`${base}/room/messages`, { method: "POST", body: { id: pending.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } });
+      const runs = pending.runs ??= plans.map(runOf).filter((item): item is Run => item !== null);
+      const sent = pending;
+      await session().api(`${base}/room/messages`, { method: "POST", body: { id: sent.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } })
+        .catch((reason: unknown) => {
+          if (reason instanceof ApiError && reason.code === "not_sent") delete sent.runs;
+          throw reason;
+        });
       pending = undefined;
       forgetSentDraft(draftId, typed);
       replying.set(null);
@@ -219,11 +224,15 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
     await acting.run(async () => {
       if (!run) throw new Error(`@${thread.agent} can't run now: ${"lacks" in chosen.choice && chosen.choice.lacks.length ? chosen.choice.lacks.join(". ") : "its hosts haven't answered yet"}.`);
       const elsewhere = "host" in chosen.choice && chosen.choice.host !== thread.host ? connector(chosen.choice.host)?.name ?? "another host" : undefined;
-      if (elsewhere && !await confirm({ title: `Start @${thread.agent} on ${elsewhere} instead?`, confirmLabel: "Start it there",
-        message: `${thread.hostName} can't take it now. If the task had reached ${thread.hostName} already, that host goes on with it beside the new thread.` })) return;
+      const answered = message.replyTo ? quoted(message.replyTo) : undefined;
+      const answers = answered && !answered.deletedAt && answered.text.trim() ? answered : undefined;
+      const moving = elsewhere ? `${thread.hostName} can't take it now. If the task had reached ${thread.hostName} already, that host goes on with it beside the new thread.\n\n` : "";
+      const task = `It is given this message as your own words:\n\n${message.text}${answers ? `\n\nWith the one it answers, by ${name(answers.author)}, quoted to be read:\n\n${answers.text}` : ""}`;
+      if (!await confirm({ title: elsewhere ? `Start @${thread.agent} on ${elsewhere} instead?` : `Give @${thread.agent} this task?`, confirmLabel: elsewhere ? "Start it there" : "Start", message: `${moving}${task}` })) return;
       if (!await trusts([chosen])) return;
       const { agent: _agent, ...body } = run;
-      await session().api(`${messagePath(message.id)}/threads/${segment(thread.agent)}`, { method: "POST", body });
+      await session().api(`${messagePath(message.id)}/threads/${segment(thread.agent)}`, { method: "POST",
+        body: { ...body, text: message.text, host: thread.host, session: thread.session, ...(answers ? { answers: answers.text } : {}) } });
       await page.refresh();
     });
   }
