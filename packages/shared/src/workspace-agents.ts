@@ -39,6 +39,10 @@ export interface NamedAgent {
   digest: string;
 }
 
+export const agentSessionRefusal = (name: string, version: boolean): string => (version
+  ? `This host has a session with that ID already, started as another version of @${name}: it isn't given a task as this one`
+  : `This host has a session with that ID already, which wasn't started as @${name}: it isn't given a task as one`);
+
 export interface SessionAgent extends NamedAgent {
   instructions: string;
   tools?: string[];

@@ -184,7 +184,9 @@ export function roomThread(message: RoomMessage | undefined, body: unknown, righ
   return { ...message, threads: threads.map(item => (item.agent === thread.agent ? thread : item)) };
 }
 
-export const shownRoomMessage = (message: RoomMessage): RoomMessage => ({ ...message, text: redactSecrets(message.text).slice(0, roomLimits.text) });
+export const shownRoomText = (text: string): string => redactSecrets(text).slice(0, roomLimits.text);
+
+export const shownRoomMessage = (message: RoomMessage): RoomMessage => ({ ...message, text: shownRoomText(message.text) });
 
 const oneLine = (text: string, most: number): string => text.replace(/[\x00-\x1f\x7f[\]]+/g, " ").trim().slice(0, most);
 

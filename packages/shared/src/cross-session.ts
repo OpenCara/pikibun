@@ -169,7 +169,7 @@ export type SessionsToolResult =
     hosts?: PlacementHostSummary[]; childModels: boolean; agents?: StartableAgent[]; withoutAgent?: "regular" | "inherited"; workspaces?: SessionsWorkspace[]; more?: number; unreached?: UnreachedHost[] }
   | { session: CrossSessionSummary; busy: boolean; entries: Pick<EntryView, "id" | "role" | "kind" | "actorId" | "text" | "error">[];
     message?: CrossSessionMessage; outcome?: CrossSessionOutcome }
-  | { message: CrossSessionMessage }
+  | { message: CrossSessionMessage; existing?: { title: string } }
   | { session: CrossSessionSummary; model?: { id: string; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }; placement?: PlacementResult;
     agent?: { name: string; inherited?: true }; hostEnvironment?: true; message?: CrossSessionMessage }
   | { stopped: number }

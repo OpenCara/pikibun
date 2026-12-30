@@ -107,6 +107,7 @@ interface Origin {
   model?: ChosenModel;
   sandboxed: boolean;
   admission?: string;
+  fromWorkspace?: string;
 }
 
 interface Chain { hops: number; sessions: string[]; person: boolean; readOnly: boolean; toParent?: true }
@@ -455,7 +456,9 @@ export class SessionsBetween {
     if (!this.#owners(origin, request.actorId)) {
       throw new RunnerError(403, "Only the session's owner has its agent reach sessions of another workspace, and this message is someone else's: work with this workspace's sessions, or ask the owner.");
     }
-    if (!chain.person) {
+    const follows = ["read", "ask", "send", "stop", "archive"].includes(request.action);
+    const target = !follows || request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
+    if (!chain.person && !(target?.host && await this.#startedThere(origin, target.session, target.host))) {
       throw new RunnerError(403, "Sessions of another workspace are reached only from a message the session's owner sent themselves, not one from another session or a scheduled run "
         + "(but for the sessions this one started there, by their ids). Tell the person what you would look for there, so they ask for it in a message of their own.");
     }
@@ -474,8 +477,13 @@ export class SessionsBetween {
       throw new RunnerError(403, "A session in another workspace starts only from a message the session's owner sent themselves, not one from another session or a scheduled run. "
         + "Tell the person what you would start there, so they ask for it in a message of their own.");
     }
-    const found = (await this.host.workspaces(request.actorId)).find(item => item.id === named);
-    if (!found) throw new RunnerError(404, "This host starts no session of yours in that workspace: list names the ones it does under workspaces.");
+    const hosts = request.placement?.hosts;
+    const away = Boolean(hosts?.length) && !hosts!.includes(this.host.device);
+    const found = (await (away ? this.#readsIn(request.actorId) : this.host.workspaces(request.actorId))).find(item => item.id === named);
+    if (!found) {
+      throw new RunnerError(404, away ? "This host follows no workspace of yours with that ID: list names the ones it does under workspaces."
+        : "This host starts no session of yours in that workspace: list names the ones it does under workspaces. Another host may: list with that workspace names its hosts, and placement hosts names the one to start it on.");
+    }
     return found.id;
   }
 
@@ -543,10 +551,13 @@ export class SessionsBetween {
     if (request.action === "create" && request.agent !== undefined) return this.#asAgent(from, workspace, home, local, chain, request.agent);
     if (request.action === "create" && chooses(request.placement)) return this.#placed(from, workspace, home, local, chain);
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
-      if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
       if (hosts.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
       const { hosts: _hosts, ...rest } = request.placement!;
-      return this.#away(hosts[0]!, from, workspace, { ...request, placement: rest }, chain);
+      const forwarded = { ...request, placement: rest };
+      if (home === workspace) return this.#away(hosts[0]!, from, workspace, forwarded, chain);
+      const agent = handsOn(origin.agent);
+      if (agent) throw new RunnerError(403, handOnRefusal(agent, "it starts sessions of another workspace on this host only, where they are held to the same ones: name no other host"));
+      return inWorkspace(await this.#away(hosts[0]!, { ...from, fromWorkspace: workspace }, home, forwarded, chain), home, workspace);
     }
     if (request.action === "list" || request.action === "search") {
       const found = await this.#everywhere(request.action, from, scope, local, chain, await this.#perform(from, scope, local, chain));
@@ -628,7 +639,7 @@ export class SessionsBetween {
     const across = this.host.across!;
     const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
     const shown = qualified(result, device, this.host.device);
-    const made = request.action === "create" && handsOn(origin.local?.agent) ? (shown as { session?: CrossSessionSummary }).session?.id : undefined;
+    const made = request.action === "create" && (origin.fromWorkspace !== undefined || handsOn(origin.local?.agent)) ? (shown as { session?: CrossSessionSummary }).session?.id : undefined;
     if (made !== undefined && SESSION.test(made) && splitSession(made).host === device) {
       await this.#keepStartedAway(origin, made).catch(error => this.host.report("Keeping which session an agent started on another host failed", error));
     }
@@ -650,7 +661,7 @@ export class SessionsBetween {
     const model = request.action === "create" ? await this.#originModel(origin) : undefined;
     const fields = Object.fromEntries(carried.flatMap(name => (request[name] === undefined ? [] : [[name, request[name]]])));
     return {
-      origin: { session: origin.id, title: origin.title, ...(model ? { model } : {}) }, hops: chain.hops, chain: chain.sessions.map(id => globalId(id, self)),
+      origin: { session: origin.id, title: origin.title, ...(model ? { model } : {}), ...(origin.fromWorkspace ? { workspace: origin.fromWorkspace } : {}) }, hops: chain.hops, chain: chain.sessions.map(id => globalId(id, self)),
       ...(chain.readOnly ? { readOnly: true } : {}), sandboxed: origin.sandboxed, ...(chain.person ? { person: true } : {}),
       ...(chain.toParent ? { toParent: true } : {}), call: request.callId, request: fields,
     };
@@ -714,13 +725,15 @@ export class SessionsBetween {
       || !Number.isSafeInteger(input.hops) || (input.hops as number) < 0 || (input.hops as number) > 16 || chainOf.length > 16 || chainOf.some(item => typeof item !== "string" || !SESSION.test(item))
       || (input.call !== undefined && (typeof input.call !== "string" || input.call.length > 200)) || !input.request || typeof input.request !== "object" || Array.isArray(input.request)
       || (input.sandboxed !== undefined && typeof input.sandboxed !== "boolean") || (input.person !== undefined && input.person !== true)
-      || (input.toParent !== undefined && input.toParent !== true)) {
+      || (input.toParent !== undefined && input.toParent !== true)
+      || (said.workspace !== undefined && (typeof said.workspace !== "string" || !WORKSPACE.test(said.workspace)))) {
       throw new RunnerError(400, "That request from another host isn't one this host takes");
     }
     const sentModel = said.model as Record<string, unknown> | undefined;
     const model = sentModel && typeof sentModel === "object" && typeof sentModel.provider === "string" && typeof sentModel.modelId === "string" && sentModel.provider.length <= 100 && sentModel.modelId.length <= 200
       ? { provider: sentModel.provider, modelId: sentModel.modelId, ...(thinkingLevels.includes(sentModel.thinkingLevel as ThinkingLevel) ? { thinkingLevel: sentModel.thinkingLevel as ThinkingLevel } : {}) } : undefined;
-    const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, sandboxed: input.sandboxed !== false, ...(model ? { model } : {}) };
+    const origin: Origin = { id: `${said.session}.${peer}`, title: said.title.split("\n")[0]!.slice(0, 200), workspace, host: peer, sandboxed: input.sandboxed !== false, ...(model ? { model } : {}),
+      ...(typeof said.workspace === "string" && said.workspace !== workspace ? { fromWorkspace: said.workspace } : {}) };
     const self = this.host.device;
     const chain: Chain = { hops: input.hops as number, sessions: (chainOf as string[]).map(id => localId(id, self)), person: input.person === true, readOnly: input.readOnly === true,
       ...(input.toParent === true && (action === "ask" || action === "send") ? { toParent: true as const } : {}) };
@@ -840,7 +853,8 @@ export class SessionsBetween {
       }
       const sent = await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true));
       await this.#reached(origin, request.actorId, other.elsewhere, action, workspace, other.session);
-      return { message: sent };
+      const record = action === "send" && !chain.toParent ? await this.host.kept(other.session) : undefined;
+      return { message: sent, ...(record && record.parent !== origin.id ? { existing: { title: record.title } } : {}) };
     }
     if (action === "create") return this.#create(origin, workspace, request, chain, home);
     const other = await this.#other(origin, workspace, request.actorId, target!, action === "stop" ? "write" : "manage", chain.person, request.workspace);
@@ -919,7 +933,7 @@ export class SessionsBetween {
     const { hosts: asked = [], models: _models, ...conditions } = request.placement ?? {};
     const only = asked.includes(self) ? self : asked[0];
     if (only !== undefined && only !== self) {
-      if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
+      if (home !== workspace) throw new RunnerError(400, "An agent of another workspace starts on this session's host only: leave placement hosts out, or leave agent out to start a session on that host.");
       if (asked.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
     }
     const listed = await this.#hosts(origin, workspace, home === workspace && only !== self, request, chain, true);
@@ -1108,6 +1122,7 @@ export class SessionsBetween {
     const offered = await this.host.models();
     const elsewhere = home !== workspace;
     const place = elsewhere ? home : origin.local?.workspace ?? workspace;
+    const fromWorkspace = elsewhere ? workspace : origin.fromWorkspace;
     let auto: ReturnType<typeof autoPick<MeshModel>> | undefined;
     if (request.modelId === "auto") {
       const pool = this.host.autoModels ? await this.host.autoModels(place, request.actorId) : undefined;
@@ -1138,7 +1153,7 @@ export class SessionsBetween {
     const inheritedAgent = elsewhere ? held : passesOn(held);
     const regular = held !== undefined && inheritedAgent === undefined;
     const started = await this.host.start({ id: origin.id, workspace: place, title: origin.title }, request.actorId,
-      { title, model: { provider: model.provider, modelId: model.modelId }, ...(agent ? { agent } : {}), ...(regular ? { regular: true as const } : {}), ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
+      { title, model: { provider: model.provider, modelId: model.modelId }, ...(agent ? { agent } : {}), ...(regular ? { regular: true as const } : {}), ...where, ...(fromWorkspace ? { fromWorkspace } : {}) });
     const onHost = await this.host.sandboxed(started) === false;
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined

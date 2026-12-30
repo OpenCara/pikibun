@@ -84,7 +84,7 @@ import {
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
-import { agentRunsOn, agentToolGroup, handOnRefusal, handsOn, mayStartAgent, namedWorkspaceAgent, passesOn, sessionAgent, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
+import { agentRunsOn, agentSessionRefusal, agentToolGroup, handOnRefusal, handsOn, mayStartAgent, namedWorkspaceAgent, passesOn, sessionAgent, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 import { apiAuthorization, apiHostOf, credentialLimits, forgeAuthorization, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
 import { HostModelKeys, keyCatalog, keyedModels, type HostModelKey } from "./model-keys.js";
@@ -2501,6 +2501,9 @@ export class MeshSessions {
     const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
     if (existing) {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
+      if (request.agent && (existing.agent?.name !== request.agent.name || existing.agent.digest !== request.agent.digest)) {
+        throw new MeshError(409, agentSessionRefusal(request.agent.name, existing.agent?.name === request.agent.name));
+      }
       return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id, { agents: request.agent !== undefined }) } };
     }
     if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
@@ -2532,7 +2535,7 @@ export class MeshSessions {
     if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
     if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
     if (received && personal && received.binding.session.connectorId !== this.logs.device) throw new MeshError(409, PERSONAL_MOVE);
-    const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
+    const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model, ...(agent ? { agent } : {}) };
     await Promise.all(chosen.filter(item => item.ref).map(async ({ repository, ref }) => {
       const credential = await this.#credentialFor(planned, workspace.state, repository, false);
       let answer;
