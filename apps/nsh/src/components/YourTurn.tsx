@@ -116,7 +116,7 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
           else={
             <BaseButton testID={`turn-expand-${props.full?.id}`} expanded={false} onPress={expand} style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: radius.small, cursor: "pointer" }}
               hoverStyle={{ opacity: 0.75 }} activeStyle={{ opacity: 0.6 }}>
-              {start()}
+              <If when={props.words} else={<Text style={{ fontSize: text.body, lineHeight: 22, color: palette().muted }}>Open message</Text>}>{start()}</If>
             </BaseButton>
           }>
           <View testID={`turn-message-${props.full?.id}`} selectable accessibilityState={{ expanded: true }} accessibilityHint="Press to show less"

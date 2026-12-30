@@ -68,6 +68,14 @@ describe("Work", () => {
     for (const id of ["s1", mention.messageId]) expect(app.shows(`id:turn-message-${id}`)).toBe(true);
   });
 
+  test("a message with no plain words, only a code block, still has something to press", async () => {
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "```\nnpm run migrate\n```" } } });
+    await app.waitFor("text:Open message");
+    await app.press("text:Open message");
+    await app.waitFor("id:turn-message-s1");
+    expect(app.shows("text:Open message")).toBe(false);
+  });
+
   test("a short message, which its row shows whole, has nothing to open", async () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "All done." } } });
     await app.waitFor("text:All done.");
