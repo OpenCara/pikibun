@@ -459,7 +459,9 @@ another. Not checked: a real model choosing among agents.
   idle never got the task: its card says **Not started**, also after the app was closed in between, and **Start** gives
   that session the task. A listing kept from before says nothing of a session's activity, so it offers no **Start**.
 - **The app's part** is `packages/client/src/mesh-room.ts`. It asks a host whether it knows `room` before it makes it
-  the home, posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
+  the home. A host from before rooms doesn't know the request's type and answers 404, and one that knows it but not
+  `view` answers 400; `refusedAsOlder` (`packages/shared/src/mesh-endpoint.ts`) tells both from a refusal for another
+  reason by the endpoint's own words, and the app then names the host as one to update. It posts, starts the threads, and says of each whether it is starting, started, not started, or on a host
   that doesn't answer.
 - **The screen** is `apps/nsh/src/screens/Room.tsx`, at `#/w/<workspace>/room`, the first tab of its
   workspace's page and its host under **Workspaces → the workspace → Settings → Room**. A message is shown as Markdown without HTML

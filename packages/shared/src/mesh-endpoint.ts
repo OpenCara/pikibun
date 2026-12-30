@@ -86,6 +86,15 @@ export class MeshError extends Error {
   constructor(readonly status: number, message: string, options?: ErrorOptions) { super(message, options); }
 }
 
+export const UNKNOWN_MESH_FIELD = "Invalid mesh request";
+export const unknownMeshRequest = (called: string) => `This ${called} doesn't answer that request`;
+const UNKNOWN_REQUEST = /^This [a-z]+ doesn't answer that request$/;
+
+export function refusedAsOlder(error: unknown): boolean {
+  if (!(error instanceof MeshError)) return false;
+  return (error.status === 400 && error.message === UNKNOWN_MESH_FIELD) || (error.status === 404 && UNKNOWN_REQUEST.test(error.message));
+}
+
 const clock = (): number => (typeof performance === "undefined" ? Date.now() : performance.now());
 
 const sleep = (milliseconds: number): Promise<void> => new Promise(resolve => { setTimeout(resolve, milliseconds); });
@@ -723,13 +732,13 @@ export class MeshEndpoint {
     const piped = (meshPipeRequestTypes as readonly string[]).includes(type);
     const request = parseMeshRequest(value);
     if (request) return { request, streamed, piped };
-    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, "Invalid mesh request") : refusal(404, `This ${this.#called} doesn't answer that request`), streamed, piped };
+    return { refusal: (meshRequestTypes as readonly string[]).includes(type) ? refusal(400, UNKNOWN_MESH_FIELD) : refusal(404, unknownMeshRequest(this.#called)), streamed, piped };
   }
 
   async #respond(request: MeshRequest, link: Link, asked: MeshAsked): Promise<MeshResponse | void> {
     if (request.type === "ping") return { type: "pong", nonce: request.nonce };
     if (request.type === "challenge" || request.type === "device") return this.#proof(request, link);
-    if (!this.options.handle) return refusal(404, `This ${this.#called} doesn't answer that request`);
+    if (!this.options.handle) return refusal(404, unknownMeshRequest(this.#called));
     try { return await this.options.handle(request, this.#proven(link) ? link.proven!.device : link.key, asked); }
     catch (error) {
       if (error instanceof MeshError) return refusal(error.status, error.message.slice(0, 300));
