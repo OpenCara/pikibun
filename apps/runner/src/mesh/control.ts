@@ -9,6 +9,7 @@ import type { ConsoleAction } from "../../../../packages/shared/src/mesh-console
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import { recoverySigner } from "../../../../packages/shared/src/mesh-keys.js";
+import type { DescriptionAnswer } from "../../../../packages/shared/src/mesh-logs.js";
 import { backupLimits } from "../../../../packages/shared/src/mesh-backup.js";
 import { OPERATION_ID } from "../../../../packages/shared/src/mesh-log.js";
 import { parseKeptPreferences, type KeptPreferences } from "../../../../packages/shared/src/mesh-preferences.js";
@@ -61,6 +62,8 @@ export type MeshCommand =
   | { type: "import"; name: string; source: { server: string; workspace: string; exportedAt: string }; sections?: Record<string, Json> }
   | { type: "setting"; workspace: string; key: string; value: Json }
   | { type: "share"; workspace: string; shared: boolean }
+  | { type: "describe"; text: string | null }
+  | { type: "describe-in"; workspace: string; device: string; answer: DescriptionAnswer }
   | { type: "repository"; workspace: string; add?: { address: string; provider?: string; ref?: string; lfs?: boolean }; remove?: string }
   | { type: "network"; workspace: string; policy: Json }
   | { type: "lend"; workspace: string; credential: LentCredential | { id: string }; lent: boolean }
@@ -187,6 +190,8 @@ export async function runMeshCommand(logs: HostLogs, command: MeshCommand, given
     return { config: await settings.config(), disabled: [...await settings.disabled()].map(key => (JSON.parse(key) as string[]).join("/")), grants: await settings.grants(), ...(profile ? { profile } : {}) };
   }
   if (command.type === "setting") return logs.setWorkspace(command.workspace, command.key, command.value);
+  if (command.type === "describe") return { description: await logs.describeDevice(logs.device, command.text) };
+  if (command.type === "describe-in") return logs.answerDescription(command.workspace, command.device, command.answer);
   if (command.type === "export") return exported(logs, given ?? new MeshSessions(logs.directory, logs, undefined), command);
   if (command.type === "copy") return logs.foundCopy(command.name, command.settings, command.extensions);
   if (command.type === "share" || command.type === "hosted" || command.type === "allowed" || command.type === "adopt" || command.type === "former" || command.type === "former-bring") {

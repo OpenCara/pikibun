@@ -6,12 +6,12 @@ import { useAppData } from "../lib/app-data";
 import { session } from "../lib/auth";
 import { createResource } from "../lib/resource";
 import { useWork } from "../lib/work";
-import { segment, type SessionRecord, type Workspace } from "../shared";
+import { segment, type MeshHost, type SessionRecord, type Workspace } from "../shared";
 import { Row, Section, StatusDot, TurnDot } from "../ui";
 
 export const runsIt = (connector: ConnectorInfo): boolean => connector.ownerId === session().user.id || connector.role === "admin";
 
-export interface SharedHost { connector: ConnectorInfo; workspaces: string[] }
+export interface SharedHost { connector: ConnectorInfo; workspaces: string[]; described: { workspace: string; name: string; text: string }[] }
 
 interface Told { workspace: string; connectors: ConnectorInfo[] | null; error: string; refresh: () => void }
 
@@ -39,9 +39,11 @@ export function createSharedHosts(): SharedHosts {
       const found = new Map<string, SharedHost>();
       for (const workspace of others(data.workspaces())) {
         for (const connector of told()[workspace.id]?.connectors ?? []) {
-          const known = found.get(connector.id);
-          if (known) known.workspaces.push(workspace.name);
-          else found.set(connector.id, { connector, workspaces: [workspace.name] });
+          const known = found.get(connector.id) ?? { connector, workspaces: [], described: [] };
+          const text = (connector as Partial<MeshHost>).mesh?.descriptions?.[workspace.id]?.text;
+          known.workspaces.push(workspace.name);
+          if (text) known.described.push({ workspace: workspace.id, name: workspace.name, text });
+          found.set(connector.id, known);
         }
       }
       return [...found.values()];

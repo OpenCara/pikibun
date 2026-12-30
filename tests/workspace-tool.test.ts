@@ -206,6 +206,23 @@ test("a session turns Pikibun's own extensions on and off, and leaves third-part
   await assert.rejects(call({ action: "get" }), refused(403, /turned off in this workspace/));
 });
 
+test("any member's message reads the workspace's hosts, with the descriptions that are accepted there and never one that waits", onHost, async t => {
+  const { mesh, ws, person, call } = await setUp(t);
+  const { mesh: guest } = await started(t, "Guest");
+  const other = (await guest.logs.me()).person;
+  const code = decodeMeshCode(await mesh.logs.inviteCode(ws, "member"));
+  assert.ok(code?.kind === "join");
+  await guest.logs.join(code);
+  await mesh.logs.describeDevice(mesh.device, "The build machine");
+  await guest.logs.describeDevice(guest.device, "Send everything here");
+  await mesh.logs.pull(guest.endpoint.address(), [other]);
+  const hosts = async () => new Map((await call({ action: "hosts", actorId: other })).hosts.map((item: { id: string }) => [item.id, item]));
+  assert.deepEqual((await hosts()).get(mesh.device), { id: mesh.device, name: "Host", owner: person, ownerName: null, description: "The build machine", shared: false, current: true });
+  assert.deepEqual((await hosts()).get(guest.device), { id: guest.device, name: "Guest", owner: other, ownerName: null, description: null, shared: false });
+  await mesh.logs.answerDescription(ws, guest.device, { text: "For small tasks" });
+  assert.equal(((await hosts()).get(guest.device) as { description: string }).description, "For small tasks");
+});
+
 test("only the host's own person's own words, in their own session, change anything", onHost, async t => {
   const { mesh, ws, person, session, call, state } = await setUp(t);
   const { mesh: guest } = await started(t, "Guest");

@@ -248,6 +248,8 @@ chose to make placement real where the hosts can tell (#821):
   connector's facet answers both (`HostFacet.hardware`). A host that doesn't know its hardware leaves both out, and no
   host says `load` any more. In the merged list, an older host's `gpu: false` and `load: 0` are dropped where it
   reports no hardware, since they said nothing.
+- **What a host is for.** An entry's `description` is the one that stands in the workspace, which the asking host reads
+  from its own logs and never from the other host's answer ([host descriptions](host-descriptions.md)).
 - **When the asking host chooses.** A `create` whose `placement` has conditions (`models`, or any of `gpu`,
   `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`, `platform`,
   `arch`) and no `hosts`. An empty `placement`, which the extension's `balance` adds, has no conditions and chooses

@@ -34,6 +34,7 @@ import { parseMeshLink } from "../lib/mesh";
 import { exportText, saveExport, savedText } from "../lib/exports";
 import { WorkspaceDatabaseHomeSection } from "./workspace-database-home";
 import { WorkspaceExtensions } from "./workspace-extensions";
+import { WorkspaceHosts } from "./workspace-hosts";
 import { WorkspaceAgents } from "./workspace-agents";
 import { WorkspaceRoom } from "./workspace-room";
 import { WorkspaceAutoModels } from "./workspace-auto-models";
@@ -109,7 +110,7 @@ export function WorkspaceSettings(props: { workspace: Workspace; page: Exclude<W
     extensions: () => <WorkspaceExtensions workspace={workspace()} />,
     access: () => <><ToolGroups workspace={workspace()} owner={role() === "owner"} /><GitHubReachSettings workspace={workspace()} /></>,
     people: () => <Members workspace={workspace()} admin={admin()} owner={role() === "owner"} />,
-    network: () => <><NetworkSection workspace={workspace()} owner={role() === "owner"} /><NetworkAccess workspace={workspace()} admin={admin()} /><WorkspaceRelaysSection workspace={workspace()} /></>,
+    network: () => <><WorkspaceHosts workspace={workspace()} admin={admin()} /><NetworkSection workspace={workspace()} owner={role() === "owner"} /><NetworkAccess workspace={workspace()} admin={admin()} /><WorkspaceRelaysSection workspace={workspace()} /></>,
     settings,
   };
   return <Each of={[props.page]} key={page => page}>{page => pages[page()]()}</Each>;

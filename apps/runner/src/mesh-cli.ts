@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
 import { decodeMeshAddress, decodeMeshCode, decodeNetworkLink, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
+import { ownersDescription } from "../../../packages/shared/src/host-descriptions.js";
 import { peerState, type PeerState } from "../../../packages/shared/src/mesh-peers.js";
 import type { ConsoleJoinRequests } from "../../../packages/shared/src/mesh-console.js";
 import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
@@ -189,6 +190,12 @@ Workspaces:
                           --clear for the default again. Without one, show them.
                           --local names a relay on a local network, which only
                           devices with PIKIBUN_MESH_LOCAL_RELAYS=on use
+  hosts WORKSPACE         Its members' hosts, and what each is for: the description its
+                          sessions read, and one its owner wrote that waits for an answer
+  describe-in WORKSPACE HOST [TEXT]
+                          As an owner or admin, accept the description a host's owner
+                          wrote, for the workspace's sessions to read, or give TEXT
+                          instead. With --remove, take either back
   offers WORKSPACE        What its members offer it (hosts and credentials), and what its
                           owners and admins answered
   accept WORKSPACE OFFER  As an owner or admin, accept an offer, named by its ID, the
@@ -220,6 +227,10 @@ Sessions:
                           the offer, which this does as well where you are one. Until
                           then the host takes sessions from you alone
   unshare WORKSPACE       Withdraw that offer. The sessions they started stay
+  describe [TEXT]         Say what this host is for, in at most 500 characters. Members of
+                          your workspaces see it, and a workspace's sessions read it once
+                          an owner or admin there accepts it, or at once where you are
+                          one. With --remove, take it away. Without TEXT, show it
   sessions WORKSPACE      The sessions this host keeps for it, while the host runs. With
                           --host, the ones a member's host keeps, asked over the network
   allowed                 What this host allowed that its logs, as merged since, refuse:
@@ -1569,6 +1580,40 @@ export async function meshMain(given: string[], write: Write = text => { process
     write(!shared.offered ? "This host takes sessions in that workspace from you alone again. The sessions others started here stay.\n"
       : shared.accepted ? "Members of that workspace whose role starts sessions may now start them on this host. They run as their owner, on this computer.\n"
         : `This host is offered to that workspace. It takes its members' sessions once an owner or admin accepts the offer ("pikibun mesh accept ${workspace.slice(0, 8)} host").\n`);
+    return;
+  }
+  if (command === "describe" && (takes(0) || takes(1))) {
+    if (values.remove && rest[0] !== undefined) throw new ConnectorSetupError("describe takes a text or --remove, not both.");
+    if (rest[0] === undefined && !values.remove) {
+      const { logs } = await mine(context);
+      write(`${ownersDescription((await logs.me()).state, logs.device) ?? "This host has no description. \"pikibun mesh describe TEXT\" gives it one."}\n`);
+      return;
+    }
+    const { description } = await act<{ description: string | null }>(context, { type: "describe", text: rest[0] ?? null }, "dial");
+    write(description === null ? "This host has no description now, but for one a workspace's owners and admins wrote themselves.\n"
+      : `This host is described as: ${description}\nSessions read that in the workspaces you are an owner or admin of, and in others once an owner or admin accepts it ("pikibun mesh describe-in WORKSPACE HOST").\n`);
+    return;
+  }
+  if (command === "hosts" && takes(1)) {
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const state = await logs.store.workspace(workspace);
+    const hosts = state ? await logs.describedHosts(state) : [];
+    if (!hosts.length) write("Its members have no host.\n");
+    for (const { device, name, person, owner, description } of hosts) {
+      write(`${name}, ${owner ?? person}'s${device === logs.device ? " (this host)" : ""}\n  ${device}\n  ${description.text ? `${description.text}${description.from === "workspace" ? " (the workspace's own words)" : ""}` : "No description"}\n`
+        + (description.waiting ? `  Its owner wrote, waiting for an owner or admin to accept: ${description.owners}\n` : ""));
+    }
+    return;
+  }
+  if (command === "describe-in" && (takes(2) || takes(3))) {
+    if (values.remove && rest[2] !== undefined) throw new ConnectorSetupError("describe-in takes a text or --remove, not both.");
+    const { logs, workspace } = await workspaceOf(context, rest[0]!);
+    const state = await logs.store.workspace(workspace);
+    const host = match(state ? await logs.describedHosts(state) : [], rest[1]!, item => [item.device, item.name], "host");
+    const owners = host.description.owners;
+    if (!values.remove && rest[2] === undefined && owners === undefined) throw new ConnectorSetupError(`${host.name}'s owner wrote no description to accept. Give one: "pikibun mesh describe-in WORKSPACE HOST TEXT".`);
+    const announced = await act<Announced>(context, { type: "describe-in", workspace, device: host.device, answer: values.remove ? null : rest[2] === undefined ? { accept: owners! } : { text: rest[2] } }, "dial");
+    write(`${values.remove ? `Took back what this workspace said of ${host.name}` : rest[2] === undefined ? `Accepted for ${host.name}: ${owners}` : `${host.name} is described here in the workspace's own words`}.\n${reached(announced)}\n`);
     return;
   }
   if (command === "credentials" && takes(0)) {

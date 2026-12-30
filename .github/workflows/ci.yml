@@ -335,6 +335,7 @@ jobs:
           tests/windows-cmd.test.ts
           tests/pi-file-tools.test.ts
           tests/host-cli.test.ts
+          tests/host-descriptions.test.ts
           tests/host-config-migration.test.ts
           tests/host-config.test.ts
           tests/host-extensions.test.ts

@@ -1196,6 +1196,60 @@ describe("settings", () => {
     expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1`)).toEqual({ name: "Studio Mac" });
   });
 
+  test("a host's owner describes it on its page", async () => {
+    let owners: string | undefined;
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: () => ({ body: { connectors: [{ ...host, role: "owner", mesh: { state: "listed", creates: true, ...(owners ? { descriptions: { w1: { text: owners, from: "owner", owners } } } : {}) } }] } }),
+      [`PATCH ${ORIGIN}/api/connectors/c1`]: () => { owners = "Runs the long builds"; return { body: { ok: true } }; },
+    });
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-describe");
+    await app.press("id:host-describe");
+    await app.waitFor("id:host-describe-text");
+    await app.type("id:host-describe-text", " Runs the long builds ");
+    await app.press("id:host-describe-save");
+    await app.waitFor("text:Runs the long builds");
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1`)).toEqual({ description: "Runs the long builds" });
+  });
+
+  test("a workspace's owner accepts a host's description or writes the workspace's own, and a member only reads them", async () => {
+    const path = `${ORIGIN}/api/workspaces/w1/connectors/c2/description`;
+    let said: Record<string, unknown> = { owners: "Has two GPUs", waiting: true };
+    const connectors = () => ({ body: { connectors: [{ ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", mesh: { state: "listed", creates: true, descriptions: { w1: said } } }] } });
+    const app = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: connectors,
+      [`PUT ${path}`]: (request: { body?: string }) => {
+        const body = JSON.parse(request.body ?? "{}") as { accept?: string; text?: string };
+        said = { text: body.accept ?? body.text, from: body.accept ? "owner" : "workspace", owners: "Has two GPUs" };
+        return { body: { told: { peers: 1, reached: 1 } } };
+      },
+    });
+    await openWorkspacePage(app, "network");
+    await app.waitFor("id:workspace-host-accept-c2");
+    await app.waitFor("text:grace · No description");
+    await app.press("id:workspace-host-accept-c2");
+    await app.waitFor("text:grace · Has two GPUs");
+    expect(bodyOf(app, "PUT", path)).toEqual({ accept: "Has two GPUs" });
+    expect(app.shows("id:workspace-host-accept-c2")).toBe(false);
+    await app.press("id:workspace-host-describe-c2");
+    await app.waitFor("id:workspace-host-text");
+    await app.clear("id:workspace-host-text");
+    await app.type("id:workspace-host-text", "For renders only");
+    await app.press("id:workspace-host-save");
+    await app.waitFor("text:grace · For renders only");
+    await app.waitFor("text:Workspace's own");
+
+    said = { owners: "Has two GPUs", waiting: true };
+    const member = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, ownerId: "u2", role: "member" }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: connectors,
+    });
+    await openWorkspacePage(member, "network");
+    await member.waitFor("id:workspace-host-waiting-c2");
+    expect(member.shows("id:workspace-host-accept-c2")).toBe(false);
+    expect(member.shows("id:workspace-host-describe-c2")).toBe(false);
+  });
+
   test("a host's sharing lists every workspace with a toggle that offers the host to it or, once confirmed, withdraws that, and says where an offer waits for an answer", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
     const third = { id: "w3", name: "Loom Room", ownerId: "u2", role: "member" };

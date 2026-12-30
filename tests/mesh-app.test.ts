@@ -209,6 +209,37 @@ test("a host is renamed for its person's devices, from one of them or by startin
   assert.equal(await ownName(laptop), "Desk");
 });
 
+test("an app describes its person's host, and a workspace's owner accepts that or writes another from theirs", bounded, async t => {
+  const [ana, bo, box] = await Promise.all([app(t, "Ana's phone"), app(t, "Bo's phone"), host(t, "Box")]);
+  await ana.client.found();
+  await bo.client.enrol(await box.logs.enrolCode());
+  const ws = (await post<{ workspace: MeshWorkspace }>(ana.api, "/api/workspaces", { name: "Studio" })).workspace.id;
+  await bo.client.join((await post<{ code: string }>(ana.api, `/api/workspaces/${ws}/invitations`, { role: "member" })).code);
+  const describe = (body: unknown, door = bo) => door.api(`/api/connectors/${box.device}`, { method: "PATCH", body: body as Record<string, unknown> });
+  assert.deepEqual(await describe({ description: "Two GPUs" }), { ok: true });
+  const seen = async (door: App) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === box.device)?.mesh.descriptions?.[ws];
+  assert.deepEqual(await seen(bo), { owners: "Two GPUs", waiting: true });
+  assert.equal((await bo.api<{ connectors: MeshHost[] }>("/api/connectors")).connectors.find(item => item.id === box.device)?.name, "Box", "describing it leaves its name");
+  await until(async () => { await ana.client.sync(); return seen(ana); }, found => found?.owners === "Two GPUs", "the workspace's owner hearing of the description");
+
+  const path = `/api/workspaces/${ws}/connectors/${box.device}/description`;
+  await assert.rejects(put(bo.api, path, { accept: "Two GPUs" }), refused(403, "refused"));
+  await assert.rejects(put(ana.api, path, { accept: "One GPU" }), (error: unknown) => error instanceof ApiError && error.status === 409);
+  await assert.rejects(put(ana.api, path, { accept: "Two GPUs", text: "Both" }), refused(400, "invalid_input"));
+  await put(ana.api, path, { accept: "Two GPUs" });
+  assert.deepEqual(await seen(ana), { text: "Two GPUs", from: "owner", owners: "Two GPUs" });
+  await put(ana.api, path, { text: "Renders only" });
+  assert.deepEqual(await seen(ana), { text: "Renders only", from: "workspace", owners: "Two GPUs" });
+  await ana.api(path, { method: "DELETE" });
+  assert.deepEqual(await seen(ana), { owners: "Two GPUs", waiting: true });
+
+  await assert.rejects(describe({ description: "Mine" }, ana), refused(403, "refused"));
+  await assert.rejects(describe({}), refused(400, "invalid_input"));
+  await assert.rejects(describe({ description: 7 }), refused(400, "invalid_input"));
+  await describe({ description: null });
+  assert.equal(await seen(bo), undefined);
+});
+
 test("workspaces, members, roles, invitations, tool groups and a hand-over are read from the logs and signed into them", bounded, async t => {
   const [ana, bo, cy] = await Promise.all([app(t, "Ana's tablet"), app(t, "Bo's phone"), host(t, "Cy's host")]);
   const [first, second] = [await ana.client.found(), await bo.client.found()];
