@@ -21,7 +21,8 @@ import { askOwn, askSession, listSessions, newSessionId, startSession, watchSess
 import { MeshEndpoint, MeshError, type MeshEnd, type MeshRelays, type MeshReport } from "../../shared/src/mesh-endpoint";
 import { keySigner, newDeviceKey, randomBytes, recoverySigner, signingKey, signsAsItsDevice, type DeviceProver, type DeviceSigner, type MeshKeys } from "../../shared/src/mesh-keys";
 import { LogStore } from "../../shared/src/mesh-log-store";
-import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
+import { hostDescription, type HostDescription } from "../../shared/src/host-descriptions";
+import { JOIN_REQUESTS_SETTING, MeshLogs, type Announced, type AskedToJoin, type DescriptionAnswer, type KeptWorkspace, type Member, type Restored, type WaitingRequest } from "../../shared/src/mesh-logs";
 import { ConsoleCore } from "../../shared/src/mesh-console-core";
 import type { ConsoleNetwork } from "../../shared/src/mesh-console";
 import type { PeerState } from "../../shared/src/mesh-peers";
@@ -106,6 +107,7 @@ export interface WorkspaceHost {
   address?: MeshAddress;
   yours: boolean;
   offer?: "offered" | OfferAnswer;
+  description?: HostDescription;
 }
 
 export const takesSessions = (host: WorkspaceHost): boolean => host.yours || host.offer === "accepted";
@@ -563,6 +565,12 @@ export class MeshClient {
 
   nameDevice(device: string, name: string): Promise<void> { return this.#done(this.logs.nameDevice(device, name)); }
 
+  describeHost(device: string, text: string | null): Promise<string | null> { return this.#done(this.logs.describeDevice(device, text)); }
+
+  async answerDescription(workspace: string, device: string, answer: DescriptionAnswer): Promise<Announced> {
+    return this.#done(this.logs.answerDescription(await this.logs.current(workspace), device, answer));
+  }
+
   setGitIdentity(change: { name?: string | null; email?: string | null }): Promise<void> {
     return this.#done((async () => {
       if (change.name !== undefined) await this.logs.set(GIT_NAME_SETTING, change.name);
@@ -712,9 +720,10 @@ export class MeshClient {
       for (const device of user?.devices ?? []) {
         if (device.kind !== "host" || !heldOn(keys, member, device.key)) continue;
         const offer = hostOffer(state, member, device.key);
+        const description = hostDescription(state, member, user, device.key);
         hosts.push({
           device: device.key, name: device.name, person: member, ...(typeof owner === "string" ? { owner } : {}), ...(device.address ? { address: device.address } : {}), yours: member === person,
-          ...(offer ? { offer: offer.answer ?? "offered" } : {}),
+          ...(offer ? { offer: offer.answer ?? "offered" } : {}), ...(Object.keys(description).length ? { description } : {}),
         });
       }
     }

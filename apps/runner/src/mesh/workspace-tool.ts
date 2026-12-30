@@ -3,7 +3,7 @@ import { canonicalJson } from "../../../../packages/shared/src/identity.js";
 import type { Json } from "../../../../packages/shared/src/log-rules.js";
 import { MeshError } from "../../../../packages/shared/src/mesh-endpoint.js";
 import type { MeshLogs } from "../../../../packages/shared/src/mesh-logs.js";
-import { extensionOfferName, offeredExtension, workspaceExtensions, workspaceSources } from "../../../../packages/shared/src/mesh-offers.js";
+import { extensionOfferName, hostShared, offeredExtension, workspaceExtensions, workspaceSources } from "../../../../packages/shared/src/mesh-offers.js";
 import { isPersonal } from "../../../../packages/shared/src/mesh-personal.js";
 import { environment, preferenceValues } from "../../../../packages/shared/src/mesh-preferences.js";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberTools, parseToolGroupSetting, toolMemberKey } from "../../../../packages/shared/src/mesh-sessions.js";
@@ -122,6 +122,16 @@ async function read(host: WorkspaceToolHost, { id, state }: Followed, action: Ex
     case "members": {
       const members = await host.logs.members(id);
       return { members: members.slice(0, workspaceToolLimits.listed).map(member => ({ user: member.person, name: member.name ?? null, role: member.role })), total: members.length };
+    }
+    case "hosts": {
+      const hosts = await host.logs.describedHosts(state);
+      return {
+        hosts: hosts.slice(0, workspaceToolLimits.listed).map(item => ({
+          id: item.device, name: item.name, owner: item.person, ownerName: item.owner ?? null, description: item.description.text ?? null, shared: hostShared(state, item.person, item.device),
+          ...(item.device === host.logs.device ? { current: true } : {}),
+        })),
+        total: hosts.length,
+      };
     }
     case "agents": return agents(host, state);
     case "settings": return { settings: Object.fromEntries(sessionSettingNames.map(name => [name, workspaceSessionSetting(state.settings, name)])) };

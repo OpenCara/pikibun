@@ -52,6 +52,7 @@ export interface SessionsWorkspace { id: string; name: string; current?: true; c
 export interface PlacementHostSummary {
   id: string;
   name: string;
+  description?: string;
   owner: string;
   yours?: true;
   online: boolean;

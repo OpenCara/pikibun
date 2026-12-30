@@ -1,4 +1,5 @@
 import type { ConnectorInfo } from "../../shared/src/connector";
+import type { HostDescription } from "../../shared/src/host-descriptions";
 import type { MeshLink } from "../../shared/src/mesh-network";
 import type { Workspace, WorkspaceRole } from "../../shared/src/types";
 
@@ -42,6 +43,7 @@ export interface MeshHostState {
   creates: boolean;
   said?: string;
   offers?: Record<string, MeshOfferState>;
+  descriptions?: Record<string, HostDescription>;
   link?: MeshLink;
 }
 

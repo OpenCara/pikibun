@@ -38,9 +38,9 @@ a table (`packages/client/src/mesh-map.ts`) gives each name exactly one of five 
 ## The map
 
 <!-- the map: written by tests/mesh-app-map.test.ts -->
-The table has 304 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 78 are new: 48 the logs', 27 asked of a host, and 3 the device's.
+The table has 306 names. 226 are ones the app asked a Pikibun server: 55 are now read from or signed into the logs, 93 are asked of a host, 2 are kept on the device, 48 are gone, and 28 wait (0 for step 7, 4 for an open question, and 24 for nothing that is planned: they went with the Pikibun server). 80 are new: 50 the logs', 27 asked of a host, and 3 the device's.
 
-### Asked of the logs this device keeps (103)
+### Asked of the logs this device keeps (105)
 
 | The app asks | What it is |
 |---|---|
@@ -109,7 +109,8 @@ The table has 304 names. 226 are ones the app asked a Pikibun server: 55 are now
 | `GET /api/workspaces/:workspace/auto-mode` | Whether Auto chooses each message's model in a workspace: an extension of its log, which the session's host answers by choosing among its own models |
 | `GET, PUT /api/workspaces/:workspace/auto-mode/models` | The models a member lets Auto choose for their own messages in a workspace, a setting in their log |
 | `GET /api/workspaces/:workspace/export` | A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list |
-| `PATCH /api/connectors/:host` | Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with |
+| `PATCH /api/connectors/:host` | Renaming or describing one of the person's hosts: settings in their log that name the device, shown instead of the name it was enrolled with, and say what it is for |
+| `PUT, DELETE /api/workspaces/:workspace/connectors/:host/description` | An owner's or admin's word on what a workspace says a host is for: accepting its owner's description, replacing it, or neither, a setting in the workspace's log ([host descriptions](host-descriptions.md)) (new) |
 
 ### Asked of a host (120)
 

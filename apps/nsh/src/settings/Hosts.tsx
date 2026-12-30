@@ -1,5 +1,6 @@
 import { signal, Text, untracked, View, type JSX } from "nsh";
 import type { ConnectorInfo } from "../../../../packages/shared/src/connector";
+import { hostDescriptionLimit } from "../../../../packages/shared/src/host-descriptions";
 import type { TrustedHostsResponse } from "../../../../packages/shared/src/trusted-hosts";
 import { modelKey, segment, type MeshHost, type MeshOfferState } from "../shared";
 import { useAppData } from "../lib/app-data";
@@ -83,6 +84,9 @@ function SharedMachine(props: { host: SharedHost; openSession: (id: string) => v
       <View style={{ gap: 10 }}>
         {props.back}
         <MachineTitle connector={connector()} />
+        <Each of={props.host.described} key={item => item.workspace}>
+          {item => <Small testID={`shared-host-description-${item().workspace}`}>{props.host.described.length > 1 ? `${item().name}: ${item().text}` : item().text}</Small>}
+        </Each>
         <Small testID="shared-host-whose">{`${connector().ownerName} runs it, and only ${connector().ownerName} changes its settings. It is shared with ${props.host.workspaces.join(", ")}.`}</Small>
       </View>
       <MachineWork connector={connector()} openSession={props.openSession} />
@@ -188,6 +192,21 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
   const renaming = signal(false);
   const newName = signal("");
   const owner = () => connector().role !== "admin";
+  const describeAction = createAction();
+  const describing = signal(false);
+  const newDescription = signal("");
+  const description = () => Object.values((connector() as Partial<MeshHost>).mesh?.descriptions ?? {}).find(item => item.owners !== undefined)?.owners ?? "";
+  const openDescribe = () => { describeAction.clear(); newDescription.set(description()); describing.set(true); };
+  async function describe() {
+    const next = newDescription().trim();
+    if (describeAction.busy() || !owner()) return;
+    if (next === description()) { describing.set(false); return; }
+    const saved = await describeAction.run(async () => {
+      await session().api(`/api/connectors/${segment(connector().id)}`, { method: "PATCH", body: { description: next || null } });
+      props.refresh();
+    }, next ? "Description saved. A workspace where you aren't an owner or admin uses it once one of them accepts it." : "Description removed");
+    if (saved) describing.set(false);
+  }
   const openRename = () => { renameAction.clear(); newName.set(connector().name); renaming.set(true); };
   async function rename() {
     const next = newName().trim();
@@ -259,6 +278,11 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
                 <Button small variant="outline" icon="pencil" label="Rename" testID="host-rename" disabled={renameAction.busy()} onPress={openRename} />
               </If>
             </>} />
+            <Row title="Description" hintTestID="host-description" hint={description() || "None: say what this host is for, so that people and agents choose it well"} trailing={
+              <If when={owner() && !connector().revokedAt}>
+                <Button small variant="outline" icon="pencil" label={description() ? "Edit" : "Add"} testID="host-describe" disabled={describeAction.busy()} onPress={openDescribe} />
+              </If>} />
+            <If when={!describing() && describeAction.notice()}><CardBody><Feedback notice={describeAction.notice()} /></CardBody></If>
             <If when={!renaming() && renameAction.notice()}><CardBody><Feedback notice={renameAction.notice()} /></CardBody></If>
             <Row title="Owner" trailing={connector().ownerName} />
             <Row title="Connector" hint={connector().version ? undefined : "Connectors from 0.23 and older don't report it. Update with npx pikibun@latest connect"}
@@ -335,6 +359,17 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
           <TextField testID="host-rename-name" value={newName()} onChange={value => newName.set(value)} maxLength={120} autoFocus onSubmit={() => void rename()} />
         </Field>
         <Feedback error={renameAction.error()} />
+      </FormSheet>
+      <FormSheet open={describing()} title="Describe host" onClose={() => { if (!describeAction.busy()) describing.set(false); }} testID="describe-host-sheet"
+        footer={<>
+          <Button label="Cancel" disabled={describeAction.busy()} onPress={() => describing.set(false)} />
+          <Button testID="host-describe-save" variant="primary" label={describeAction.busy() ? "Saving…" : "Save"} disabled={describeAction.busy()} onPress={() => void describe()} />
+        </>}>
+        <Field label="Description" hint="Members of your workspaces can see it. A workspace's agents read it once an owner or admin there accepts it, or at once where you are one">
+          <TextField testID="host-describe-text" value={newDescription()} onChange={value => newDescription.set(value)} maxLength={hostDescriptionLimit} multiline autoFocus
+            placeholder="Such as: Linux build machine with a GPU. Use it for training and long test runs" />
+        </Field>
+        <Feedback error={describeAction.error()} />
       </FormSheet>
       <FormSheet open={reconnecting()} title={`Reconnect ${connector().name}`} onClose={() => reconnecting.set(false)}
         footer={<Button label="Done" onPress={() => { props.refresh(); reconnecting.set(false); }} />}>
