@@ -197,7 +197,7 @@ pause() { sleep "$1" & wait $!; }
 once() {
   read_config
   prerequisites
-  response=$(mktemp -t pikibun-mac-runner)
+  response=$(mktemp "${TMPDIR:-/tmp}/pikibun-mac-runner.XXXXXX")
   trap finish EXIT
   trap 'exit 1' TERM INT HUP
   stale
@@ -218,7 +218,7 @@ once() {
   github POST "/repos/$repository/actions/runners/generate-jitconfig" "$body" \
     || die "Couldn't register a just-in-time runner ($status): $(jq -r '.message? // empty' "$response")."
   runner_id=$(jq -r .runner.id "$response")
-  jit=$(mktemp -d -t pikibun-jit)
+  jit=$(mktemp -d "${TMPDIR:-/tmp}/pikibun-jit.XXXXXX")
   chmod 700 "$jit"
   (umask 077 && jq -r .encoded_jit_config "$response" > "$jit/config")
   : > "$response"
@@ -274,7 +274,7 @@ once() {
 
 loop() {
   local child='' delay=60
-  trap '[ -n "$child" ] && kill -TERM "$child" 2> /dev/null; [ -n "$child" ] && wait "$child"; exit 0' TERM INT HUP
+  trap 'if [ -n "$child" ]; then kill -TERM "$child" 2> /dev/null || true; wait "$child" || true; fi; exit 0' TERM INT HUP
   while true; do
     "$BASH" "$0" once &
     child=$!
@@ -296,7 +296,7 @@ case "${1:-loop}" in
   check)
     read_config
     prerequisites
-    response=$(mktemp -t pikibun-mac-runner)
+    response=$(mktemp "${TMPDIR:-/tmp}/pikibun-mac-runner.XXXXXX")
     trap 'rm -f "$response"' EXIT
     github GET "/repos/$repository/actions/runners?per_page=1" || die "The credential can't list $repository's runners ($status)."
     log "Configuration, tools, image $image and the credential are in order."

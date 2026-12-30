@@ -1,0 +1,19 @@
+# ~/.config/pikibun-mac-runner/config, mode 600: what scripts/mac-runner/runner-loop.sh reads (docs/design/ci-tests.md).
+# A GitHub App installed on the repository only, with the repository permission Administration: read and write.
+APP_ID=
+APP_KEY=~/.config/pikibun-mac-runner/app.pem
+# Or, instead of the App, a fine-grained token for the repository only, with Administration: read and write.
+# TOKEN_FILE=~/.config/pikibun-mac-runner/token
+REPOSITORY=OpenCara/pikibun
+LABEL=pikibun-mbp
+IMAGE=pikibun-ci
+RUNNER_GROUP_ID=1
+# softnet: the VM reaches the internet and the host's gateway address, not the local network. nat: tart's default.
+NETWORK=softnet
+SOFTNET_ALLOW=
+SOFTNET_BLOCK=
+CPU=4
+MEMORY_MB=8192
+BOOT_MINUTES=10
+IDLE_HOURS=6
+JOB_HOURS=3
