@@ -180,6 +180,40 @@ in the old log that it continues as that one, and tells the hosts that are up.
 - **The old log is kept**, and still synced: nothing stops a member who hasn't heard from signing in it, and what
   they sign there changes nothing in the successor.
 
+## Following a person
+
+A person whose log was [handed over](mesh-log.md#handing-a-persons-log-over) keeps their ID, and hosts read them
+through their chain of logs ([the design](mesh-person-successor.md#following-a-person)). Nothing in this section runs
+for a person who never handed over: their chain is their one log, and its state is used as it was.
+
+- **One answer, from the store.** `LogStore.user(person)` follows the chain and answers with its current log's
+  devices and settings, and the removals of every log of it added up (`followPerson` and `chainState` in
+  `user-log.ts`); `LogStore.chain(person)` says how far it goes, and `LogStore.userLog(log)` is one log by itself.
+  So whose a key is (`mesh-holders.ts`), who reads a workspace's log, which device is the host's own person's, the
+  private preferences that go between those, which hosts are dialled, what a relay is told to let through
+  (`relay-vouch.ts`), and what a workspace's judgement vouches for all follow the chain, by asking the store as they
+  did. Two successors stop the chain with no current log, and so does a successor whose rules this host doesn't know.
+- **Fetching a successor from the peer that told.** A host that pulls a person's log pulls the rest of their chain
+  from the same peer in the same pull, before the logs after it in the list: a successor it doesn't keep, and one it
+  keeps, which may hold devices enrolled since (an unchanged log costs a digest). So the workspace's operations
+  signed through the successor count as they arrive. It accepts a log it doesn't keep when it is told of it, where a
+  person's chain waits for it. What it still lacks after a pull it fetches from the hosts of the workspaces it
+  shares with that person, and from the devices any log of the chain still lists with an address; its own person's
+  sync dials only those while their chain waits, never another member's host as its own. A sync pulls each member's chain, not only the log named by their
+  ID. A refusal that names the removal behind it looks for that removal in every log of the chain.
+- **Signing in the current log.** A host's own operations about its person (an address, a setting, an enrolment, a
+  removal) go into its person's current log (`me().log`), and it tells the hosts both the person's ID and that log.
+- **Accepting a listing.** Where a host finds itself listed in its person's current log and not yet accepted
+  (rules 2: [awaiting](mesh-log.md#rules-2-of-a-persons-log)), it signs its address there, or `accept` with no
+  address, when it next publishes its address, confirms, or syncs. An app or a browser signs `accept`. A code
+  enrolment, a recovery and a restored backup do it right after the enrolment. A device awaiting reads no workspace,
+  so a sync that accepted waits, for at most five seconds a peer, until the person's own hosts hold the acceptance,
+  and then pulls from them again.
+- **A host offline during a hand-over** judges the person by the old log as it had it, then, at its next sync with a
+  host of its person (listed in its copy of the old log), fetches the removals, the successor and what was signed
+  through it, accepts, and pulls the workspaces again. A test has a host go offline, its person hand over from
+  another, the other member's host follow at once, and the offline one follow, accept and be its person's again.
+
 ## Moving a workspace from a Pikibun server
 
 `pikibun mesh import FILE` founds a workspace from the file a Pikibun server's export writes

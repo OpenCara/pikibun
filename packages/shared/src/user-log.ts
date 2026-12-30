@@ -435,6 +435,101 @@ export function vouchFor(state: UserLogState | undefined, device: string, log: s
   return removed ? { kept: removed[log] ?? [], ...(state.removedBrowsers.includes(device) ? { browser: true } : {}) } : "unknown";
 }
 
+export interface ChainedLog {
+  log: string;
+  first: string;
+  founding: UserFounding;
+  state?: UserLogState;
+}
+
+export interface PersonChain {
+  person: string;
+  logs: string[];
+  current?: string;
+  contested?: string[];
+  missing?: string[];
+  unknown?: string[];
+}
+
+export interface FollowedPerson {
+  chain: PersonChain;
+  state: UserLogState;
+}
+
+function foundingPredecessor(founding: UserFounding): string | undefined {
+  const log = record(founding.predecessor)?.log;
+  return typeof log === "string" ? log : undefined;
+}
+
+export async function followPerson(person: string, read: (log: string) => Promise<ChainedLog | null | undefined>): Promise<FollowedPerson | undefined> {
+  const start = await read(person);
+  if (!start?.state) return undefined;
+  const logs: string[] = [];
+  const states: UserLogState[] = [];
+  let at: ChainedLog & { state: UserLogState } = start as ChainedLog & { state: UserLogState };
+  for (;;) {
+    logs.push(at.state.log);
+    states.push(at.state);
+    const named = (at.state.successors ?? []).filter(log => !logs.includes(log));
+    const found: ChainedLog[] = [];
+    const missing: string[] = [];
+    for (const log of named) {
+      const next = await read(log);
+      if (next === null) continue;
+      if (!next) { missing.push(log); continue; }
+      if (foundingPredecessor(next.founding) !== at.state.log) continue;
+      if (next.state && !at.state.recovery && !next.founding.devices?.some(device => device.key === at.first)) continue;
+      found.push(next);
+    }
+    const chain: PersonChain = { person, logs: [...logs] };
+    if (missing.length) chain.missing = missing.sort();
+    else if (found.length > 1) chain.contested = found.map(item => item.log).sort();
+    else if (found.length === 1 && !found[0]!.state) chain.unknown = [found[0]!.log];
+    else if (found.length === 0) chain.current = at.state.log;
+    if (found.length !== 1 || missing.length || !found[0]!.state) return { chain, state: chainState(chain, states) };
+    at = found[0] as ChainedLog & { state: UserLogState };
+  }
+}
+
+export function chainState(chain: PersonChain, states: readonly UserLogState[]): UserLogState {
+  const last = states.at(-1)!;
+  if (states.length === 1 && chain.current) return last;
+  const current = chain.current ? last : undefined;
+  const devices = current?.devices ?? [];
+  const listed = new Set(devices.map(device => device.key));
+  const kept = new Map<string, Map<string, Set<string>>>();
+  for (const state of states) {
+    for (const [key, logs] of Object.entries(state.removed)) {
+      if (listed.has(key)) continue;
+      const all = kept.get(key) ?? new Map<string, Set<string>>();
+      for (const [log, heads] of Object.entries(logs)) {
+        const named = all.get(log) ?? new Set<string>();
+        for (const head of heads) named.add(head);
+        all.set(log, named);
+      }
+      kept.set(key, all);
+    }
+  }
+  const browser = (key: string): boolean => {
+    for (const state of [...states].reverse()) {
+      const device = [...state.devices, ...state.awaiting ?? []].find(item => item.key === key);
+      if (device) return device.kind === "browser";
+      if (state.removed[key]) return state.removedBrowsers.includes(key);
+    }
+    return false;
+  };
+  const sorted = <T>(entries: [string, T][]) => entries.sort(([left], [right]) => (left < right ? -1 : 1));
+  const removed = Object.fromEntries(sorted([...kept]).map(([key, logs]) => [key, Object.fromEntries(sorted([...logs]).map(([log, heads]) => [log, [...heads].sort()]))]));
+  return {
+    ...last,
+    devices,
+    ...(last.awaiting ? { awaiting: current ? last.awaiting : [] } : {}),
+    leaving: current ? last.leaving : [],
+    removed,
+    removedBrowsers: Object.keys(removed).filter(browser).sort(),
+  };
+}
+
 export function vouching(people: (person: string) => UserLogState | undefined, log: string): Vouching {
   return (person, device) => vouchFor(people(person), device, log);
 }

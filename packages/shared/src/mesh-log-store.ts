@@ -3,7 +3,8 @@ import { logDigest, logKinds, type LogKindName, type LogSummary } from "./mesh.j
 import type { DeviceSigner } from "./mesh-keys.js";
 import { logLimits, LogTooLarge, OPERATION_ID, operationId, parseOperation, signOperation, verifyOperation, type LogEntry, type LogKind, type LogOperation } from "./mesh-log.js";
 import type { LogStorage } from "./mesh-storage.js";
-import { judgeUser, userLog, vouching, type UserAction, type UserLogState } from "./user-log.js";
+import { followPerson, judgeUser, userLog, vouching, type ChainedLog, type FollowedPerson, type PersonChain, type UserAction, type UserFounding, type UserLogState } from "./user-log.js";
+import { UnknownRules } from "./log-rules.js";
 import { judgeWorkspace, workspaceLog, type WorkspaceAction, type WorkspaceLogState } from "./workspace-log.js";
 
 export type AnyAction = UserAction | WorkspaceAction;
@@ -56,6 +57,7 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 export class LogStore {
   readonly #held = new Map<string, Held>();
   readonly #pending = new Map<string, Map<string, AnyEntry>>();
+  readonly #people = new Map<string, { version: number; followed: Promise<FollowedPerson | undefined> }>();
   #version = 0;
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -136,7 +138,44 @@ export class LogStore {
 
   async kind(log: string): Promise<LogKindName | undefined> { return (await this.#load(log))?.kind; }
 
-  async user(log: string): Promise<UserLogState | undefined> { return (await this.#judged(log))?.judged.user; }
+  async userLog(log: string): Promise<UserLogState | undefined> { return (await this.#judged(log))?.judged.user; }
+
+  async #chained(log: string): Promise<ChainedLog | null | undefined> {
+    const held = await this.#load(log);
+    const founding = held?.entries.get(log);
+    if (!held || !founding) return undefined;
+    if (held.kind !== "user") return null;
+    let state: UserLogState | undefined;
+    try { state = await this.userLog(log); } catch (error) { if (!(error instanceof UnknownRules)) throw error; }
+    return { log, first: founding.operation.device, founding: founding.operation.action as UserFounding, ...(state ? { state } : {}) };
+  }
+
+  async #followed(person: string): Promise<FollowedPerson | undefined> {
+    const cached = this.#people.get(person);
+    if (cached) {
+      let failed = false;
+      const known = await cached.followed.catch(() => { failed = true; return undefined; });
+      const chain = known?.chain;
+      for (const log of chain ? [...chain.logs, ...chain.missing ?? [], ...chain.contested ?? [], ...chain.unknown ?? []] : [person]) await this.#load(log);
+      if (!failed && this.#people.get(person) === cached && cached.version === this.#version) return known;
+    }
+    const current = this.#people.get(person);
+    if (current && current !== cached && current.version === this.#version) return current.followed;
+    const version = this.#version;
+    const followed = (async () => {
+      if ((await this.#load(person))?.kind !== "user") return undefined;
+      await this.userLog(person);
+      return followPerson(person, log => this.#chained(log));
+    })();
+    if (this.#people.size > 4096) this.#people.clear();
+    this.#people.set(person, { version, followed });
+    followed.catch(() => { if (this.#people.get(person)?.followed === followed) this.#people.delete(person); });
+    return followed;
+  }
+
+  async chain(person: string): Promise<PersonChain | undefined> { return (await this.#followed(person))?.chain; }
+
+  async user(person: string): Promise<UserLogState | undefined> { return (await this.#followed(person))?.state; }
 
   async workspace(log: string): Promise<WorkspaceLogState | undefined> { return (await this.#judged(log))?.judged.workspace; }
 
@@ -275,9 +314,12 @@ export class LogStore {
     for (const id of waiting) for (const parent of candidates.get(id)?.operation.seen ?? []) if (!candidates.has(parent)) missing.add(parent);
     const people: string[] = [];
     if (kind === "workspace") {
-      for (const actor of new Set([...candidates.values()].flatMap(entry => entry.operation.actor ?? []))) if (!await this.kind(actor)) people.push(actor);
+      for (const actor of new Set([...candidates.values()].flatMap(entry => entry.operation.actor ?? []))) {
+        if (!await this.kind(actor)) people.push(actor);
+        else people.push(...(await this.chain(actor).catch(() => undefined))?.missing ?? []);
+      }
     }
-    return { added: ordered, refused, waiting: park(waiting), missing: [...missing].sort(), people: people.sort() };
+    return { added: ordered, refused, waiting: park(waiting), missing: [...missing].sort(), people: [...new Set(people)].sort() };
   }
 
   async sign<A extends AnyAction>(signer: DeviceSigner, kind: LogKindName, target: { log?: string; actor?: string }, action: A): Promise<LogEntry<A>> {

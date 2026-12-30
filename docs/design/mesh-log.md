@@ -332,11 +332,16 @@ The owner's decision of 2026-12-30 (#757), on [the design](mesh-person-successor
   through the old log.
 - **A device is in the successor once it countersigns its listing** there, by `accept` or any other operation that
   counts (#716, the first rule of rules 2).
+- **Whose a key is follows the chain.** The current log answers as a person's log does; every log before it answers
+  only through its removals, and the answers add up ([which keys are the person's](mesh-person-successor.md#which-keys-are-the-persons)).
+- **Two successors freeze the person** (the owner's decision of 2026-12-30): hosts follow neither, what the person
+  signed up to the hand-over stands through the old log's removals, and nothing signed through either successor
+  counts ([two successors](mesh-person-successor.md#two-successors)).
 
 Built in parts: the rules and the founding of a successor (part 1), then hosts and apps following a person's chain
-(part 2), then the hand-over itself, `pikibun mesh renew` and the app's action, and founding people with rules 2
-(part 3, a rollout like #770's). [The design's "Building it"](mesh-person-successor.md#building-it) says which are
-built.
+(part 2, [the hosts' side](mesh-hosts.md#following-a-person)), then the hand-over itself, `pikibun mesh renew` and
+the app's action, and founding people with rules 2 (part 3, a rollout like #770's).
+[The design's "Building it"](mesh-person-successor.md#building-it) says which are built: parts 1 and 2 are.
 
 ## Rules 2 of a person's log
 
@@ -351,8 +356,8 @@ three rules to rules 1 and change nothing else:
   any listed key, a browser's too, may sign and which changes nothing else. An operation is signed by its device
   under `pikibun log v1` and names its log, so a key's first operation there is its signature of the log's ID, and
   [can't be carried into another log](mesh-networks.md#how-it-is-kept): the countersignature #716 asked for, with no
-  signing domain of its own. A code enrolment, a recovery and a restored backup sign it right after the enrolment
-  (part 2).
+  signing domain of its own. A code enrolment, a recovery and a restored backup sign it right after the enrolment,
+  and a carried host signs its address there ([accepting a listing](mesh-hosts.md#following-a-person)).
 - **A founding may name a predecessor**: `predecessor`, the old log's ID and its open ends, as a workspace's
   successor names them. Such a founding names a `recovery` key, and in place of `device` lists `devices`, the
   devices carried over (`key`, `kind`, `name`, and `until` for a browser), at most 256, its own signer among them as
@@ -403,7 +408,6 @@ settling the same in any order and listing under `devices` only keys that signed
   person is in, so an offer kept there would be known in the others (the owner's decision).
 - **A person's claims** were left to later here and are built since: a GitHub login is a setting of the person's
   log that a public gist of that account confirms ([claims](mesh-claims.md)).
-- **Following a person's successor and handing a log over**, parts 2 and 3 of
-  [handing a person's log over](#handing-a-persons-log-over): the rules know successors, and nothing yet reads a
-  chain or signs a hand-over.
+- **Handing a log over**, part 3 of [handing a person's log over](#handing-a-persons-log-over): the rules know
+  successors and hosts follow a person's chain, and nothing yet signs a hand-over.
 - **The hosts' side** is in [How a host keeps and syncs the logs](mesh-hosts.md).

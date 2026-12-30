@@ -254,8 +254,8 @@ someone's device that their own devices didn't approve would hand over the ident
   at once, since a removed member's listing counts for nothing. [Rules 2](mesh-log.md#rules-2-of-a-persons-log) of
   a person's log close it: the enrolled device countersigns its listing (#716). That covers people founded with rules
   2, which is a later release's step, and people who move to rules 2 by
-  [handing their log over](mesh-log.md#handing-a-persons-log-over) (#757), once hosts follow a person's successor
-  and the hand-over is offered (its parts 2 and 3).
+  [handing their log over](mesh-log.md#handing-a-persons-log-over) (#757), once the hand-over is offered (its part
+  3: hosts follow a person's successor since part 2).
 
 ## Not built
 

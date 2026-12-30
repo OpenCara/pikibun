@@ -1,9 +1,11 @@
 # A successor for a person's log
 
-Status: decided (#757, the owner's [decision of 2026-12-30](#decisions)), and built in parts: part 1, the rules
-([Building it](#building-it)), is built; following a person's chain and the hand-over are not yet. #716 is built with
-it: its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log). The rules as built are summed up in
-[the logs' note](mesh-log.md#handing-a-persons-log-over).
+Status: decided (#757, the owner's [decisions of 2026-12-30](#decisions), decision 2 among them), and built in
+parts ([Building it](#building-it)): part 1, the rules, and part 2, following a person's chain, are built; the
+hand-over itself (part 3) is not yet, so nobody hands over and nothing anyone sees has changed. #716 is built with it:
+its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log). The rules as built are summed up in
+[the logs' note](mesh-log.md#handing-a-persons-log-over), and how hosts follow a chain in
+[the hosts' note](mesh-hosts.md#following-a-person).
 
 A workspace moves to newer rules, or starts again shorter, by being
 [handed to a successor](mesh-log.md#handing-a-workspace-over). A person's log can't be
@@ -33,7 +35,7 @@ person's log, the first rules a successor moves to, change.
 5. **A listed key is one of the person's devices only once it has signed in that log.** That is #716's
    countersignature, as an operation: a carried device signs `accept` (a host signs its address), and so does every
    device enrolled under rules 2, by a code or by the recovery code.
-6. **Two successors freeze the person** (to be decided again: [decision 2](#decisions)). Only the top key used twice
+6. **Two successors freeze the person** ([decision 2](#decisions)). Only the top key used twice
    makes them, as when someone else has a copy of the recovery code. Hosts then follow neither: what the person
    signed up to the hand-over stands, what they signed after it through either successor is dropped, and nothing
    new counts. A thief gets no way to act as them, and the person starts again as a new identity.
@@ -407,24 +409,26 @@ and other members' hosts follow the person to the new log; nobody but the person
 versions stay readable, and hosts and apps that don't know the new rules misjudge nothing
 ([rollout](#rollout)). Founding new people with rules 2 stays a rollout decision, as #770 was for workspaces.
 
-That decision doesn't speak to the second question below, which stays with the owner. Part 1 doesn't depend on it:
-the rules list every successor the top named, as a workspace's do, and what two of them mean is the chain's to say,
-in part 2.
+That decision didn't speak to the second question below, which went back to the owner, and which the owner decided
+again the same day, as freezing. Part 1 didn't depend on it: the rules list every successor the top named, as a
+workspace's do, and what two of them mean is the chain's to say, which part 2 builds as decided.
 
-The owner decided the note's five questions on 2026-12-22, each as it proposed. The second is back with them, since it
-was decided on an explanation that left out its main cost:
+The owner decided the note's five questions on 2026-12-22, each as it proposed. The second came back to them, since it
+had been decided on an explanation that left out its main cost, and on 2026-12-30 they decided it again, the same way:
 
 1. **The person's ID stays** the ID of their first log, for good, and nothing is signed in any workspace's log. No
    workspace follows a person to a new ID, which would need each workspace handed over.
-2. **Reopened: two successors freeze the person** ([two successors](#two-successors)). The owner chose freezing on an
-   explanation that said the person's past stands. That holds only for what they signed up to the hand-over: what
-   they signed after it, through their successor, is dropped with whatever stood on it (found in review on #854).
-   So whoever holds an old recovery code, from a backup made before the hand-over say, can at any later time drop
-   what the person did since and freeze them for good. The person then starts again as a new identity, invited
-   again, and loses their places: an owner is appointed again below whoever appoints them, and a workspace whose
-   first owner they were carries on below an empty first place, as for a founder whose key is lost. Against it:
-   following both keeps that work, but lets whoever holds an old code act as the person for good; letting each
-   workspace choose needs new workspace rules.
+2. **Two successors freeze the person** ([two successors](#two-successors)), decided again on 2026-12-30 (option A).
+   Hosts follow neither successor: what the person signed up to the hand-over stands, through the old log's
+   removals; what they signed after it, through either successor, is dropped, with whatever stood on it; and nothing
+   new counts. The owner first chose freezing on an explanation that said the person's past stands, which holds only
+   for what they signed up to the hand-over (found in review on #854), and chose it again knowing its cost: whoever
+   holds an old recovery code, from a backup made before the hand-over say, can at any later time drop what the
+   person did since and freeze them for good. The person then starts again as a new identity, invited again, and
+   loses their places: an owner is appointed again below whoever appoints them, and a workspace whose first owner
+   they were carries on below an empty first place, as for a founder whose key is lost. Following both (B), which
+   keeps that work but lets whoever holds an old code act as the person for good, and letting each workspace choose
+   (C), which needs new workspace rules, are rejected for now; C could come later, as workspace rules on top of this.
 3. **A lost recovery code means no hand-over.** The oldest device hands over only a log that names no recovery key:
    otherwise a stolen oldest device could take the identity from the code.
 4. **#716 is an `accept` operation** ([rules 2](#rules-2-of-a-persons-log)), not a countersignature field in `enrol`.
@@ -447,14 +451,42 @@ In this order, each its own pull request:
    `succeed` and a founding's `predecessor` and `devices`; `judgeUser` with `awaiting` and the successors the top
    named, under either version), with `tests/user-log.test.ts` (a case for each rule, and random logs whose devices
    accept or never do) and `apps/nsh-mesh/src/random-logs.ts`.
-2. **Following a person**: the chain and its answers in one place (`LogStore` in
-   `packages/shared/src/mesh-log-store.ts`, and `vouching` in `user-log.ts`), used by `mesh-holders.ts`, `mesh-logs.ts`
-   (`#readersOf`, `#own`, `me()`, fetching successors, and the enrolment and recovery signing `accept`),
-   `mesh-preferences.ts` and `apps/runner/src/mesh/relay-vouch.ts`. Tests: random workspaces whose members hand over
-   partway, judged the same in any order of arrival of every log's operations, and, once every carried device has
-   accepted, the same as if each such member had kept one log holding the same devices and removals;
-   `tests/device-holders.test.ts`; `tests/mesh-logs.test.ts` with a host that was offline during a hand-over. Then
-   release A.
+2. **Following a person**, **built**, as [the hosts' note](mesh-hosts.md#following-a-person) has it. The chain and
+   its answers are in one place: `followPerson` and `chainState` in `user-log.ts` read the chain and add up its
+   logs' answers into one state, which `vouching` reads as before, and `LogStore.user(person)` answers with it, so
+   that `mesh-holders.ts`, `mesh-logs.ts` (`#readersOf`, `#own`, `me()`), the private preferences (which go between
+   the devices `me()` lists, so `mesh-preferences.ts` itself didn't change) and `relay-vouch.ts` follow the chain by
+   asking the store as they did. `LogStore.userLog(log)` is one log by itself, and `LogStore.chain(person)` the
+   chain. Details settled in building it:
+   - a successor whose rules this host doesn't know stops the chain with no current log (`unknown`), as one it
+     doesn't hold does (`missing`), rather than being taken for none;
+   - for a key, the answers of the logs before the current one are their removals only, added up per workspace;
+     a key the current log lists is answered by it alone, and whether a removed key is a browser's is what the
+     newest log that lists or removed it says;
+   - a host pulls a successor from the peer it pulls the old log from, in the same pull and before the logs after
+     it, and a sync pulls every member's chain;
+   - a host signs its address, or `accept`, where it finds itself awaiting in its current log: when it publishes
+     its address, confirms, syncs, or is enrolled by a code, by the recovery code or by a backup. A device awaiting
+     reads no workspace, so a sync that accepted waits (five seconds at most a peer) until its own hosts hold the
+     acceptance and pulls from them again;
+   - a backup still names its person's first log and checks the code against it, so one made after a hand-over
+     doesn't restore yet: part 3 changes backups ([what it doesn't protect against](mesh-backup.md#what-it-doesnt-protect-against)).
+
+   Tests: `tests/person-chain.test.ts` has a case for each rule of the chain (one log as before, rules 1 and 2,
+   only the top, only a log naming the old one, a log the host lacks or one of rules it doesn't know, a chain of
+   three, two successors freezing),
+   and random workspaces whose members hand over partway, some frozen by a second successor and some with a device
+   the old code enrolled after the hand-over, judged the same in any order of arrival of every log's operations,
+   the same as if each such member had removed, with what the hand-over kept, the devices that haven't accepted (or
+   every device where frozen), and, once every carried device has accepted, the same as if each had kept one log
+   holding the same devices (`PERSON_CHAIN_SEEDS`, 150 by default; 3,000 passed once).
+   `tests/device-holders.test.ts` has every resolver, the readers of a workspace and relay vouching follow a member
+   who handed over; `tests/mesh-logs.test.ts` has hosts follow a hand-over, one of them offline during it, and a
+   code enrolment and a recovery into the rules-2 successor accepting right after. The random logs of the native
+   check (`apps/nsh-mesh/src/random-logs.ts`) still build rules-1 people with no successor: that check compares
+   what Native Shell's engine computes with Node.js's, so a change to it is checked only by a run of that engine
+   (`pnpm test:mesh-native`), which part 2 had none of; a chain adds no rule for it to compare, being read by the
+   store from logs the rules judged. Then release A.
 3. **The hand-over**: `pikibun mesh renew`, the app's row and its messages (`apps/nsh/src/lib/auth.ts`), and founding
    with rules 2. Tests between hosts and an app: a hand-over, a device that waits, one left out, two successors, and
    an old code that can only freeze. Then release B, once release A is in the field.
