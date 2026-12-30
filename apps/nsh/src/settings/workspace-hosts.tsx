@@ -4,6 +4,7 @@ import { segment, type ConnectorInfo, type MeshHost, type Workspace } from "../s
 import { createConnections } from "../hosts";
 import { session } from "../lib/auth";
 import { createAction } from "../lib/resource";
+import { connectorVersionLine, connectorVersionShown, newestConnector } from "../lib/connector-version";
 import { Field, TextField } from "../form";
 import { Badge, Button, CardBody, Feedback, FormSheet, Note, ResourceState, Row, Section, Small } from "../ui";
 
@@ -15,6 +16,8 @@ export function WorkspaceHosts(props: { workspace: Workspace; admin: boolean }) 
   const text = signal("");
   const said = (host: ConnectorInfo): HostDescription => (host as Partial<MeshHost>).mesh?.descriptions?.[props.workspace.id] ?? {};
   const path = (host: ConnectorInfo) => `${base()}/${segment(host.id)}/description`;
+  const newest = () => newestConnector();
+  const version = (host: ConnectorInfo) => connectorVersionShown(host, newest(), host.role === "owner" ? "own" : "member");
   const edit = (host: ConnectorInfo) => { action.clear(); text.set(said(host).text ?? said(host).owners ?? ""); editing.set(host); };
   const answer = (host: ConnectorInfo, body: { accept: string } | { text: string } | null, notice: string) => action.run(async () => {
     await session().api(path(host), body ? { method: "PUT", body } : { method: "DELETE" });
@@ -39,6 +42,7 @@ export function WorkspaceHosts(props: { workspace: Workspace; admin: boolean }) 
       <Note>What each host here is for, which this workspace's agents read when they choose where a session runs. A host's owner writes it on the host's page under Machines.</Note>
       <Note>An owner or admin accepts it for the workspace, or writes another in its place. Until then agents don't read it. An owner's or admin's own host needs no answer.</Note>
       <Note>Where the owner changes a description you accepted, the accepted one stays until you accept the new one.</Note>
+      <Note>Owners and admins also see which version of pikibun each host runs, where its connector tells them (older connectors don't, and show as unknown), and whether it is older than the newest release this app knows of.</Note>
     </View>}>
       <ResourceState inline loading={resource.loading() && !resource.data()} error={resource.error()} retry={resource.refresh}>
         <If when={resource.data()?.connectors.length} else={<CardBody><Small>No member has a host here yet</Small></CardBody>}>
@@ -47,6 +51,9 @@ export function WorkspaceHosts(props: { workspace: Workspace; admin: boolean }) 
               <>
                 <Row testID={`workspace-host-${host().id}`} title={host().name} hint={`${host().ownerName} · ${said(host()).text ?? "No description"}`} trailing={<>
                   <If when={said(host()).from === "workspace"}><Badge>Workspace's own</Badge></If>
+                  <If when={props.admin}>
+                    <Badge testID={`workspace-host-version-${host().id}`} tone={version(host()).behind ? "warning" : "neutral"}>{connectorVersionLine(host(), newest())}</Badge>
+                  </If>
                   <If when={props.admin}>
                     <Button small variant="outline" label={said(host()).text ? "Edit" : "Describe"} testID={`workspace-host-describe-${host().id}`} disabled={action.busy()} onPress={() => edit(host())} />
                   </If>

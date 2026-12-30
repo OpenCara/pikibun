@@ -23,7 +23,7 @@ import { listSessions } from "../packages/shared/src/mesh-asks.js";
 import { newBrowserKey } from "../packages/shared/src/mesh-keys.js";
 import { meshMap } from "../packages/client/src/mesh-map.js";
 import { sessionBranchName } from "../packages/shared/src/git-push.js";
-import { decodeMeshCode, type MeshModel } from "../packages/shared/src/mesh.js";
+import { decodeMeshCode, type MeshModel, type MeshRequest } from "../packages/shared/src/mesh.js";
 import { trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { meshRepositoryValue, repositorySettingKey } from "../packages/shared/src/mesh-workspace.js";
 import { memberTools } from "../packages/shared/src/mesh-sessions.js";
@@ -1082,6 +1082,38 @@ test("an app that restarts lists the sessions and shows the connection of the ho
   await phone.storage.keep.write("seen-hosts.json", kept!.replace(person, shared.device));
   const another = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 500 });
   assert.deepEqual((await another.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions, [], "and what another person's device kept isn't shown");
+});
+
+test("a workspace's hosts carry the connector version their listing names, asked for where the host takes the ask, and none from a host that refuses it", bounded, async t => {
+  const shared = await host(t, "Shared host");
+  const phone = await app(t, "Ana's phone");
+  await phone.client.enrol(await shared.logs.enrolCode());
+  const ws = await shared.logs.foundWorkspace("Team");
+  await until(async () => { await phone.client.sync(); return phone.client.hosts(ws); }, found => found.some(item => item.device === shared.device && item.address), "the phone knowing the host");
+
+  const endpoint = phone.client.endpoint;
+  const ask = endpoint.ask.bind(endpoint);
+  let old = false;
+  const asked: Extract<MeshRequest, { type: "sessions" }>[] = [];
+  t.mock.method(endpoint, "ask", (async (to, request, expected, options) => {
+    if (to.device !== shared.device || request.type !== "sessions") return ask(to, request, expected, options);
+    asked.push(request);
+    if (old && request.version) throw new MeshError(400, "That request isn't one this host knows");
+    return { type: "sessions", workspace: request.workspace, sessions: [], creates: false, models: [fauxModel], ...(request.version ? { version: "0.80.0" } : {}) };
+  }) as typeof endpoint.ask);
+
+  const row = async (door: MeshDoor) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === shared.device);
+  const door = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 2_000 });
+  assert.equal((await row(door))?.version, "0.80.0");
+  assert.equal(asked.at(-1)?.version, true);
+
+  old = true;
+  await phone.storage.keep.write("seen-hosts.json", "{}");
+  const before = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 2_000 });
+  const listed = await row(before);
+  assert.equal(listed?.mesh.state, "listed", "a host from before versions were asked for still lists its sessions");
+  assert.equal(listed?.version, undefined, "and names no version");
+  assert.ok(asked.some(request => request.version) && asked.at(-1)?.version === undefined, "once it refused the ask, the listing is asked without it");
 });
 
 test("what the door keeps is its person's alone: a change of person, or the app's word, forgets it in memory and on the device, and a file kept for another person or by an earlier app is dropped", bounded, async t => {

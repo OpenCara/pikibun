@@ -129,6 +129,7 @@ export interface HostSessions {
   models: MeshModel[];
   archived?: number;
   agents?: true;
+  version?: string;
   error?: { status: number; message: string };
 }
 

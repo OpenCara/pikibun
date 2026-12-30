@@ -41,9 +41,9 @@ export const atWork = (more: Record<string, unknown> = {}) => everything({
   ...more,
 });
 
-const studio = { ...host, id: "c1", name: "studio-mac", role: "owner", workspaceIds: ["w1", "w2"], connectedWorkspaceIds: ["w1", "w2"], mesh: { state: "listed", creates: true, link: { method: "direct", network: "lan", rttMs: 3 } } };
-const attic = { ...host, id: "c2", name: "attic-mini", role: "owner", online: false, workspaceIds: [], connectedWorkspaceIds: [], models: [{ provider: "openai", modelId: "gpt", name: "GPT" }] };
-const desk = { ...host, id: "c3", name: "desk", ownerId: "u2", ownerName: "Grace Hopper", workspaceIds: ["w1", "w2"], models: [{ provider: "qwen", modelId: "coder", name: "Qwen Coder" }] };
+export const studio = { ...host, id: "c1", name: "studio-mac", role: "owner", workspaceIds: ["w1", "w2"], connectedWorkspaceIds: ["w1", "w2"], mesh: { state: "listed", creates: true, link: { method: "direct", network: "lan", rttMs: 3 } } };
+export const attic = { ...host, id: "c2", name: "attic-mini", role: "owner", online: false, workspaceIds: [], connectedWorkspaceIds: [], models: [{ provider: "openai", modelId: "gpt", name: "GPT" }] };
+export const desk = { ...host, id: "c3", name: "desk", ownerId: "u2", ownerName: "Grace Hopper", workspaceIds: ["w1", "w2"], models: [{ provider: "qwen", modelId: "coder", name: "Qwen Coder" }] };
 export const machines = (more: Record<string, unknown> = {}) => everything({
   [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, room: true }, team] } },
   [`GET ${ORIGIN}/api/workspaces/w1/room`]: { body: { home: { device: "c1", name: "studio-mac", owner: "u1", yours: true }, posts: true, manages: true, choices: [] } },

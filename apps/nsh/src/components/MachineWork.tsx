@@ -40,6 +40,7 @@ export function createSharedHosts(): SharedHosts {
       for (const workspace of others(data.workspaces())) {
         for (const connector of told()[workspace.id]?.connectors ?? []) {
           const known = found.get(connector.id) ?? { connector, workspaces: [], described: [] };
+          if (!known.connector.version && connector.version) known.connector = { ...known.connector, version: connector.version };
           const text = (connector as Partial<MeshHost>).mesh?.descriptions?.[workspace.id]?.text;
           known.workspaces.push(workspace.name);
           if (text) known.described.push({ workspace: workspace.id, name: workspace.name, text });

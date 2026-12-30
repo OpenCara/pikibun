@@ -1,10 +1,11 @@
-import { computed, View } from "nsh";
+import { computed, effect, View } from "nsh";
 import type { ConnectorInfo } from "../../../packages/shared/src/connector";
 import { hardwareSummary } from "../../../packages/shared/src/hardware";
 import { meshLinkMethod, meshNetworkNames, irohRelayLink, relayName, type MeshLink, type MeshNetwork } from "../../../packages/shared/src/mesh-network";
 import { irohRelay, pikibunRelay, relayDescription } from "../../../packages/shared/src/mesh-relays";
 import type { PageRoute } from "./lib/page";
 import { FAKE_IP_RANGE, fakeIpReach } from "./lib/fake-ip";
+import { noteConnectorVersions } from "./lib/connector-version";
 import { createResource, type Resource } from "./lib/resource";
 import type { MeshHost } from "./shared";
 import type { Tone } from "./theme";
@@ -18,6 +19,7 @@ export function createConnections(path: () => string | null): Resource<{ connect
   const resource = createResource<{ connectors: ConnectorInfo[] }>(path, () => (asking() ? ASKING_MS : CONNECTIONS_MS),
     { kept: true, complete: value => !value.connectors.some(hostAsking) });
   asking = computed(() => Boolean(resource.data()?.connectors.some(hostAsking)));
+  effect(() => noteConnectorVersions((resource.data()?.connectors ?? []).map(connector => connector.version)));
   return resource;
 }
 

@@ -17,6 +17,7 @@ import { ownMcpRoute, remoteMcpRoutePrefix, remoteMcpSessionTools, remoteMcpTool
 import { backupDigest, HostBackups, HostParcels } from "./backups.js";
 import { IDENTITY_KEY } from "../../../../packages/shared/src/identity.js";
 import type { RunnerBinding, StartClone } from "../../../../packages/shared/src/types.js";
+import { validVersion } from "../../../../packages/shared/src/version.js";
 import { isPersonal, PERSONAL_BROWSER, PERSONAL_MOVE, personalAllows, personalState } from "../../../../packages/shared/src/mesh-personal.js";
 import {
   importedMember, meshLimits, parseMeshSessionPull,
@@ -2147,7 +2148,7 @@ export class MeshSessions {
     await this.review();
     await this.#enrolled(request.person, peer, asked);
     const asker = { person: request.person, device: peer, proven: () => asked.proven() };
-    if (request.type === "sessions") return this.#list(asker, request.workspace, asked, { active: request.active === true, agents: request.agents === true, times: request.times === true });
+    if (request.type === "sessions") return this.#list(asker, request.workspace, asked, { active: request.active === true, agents: request.agents === true, times: request.times === true, version: request.version === true });
     if (request.type === "session-create") return this.#start(asker, request);
     if (request.type === "session") return this.#act(asker, request, asked);
     return this.#watch(asker, request, asked);
@@ -2425,7 +2426,7 @@ export class MeshSessions {
     return refused ? stays(refused) : { ...whose, outcome: "given" };
   }
 
-  async #list(asker: Asker & { device: string }, named: string, asked: MeshAsked, wanted: { active: boolean; agents: boolean; times: boolean }): Promise<MeshResponse> {
+  async #list(asker: Asker & { device: string }, named: string, asked: MeshAsked, wanted: { active: boolean; agents: boolean; times: boolean; version: boolean }): Promise<MeshResponse> {
     const workspace = await this.#reached(named, asker.person, asker.device);
     if (!workspace?.state.roles[asker.person]) throw new MeshError(404, NO_WORKSPACE);
     const { sessions, archived } = await this.#hosted(workspace.id, wanted);
@@ -2433,7 +2434,7 @@ export class MeshSessions {
     this.#allow(asker, workspace.id, LISTED);
     this.#listings.listed(asked.connection, asker.device, workspace.id);
     return { type: "sessions", workspace: workspace.id, sessions, creates, models: creates ? await this.#modelsFor(asker.person, workspace) : [], ...(wanted.active ? { archived } : {}),
-      ...(wanted.agents ? { agents: true as const } : {}) };
+      ...(wanted.agents ? { agents: true as const } : {}), ...(wanted.version && this.#admin(workspace.state, asker.person) && validVersion(this.host?.version) ? { version: this.host!.version! } : {}) };
   }
 
   async #agentNamed(workspace: Followed, named: NamedAgent, model: { provider: string; modelId: string }): Promise<SessionAgent> {

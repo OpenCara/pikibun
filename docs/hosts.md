@@ -85,6 +85,12 @@ An agent reads it in a workspace once one of its owners or admins accepts it, or
 
 Sessions see descriptions when they list the hosts they may start other sessions on ([Working across sessions](sessions.md#working-across-sessions)), and with the `workspace` tool's `hosts` ([the design](design/host-descriptions.md)).
 
+## Which connector a host runs
+
+The app shows which `pikibun` release each of your hosts runs, under **Machines** and as **Connector** on the host's page, and says when it is older than the newest release the app knows of: the `pikibun` it comes with, the newest npm named when the app last checked (**Local hosts → Updates**), and the newest any host it lists runs. Update an older one with `npx pikibun@latest connect`, or let the app update the hosts it runs. A host that is offline, or whose connector is from 0.23 or older, shows it as unknown.
+
+A workspace's owners and admins see the same of every host in the workspace, on its **Network** page under **Hosts**, and on a shared host's page, so they can check which hosts run a release that knows something new, such as a new version of the workspace's rules, before they rely on it. A host tells them only from the connector release that follows 0.74.0; one from before shows as unknown, as does one that is offline. Other members aren't told. The CLI's `pikibun mesh hosts WORKSPACE` reads the logs this host keeps and asks no host, so it doesn't list versions: `pikibun --version` names this one's.
+
 ## Tokens for Git hosts
 
 In the app, **You → Accounts → Connected accounts → GitHub → Sign in with GitHub** shows a code to enter on GitHub; one of your hosts asks GitHub for it and keeps the token GitHub grants. On a host, or to use a token you made:
