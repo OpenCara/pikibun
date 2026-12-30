@@ -145,6 +145,10 @@ function Shell() {
     if (untracked(nav.routes).length > 1) nav.replace({ name: "session", id });
     else openSession(id);
   }
+  function sessionStarted(id: string, unsent: boolean) {
+    if (unsent) openFromPage(id);
+    else if (untracked(nav.routes).at(-1)?.name === "new") nav.pop();
+  }
   function openNext(item: YourTurn) {
     if (item.kind === "session") openFromPage(item.session.id);
     else if (item.kind === "mention") { nav.popToRoot(); openRoom(item.workspaceId); }
@@ -275,7 +279,7 @@ function Shell() {
         </BaseButton>
       }>
       <Each of={[homeKey()]} key={value => String(value)}>
-        {() => <NewSessionForm home workspaceId={untracked(homeWorkspace)} onStarted={openFromPage} go={go} />}
+        {() => <NewSessionForm home workspaceId={untracked(homeWorkspace)} onStarted={sessionStarted} openSession={openSession} go={go} />}
       </Each>
     </If>
   );
@@ -350,7 +354,7 @@ function Shell() {
             case "new":
               return (
                 <Page title={t("nav.new_session")} onBack={back}>
-                  <NewSessionForm workspaceId={route.workspaceId} onStarted={openFromPage} go={go} />
+                  <NewSessionForm workspaceId={route.workspaceId} onStarted={sessionStarted} openSession={openFromPage} go={go} />
                 </Page>
               );
             case "place": {

@@ -278,6 +278,9 @@ describe("on a phone", () => {
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions`).visibility).toBeUndefined();
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`).content).toBe("Add a dark mode");
+    await app.waitUntil(() => !app.shows("id:new-message"));
+    await app.waitFor("id:session-row-s1");
+    expect(app.requests().some(item => item.url.startsWith(`${ORIGIN}/api/sessions/s3/view`))).toBe(false);
   });
 });
 
@@ -334,7 +337,17 @@ describe("on a desktop", () => {
     expect(app.value("id:composer-input")).toBe("Wait for the redirect");
   });
 
-  test("starts a session from Work, opens it, and goes back to Work for another", async () => {
+  test("opens a started session whose first message couldn't be sent, with the message waiting in its chat box", async () => {
+    const app = await open("../TestApp.tsx", { network: server({ [`POST ${ORIGIN}/api/sessions/s3/submit`]: { status: 502, body: { error: "ada-mac can't be reached." } } }), storage: signedIn, platform: "macos", width: 1200, height: 800 });
+    await app.waitFor("id:new-work");
+    await app.type("id:new-message", "Add a dark mode");
+    await app.waitUntil(() => app.enabled("id:new-start"));
+    await app.press("id:new-start");
+    await app.waitUntil(() => !app.shows("id:new-work"));
+    await app.waitUntil(() => app.value("id:composer-input") === "Add a dark mode");
+  });
+
+  test("starts a session from Work and stays there for another, with a button that opens the one started", async () => {
     const app = await open("../TestApp.tsx", { network: server(), storage: signedIn, platform: "macos", width: 1200, height: 800 });
     await app.waitFor("id:new-work");
     await app.type("id:new-message", "Add a dark mode");
@@ -342,7 +355,13 @@ describe("on a desktop", () => {
     await app.press("id:new-start");
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/sessions/s3/submit`) !== undefined);
     expect(bodyOf(app, "POST", `${ORIGIN}/api/sessions`)).toMatchObject({ workspaceId: "w1", title: "Add a dark mode" });
+    await app.waitFor("id:new-started");
+    expect(app.shows("id:new-work")).toBe(true);
+    expect(app.value("id:new-message")).toBe("");
+    expect(app.requests().some(item => item.url.startsWith(`${ORIGIN}/api/sessions/s3/view`))).toBe(false);
+    await app.press("id:new-started-open");
     await app.waitUntil(() => !app.shows("id:new-work"));
+    await app.waitUntil(() => app.requests().some(item => item.url.startsWith(`${ORIGIN}/api/sessions/s3/view`)));
     await app.keyboard.press("mod+shift+o");
     await app.waitFor("id:new-work");
     expect(app.value("id:new-message")).toBe("");

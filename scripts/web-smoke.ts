@@ -273,7 +273,9 @@ try {
   await new Promise(done => setTimeout(done, 1000));
   await page.type("Describe a task, or start without one", said);
   await new Promise(done => setTimeout(done, 500));
-  await page.clickUntil("Start session", "Live");
+  await page.clickUntil("Start session", "Session started");
+  await waitForAddress("#/");
+  await page.clickUntil("Open session", "Live");
   await page.waitForText(said, 60_000);
   await page.waitForText("This is not an LLM.", 60_000);
   const hosted = await asked<StandState>("/stand/state");
