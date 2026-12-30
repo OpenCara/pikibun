@@ -51,7 +51,7 @@ on_disk() {
 
 restore() {
   local object="cargo/$CARGO_CACHE_KEY.tar.zst" marker="cargo/${CARGO_CACHE_PREFIX}fresh" found="" exact=false listed fresh
-  listed=$(r2 s3api list-objects-v2 --bucket "$BUCKET" --prefix "cargo/$CARGO_CACHE_PREFIX" --query 'Contents[].[Key, LastModified]' --output text 2>/dev/null || true)
+  listed=$({ r2 s3api list-objects-v2 --bucket "$BUCKET" --prefix "cargo/$CARGO_CACHE_PREFIX" --query 'Contents[].[Key, LastModified]' --output text 2>/dev/null || true; } | tr -d '\r')
   [[ "$listed" == "None" ]] && listed=""
   fresh=$(awk -F'\t' -v key="$marker" '$1 == key { print $2 }' <<< "$listed")
   if awk -F'\t' -v key="$object" -v after="$fresh" '$1 == key && $2 "" > after "" { found = 1 } END { exit !found }' <<< "$listed"; then
