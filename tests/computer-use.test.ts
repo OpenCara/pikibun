@@ -64,7 +64,8 @@ test("a computer call takes agent-desktop's commands and arguments, but none tha
   assert.deepEqual(computerRequest({ command: "type", args: ["@s1:e1", "--", "--headed"] }).args, ["@s1:e1", "--", "--headed"], "text after -- is text");
   assert.deepEqual(computerRequest({ command: "screenshot", args: ["--window-id", "w-1"] }).args, ["--window-id", "w-1"]);
   assert.deepEqual(computerRequest({ command: "screenshot", args: ["--screen=0"] }).args, ["--screen=0"]);
-  for (const args of [["/tmp/x.png"], ["--app", "Notes", "/tmp/x.png"], ["--", "/tmp/x.png"], ["--screen=0", "x.png"]]) {
+  assert.deepEqual(computerRequest({ command: "screenshot", args: ["--help"] }).args, ["--help"]);
+  for (const args of [["/tmp/x.png"], ["--help", "/tmp/x.png"], ["--app", "Notes", "/tmp/x.png"], ["--", "/tmp/x.png"], ["--screen=0", "x.png"]]) {
     assert.throws(() => computerRequest({ command: "screenshot", args }), /never a file/, args.join(" "));
   }
   assert.throws(() => computerRequest({ command: "press", args: ["a\0b"] }), /args is a list/);
@@ -106,6 +107,8 @@ test("an answer keeps agent-desktop's envelope, with a screenshot's bytes apart 
   assert.deepEqual(shot.image, Buffer.from(PIXEL, "base64"));
   assert.deepEqual(computerAnswer(`{"version":"2.7","ok":false,"command":"click","error":{"code":"STALE_REF"}}`, 1), { ok: false, text: `{"ok":false,"command":"click","error":{"code":"STALE_REF"}}` });
   assert.deepEqual(computerAnswer("Usage: agent-desktop click", 0), { ok: false, text: "Usage: agent-desktop click" });
+  assert.deepEqual(computerAnswer("Usage: agent-desktop click", 0, true), { ok: true, text: "Usage: agent-desktop click" }, "help is text, and no failure");
+  assert.equal(computerAnswer("Usage: agent-desktop click", 2, true).ok, false);
   assert.match(computerAnswer("", 3).text, /exit code 3/);
 });
 

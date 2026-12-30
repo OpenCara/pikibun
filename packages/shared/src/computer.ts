@@ -25,6 +25,10 @@ const refusedOptions: Readonly<Record<string, string>> = Object.freeze({
 
 const screenshotOptions: readonly string[] = ["--app", "--window-id", "--screen"];
 
+export function computerHelp(args: readonly string[]): boolean {
+  return args.length === 1 && args[0] === "--help";
+}
+
 export function computerRequest(value: unknown): ComputerRequest {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("A computer call is {command, args?, headed?}");
   const { command, args = [], headed = false } = value as Record<string, unknown>;
@@ -39,7 +43,7 @@ export function computerRequest(value: unknown): ComputerRequest {
     const name = arg.split("=", 1)[0]!;
     if (Object.hasOwn(refusedOptions, name)) throw new Error(`${name} isn't taken: ${refusedOptions[name]}`);
   }
-  if (command === "screenshot") {
+  if (command === "screenshot" && !computerHelp(list)) {
     for (let index = 0; index < list.length; index++) {
       const name = list[index]!.split("=", 1)[0]!;
       if (!screenshotOptions.includes(name)) throw new Error(`screenshot takes ${screenshotOptions.join(", ")} and answers with the image, never a file`);

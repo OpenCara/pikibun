@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir, release } from "node:os";
 import { posix, win32 } from "node:path";
-import type { ComputerRequest } from "../../../packages/shared/src/computer.js";
+import { computerHelp, type ComputerRequest } from "../../../packages/shared/src/computer.js";
 
 export interface ComputerDriver { executable: string }
 
@@ -67,9 +67,9 @@ function launcherFolder(path: string): string | undefined {
 
 export interface ComputerAnswer { ok: boolean; text: string; image?: Buffer }
 
-export function computerAnswer(output: string, exitCode: number | null): ComputerAnswer {
+export function computerAnswer(output: string, exitCode: number | null, help = false): ComputerAnswer {
   let envelope: unknown;
-  try { envelope = JSON.parse(output); } catch { return { ok: false, text: output.trim() || `agent-desktop ended with exit code ${exitCode} and said nothing` }; }
+  try { envelope = JSON.parse(output); } catch { return { ok: help && exitCode === 0 && !!output.trim(), text: output.trim() || `agent-desktop ended with exit code ${exitCode} and said nothing` }; }
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return { ok: false, text: output.trim() };
   const { ok, command, data, version: _, ...rest } = envelope as Record<string, unknown>;
   const taken = command === "screenshot" && data && typeof data === "object" ? data as Record<string, unknown> : undefined;
@@ -109,7 +109,7 @@ export function runComputer(driver: ComputerDriver, request: ComputerRequest, op
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);
       if (failure) reject(new Error(failure));
-      else resolve(computerAnswer(Buffer.concat(output).toString("utf8").trim() || errors, exitCode));
+      else resolve(computerAnswer(Buffer.concat(output).toString("utf8").trim() || errors, exitCode, computerHelp(request.args)));
     });
   });
 }
