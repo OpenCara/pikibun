@@ -80,6 +80,8 @@ sidebar stays until steps 3 and 4 replace it, with a row for Work that says how 
 - **What waits beside sessions** is `GET /api/waiting` (`packages/client/src/mesh-waiting.ts`). A mention waits until you
   write in that room again, whether as a reply or not, or put it aside. For an owner or admin, so do requests to join
   and offers. A host or a room that is slow to answer holds up nothing: it is left out until it answers.
+- **A row shows the start of what was said**, three lines of plain words. **Show full message** opens all of it in the row,
+  as Markdown: an agent's last reply as its session shows it, a mention as its room does.
 - **An answer is given in the row**, sent with the model the session already uses. A password for sudo isn't: the row
   opens the session, where the whole command is shown beside the prompt.
 - **Offers are accepted here**, which the app had no place for except MCP servers. Where an offer needs more than a

@@ -261,7 +261,7 @@ host("GET POST", `${W}/room/messages`, room, true);
 host("GET PUT", `${W}/room/storage`, "How the host that keeps a workspace's room keeps it: how much, and whether the messages' text is encrypted there, which owners and admins choose", true);
 host("PATCH DELETE", `${W}/room/messages/:message`, "Changing a message's text, and deleting it", true);
 host("POST", `${W}/room/messages/:message/threads/:agent`, "Starting the thread of an agent a message mentions, by its author, where it didn't start: on the host the message names, or on another it then names", true);
-host("GET", `${S}/reply`, "The start of a session's last reply, read from its view in brief", true);
+host("GET", `${S}/reply`, "The start of a session's last reply, or all of it with full=1, read from its view in brief", true);
 host("GET", `${S}/export`, "A session's export, made by its host for whoever may read the session: its conversation, its record, its activity, and the messages and schedules it has");
 host("GET", `${S}/connections`, "The sessions a session started and the messages between it and others, on its host");
 host("GET POST", `${S}/schedules`, "A session's schedules, kept and run by its host");
