@@ -2,7 +2,7 @@ import { canonicalToolName, canonicalToolNames, groupedToolNames, toolNames, too
 
 export const groupTools = [
   "identity", "ls", "read", "grep", "write", "edit", "move_file", "copy_file", "delete_file",
-  "git", "git_push", "node", "python", "rust", "go", "dotnet", "make", "browser", "tunnel",
+  "git", "git_push", "node", "python", "rust", "go", "dotnet", "make", "browser", "tunnel", "computer",
   "github_read", "github_comment", "github_issue", "github_merge", "source_read", "schedule", "sessions", "workspace", "memory", "room",
 ] as const;
 export type GroupTool = (typeof groupTools)[number];
@@ -27,6 +27,7 @@ export const groupToolInfo: Record<GroupTool, { label: string; kind: "files" | "
   dotnet: { label: ".NET", kind: "commands" },
   make: { label: "Make", kind: "commands" },
   browser: { label: "Browser", kind: "commands" },
+  computer: { label: "Computer use (the desktop of a host of their own)", kind: "commands" },
   git_push: { label: "Push to other branches, open pull requests", kind: "publish" },
   tunnel: { label: "Put web apps online (tunnel)", kind: "publish" },
   github_read: { label: "Read GitHub issues and pull requests", kind: "publish" },

@@ -31,7 +31,7 @@ const toolIcons: Record<string, IconName> = {
   delete_file: "trash", identity: "user", web_search: "search", fetch_content: "globe", gh: "github",
   browser: "globe", git: "branch", git_commit: "branch", git_push: "branch", git_repin: "branch",
   github_comment: "pull-request", github_merge: "pull-request", github_issue: "pull-request", github_read: "pull-request",
-  schedule: "clock", sessions: "list", tunnel: "link", publish_artifact: "image", show_image: "image",
+  schedule: "clock", sessions: "list", tunnel: "link", computer: "monitor", publish_artifact: "image", show_image: "image",
 };
 const toolIcon = (name: string): IconName => toolIcons[name] ?? "terminal";
 

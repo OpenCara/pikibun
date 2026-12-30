@@ -10,6 +10,7 @@ import {
 } from "../../../../packages/shared/src/policy";
 import { builtinExtensions } from "../../../../packages/shared/src/host-config";
 import { tunnelLinkHeld, tunnelUnavailableText } from "../../../../packages/shared/src/tunnel";
+import { computerUnavailableText } from "../../../../packages/shared/src/computer";
 import { hostToolPrograms, programsMissingText } from "../../../../packages/shared/src/program-install";
 import type { SessionExcerptLink, SessionLink } from "../../../../packages/shared/src/sharing";
 import type { CrossSessionMessage, SessionConnections } from "../../../../packages/shared/src/cross-session";
@@ -261,6 +262,7 @@ function ExtensionsSection(props: { extensions: NonNullable<SessionView["extensi
         {item => <Row leading={icon("alert")} title={item().source}
           hint={item().programs ? programsMissingText({ [item().tools[0] ?? item().source]: item().programs! }) ?? ""
             : item().source === "piki:browser" ? browserUnavailableText(item().reason as never) : item().source === "piki:tunnel" ? tunnelUnavailableText(item().reason as never)
+            : item().source === "piki:computer" ? computerUnavailableText(item().reason)
             : "The workspace has it on, but this session can't offer its tools"}
           trailing={<>
             <Badge tone={["missing", "failed", "programs"].includes(item().reason) ? "warning" : "neutral"}>{item().programs ? "Missing programs" : item().reason === "downloading" ? "Not ready yet" : "Unavailable"}</Badge>

@@ -117,6 +117,11 @@ export const pikiExtensions: readonly PikiExtensionInfo[] = Object.freeze([
     providers: [],
   },
   {
+    name: "computer", source: "piki:computer", title: "Computer use", sessionTools: ["computer"], optIn: true,
+    description: "The computer tool: the agent sees and uses the apps on the desktop of the session's host (lists windows, reads their buttons and fields, clicks, types, takes a screenshot) with agent-desktop, which the host's owner installs there. It works only for the host's owner, in a session of theirs that runs on the host itself, never in a sandbox, and in the background unless a step needs the real pointer. Off until added here.",
+    providers: [],
+  },
+  {
     name: "files", source: "piki:files", title: "Files", core: true,
     sessionTools: ["identity", "ls", "read", "grep", "find", "write", "edit", "move_file", "copy_file", "delete_file", "show_image"],
     description: "The file tools: the agent reads, searches, writes, edits, moves, copies and deletes the session's files, shows an image file in the chat, and reads who the session is for. Every session needs them, so they are always on.",

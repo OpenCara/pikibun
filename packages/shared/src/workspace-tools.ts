@@ -25,6 +25,7 @@ export const pikibunToolDescriptions: Readonly<Record<string, string>> = Object.
   make: "Runs make in a clone, without a shell of its own; a Makefile's recipes are shell commands.",
   browser: "Drives a headless Chromium in the sandbox: opens a page, acts on it and sees it, serving the web app under test for the call.",
   tunnel: "Puts the web server it works on online at a public address through a Cloudflare tunnel; it starts only for the host's owner or a member they granted host commands.",
+  computer: "Sees and uses the apps on the desktop of the session's host, for the host's owner alone, in a session that runs on the host itself.",
   github_read: "Reads a GitHub issue or pull request, or waits for its checks or a change.",
   github_comment: "Comments on a GitHub issue or pull request, as the session owner.",
   github_issue: "Opens a GitHub issue, as the session owner.",

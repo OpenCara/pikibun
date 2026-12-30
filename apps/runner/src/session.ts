@@ -30,6 +30,8 @@ import type { ToolDefinition } from "../../../packages/shared/src/tool-definitio
 import type { CliDefinition } from "../../../packages/shared/src/cli-definitions.js";
 import type { BrowserToolchain } from "./browser-toolchain.js";
 import type { BrowserUnavailableReason, HostBrowserStatus } from "../../../packages/shared/src/browser.js";
+import type { ComputerUnavailableReason } from "../../../packages/shared/src/computer.js";
+import type { ComputerDriver } from "./computer-driver.js";
 import { serviceLifetimeLimits, type HostTunnelStatus, type SessionTunnelReport, type TunnelUnavailableReason } from "../../../packages/shared/src/tunnel.js";
 import { SessionTunnel } from "./session/tunnel.js";
 import type { WorkspaceMemoryPrompt } from "../../../packages/shared/src/workspace-memory.js";
@@ -177,6 +179,7 @@ export type RunnerConfig = {
   resources?: ResourceConfig;
   browser?: BrowserToolchain | null | (() => BrowserToolchain | undefined);
   browserStatus?: () => HostBrowserStatus | undefined;
+  computer?: () => ComputerDriver | undefined;
   tunnels?: { open(socket: string, signal?: AbortSignal, access?: TunnelAccess, desktop?: string): Promise<QuickTunnel>; status(): HostTunnelStatus | undefined };
   reportTunnel?: (report: SessionTunnelReport) => Promise<void>;
   unsandboxed?: boolean;
@@ -382,6 +385,7 @@ export class RunnerSession {
       authorize: (actorId, permission) => this.authorize(actorId, permission), hostConfig: () => this.hostConfig(),
       ...(this.#buildCaches ? { buildCaches: (sender: string) => this.#buildCaches!.mounts(sender) } : {}),
       programMissing: (tool, program) => this.#availability.programMissing(tool, program), browserUnavailable: () => this.#availability.browserUnavailable(),
+      computerUnavailable: () => this.#availability.computerUnavailable(), computerDriver: () => this.#availability.computerDriver(),
       tunnelUnavailable: () => this.#availability.tunnelUnavailable(), tunnel: () => this.#tunnel, startTunnel: () => this.sessionTunnel(), grant: () => (this.#egress ?? this.#forge)!.grant(),
       forgeAccess: () => this.forgeAccessNow(),
     };
@@ -723,10 +727,10 @@ export class RunnerSession {
   }
 
   private agentInstructions(mode: InstructionsMode, off: ReadonlySet<string> = new Set(), browserUnavailable?: BrowserUnavailableReason,
-    tunnelUnavailable?: TunnelUnavailableReason, kindsOff: ReadonlySet<DocumentKind> = new Set(), extensionTools: ReadonlySet<string> = new Set(),
+    tunnelUnavailable?: TunnelUnavailableReason, computerUnavailable?: ComputerUnavailableReason, kindsOff: ReadonlySet<DocumentKind> = new Set(), extensionTools: ReadonlySet<string> = new Set(),
     skills: readonly Skill[] = [], memory?: WorkspaceMemoryPrompt, personal?: string): string {
     return agentInstructions({ base: this.binding.agent.instructions, ...(this.binding.workspaceAgent ? { agent: this.binding.workspaceAgent } : {}),
-      agentTools: mode === "ask" ? sessionToolNames(this.binding.agent.tools) : this.tools.map(tool => tool.name), mode, off, browserUnavailable, tunnelUnavailable, kindsOff,
+      agentTools: mode === "ask" ? sessionToolNames(this.binding.agent.tools) : this.tools.map(tool => tool.name), mode, off, browserUnavailable, tunnelUnavailable, computerUnavailable, kindsOff,
       extensionTools, clone: this.#clone, sandboxed: !!this.#egress, forgeAccess: this.#forgeAccess, branch: sessionBranch(this.binding.session), cloneRepositories: this.#cloneRepositories,
       lfsRepositories: this.#lfsRepositories, cloneFailures: this.#repositories.cloneFailures, definitions: this.#defined.definitions, sources: this.#sources,
       conversationOnlyRestore: this.#conversationOnlyRestore, tools: this.tools.map(tool => tool.name), missing: mode !== "ask" ? this.#availability.missingPrograms(off) : [],
@@ -1115,6 +1119,8 @@ export class RunnerSession {
     if (!this.sandbox.browser) off.add("browser");
     const tunnelUnavailable = run.mode === "write" && !off.has("tunnel") ? this.#availability.tunnelUnavailable() : undefined;
     if (!this.#availability.tunnelOffered()) off.add("tunnel");
+    const computerUnavailable = run.mode === "write" && !off.has("computer") ? this.#availability.computerUnavailable() : undefined;
+    if (computerUnavailable) off.add("computer");
     const chosenBuiltins = run.mode === "write" && this.#builtins
       ? this.#builtins.select((await this.hostConfig()).builtinExtensions, new Set(extensions.flatMap(item => item.tools.map(tool => tool.name))))
       : [];
@@ -1129,7 +1135,7 @@ export class RunnerSession {
         tools: [...enabled, ...extensions.flatMap(extension => extension.tools).filter(tool => !own.has(tool.name)),
           ...builtins.flatMap(extension => extension.tools ?? [])],
         extensions: [...this.sessionExtensions(enabled), ...extensions.map(extension => extension.extension), ...builtins, fitImagesExtension, ...(deferred ? [deferred] : [])],
-        instructions: this.agentInstructions(options.access === "read" ? "read" : "write", off, browserUnavailable, tunnelUnavailable, kindsOff,
+        instructions: this.agentInstructions(options.access === "read" ? "read" : "write", off, browserUnavailable, tunnelUnavailable, computerUnavailable, kindsOff,
           new Set(extensions.flatMap(extension => extension.tools.map(tool => tool.name)).filter(name => !own.has(name))), skills, memory, personal),
       } : {}),
     };
@@ -1554,7 +1560,7 @@ export class RunnerSession {
         const head = transcript.entries.at(-1);
         const fork = { ownership: { kind: "ownerless" as const }, agent: {
           model: (await shared.agent(context)).model ?? this.modelRef,
-          instructions: this.agentInstructions("ask", new Set(), undefined, undefined, new Set(), new Set(), await this.listedSkills(false),
+          instructions: this.agentInstructions("ask", new Set(), undefined, undefined, undefined, new Set(), new Set(), await this.listedSkills(false),
             await this.#availability.workspaceMemory(), await this.#availability.ownerInstructions()),
           tools: this.tools.filter(tool => readOnlyTools.includes(tool.name) && sessionToolNames(this.binding.agent.tools).includes(tool.name) && !agentToolGroup(this.binding.workspaceAgent)?.off.includes(tool.name)),
         } };
@@ -1823,6 +1829,7 @@ export class RunnerSession {
       binding: this.binding, config: this.config.extensions, sandboxed: this.sandboxedExtensionChannel(), builtins: () => this.#builtins, hostConfig: () => this.hostConfig(),
       requiredExtensions: () => this.requiredExtensions(), toolNames: () => this.tools.map(tool => tool.name),
       definedToolsOff: (off, extensions, remoteTools) => this.#availability.definedToolsOff(off, extensions, remoteTools), browserUnavailable: () => this.#availability.browserUnavailable(),
+      computerUnavailable: () => this.#availability.computerUnavailable(),
       tunnelUnavailable: () => this.#availability.tunnelUnavailable(), missingPrograms: off => this.#availability.missingPrograms(off),
     });
   }
