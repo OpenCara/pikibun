@@ -27,6 +27,11 @@ The Pikibun server's routes went with it, and every call to the tool was refused
 6. **No `add_member`.** A member joins with an invitation, whose code is a secret, or by asking. Invitations stay with a
    person (decision 10); the tool answers requests to join.
 7. **Recorded in the session** as `session.settings.changed`, with what the call named and never `settings`.
+8. **A person's workspaces, from a personal session.** A personal session is in no workspace, so there `workspaces`
+   lists its person's and every other action but the profile's names one in `workspace`. Reads too take the person's own
+   words, as `sessions` does for another workspace. The named workspace's rules are the ones that hold: its
+   `piki:workspace` switch, the person's tool group and their role there. A session in a workspace reaches no other:
+   its members read its transcript, and would read another workspace's settings in it.
 
 What it doesn't stop: an agent steered by something it read, while working on its owner's own message, may still call it
 (decision 11). Instructions it writes into a profile or an agent then reach later sessions. The Activity list says that

@@ -91,6 +91,59 @@ test("an owner's agent changes their own profile, and only what it names", onHos
   await assert.rejects(call({ action: "rename", name: "X" }, personal), refused(409, /personal session/));
 });
 
+test("a personal session manages each of its person's workspaces, named by its id, by that workspace's own rules", onHost, async t => {
+  const { mesh, directory, ws, person, session, call, state } = await setUp(t);
+  const second = await mesh.logs.foundWorkspace("Second");
+  const personal = session({ id: "s2", workspace: person });
+  const runs = [{ provider: "anthropic", modelId: "claude-sonnet" }];
+  const reviewer = { action: "add_agent", name: "reviewer", settings: JSON.stringify({ runs }) };
+
+  const { workspaces } = await call({ action: "workspaces" }, personal);
+  assert.deepEqual(workspaces.map((item: { id: string }) => item.id).sort(), [ws, second].sort(), "without the personal one, which has no settings");
+  assert.deepEqual(workspaces.find((item: { id: string }) => item.id === second), { id: second, name: "Second", role: "owner" });
+
+  await call({ ...reviewer, workspace: second }, personal);
+  assert.deepEqual((await call({ action: "agents", workspace: second }, personal)).agents.map((agent: { name: string }) => agent.name), ["reviewer"]);
+  assert.equal((await state()).settings["agent.reviewer"], undefined, "the other workspace is as it was");
+  await call({ ...reviewer, workspace: ws }, personal);
+  assert.ok((await state()).settings["agent.reviewer"]);
+
+  const record = (await readdir(directory, { recursive: true })).find(path => path.endsWith("s2.json"));
+  assert.ok(record);
+  const events = (JSON.parse(await readFile(join(directory, record), "utf8")) as { events: { detail: Record<string, unknown> }[] }).events;
+  assert.deepEqual(events.map(event => event.detail), [{ change: "add_agent", name: "reviewer", workspace: second }, { change: "add_agent", name: "reviewer", workspace: ws }]);
+
+  await assert.rejects(call(reviewer, personal), refused(409, /name the one you mean/));
+  await assert.rejects(call({ action: "get", workspace: "z".repeat(43) }, personal), refused(404, /follows no workspace/));
+  await assert.rejects(call({ action: "get", workspace: person }, personal), refused(404, /follows no workspace/));
+  await assert.rejects(call({ action: "profile", workspace: ws }, personal), refused(400, /takes no workspace/));
+  for (const request of [{ action: "workspaces" }, { action: "get", workspace: second }, { action: "rename", name: "Taken", workspace: second }]) {
+    await assert.rejects(call({ ...request, admissionId: undefined }, personal), refused(403, /sent themselves/), `${request.action} for no message of theirs`);
+    await assert.rejects(call(request), refused(403, /that workspace alone/), `${request.action} from a session its workspace's members read`);
+  }
+  assert.equal((await call({ action: "get", workspace: ws })).workspace.id, ws, "a session may name its own workspace");
+
+  await mesh.logs.setWorkspace(second, toolGroupKey("readers", true), { name: "Readers", tools: ["read"] });
+  await call({ action: "set_tool_group", user: person, group: toolGroupKey("readers", true), workspace: second }, personal);
+  await assert.rejects(call({ action: "get", workspace: second }, personal), refused(403, /tool group/));
+  await call({ action: "remove_extension", extension: "piki:workspace", workspace: ws }, personal);
+  await assert.rejects(call({ action: "get", workspace: ws }, personal), refused(403, /turned off in this workspace/));
+});
+
+test("a personal session changes no workspace its person is only a member of", onHost, async t => {
+  const { mesh, ws } = await setUp(t);
+  const { mesh: guest } = await started(t, "Guest");
+  const other = (await guest.logs.me()).person;
+  const code = decodeMeshCode(await mesh.logs.inviteCode(ws, "member"));
+  assert.ok(code?.kind === "join");
+  await guest.logs.join(code);
+  const personal = { id: "s3", workspace: other, owner: other } as unknown as HostedSession;
+  const ask = (request: Record<string, unknown>) => guest.sessions.brokered(personal, "workspace", { actorId: other, admissionId: ADMISSION, ...request }) as Promise<Record<string, any>>;
+  assert.deepEqual((await ask({ action: "workspaces" })).workspaces, [{ id: ws, name: "Team", role: "member" }]);
+  await assert.rejects(ask({ action: "rename", name: "Taken", workspace: ws }), refused(403, /tool group/), "a member's tools have no workspace tool");
+  assert.equal((await mesh.logs.store.workspace(ws))!.name, "Team");
+});
+
 test("an owner's agent changes the workspace's settings, repositories, network and name, each noted with the session", onHost, async t => {
   const { mesh, directory, call, person, state } = await setUp(t);
   await call({ action: "rename", name: "Engine" });
