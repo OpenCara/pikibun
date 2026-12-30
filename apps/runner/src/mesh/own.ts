@@ -19,6 +19,12 @@ import { bundledSkills, bundleKinds, BundleRefused, type BundleFile, type Bundle
 import type { HostBundles } from "./bundles.js";
 import type { HostClaims } from "./claims.js";
 import { ModelKeyRefused, modelKeySummary, parseModelKeys, type HostModelKey, type HostModelKeys, type NewModelKey } from "./model-keys.js";
+import { parseBackupKeys, parseKeyHolders, type BackupKey, type KeyHolders } from "../../../../packages/shared/src/mesh-backup.js";
+
+export interface HeldBackupKeys {
+  held(device: string, make?: boolean): Promise<{ keys: BackupKey[]; hosts: KeyHolders }>;
+  keep(value: unknown, said: { from: string; device: string; hosts: KeyHolders }): Promise<unknown>;
+}
 
 const SYNC_TIMEOUT = 20_000;
 const PREFERENCES_EVERY_MS = 5 * 60_000;
@@ -40,7 +46,8 @@ export class OwnRequests {
   constructor(private readonly logs: MeshLogs, private readonly endpoint: MeshEndpoint | undefined, private readonly credentials: HostCredentials,
     private readonly now: () => number, private readonly failures: FailureLog, private readonly host?: HostFacet, private readonly bundles?: HostBundles,
     private readonly more?: { handles(action: MeshOwnRequest["action"]): boolean; perform(action: MeshOwnRequest["action"], body: unknown, peer: string): Promise<unknown>; share?(): Promise<void> },
-    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now), private readonly modelKeys?: HostModelKeys) {}
+    private readonly claims?: HostClaims, private readonly devices: GitHubDeviceSignIns = new GitHubDeviceSignIns(now), private readonly modelKeys?: HostModelKeys,
+    private readonly backupKeys?: HeldBackupKeys) {}
 
   async answer(request: MeshOwnRequest, peer: string, asked: MeshAsked): Promise<MeshResponse> {
     const me = await this.logs.me();
@@ -157,6 +164,7 @@ export class OwnRequests {
       return { preferences: merged.kept };
     }
     if (action === "account" || action === "account-backup") return this.#account(action, body);
+    if (action === "backup-keys-sync") return this.#backupKeysSync(peer, body);
     if (this.more?.handles(action)) return this.more.perform(action, body, peer);
     if (action === "claim-github" || action === "claims-check") {
       if (!this.claims) throw new RunnerError(501, "This host checks no claims");
@@ -259,6 +267,33 @@ export class OwnRequests {
     const gone = await keys.removed(this.now);
     await this.#mergedKeys(theirs, removed);
     return { keys: mine, removed: gone };
+  }
+
+  async #backupKeysSync(peer: string, body: unknown): Promise<unknown> {
+    if (!this.backupKeys) throw new RunnerError(501, "This host keeps no backup keys");
+    const hosts = trustedHosts((await this.logs.me()).state);
+    if (!hosts.includes(this.logs.device) || !hosts.includes(peer)) throw new RunnerError(403, "Backup keys go between the hosts their person trusts with their tokens, and this isn't between two of those");
+    const input = fields(body, ["keys", "hosts"]);
+    const theirs = parseBackupKeys(input?.keys);
+    const holders = parseKeyHolders(input?.hosts);
+    if (!theirs || !holders) throw new RunnerError(400, "That isn't a host's backup keys and whose they are");
+    const mine = await this.backupKeys.held(this.logs.device, true);
+    await this.backupKeys.keep(theirs, { from: peer, device: this.logs.device, hosts: holders });
+    return mine;
+  }
+
+  async #syncBackupKeys(person: string, device: string, address: MeshAddress): Promise<void> {
+    const keys = this.backupKeys!;
+    try {
+      const answer = await askOwn(this.endpoint!, person, address, "backup-keys-sync", await keys.held(this.logs.device, true), { timeoutMs: SYNC_TIMEOUT });
+      if (answer.status !== 200) return;
+      const said = fields(answer.body, ["keys", "hosts"]);
+      const theirs = parseBackupKeys(said?.keys);
+      const holders = parseKeyHolders(said?.hosts);
+      if (theirs && holders) await keys.keep(theirs, { from: device, device: this.logs.device, hosts: holders });
+    } catch (error) {
+      if (!(error instanceof MeshError)) throw error;
+    }
   }
 
   async #mergedKeys(theirs: readonly HostModelKey[], removed: RemovedCredentials): Promise<void> {
@@ -385,6 +420,7 @@ export class OwnRequests {
         if (!(error instanceof MeshError)) throw error;
       }
       if (this.modelKeys) await this.#syncKeys(me.person, device.address);
+      if (this.backupKeys) await this.#syncBackupKeys(me.person, device.key, device.address);
     }
   }
 

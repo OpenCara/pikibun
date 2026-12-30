@@ -292,10 +292,12 @@ test("a person's preferences go between their own devices through their own host
   }
 
   const fresh = await app(t, "Spare phone");
-  const made = await post<{ backup: string; name: string; holds: { workspaces: number; people: number; preferences: boolean } }>(phone.api, "/api/me/backup",
+  const made = await post<{ backup: string; name: string; holds: { workspaces: number; people: number; preferences: boolean; backupKeys?: number } }>(phone.api, "/api/me/backup",
     { passphrase: PASSPHRASE, recoveryCode: await laptop.logs.savedRecovery() });
   assert.match(made.name, /^pikibun-backup-\d{4}-\d{2}-\d{2}\.json$/);
-  assert.deepEqual(made.holds, { workspaces: 1, people: 1, preferences: true });
+  const { backupKeys, ...held } = made.holds;
+  assert.deepEqual(held, { workspaces: 1, people: 1, preferences: true });
+  assert.ok(backupKeys, "with the backup keys its person's hosts make as they are asked for them");
   const restored = await fresh.client.restore(made.backup, PASSPHRASE);
   assert.equal(restored.person, person);
   assert.deepEqual(await fresh.client.preferences(), { theme: "dark", language: "ko", hiddenWorkspaces: [ws] }, "a restored device has them before any host is up");

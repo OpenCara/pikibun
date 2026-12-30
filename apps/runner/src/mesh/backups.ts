@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 import { chmod, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { meshLimits } from "../../../../packages/shared/src/mesh.js";
-import { backupLimits as personBackupLimits, parseBackupKeys, type BackupKey } from "../../../../packages/shared/src/mesh-backup.js";
+import { backupLimits as personBackupLimits, parseBackupKeys, parseKeyHolders, type BackupKey, type KeyHolders } from "../../../../packages/shared/src/mesh-backup.js";
 import { writePrivate } from "../private-file.js";
 import { RunnerError } from "../protocol.js";
 import { StateSeal } from "./sealed.js";
@@ -194,6 +194,16 @@ export const backupKeyId = (key: Uint8Array): string => createHash("sha256").upd
 
 export const backupIndexName = (keyId: string): string => `index-${keyId}.json`;
 
+function heldBy(hosts: KeyHolders, said: { from: string; device: string; hosts: KeyHolders }): KeyHolders {
+  const merged: KeyHolders = { ...hosts };
+  for (const [host, key] of Object.entries(said.hosts)) {
+    if (host === said.device) continue;
+    if (host === said.from || !(host in merged) || (merged[host] === null && key !== null)) merged[host] = key;
+  }
+  const kept = Object.entries(merged);
+  return Object.fromEntries(kept.slice(Math.max(0, kept.length - personBackupLimits.holders)));
+}
+
 const keyBytes = (key: BackupKey): Uint8Array => new Uint8Array(Buffer.from(key.key, "base64url"));
 
 const unkeyed = (backups: readonly KeptBackup[]): KeptBackup[] => backups.map(({ key: _key, place: _place, ...backup }) => backup);
@@ -248,14 +258,20 @@ export class HostBackups {
     return { key: key.toString("base64url"), madeAt };
   }
 
-  async #otherKeys(): Promise<BackupKey[]> {
+  async #otherFile(): Promise<{ keys: BackupKey[]; hosts: KeyHolders }> {
     const text = await readFile(join(this.#folder, OTHER_KEYS_FILE), "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
-    if (text === undefined) return [];
-    try { return parseBackupKeys((JSON.parse(await this.#seal.open(OTHER_KEYS_FILE, text)) as { keys?: unknown } | null)?.keys) ?? []; }
-    catch (error) {
-      if (error instanceof SyntaxError) return [];
+    if (text === undefined) return { keys: [], hosts: {} };
+    try {
+      const value = JSON.parse(await this.#seal.open(OTHER_KEYS_FILE, text)) as { keys?: unknown; hosts?: unknown } | null;
+      return { keys: parseBackupKeys(value?.keys) ?? [], hosts: parseKeyHolders(value?.hosts ?? {}) ?? {} };
+    } catch (error) {
+      if (error instanceof SyntaxError) return { keys: [], hosts: {} };
       throw error;
     }
+  }
+
+  async #otherKeys(): Promise<BackupKey[]> {
+    return (await this.#otherFile()).keys;
   }
 
   async keys(): Promise<BackupKey[]> {
@@ -264,18 +280,30 @@ export class HostBackups {
     return parseBackupKeys([...(own ? [own] : []), ...others.slice(Math.max(0, others.length - (backupLimits.keys - (own ? 1 : 0))))]) ?? [];
   }
 
-  keep(value: unknown): Promise<BackupKey[]> {
+  async ownKeyId(): Promise<string | null> {
+    const own = await this.#ownKey();
+    return own ? backupKeyId(keyBytes(own)) : null;
+  }
+
+  async held(device: string, make = false): Promise<{ keys: BackupKey[]; hosts: KeyHolders }> {
+    if (make) await this.#backupKey();
+    const { hosts } = await this.#otherFile();
+    return { keys: await this.keys(), hosts: { ...Object.fromEntries(Object.entries(hosts).filter(([host]) => host !== device)), [device]: await this.ownKeyId() } };
+  }
+
+  keep(value: unknown, said?: { from: string; device: string; hosts: KeyHolders }): Promise<BackupKey[]> {
     return this.#serial(async () => {
       const given = parseBackupKeys(value);
       if (!given) throw new RunnerError(400, `Backup keys are at most ${backupLimits.keys}, each 32 bytes and when it was made`);
       const own = await this.#ownKey();
-      const kept = await this.#otherKeys();
+      const { keys: kept, hosts } = await this.#otherFile();
       const known = new Set([...(own ? [own.key] : []), ...kept.map(item => item.key)]);
       const added = given.filter(item => !known.has(item.key));
       const merged = [...kept, ...added].slice(-backupLimits.keys);
-      if (added.length) {
+      const holders = said ? heldBy(hosts, said) : hosts;
+      if (added.length || JSON.stringify(holders) !== JSON.stringify(hosts)) {
         await this.#made();
-        await this.#seal.write(join(this.#folder, OTHER_KEYS_FILE), JSON.stringify({ version: 1, keys: merged }), "replace");
+        await this.#seal.write(join(this.#folder, OTHER_KEYS_FILE), JSON.stringify({ version: 1, keys: merged, hosts: holders }), "replace");
       }
       return merged;
     });

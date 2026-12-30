@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { app } from "../apps/server/src/index.js";
 import { ACCOUNT_BACKUP_BYTES } from "../apps/server/src/authority/index.js";
 import type { Env } from "../apps/server/src/types.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { backupKeyId, HostBackups } from "../apps/runner/src/mesh/backups.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { decodeMeshCode } from "../packages/shared/src/mesh.js";
+import { trustedHostKey, trustedHosts } from "../packages/shared/src/mesh-trust.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { irohTransport } from "../apps/runner/src/mesh/iroh.js";
 import { ApiError } from "../packages/client/src/api.js";
@@ -48,6 +52,15 @@ async function directory(t: TestContext): Promise<string> {
   await chmod(made, 0o700);
   t.after(() => rm(made, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return made;
+}
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, attempts = 400): Promise<T> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = await read();
+    if (done(value)) return value;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${what}`);
 }
 
 function fabricated(): PersonBackup {
@@ -254,4 +267,101 @@ test("an app keeps a backup it seals in the account one of its person's hosts is
   const opened = await openBackup(stored!.sealed, PASSPHRASE);
   assert.equal(opened.person, laptop.person, "what the account keeps is the person's backup, sealed on the app");
   assert.equal(opened.madeBy, client.device);
+});
+
+test("a person's hosts give each other their backup keys, and a backup kept in the account in place of one names the hosts whose key it would leave out until that is confirmed", { timeout: 240_000 }, async t => {
+  const s = await service(t);
+  await s.signUp("fay");
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith(origin) ? s.fetcher(String(input), init ?? {}) : real(input, init)));
+  const loopback = { relays: "none", bind: "127.0.0.1:0", syncMs: 3_600_000 } as const;
+  const [laptopDirectory, deskDirectory, folder] = [await directory(t), await directory(t), await directory(t)];
+  const laptop = await HostMesh.start(laptopDirectory, { ...loopback, name: "Laptop" });
+  t.after(() => laptop.close());
+  let desk = await HostMesh.start(deskDirectory, { ...loopback, name: "Desk" });
+  t.after(() => desk.close());
+  const enrol = decodeMeshCode(await laptop.logs.enrolCode());
+  assert.ok(enrol?.kind === "enrol");
+  assert.equal(await desk.logs.enrolWith(enrol), laptop.person);
+  await until(async () => (await laptop.logs.me()).state.devices.filter(device => device.address).length, count => count === 2, "each host signing where it is reached");
+  await desk.logs.pull(laptop.address(), [laptop.person]);
+  const client = await MeshClient.open({ transport: irohTransport(), storage: memoryStorage(), name: "Tablet", relays: "none", bind: "127.0.0.1:0", background: false });
+  t.after(() => client.close());
+  await client.enrol(await laptop.logs.enrolCode());
+  await until(async () => { await client.sync(); return client.ownHosts(); }, hosts => hosts.length === 2 && hosts.every(item => item.address), "the app knowing where both hosts are reached");
+  const door = createMeshDoor({ client, askMs: 3_000 });
+  const code = (await laptop.logs.savedRecovery())!;
+
+  await desk.sessions.backups.setStorage({ kind: "filesystem", directory: folder });
+  const meta = { sessionId: "s1", workspace: Buffer.alloc(32, "w").toString("base64url"), owner: laptop.person, title: "Fix the parser", createdAt: "2026-12-01T10:00:00.000Z", from: desk.device };
+  await desk.sessions.backups.put(meta, Buffer.from(JSON.stringify({ format: "pi-runner-backup-v1" })));
+  const deskKey = (await desk.sessions.backups.keys())[0]!;
+  const deskKeyId = backupKeyId(Buffer.from(deskKey.key, "base64url"));
+
+  let given = password;
+  const run = async (dir: string, ...args: string[]) => {
+    let output = "";
+    await meshMain([...args, "--state-dir", dir, "--relay", "none", "--bind", "127.0.0.1:0"], text => { output += text; }, 20_000, () => Promise.resolve(`${given}\n`), s.fetcher);
+    return output;
+  };
+  await run(laptopDirectory, "account", "sign-in", origin, "--username", "fay");
+  given = PASSPHRASE;
+  const keep = (body: Record<string, unknown>) => door.api<{ origin: string; size: number; savedAt: string }>("/api/me/backup/account", { method: "POST", body });
+  const keptKeys = async () => {
+    const session = JSON.parse(await readFile(join(laptopDirectory, "mesh", "account.json"), "utf8")) as { token: string };
+    const stored = await new AccountBackups({ origin, token: session.token, expiresAt: "", user: { id: "password:fay" } }, s.fetcher).get();
+    return ((await openBackup(stored!.sealed, PASSPHRASE)).backupKeys?.map(item => item.key) ?? []).sort();
+  };
+  await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code });
+  const laptopKey = (await laptop.sessions.backups.keys())[0]!;
+  const laptopKeyId = backupKeyId(Buffer.from(laptopKey.key, "base64url"));
+  const both = [laptopKey.key, deskKey.key].sort();
+  assert.deepEqual(await keptKeys(), both, "with both hosts up, the app's backup holds the key the desk sealed its session backups with, and the laptop's, made as the app asked");
+  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: laptopKeyId }, "hosts their person doesn't trust with their tokens give each other no backup key");
+
+  await desk.close();
+  const asked = await door.api<{ keys: number; unanswered: { device: string; name: string }[]; leftOut: { device: string; name: string }[]; unclaimed: number }>("/api/me/backup/keys");
+  assert.deepEqual(asked, { keys: 1, unanswered: [{ device: desk.device, name: "Desk" }], leftOut: [{ device: desk.device, name: "Desk" }], unclaimed: 0 });
+  await assert.rejects(keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code, replace: true }),
+    (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === "keys_left_out" && /no backup key of Desk/.test(error.message),
+    "with the desk off, the app refuses to replace the account's backup with one that holds no key of it, and names it");
+  await assert.rejects(run(laptopDirectory, "account", "backup", "--replace"), /may hold no backup key of Desk[^]*--leave-out-keys/, "and so does the command line on a host that never had its key");
+  assert.deepEqual(await keptKeys(), both, "so the account's backup still holds it");
+
+  desk = await HostMesh.start(deskDirectory, { ...loopback, name: "Desk" });
+  await laptop.logs.set(trustedHostKey(laptop.device), true);
+  await laptop.logs.set(trustedHostKey(desk.device), true);
+  await until(async () => {
+    await laptop.logs.pull(desk.address(), [laptop.person]).catch(() => undefined);
+    await desk.logs.pull(laptop.address(), [laptop.person]).catch(() => undefined);
+    return [JSON.stringify((await laptop.logs.me()).state.devices.find(device => device.key === desk.device)?.address), trustedHosts((await desk.logs.me()).state).length] as const;
+  }, ([address, trusted]) => address === JSON.stringify(desk.address()) && trusted === 2, "the desk's new address and the trust reaching both hosts");
+  await laptop.sessions.own.sync();
+  assert.deepEqual((await laptop.sessions.backups.keys()).map(item => item.key), [laptopKey.key, deskKey.key], "hosts their person trusts give each other their backup keys");
+  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: laptopKeyId, [desk.device]: deskKeyId }, "and say whose each is");
+  assert.equal((await desk.sessions.backups.held(desk.device)).hosts[laptop.device], laptopKeyId);
+  await desk.close();
+
+  const later = await door.api<{ keys: number; unanswered: { name: string }[]; leftOut: unknown[] }>("/api/me/backup/keys");
+  assert.deepEqual([later.keys, later.unanswered.map(item => item.name), later.leftOut], [2, ["Desk"], []], "with the desk off, the laptop gives its key");
+  await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code, replace: true });
+  assert.deepEqual(await keptKeys(), both, "so the app's backup made in the desk's absence still holds its key");
+  const replaced = await run(laptopDirectory, "account", "backup", "--replace");
+  assert.match(replaced, /It holds the 2 backup keys this host keeps/);
+  assert.doesNotMatch(replaced, /hold no backup key/);
+  assert.deepEqual(await keptKeys(), both, "and so does the command line's on the laptop");
+
+  const fresh = await directory(t);
+  given = password;
+  await run(fresh, "account", "sign-in", origin, "--username", "fay");
+  given = PASSPHRASE;
+  assert.match(await run(fresh, "account", "restore"), /It holds 2 backup keys of your hosts, which this host keeps now/);
+  const restored = new HostBackups(join(fresh, "mesh"));
+  await restored.setStorage({ kind: "filesystem", directory: folder });
+  const brought = await restored.bring();
+  assert.deepEqual([brought.found, brought.added, brought.refused], [1, 1, 0], "a host restored from the newest backup brings in the desk's session backups");
+  await assert.rejects(run(fresh, "account", "backup", "--replace", "--recovery-code", code),
+    /may hold no backup key of (Laptop, Desk|Desk, Laptop)[^]*It holds 2 backup keys whose host this host wasn't told, which may be theirs/,
+    "a host restored from a backup, told by none of the others whose key each is, says it can't tell rather than that it has none");
+  assert.deepEqual((await restored.list()).map(item => item.title), ["Fix the parser"]);
 });

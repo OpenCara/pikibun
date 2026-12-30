@@ -57,7 +57,7 @@ import { hostDirectoryRule, validHostDirectory } from "../../shared/src/host-dir
 import { checkSessionExport, sessionExportName, workspaceExport, workspaceExportName, type ExportedHost } from "../../shared/src/mesh-exports";
 import { parseTemplate, TEMPLATE_ID, templateLimits, templateName, type WorkspaceTemplate } from "../../shared/src/mesh-templates";
 import { environment, preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
-import { backupLimits, parseBackupKeys, type BackupKey } from "../../shared/src/mesh-backup";
+import { backupKeyIdOf, backupLimits, parseBackupKeys, parseKeyHolders, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
 import { parseAgentActivities } from "../../shared/src/mesh-agent-activity";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
@@ -826,18 +826,35 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { found, reached };
   }
 
-  async function hostBackupKeys(): Promise<BackupKey[]> {
+  async function hostBackupKeys(): Promise<{ keys: BackupKey[]; unanswered: OwnHost[]; leftOut: OwnHost[]; unclaimed: number }> {
+    if (ownAvailable(client.logs.kind, "backupKeys") !== true) return { keys: [], unanswered: [], leftOut: [], unclaimed: 0 };
     const keys = new Map<string, BackupKey>();
-    await Promise.all((await client.ownHosts()).filter(host => host.address).map(async host => {
+    const told = new Map<string, string | null>();
+    const hosts = await client.ownHosts();
+    const answered = new Set<string>();
+    await Promise.all(hosts.filter(host => host.address).map(async host => {
       let said: Record<string, unknown>;
       try { said = await ownAsk(host, "backup-keys"); }
       catch (error) {
         if (!(error instanceof ApiError)) throw error;
         return;
       }
+      answered.add(host.device);
       for (const item of parseBackupKeys(said.keys) ?? []) if (!keys.has(item.key)) keys.set(item.key, item);
+      for (const [device, id] of Object.entries(parseKeyHolders(said.hosts) ?? {})) {
+        if (!told.has(device) || (told.get(device) === null && id !== null)) told.set(device, id);
+      }
     }));
-    return [...keys.values()].slice(0, backupLimits.keys);
+    const kept = [...keys.values()].slice(0, backupLimits.keys);
+    const named = await Promise.all(kept.map(backupKeyIdOf));
+    const ids = new Set(named);
+    const unanswered = hosts.filter(host => !answered.has(host.device));
+    const leftOut = unanswered.filter(host => {
+      const id = told.get(host.device);
+      return id === undefined || (id !== null && !ids.has(id));
+    });
+    const claimed = new Set(told.values());
+    return { keys: kept, unanswered, leftOut, unclaimed: leftOut.length ? named.filter(id => !claimed.has(id)).length : 0 };
   }
 
   async function found(name: string): Promise<SessionRecord> {
@@ -2061,13 +2078,21 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (typeof body.passphrase !== "string") throw invalid("A backup is sealed with a passphrase.");
       if (body.recoveryCode !== undefined && (typeof body.recoveryCode !== "string" || body.recoveryCode.length > 200)) throw invalid("A recovery code is 32 letters and digits, in groups of four.");
       const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
-      const { sealed, backup } = await client.sealedBackup(body.passphrase, recoveryCode, await hostBackupKeys());
+      const gathered = await hostBackupKeys();
+      const { sealed, backup } = await client.sealedBackup(body.passphrase, recoveryCode, gathered.keys);
       const workspaces = backup.logs.filter(log => log.kind === "workspace").length;
       const people = backup.logs.filter(log => log.kind === "user").length - 1;
       return {
         backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
         holds: { workspaces, people, preferences: backup.preferences !== undefined, ...(backup.backupKeys ? { backupKeys: backup.backupKeys.length } : {}) },
+        unanswered: gathered.unanswered.map(host => host.name), leftOut: gathered.leftOut.map(host => host.name), unclaimed: gathered.unclaimed,
       };
+    },
+    "GET /api/me/backup/keys": async () => {
+      await identity();
+      const gathered = await hostBackupKeys();
+      const named = (hosts: readonly OwnHost[]) => hosts.map(host => ({ device: host.device, name: host.name }));
+      return { keys: gathered.keys.length, unanswered: named(gathered.unanswered), leftOut: named(gathered.leftOut), unclaimed: gathered.unclaimed };
     },
     "GET /api/me/backup/account": async () => {
       await identity();
@@ -2088,15 +2113,26 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       };
     },
     "POST /api/me/backup/account": async ({ body }) => {
-      if (Object.keys(body).some(field => !["host", "passphrase", "recoveryCode", "replace"].includes(field))) {
-        throw invalid("A backup is kept in an account through one of your hosts, with a passphrase, the recovery code where this device keeps none, and whether it replaces the one kept.");
+      if (Object.keys(body).some(field => !["host", "passphrase", "recoveryCode", "replace", "leaveOut"].includes(field))) {
+        throw invalid("A backup is kept in an account through one of your hosts, with a passphrase, the recovery code where this device keeps none, whether it replaces the one kept, and the hosts whose backup keys it may leave out.");
+      }
+      if (body.leaveOut !== undefined && (!Array.isArray(body.leaveOut) || body.leaveOut.length > 256 || body.leaveOut.some(item => typeof item !== "string"))) {
+        throw invalid("leaveOut names the hosts, by their device keys, whose backup keys the new backup may leave out.");
       }
       if (typeof body.host !== "string" || typeof body.passphrase !== "string") throw invalid("Name the host that is signed in to the account, and the passphrase.");
       if (body.recoveryCode !== undefined && (typeof body.recoveryCode !== "string" || body.recoveryCode.length > 200)) throw invalid("A recovery code is 32 letters and digits, in groups of four.");
       if (body.replace !== undefined && typeof body.replace !== "boolean") throw invalid("replace is true or false.");
       const host = await ownHost(body.host);
       const recoveryCode = typeof body.recoveryCode === "string" && body.recoveryCode.trim() ? body.recoveryCode : undefined;
-      const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode, await hostBackupKeys());
+      const gathered = await hostBackupKeys();
+      const confirmed = new Set(Array.isArray(body.leaveOut) ? body.leaveOut as string[] : []);
+      const unconfirmed = body.replace === true ? gathered.leftOut.filter(item => !confirmed.has(item.device)) : [];
+      if (unconfirmed.length) {
+        throw new ApiError(409, "keys_left_out", `This backup may hold no backup key of ${unconfirmed.map(item => item.name).join(", ")}, which didn't answer and none of your hosts that did says it holds the key of: `
+          + "if the backup it replaces holds one, the session backups that host saved in a folder or a bucket can't be brought back once it is lost. Start it and try again, or confirm leaving it out."
+          + (gathered.unclaimed ? ` It holds ${gathered.unclaimed} backup key${gathered.unclaimed === 1 ? "" : "s"} whose host your hosts weren't told, which may be theirs: a host that is gone for good is removed from your devices, and is then named no more.` : ""));
+      }
+      const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode, gathered.keys);
       if (new TextEncoder().encode(sealed).length > meshLimits.bodyBytes - 4096) {
         throw new ApiError(413, "too_large", `That backup is larger than a host takes from this app (${meshLimits.bodyBytes / 1024 / 1024} MiB): save it as a file, or keep it in the account from the host with "pikibun mesh account backup".`);
       }
