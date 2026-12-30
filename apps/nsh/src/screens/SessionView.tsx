@@ -3,7 +3,7 @@ import { Button as BaseButton, NavPage } from "nsh/base";
 import { writeClipboard } from "../lib/clipboard";
 import {
   activeStatuses, ApiError, autoChatOptionsBody, browserUnavailableText, chatOptionsBody, choosableEntry, compactRefusal, CONNECTOR_UPDATE_HINT, copyText, excerptText, findModel,
-  hostCommand, hostCommands, initialSelection, levelLabels, managesSession, messageCut, modelUnavailable, offeredLevels, pairToolResults, parseSlashDraft, preparingRepositories,
+  hostCommand, hostCommands, initialSelection, lastSharedEntry, levelLabels, managesSession, messageCut, modelUnavailable, offeredLevels, pairToolResults, parseSlashDraft, preparingRepositories,
   REDACTED, redactSecrets, resendText, rewindable, seesEntryImages, segment, selectModel, slashCommand, slashLevel, slashModel, slashSuggestions, suggestedReplies,
   type ChatSelection, type ConnectorInfo, type EntryView, type SessionRecord, type SlashCommandName, type SubmitResult, type YourTurn,
 } from "../shared";
@@ -535,7 +535,7 @@ function Conversation(props: {
   }
 
   const answered = signal("");
-  const lastEntry = () => view().entries.at(-1)?.id ?? "";
+  const lastEntry = () => lastSharedEntry(view())?.id ?? "";
   const suggested = computed(() => (actualMode() === "write" && permitted() && canWrite() && activeQueue().length === 0 && answered() !== lastEntry() ? suggestedReplies(view()) : []));
 
   async function submit(aside = false, reply?: string) {

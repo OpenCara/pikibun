@@ -33,6 +33,19 @@ describe("a session's page", () => {
     expect(app.value("id:composer-input")).toBe("Half a thought");
   });
 
+  test("a side ask after the shared messages doesn't keep the next suggestions away", async () => {
+    let sent = false;
+    const said = (id: string, conversationId: string, replies: string[]) => ({ id, kind: "message", role: "assistant", text: "Shall I?", conversationId, replies });
+    const shown = () => ({ ...view, conversations: [{ id: "0", mode: "write" }, { id: "1", mode: "ask", actorId: "u1" }], approvals: [], busy: false, queue: [], activity: "done",
+      entries: [...view.entries, said("0:5", "0", ["Yes, merge it"]), ...(sent ? [said("0:8", "0", ["Yes, release it"])] : []), said("1:2", "1", ["Aside"])] });
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/view*`]: () => ({ body: { view: shown(), revision: sent ? "r2" : "r1" } }), [`GET ${ORIGIN}/api/sessions/s1/view`]: () => ({ body: { view: shown(), revision: sent ? "r2" : "r1" } }),
+      [`POST ${ORIGIN}/api/sessions/s1/submit`]: () => { sent = true; return { body: { submissionId: "q", conversationId: "0", status: "queued" } }; } });
+    await app.waitFor("text:Yes, merge it");
+    await app.press("id:suggested-replies-0");
+    await app.waitFor("text:Yes, release it");
+    expect(app.shows("id:suggested-replies-0")).toBe(true);
+  });
+
   test("starts with the conversation alone, and shows and hides its work beside it", async () => {
     const app = await start();
     await app.waitFor("label:Show the work");

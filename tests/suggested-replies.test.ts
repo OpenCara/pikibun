@@ -18,7 +18,8 @@ test("the block at a message's end becomes its replies, and leaves the text", ()
 });
 
 test("a reply is short, plain and no command, and there are two at most", () => {
-  assert.deepEqual(offeredReplies(["/compact", "x".repeat(81), "Yes\u202Eon", "a\nb", " Yes ", "Yes", 3, "No", "Maybe"]), ["Yes", "No"]);
+  assert.deepEqual(offeredReplies(["/compact", "x".repeat(81), "Yes\u202Eon", "Yes\u{E0041}", "Yes\u00AD", "Yes\u200E", "a\nb", " Yes ", "Yes", 3, "No", "Maybe"]), ["Yes", "No"]);
+  assert.deepEqual(offeredReplies(["\u{1F469}\u200D\u{1F4BB} Go", "می\u200Cخواهم"]).length, 2);
   assert.deepEqual(offeredReplies("Yes"), []);
 });
 

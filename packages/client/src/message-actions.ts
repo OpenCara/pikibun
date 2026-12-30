@@ -31,10 +31,14 @@ export function copyText(entry: EntryView): string {
   return entry.role === "assistant" ? splitToolCalls(entry.text).prose.trim() : entry.text;
 }
 
+export function lastSharedEntry(view: Pick<SessionView, "entries" | "conversations">): EntryView | undefined {
+  const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
+  return view.entries.findLast(entry => entry.conversationId === undefined || shared.has(entry.conversationId));
+}
+
 export function suggestedReplies(view: Pick<SessionView, "entries" | "conversations" | "busy">): string[] {
   if (view.busy) return [];
-  const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
-  const last = view.entries.filter(entry => entry.conversationId === undefined || shared.has(entry.conversationId)).at(-1);
+  const last = lastSharedEntry(view);
   return last?.role === "assistant" ? offeredReplies(last.replies) : [];
 }
 

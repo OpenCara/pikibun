@@ -2,7 +2,7 @@ export const suggestedReplyLimits = Object.freeze({ replies: 2, characters: 80 }
 
 const OPEN = "<suggested_replies>";
 const CLOSE = "</suggested_replies>";
-const UNSHOWN = /[\p{Cc}\p{Zl}\p{Zp}\u200B\u202A-\u202E\u2060-\u2069\uFEFF]/u;
+const UNSHOWN = /[\p{Cc}\p{Zl}\p{Zp}\u{E0100}-\u{E01EF}]|(?![\u200C\u200D])\p{Cf}/u;
 
 export function offeredReplies(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
