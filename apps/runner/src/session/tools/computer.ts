@@ -17,7 +17,7 @@ const description = "See and control the desktop of the session's host, the comp
   + "find [\"--window-id\", \"<id>\", \"--role\", \"button\", \"--name\", \"Save\"] looks for one element, wait [\"--window\", \"<title>\"] waits, press [\"ctrl+s\", \"--app\", \"<app>\"] sends keys, "
   + "launch [\"<app>\"] starts an app, and screenshot [\"--window-id\", \"<id>\"] answers with the image, for what the tree doesn't say. Any command with args [\"--help\"] lists its options. "
   + "Commands work in the background, without moving the pointer or taking the focus from the person; headed: true lets one use the real pointer, keyboard and focus, which interrupts them: "
-  + "only where the background way was refused (POLICY_DENIED) and the task needs it. Retry a failed command only where its error.disposition.retry is safe. "
+  + "only where the background way was refused (POLICY_DENIED) and the task needs it. Retry a failed command only where its error.disposition.retry is safe, and after a click that is delivered_unverified look again rather than repeat it. "
   + "It works only for the host's owner, in a session of theirs that runs on the host itself.";
 
 export function computerEnvironment(base: NodeJS.ProcessEnv, privateNames: readonly string[] = []): NodeJS.ProcessEnv {

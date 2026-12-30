@@ -109,6 +109,17 @@ In the private workspace's sessions of the host's owner, `sudo -A` asks the owne
 
 What it doesn't protect against: text the agent reads (a repository's files, a web page, a cloned repository's `AGENTS.md` through `extensions/context-files`) can steer what it runs, and on the host that runs as the owner. Use **Where it runs → Sandbox** for work on code or pages you don't trust. A session on the host runs its extensions on the host too, in a process of their own as the owner's user (`apps/runner/src/extensions/`), so there a workspace's extensions are trusted code; in a sandboxed session on Linux or macOS they run in its sandbox ([extension isolation](extension-isolation.md)).
 
+## Computer use
+
+`piki:computer` lets the agent use the apps on the desktop of the session's host ([the design](computer-use.md)).
+
+- **No authority a session on the host lacks.** Such a session runs any program as the host's owner, one that drives the desktop included. The tool makes that usable, so what is decided here is who gets it without asking for more.
+- **The host's owner alone.** The desktop has the owner's accounts signed in and their windows open. So a call needs its message's sender, the session's owner and the host's owner to be one person: a grant of host commands, or of sessions on the host, doesn't reach it. It is refused in **Read only**, as looking at a window reads what is the owner's and not the session's.
+- **Off twice.** The workspace adds the extension, and the host's owner installs agent-desktop and, on macOS, allows it: no workspace turns it on for a host whose owner did nothing.
+- **A fixed list of commands.** None serves or scripts others, keeps state, reads the clipboard or the notifications, or holds a key down past the call; no option writes a file or reads standard input. `launch` starts any app with any arguments, as the session's own commands can, with the connector's environment less its own variables.
+- **What isn't contained: what a window says.** A page, a message or a document on the screen can carry instructions, and the model may follow them in apps signed in as the owner. The instructions say to treat windows as information, to ask before anything that sends, buys, publishes or deletes, and to type no password, which lowers the risk and doesn't remove it. What does bound it: the owner's own message starts it, each call is recorded with its arguments, and **Stop** ends it.
+- **What it shows.** Text it reads or types and its screenshots go to the session's model and stay in the transcript, for the session's readers. In a shared workspace that can be the owner's private windows, which is why a workspace has to add it.
+
 ## Account commands on the host
 
 The program tools refuse commands that act on a package registry or index as an account (`npm publish`, `npm token`, `pnpm publish`, `uv publish`, `twine upload`, `cargo publish`, `dotnet nuget push`, a workspace-defined tool's `refuse` rules, and the same through `npx`, `corepack`, `exec`, `dlx`, `uv run` and the like). They came with the first ecosystem tool (#177, issue #163), for the sandbox: it has no registry sign-in, so such a command could only fail or act with a token someone pasted into the session, and in a shared workspace other members' messages, and text the agent reads, steer what runs.
