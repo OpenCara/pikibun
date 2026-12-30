@@ -153,7 +153,12 @@ A log's first operation founds it, and its ID is the log's.
   founder's role, the founder included.
 - It names the version of the **rules** the log follows ([decision 12](mesh.md#decisions)). A host that doesn't know
   that version computes nothing from the log and says so. A log's version never changes: a workspace moves to newer
-  rules by [being handed to a successor](#handing-a-workspace-over) founded with them.
+  rules by [being handed to a successor](#handing-a-workspace-over) founded with them, and a person by
+  [handing their log over](#handing-a-persons-log-over).
+- **The version is read first.** A founding of a person's log whose version this Pikibun doesn't know is kept as it
+  was signed, whatever else it holds, and the log is reported as following rules it doesn't know, rather than its
+  founding refused as malformed. So a later version may add fields to a founding, as rules 2 of a person's log do,
+  and a host one version behind says so. A host older than this reads every person's founding by version 1's fields.
 - It may carry **owners, in their order, members with their roles, and settings**. That is how a workspace
   [moves over from a Pikibun server](mesh.md#moving-an-existing-workspace), and how a successor starts where its
   predecessor ended.
@@ -308,6 +313,62 @@ Under rules 1 any member with a role, a viewer too, can sign counted operations 
   rules 2 comes in a later release, once the hosts in the field know it; an existing workspace gets it when it is
   handed to a successor then.
 
+## Handing a person's log over
+
+The owner's decision of 2026-12-30 (#757), on [the design](mesh-person-successor.md), which has the reasons:
+
+- **A person keeps their ID**, the ID of their first log. Their later logs form a chain, each founding naming the
+  one before (`predecessor`), and hosts and apps read the person's devices and settings from its last log. Nothing
+  is signed in any workspace's log: the workspaces' logs, and the hosts of the person's fellow members, follow the
+  person to the new log by reading the chain wherever they ask whether a key is one of theirs.
+- **Only the top of the log hands it over**: its recovery key, or its first device where it names none. Under rules
+  1 the top writes the setting `reserved.successor` with `{ "log": <ID> }`, and hosts take that key from the top
+  alone; under [rules 2](#rules-2-of-a-persons-log) the top signs `succeed`, which the rules refuse from any other
+  key. A log's state lists every successor its top named (`successors`), as a workspace's does. A log that names the
+  old one as its predecessor without the top naming it is nobody's successor, so nobody but the person makes one.
+- **What carries over**: the devices, in their order, as the successor's founding lists them, with a new recovery
+  key; the settings, but for those of devices left out (`personSuccessor` in `user-log.ts`). The old log's top then
+  removes every device there, each removal keeping what the device handing over had seen, so nothing new counts
+  through the old log.
+- **A device is in the successor once it countersigns its listing** there, by `accept` or any other operation that
+  counts (#716, the first rule of rules 2).
+
+Built in parts: the rules and the founding of a successor (part 1), then hosts and apps following a person's chain
+(part 2), then the hand-over itself, `pikibun mesh renew` and the app's action, and founding people with rules 2
+(part 3, a rollout like #770's). [The design's "Building it"](mesh-person-successor.md#building-it) says which are
+built.
+
+## Rules 2 of a person's log
+
+People are still founded with rules 1 (`USER_RULES`); hosts and apps know both (`KNOWN_USER_RULES`). Rules 2 add
+three rules to rules 1 and change nothing else:
+
+- **A listed key is one of the person's devices once it has signed there (#716).** An enrolment, or a successor's
+  founding, lists a key; the key is in the state's `devices` only once an operation it signed in that log counts,
+  and from then on for everything it signed, as an enrolled device is today. Until then it is under `awaiting`, at
+  the place its listing gave it: it can be removed as any device, it vouches for nothing in a workspace, and its
+  removal keeps nothing, since it never agreed to be anyone's. A key with nothing else to sign signs `accept`, which
+  any listed key, a browser's too, may sign and which changes nothing else. An operation is signed by its device
+  under `pikibun log v1` and names its log, so a key's first operation there is its signature of the log's ID, and
+  [can't be carried into another log](mesh-networks.md#how-it-is-kept): the countersignature #716 asked for, with no
+  signing domain of its own. A code enrolment, a recovery and a restored backup sign it right after the enrolment
+  (part 2).
+- **A founding may name a predecessor**: `predecessor`, the old log's ID and its open ends, as a workspace's
+  successor names them. Such a founding names a `recovery` key, and in place of `device` lists `devices`, the
+  devices carried over (`key`, `kind`, `name`, and `until` for a browser), at most 256, its own signer among them as
+  a full device. The recovery key is first; the full devices follow in the order listed, then the browsers, below
+  every full device as always. The founding counts as its signer's acceptance, and every other listed key awaits.
+- **`succeed` names a successor**: `{ "type": "succeed", "successor": <ID> }`, from the top only. From any other
+  device it is refused as `unauthorised`, from a browser as `browser`. A successor once named stays named.
+
+Under rules 1, `accept`, `succeed` and a founding's `predecessor` and `devices` are refused as `malformed`: a host
+older than rules 2 refuses those operations before checking a signature, so taking them in a rules-1 log would leave
+hosts holding different operations of it.
+
+**How it is tested.** `tests/user-log.test.ts` has a case for each rule, a successor founded from a log of each
+version, and 300 random rules-2 logs as well as rules-1 ones, whose devices accept their listing or never do, each
+settling the same in any order and listing under `devices` only keys that signed there.
+
 ## What it doesn't protect against
 
 - **Someone who stepped down can still act at their old role**, by signing operations as if made before, until someone
@@ -331,7 +392,7 @@ Under rules 1 any member with a role, a viewer too, can sign counted operations 
   only operations that count when it gets them, and the ones those name ([What a host keeps](mesh-hosts.md#what-a-host-keeps)).
   Under rules 1, a member with a role can still fill a workspace's log, and then its founder hands it to a
   successor; under [rules 2](#rules-2-a-limit-per-member) one member fills at most a sixteenth of it. A person's
-  log has no successor yet: one is [proposed](mesh-person-successor.md) (#757).
+  log that fills up is [handed over](#handing-a-persons-log-over) by its top, once part 3 offers it.
 
 ## Left to later steps
 
@@ -341,8 +402,7 @@ Under rules 1 any member with a role, a viewer too, can sign counted operations 
   person is in, so an offer kept there would be known in the others (the owner's decision).
 - **A person's claims** were left to later here and are built since: a GitHub login is a setting of the person's
   log that a public gist of that account confirms ([claims](mesh-claims.md)).
-- **A successor for a person's log.** A workspace is handed to a new log; a person can't be yet, so their log can't
-  start again shorter or move to newer rules. [Proposed](mesh-person-successor.md), with the owner's decisions on
-  its questions: the person keeps their ID, their log's top key hands it to a successor, and the rules 2 of a person's log carry #716's
-  countersignature.
+- **Following a person's successor and handing a log over**, parts 2 and 3 of
+  [handing a person's log over](#handing-a-persons-log-over): the rules know successors, and nothing yet reads a
+  chain or signs a hand-over.
 - **The hosts' side** is in [How a host keeps and syncs the logs](mesh-hosts.md).

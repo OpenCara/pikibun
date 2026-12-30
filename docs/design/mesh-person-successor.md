@@ -1,7 +1,9 @@
 # A successor for a person's log
 
-Status: proposed (#757), with the owner's [decisions](#decisions) on its questions, one of which is back with them.
-Nothing here is built. #716 waits for it: its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log).
+Status: decided (#757, the owner's [decision of 2026-12-30](#decisions)), and built in parts: part 1, the rules
+([Building it](#building-it)), is built; following a person's chain and the hand-over are not yet. #716 is built with
+it: its rule is part of [the rules a person moves to](#rules-2-of-a-persons-log). The rules as built are summed up in
+[the logs' note](mesh-log.md#handing-a-persons-log-over).
 
 A workspace moves to newer rules, or starts again shorter, by being
 [handed to a successor](mesh-log.md#handing-a-workspace-over). A person's log can't be
@@ -398,6 +400,17 @@ can't reach, and says that one older than release A shows itself removed until i
 
 ## Decisions
 
+On 2026-12-30 the owner decided to build it as proposed: the hand-over is signed by the person's recovery key, or by
+their oldest device where there is none; devices, settings and claims carry over; in the successor's newer rules an
+enrolled device countersigns its enrolment (#716), and a device enters the successor by doing so; workspaces' logs
+and other members' hosts follow the person to the new log; nobody but the person makes their successor. Old rules
+versions stay readable, and hosts and apps that don't know the new rules misjudge nothing
+([rollout](#rollout)). Founding new people with rules 2 stays a rollout decision, as #770 was for workspaces.
+
+That decision doesn't speak to the second question below, which stays with the owner. Part 1 doesn't depend on it:
+the rules list every successor the top named, as a workspace's do, and what two of them mean is the chain's to say,
+in part 2.
+
 The owner decided the note's five questions on 2026-12-22, each as it proposed. The second is back with them, since it
 was decided on an explanation that left out its main cost:
 
@@ -422,7 +435,12 @@ was decided on an explanation that left out its main cost:
 
 In this order, each its own pull request:
 
-1. **Person rules 2** (#716): `packages/shared/src/user-log.ts` (`KNOWN_USER_RULES`; `parseUserAction` for `accept`,
+1. **Person rules 2** (#716), **built**, as [the logs' note](mesh-log.md#rules-2-of-a-persons-log) has them, with
+   the founding of a successor (`personSuccessor`) and the founding's version read first. Two details were settled
+   in building it: a successor's founding lists its devices in place of naming its own `device`, and under rules 2 a
+   key removed before it ever signed is listed nowhere, since its removal would keep what a key that never agreed
+   to be the person's had signed. The random logs of the native check (`apps/nsh-mesh/src/random-logs.ts`) still
+   build rules-1 logs only. Its plan was: `packages/shared/src/user-log.ts` (`KNOWN_USER_RULES`; `parseUserAction` for `accept`,
    `succeed` and a founding's `predecessor` and `devices`; `judgeUser` with `awaiting` and the successors the top
    named, under either version), with `tests/user-log.test.ts` (a case for each rule, and random logs whose devices
    accept or never do) and `apps/nsh-mesh/src/random-logs.ts`.
