@@ -2495,6 +2495,11 @@ export class MeshSessions {
     const existing = this.#starting.get(request.session) ?? await runtime.session(request.session);
     if (existing) {
       if (existing.owner !== asker.person || await this.#current(existing.workspace) !== workspace.id) throw new MeshError(409, "This host has a session with that ID already");
+      if (request.agent && (existing.agent?.name !== request.agent.name || existing.agent.digest !== request.agent.digest)) {
+        throw new MeshError(409, existing.agent?.name === request.agent.name
+          ? `This host has a session with that ID already, started as another version of @${request.agent.name}: it isn't given a task as this one`
+          : `This host has a session with that ID already, which wasn't started as @${request.agent.name}: it isn't given a task as one`);
+      }
       return { type: "session", status: 200, body: { session: await this.#summary(existing, workspace.id, { agents: request.agent !== undefined }) } };
     }
     if (await lstat(join(this.#served.directory, "sessions", request.session)).then(() => true, () => false)) throw new MeshError(409, "This host has a session with that ID already");
@@ -2526,7 +2531,7 @@ export class MeshSessions {
     if (received && received.binding.owner.id !== asker.person) throw new MeshError(403, "Only a session's owner moves it to another host, or starts one from its backup");
     if (received && await this.#current(received.binding.session.workspaceId).catch(() => "") !== workspace.id) throw new MeshError(409, "That session is another workspace's");
     if (received && personal && received.binding.session.connectorId !== this.logs.device) throw new MeshError(409, PERSONAL_MOVE);
-    const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model };
+    const planned: HostedSession = { id: request.session, workspace: workspace.id, owner: asker.person, title: request.title, createdAt: new Date(this.#now()).toISOString(), model: request.model, ...(agent ? { agent } : {}) };
     await Promise.all(chosen.filter(item => item.ref).map(async ({ repository, ref }) => {
       const credential = await this.#credentialFor(planned, workspace.state, repository, false);
       let answer;
