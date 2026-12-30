@@ -1,5 +1,5 @@
 import { newSessionId } from "../../shared/src/mesh-asks";
-import { MeshError } from "../../shared/src/mesh-endpoint";
+import { MeshError, refusedAsOlder } from "../../shared/src/mesh-endpoint";
 import { startsSessions } from "../../shared/src/mesh-sessions";
 import { fallbackTitle } from "../../shared/src/session-titles";
 import { splitToolCalls } from "../../shared/src/transcript";
@@ -190,7 +190,7 @@ export function createRoomDoor(options: RoomDoorOptions) {
       if (!host || !eligible(held, host)) throw new ApiError(404, "not_found", "A room is kept by a host shared with the workspace, or by one of an owner's or admin's.");
       try { await client.askRoom(held.id, "view", {}, { host, timeoutMs: options.askMs }); }
       catch (error) {
-        if (error instanceof MeshError && error.status === 400) throw new ApiError(409, "connector_update_required", `${host.name}'s connector is older than rooms. Update it (npx pikibun@latest connect), or choose another host.`);
+        if (refusedAsOlder(error)) throw new ApiError(409, "connector_update_required", `${host.name}'s connector is older than rooms. Update it (npx pikibun@latest connect), or choose another host.`);
         throw error;
       }
       await client.setRoomHome(held.id, device);
