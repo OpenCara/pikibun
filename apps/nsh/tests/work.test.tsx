@@ -50,6 +50,22 @@ describe("Work", () => {
     expect(app.shows("id:turn-message-s1")).toBe(false);
   });
 
+  test("messages open in full stay as they are drawn while the lists behind them are read again", async () => {
+    const text = Array.from({ length: 40 }, (_, index) => `- item **${index}**`).join("\n");
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text } }, [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [{ ...mention, text }], requests: [], offers: [] } } }, { clock: {} });
+    for (const id of ["s1", mention.messageId]) {
+      await app.press(`id:turn-expand-${id}`);
+      await app.waitFor(`id:turn-message-${id}`);
+    }
+    const reads = (path: string) => (app.requests() as Asked[]).filter(item => item.url.startsWith(`${ORIGIN}${path}`)).length;
+    const before = { mounted: app.workCounts().mountItems, waiting: reads("/api/waiting"), reply: reads("/api/sessions/s1/reply") };
+    await app.clock!.runFor(60_000);
+    expect(reads("/api/waiting")).toBeGreaterThan(before.waiting);
+    expect(reads("/api/sessions/s1/reply")).toBeGreaterThan(before.reply);
+    expect(app.workCounts().mountItems - before.mounted).toBeLessThan(100);
+    for (const id of ["s1", mention.messageId]) expect(app.shows(`id:turn-message-${id}`)).toBe(true);
+  });
+
   test("a short message, which its row shows whole, has nothing to open", async () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "All done." } } });
     await app.waitFor("text:All done.");

@@ -1,4 +1,4 @@
-import { signal, Text, untracked, View, type JSX } from "nsh";
+import { computed, signal, Text, untracked, View, type JSX } from "nsh";
 import { Button as BaseButton, TextView } from "nsh/base";
 import { randomToken } from "../../../../packages/shared/src/mesh-keys";
 import { createDraft, forgetSentDraft } from "../lib/drafts";
@@ -86,12 +86,13 @@ export function YourTurnList(props: TurnListProps) {
 }
 
 const SURELY_SHOWN = 120;
+const MENTIONED = { html: false, images: false } as const;
 
-interface FullMessage { id: string; markdown: string; render: () => JSX.Element }
+interface FullMessage { id: string; markdown: string }
 
 const hasMore = (full: FullMessage, words: string): boolean => full.markdown.replace(/\*\*|__|`/g, "").trim() !== words || words.length > SURELY_SHOWN;
 
-function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; full?: FullMessage | null; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
+function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; full?: FullMessage | null; message?: JSX.Element; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
   const opened = signal(false);
   const full = () => (props.full && hasMore(props.full, props.words ?? "") ? props.full : null);
   const place = () => (
@@ -102,9 +103,9 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
   );
   const said = () => (
     <View style={{ gap: 4 }}>
-      <If when={opened() ? full() : null}
+      <If when={opened() && full() !== null}
         else={<If when={props.words}>{words => <Text style={{ numberOfLines: 3, fontSize: text.body, lineHeight: 22, maxWidth: 640, color: palette().text }}>{words()}</Text>}</If>}>
-        {message => <View testID={`turn-message-${message().id}`}>{message().render()}</View>}
+        <View testID={`turn-message-${props.full?.id}`}>{props.message}</View>
       </If>
       <If when={full()}>
         {message => (
@@ -179,16 +180,17 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   const prompts = () => record().activity === "waiting";
   const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}&full=1`));
   const words = () => (prompts() ? "It asks for something only you can give, such as a password for sudo. Open it to see what, and answer there." : plainWords(reply.data()?.text ?? ""));
+  const imagesOf = computed(() => (seesEntryImages(record()) ? record().id : undefined));
   const full = (): FullMessage | null => {
     const markdown = reply.data()?.text;
-    return markdown ? { id: record().id, markdown, render: () => (
-      <TextView markdown={reply.data()?.text ?? ""} selectable onLinkPress={event => openMessageLink(event.url)} codeBlockActions={messageCodeBlockActions}
-        renderImage={image => messageImage(image, seesEntryImages(record()) ? record().id : undefined)} />
-    ) } : null;
+    return markdown ? { id: record().id, markdown } : null;
   };
   const open = () => props.openSession(record().id);
   return (
-    <Frame title={record().title} onOpen={open} openID={`session-row-${record().id}`} words={words()} full={full()} since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
+    <Frame title={record().title} onOpen={open} openID={`session-row-${record().id}`} words={words()} full={full()}
+      message={<TextView markdown={reply.data()?.text ?? ""} selectable onLinkPress={event => openMessageLink(event.url)} codeBlockActions={messageCodeBlockActions}
+        renderImage={image => messageImage(image, imagesOf())} />}
+      since={record().activityAt ? `Waiting ${waited(props.item.at, props.now)}` : undefined}
       place={[place(), ...(record().agent ? [`@${record().agent}`] : [])].join(" · ")}
       trailing={<DropdownMenu label={`${record().title} options`} testID={`turn-menu-${record().id}`} items={props.menu.items(record())} />}
       facts={
@@ -239,9 +241,9 @@ function MentionTurn(props: TurnProps & { item: Of<"mention"> }) {
   const answering = signal(false);
   let id: { request: string; message: string } | undefined;
   return (
-    <Frame title={`${mention().authorName} mentioned you`} words={plainWords(mention().text)} full={{ id: mention().messageId, markdown: mention().text, render: () => (
-      <TextView markdown={roomMarkdown(mention().text, {}, [])} selectable options={{ html: false, images: false }} codeBlockActions={messageCodeBlockActions} onLinkPress={event => openMessageLink(event.url)} />
-    ) }} since={`Waiting ${waited(props.item.at, props.now)}`} place={`${place()} · Room`}
+    <Frame title={`${mention().authorName} mentioned you`} words={plainWords(mention().text)} full={{ id: mention().messageId, markdown: mention().text }}
+      message={<TextView markdown={roomMarkdown(mention().text, {}, [])} selectable options={MENTIONED} codeBlockActions={messageCodeBlockActions} onLinkPress={event => openMessageLink(event.url)} />}
+      since={`Waiting ${waited(props.item.at, props.now)}`} place={`${place()} · Room`}
       onOpen={() => props.openRoom(props.item.workspaceId)} openID={`turn-room-${mention().messageId}`}>
       <If when={answering()}
         else={
