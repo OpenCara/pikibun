@@ -10,7 +10,7 @@ import { parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh
 import { groupTools } from "../packages/shared/src/tool-groups.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 import {
-  agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
+  agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, heldWithin, mayStartAgent, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
   type AgentHost, type SessionAgent,
 } from "../packages/shared/src/workspace-agents.js";
 
@@ -32,10 +32,10 @@ test("an agent is a setting under its name, parsed strictly, and what it holds a
   assert.deepEqual(parseWorkspaceAgent("plain", { runs: [sonnet] }), { name: "plain", description: "", instructions: "", runs: [sonnet] });
   assert.deepEqual(parseWorkspaceAgent("later", { runs: [sonnet], tools: ["read", "tool_of_later"] })!.tools, ["read", "tool_of_later"], "a tool this version doesn't know gives nothing, and isn't dropped from what is kept");
   for (const broken of [null, [], "x", {}, { runs: [] }, { runs: Array(9).fill(sonnet) }, { runs: [{ provider: "../x", modelId: "m" }] }, { runs: [{ ...sonnet, thinkingLevel: "huge" }] }, { runs: [{ ...sonnet, host: "laptop" }] },
-    { runs: [{ ...sonnet, cost: 1 }] }, { runs: [sonnet], extra: 1 }, { runs: [sonnet], description: "two\nlines" }, { runs: [sonnet], description: "x".repeat(201) }, { runs: [sonnet], tools: "read" }, { runs: [sonnet], tools: ["Read it"] },
+    { runs: [{ ...sonnet, cost: 1 }] }, { runs: [sonnet], extra: 1 }, { runs: [sonnet], description: "two\nlines" }, { runs: [sonnet], description: "x".repeat(201) }, { runs: [sonnet], tools: "read" }, { runs: [sonnet], tools: ["Read it"] }, { runs: [sonnet], starts: "builder" }, { runs: [sonnet], starts: ["Not one"] }, { runs: [sonnet], starts: Array(51).fill("builder") },
     { runs: [sonnet], instructions: "é".repeat(workspaceAgentLimits.instructionsBytes / 2 + 1) }]) assert.equal(parseWorkspaceAgent("reviewer", broken), undefined, JSON.stringify(broken)?.slice(0, 80));
 
-  const largest = { description: "d".repeat(200), instructions: "界".repeat(workspaceAgentLimits.instructionsBytes / 3), tools: [...groupTools], runs: Array(8).fill({ ...opus, thinkingLevel: "minimal", host: key("h") }) };
+  const largest = { description: "d".repeat(200), instructions: "界".repeat(workspaceAgentLimits.instructionsBytes / 3), tools: [...groupTools], starts: Array.from({ length: workspaceAgentLimits.agents }, (_, index) => `${"a".repeat(30)}${String(index).padStart(2, "0")}`), runs: Array(8).fill({ ...opus, thinkingLevel: "minimal", host: key("h") }) };
   assert.ok(parseWorkspaceAgent("largest", largest) && settingValue(largest), "the largest agent there is fits a setting");
 
   const settings = { "agent.zed": { runs: [sonnet] }, "agent.reviewer": reviewer as unknown as Json, "agent.broken": { runs: [] }, "agents": 1, "tools.group.x": {} } as Record<string, Json>;
@@ -60,6 +60,25 @@ test("an agent runs on the first of its choices a host can take now, on the leas
   const waits = chooseAgentRun(reviewer, [host(a, { state: "checking" })]);
   assert.ok(!("host" in waits) && waits.checking, "a host that hasn't answered may still take it");
   assert.deepEqual([agentRunsOn(reviewer, a, opus), agentRunsOn(reviewer, b, opus), agentRunsOn(reviewer, b, sonnet), agentRunsOn(reviewer, a, { provider: "openai", modelId: "x" })], [true, false, true, false]);
+});
+
+test("an agent held to some tools may start the agents it lists, and others only where they reach no further than it does", () => {
+  const lead = { name: "lead", tools: ["read", "sessions"], starts: ["builder"] };
+  const alone = { name: "lead", tools: ["read", "sessions"] };
+  const builder = { name: "builder" };
+  const scout = { name: "scout", tools: ["read"] };
+  const relay = { name: "relay", tools: ["read", "sessions"], starts: ["builder"] };
+  const parsed = parseWorkspaceAgent("lead", { tools: lead.tools, starts: ["zed", "builder", "zed"], runs: [sonnet] })!;
+  assert.deepEqual(parsed.starts, ["builder", "zed"]);
+  assert.deepEqual(parseWorkspaceAgent("lead", workspaceAgentValue(parsed)), parsed, "what is written is read back");
+  assert.equal("starts" in parseWorkspaceAgent("lead", { starts: [], runs: [sonnet] })!, false);
+  assert.deepEqual([mayStartAgent(lead, builder), mayStartAgent(alone, builder), mayStartAgent(alone, scout), mayStartAgent(lead, undefined)], [true, false, true, false]);
+  assert.deepEqual([mayStartAgent(alone, relay), heldWithin(alone, relay), mayStartAgent(lead, relay)], [false, false, true], "one that may start more than it may is out of its reach too");
+  assert.deepEqual([mayStartAgent(undefined, builder), mayStartAgent({ name: "free" }, relay), mayStartAgent({ name: "free" }, undefined)], [true, true, true], "a session held to no tools starts any");
+  assert.equal(heldWithin(lead, builder), false, "being listed isn't being held to the same tools");
+  const bound: SessionAgent = { ...lead, digest: key("d"), instructions: "Hand it on." };
+  assert.deepEqual(parseSessionAgent(bound), bound);
+  assert.equal(parseSessionAgent({ ...bound, starts: ["Not one"] }), undefined);
 });
 
 test("asking for agents, and naming one, is parsed strictly, and is only in a request or an answer that means it", () => {

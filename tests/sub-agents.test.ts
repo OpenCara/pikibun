@@ -123,6 +123,17 @@ test("by default a message may start any number of sub-agents", () => {
   }
 });
 
+test("a sub-agent started as one of the workspace's agents gets no default models, and its note doesn't call its host the least busy", () => {
+  const { call, result, start } = load({ placement: "platform=linux, models=openai/*", models: "anthropic/*" });
+  assert.match(start(), /agent names one of the workspace's agents/);
+  const { input, id } = call({ action: "create", message: "Build", agent: "builder" });
+  assert.deepEqual(input.placement, { platform: "linux" }, "an agent brings its own model, and the workspace's conditions still hold");
+  const answer = JSON.stringify({ ...JSON.parse(created("s1")) as object, agent: { name: "builder" } });
+  const note = result(input, answer, false, id)!.content[1]!.text;
+  assert.match(note, /^\[sub-agents\] Sub-agent s1 started as @builder on host GPU box, by the agent's own choices\. /);
+  assert.doesNotMatch(note, /fewest/);
+});
+
 test("its notes say where a sub-agent runs and how to collect it, or why no host qualified", () => {
   const { call, result, start } = load({ placement: "gpu=true", "max-sub-agents": "3" });
   start();

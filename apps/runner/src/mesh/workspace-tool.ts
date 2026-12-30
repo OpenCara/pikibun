@@ -169,7 +169,7 @@ async function setAgent(host: WorkspaceToolHost, { id, state }: Followed, action
     return { removed: name };
   }
   if (!known && workspaceAgents(state.settings).length >= workspaceAgentLimits.agents) throw new RunnerError(409, `A workspace has at most ${workspaceAgentLimits.agents} agents.`);
-  const { name: next = name, ...change } = fieldsOf(given.settings, [...(known ? ["name"] : []), "description", "instructions", "tools", "runs"]);
+  const { name: next = name, ...change } = fieldsOf(given.settings, [...(known ? ["name"] : []), "description", "instructions", "tools", "starts", "runs"]);
   if (!validAgentName(next)) throw new RunnerError(400, `An agent's name is ${workspaceAgentNameRule}. Nothing changed.`);
   const nextKey = agentSettingKey(next);
   if (next !== name && state.settings[nextKey] !== undefined) throw new RunnerError(409, `This workspace has an agent @${next} already. Nothing changed.`);

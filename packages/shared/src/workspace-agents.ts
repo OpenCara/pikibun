@@ -29,6 +29,7 @@ export interface WorkspaceAgent {
   description: string;
   instructions: string;
   tools?: string[];
+  starts?: string[];
   runs: WorkspaceAgentRun[];
 }
 
@@ -40,6 +41,7 @@ export interface NamedAgent {
 export interface SessionAgent extends NamedAgent {
   instructions: string;
   tools?: string[];
+  starts?: string[];
 }
 
 export interface ListedWorkspaceAgent extends WorkspaceAgent {
@@ -76,34 +78,43 @@ function parseTools(value: unknown): string[] | undefined {
   return canonicalToolNames(value as string[]);
 }
 
+function parseStarts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length > workspaceAgentLimits.agents || !value.every(validAgentName)) return undefined;
+  return [...new Set(value)].sort();
+}
+
 export function parseWorkspaceAgent(name: string, value: unknown): WorkspaceAgent | undefined {
   if (!validAgentName(name) || !value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
-  if (!only(input, ["description", "instructions", "tools", "runs"])) return undefined;
+  if (!only(input, ["description", "instructions", "tools", "starts", "runs"])) return undefined;
   const { description = "", instructions = "" } = input;
   if (typeof description !== "string" || description.length > workspaceAgentLimits.description || !LINE.test(description)
     || typeof instructions !== "string" || instructions.includes("\0") || bytes(instructions) > workspaceAgentLimits.instructionsBytes) return undefined;
   const tools = input.tools === undefined ? undefined : parseTools(input.tools);
   if (input.tools !== undefined && !tools) return undefined;
+  const starts = input.starts === undefined ? undefined : parseStarts(input.starts);
+  if (input.starts !== undefined && !starts) return undefined;
   if (!Array.isArray(input.runs) || !input.runs.length || input.runs.length > workspaceAgentLimits.runs) return undefined;
   const runs = input.runs.map(parseRun);
   if (runs.some(run => !run)) return undefined;
-  return { name, description, instructions, ...(tools ? { tools } : {}), runs: runs as WorkspaceAgentRun[] };
+  return { name, description, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}), runs: runs as WorkspaceAgentRun[] };
 }
 
 export function workspaceAgentValue(agent: Omit<WorkspaceAgent, "name">): Json {
   return {
     ...(agent.description ? { description: agent.description } : {}), ...(agent.instructions ? { instructions: agent.instructions } : {}), ...(agent.tools ? { tools: [...agent.tools] } : {}),
+    ...(agent.starts?.length ? { starts: [...agent.starts] } : {}),
     runs: agent.runs.map(run => ({ provider: run.provider, modelId: run.modelId, ...(run.thinkingLevel ? { thinkingLevel: run.thinkingLevel } : {}), ...(run.host ? { host: run.host } : {}) })),
   };
 }
 
 export function workspaceAgentChange(name: string, change: Readonly<Record<string, unknown>>): Json {
-  const { description, instructions, tools, runs } = change;
+  const { description, instructions, tools, starts, runs } = change;
   if (typeof instructions === "string" && bytes(instructions) > workspaceAgentLimits.instructionsBytes) throw new Error(`An agent's instructions are at most ${workspaceAgentLimits.instructionsBytes / 1024} KiB.`);
   if (!Array.isArray(runs) || !runs.length || runs.length > workspaceAgentLimits.runs) throw new Error(`An agent runs on 1 to ${workspaceAgentLimits.runs} choices of a model, in order.`);
-  const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }), runs });
-  if (!agent) throw new Error(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
+  const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }),
+    ...(starts === undefined || starts === null ? {} : { starts }), runs });
+  if (!agent) throw new Error(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, the names of the agents it may start, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
   return workspaceAgentValue(agent);
 }
 
@@ -128,27 +139,37 @@ export function parseNamedAgent(value: unknown): NamedAgent | undefined {
 
 export function parseSessionAgent(value: unknown): SessionAgent | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { instructions, tools: listed, ...named } = value as Record<string, unknown>;
+  const { instructions, tools: listed, starts: startable, ...named } = value as Record<string, unknown>;
   const agent = parseNamedAgent(named);
   const tools = listed === undefined ? undefined : parseTools(listed);
+  const starts = startable === undefined ? undefined : parseStarts(startable);
+  if (startable !== undefined && !starts) return undefined;
   if (!agent || typeof instructions !== "string" || instructions.includes("\0") || bytes(instructions) > workspaceAgentLimits.instructionsBytes || (listed !== undefined && !tools)) return undefined;
-  return { ...agent, instructions, ...(tools ? { tools } : {}) };
+  return { ...agent, instructions, ...(tools ? { tools } : {}), ...(starts?.length ? { starts } : {}) };
 }
 
 export const sessionAgent = (agent: ListedWorkspaceAgent): SessionAgent =>
-  ({ name: agent.name, digest: agent.digest, instructions: agent.instructions, ...(agent.tools ? { tools: [...agent.tools] } : {}) });
+  ({ name: agent.name, digest: agent.digest, instructions: agent.instructions, ...(agent.tools ? { tools: [...agent.tools] } : {}),
+    ...(agent.starts?.length ? { starts: [...agent.starts] } : {}) });
 
 export function agentToolGroup(agent: Pick<SessionAgent, "name" | "tools"> | undefined): MemberToolGroup | undefined {
   const off = agent?.tools ? toolsOff(agent.tools) : [];
   return off.length ? { name: `@${agent!.name}`, off } : undefined;
 }
 
-export function heldWithin(agent: SessionAgent | undefined, other: SessionAgent | undefined): boolean {
+type Reach = Pick<SessionAgent, "name" | "tools" | "starts">;
+
+export function heldWithin(agent: Reach | undefined, other: Reach | undefined): boolean {
+  const off = agentToolGroup(agent)?.off;
+  if (!off) return true;
   const theirs = agentToolGroup(other)?.off ?? [];
-  return (agentToolGroup(agent)?.off ?? []).every(tool => theirs.includes(tool));
+  return off.every(tool => theirs.includes(tool)) && (other?.starts ?? []).every(name => agent?.starts?.includes(name));
 }
 
 export const handsOn = (agent: SessionAgent | undefined): SessionAgent | undefined => (agentToolGroup(agent) ? agent : undefined);
+
+export const mayStartAgent = (agent: Reach | undefined, other: Reach | undefined): boolean =>
+  (other !== undefined && agent?.starts?.includes(other.name) === true) || heldWithin(agent, other);
 
 export const handOnRefusal = (agent: Pick<SessionAgent, "name">, what: string): string =>
   `This session was started as @${agent.name}, which is held to some tools, so ${what}. Do it in this session with the tools it has, or ask a person to.`;
@@ -167,6 +188,7 @@ export interface AgentHost {
   state: "ready" | "checking" | "away" | "refuses" | "older";
   models: readonly { provider: string; modelId: string; thinkingLevels?: readonly ThinkingLevel[] }[];
   active: number;
+  lacks?: string;
 }
 
 export type AgentChoice =
@@ -179,6 +201,7 @@ const stateLacks: Record<Exclude<AgentHost["state"], "ready">, string> = {
 
 function runLacks(run: WorkspaceAgentRun, host: AgentHost): string | undefined {
   if (host.state !== "ready") return stateLacks[host.state];
+  if (host.lacks) return host.lacks;
   const model = host.models.find(item => item.provider === run.provider && item.modelId === run.modelId);
   if (!model) return `doesn't offer ${run.provider}/${run.modelId}`;
   return run.thinkingLevel && !(model.thinkingLevels ?? ["off"]).includes(run.thinkingLevel) ? `doesn't offer ${run.provider}/${run.modelId} at ${run.thinkingLevel} reasoning` : undefined;

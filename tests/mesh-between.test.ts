@@ -15,6 +15,7 @@ import { crossSessionLimits, placementRefusals, type PlacementHostSummary, type 
 import { describedHardware, type HostHardware } from "../packages/shared/src/hardware.js";
 import { defaultHostConfig } from "../packages/shared/src/host-config.js";
 import { permissions, type SessionActivity, type SessionView } from "../packages/shared/src/types.js";
+import type { ListedWorkspaceAgent, NamedAgent } from "../packages/shared/src/workspace-agents.js";
 import { SubAgentsState, readSettings } from "../extensions/sub-agents/sub-agents.ts";
 
 const PERSON = "p".repeat(43);
@@ -31,7 +32,7 @@ interface Stand {
   host: BetweenHost;
   directory: string;
   submitted: { session: string; requestId: string }[];
-  started: { sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }[];
+  started: { agent?: NamedAgent; model?: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }[];
   origins: { id: string; workspace: string; title?: string }[];
   reaches: { workspace: string; action: string; fromWorkspace: string; fromSession: string; fromTitle: string; session?: string }[];
   sessions: Map<string, HostedSession>;
@@ -41,7 +42,7 @@ interface Stand {
 const hosted = (id: string, workspace = WORKSPACE): HostedSession => ({ id, workspace, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
 
 async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string; childModels?: Record<string, boolean>;
-  across?: BetweenHost["across"]; hardware?: { hardware: HostHardware; gpu: boolean }; activity?: Record<string, SessionActivity> }): Promise<Stand> {
+  across?: BetweenHost["across"]; hardware?: { hardware: HostHardware; gpu: boolean }; activity?: Record<string, SessionActivity>; agents?: ListedWorkspaceAgent[] }): Promise<Stand> {
   const directory = options.directory ?? await mkdtemp(join(tmpdir(), "mesh-between-"));
   if (!options.directory) t.after(() => rm(directory, { recursive: true, force: true }));
   const sessions = new Map(["sorigin", "starget"].map(id => [id, hosted(id)]));
@@ -76,8 +77,9 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     archive: async session => { archived.add(session.id); },
     start: async (origin, _person, input) => {
       origins.push({ ...origin });
-      started.push({ ...(input.sandboxed ? { sandboxed: input.sandboxed } : {}), ...(input.onHost ? { onHost: input.onHost } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}) });
-      const child = hosted(`schild${++made}`, origin.workspace);
+      started.push({ ...(input.agent ? { agent: input.agent, model: input.model } : {}), ...(input.sandboxed ? { sandboxed: input.sandboxed } : {}), ...(input.onHost ? { onHost: input.onHost } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}) });
+      const named = options.agents?.find(item => item.name === input.agent?.name);
+      const child: HostedSession = { ...hosted(`schild${++made}`, origin.workspace), ...(named ? { agent: { name: named.name, digest: named.digest, instructions: named.instructions, ...(named.tools ? { tools: named.tools } : {}) } } : {}) };
       sessions.set(child.id, child);
       if (origin.id) parents.set(child.id, origin.id);
       return child;
@@ -93,6 +95,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     admission: (session, person, requestId) => admission(session, person, requestId),
     host: async () => ({ name: "Host", owner: PERSON, sandboxed: options.sandboxes ?? true, ...options.hardware }),
     report: () => {},
+    ...(options.agents ? { agents: async workspace => (workspace === WORKSPACE ? options.agents! : []) } : {}),
     ...(options.across ? { across: options.across } : {}),
   }, new UnattendedRuns(directory));
   const between = new SessionsBetween(directory, host);
@@ -460,7 +463,7 @@ const BOS_HOST = "T".repeat(43);
 const machine = (change: Partial<HostHardware> = {}): HostHardware => ({ platform: "linux", release: "6.8", arch: "x64", cpuModel: "CPU", cpus: 8, memoryBytes: 16 * GiB,
   freeMemoryBytes: 8 * GiB, gpus: [], ...change });
 
-function placing(created: { device: string; body: Record<string, unknown> }[]): NonNullable<BetweenHost["across"]> {
+function placing(created: { device: string; body: Record<string, unknown> }[], knowing: string[] = []): NonNullable<BetweenHost["across"]> {
   const hosts: { device: string; name: string; models: string[]; said: Partial<PlacementHostSummary> & { load?: number } }[] = [
     { device: GPU_BOX, name: "GPU box", models: ["faux/faux-1", "anthropic/claude-x"], said: { sandbox: "sandbox", activeSessions: 3, gpu: true,
       hardware: describedHardware(machine({ cpus: 32, memoryBytes: 64 * GiB, freeMemoryBytes: 40 * GiB, gpus: [{ vendor: "nvidia", name: "RTX 4090", memoryBytes: 24 * GiB }] })) } },
@@ -476,10 +479,12 @@ function placing(created: { device: string; body: Record<string, unknown> }[]): 
       const host = hosts.find(item => item.device === device)!;
       if (action === "list") {
         return { sessions: [], childModels: true, models: host.models.map(id => ({ id, name: id, provider: id.split("/")[0]!, modelId: id.split("/")[1]!, host: device })),
-          hosts: [{ id: device, name: host.name, owner: PERSON, online: true, agentMayStart: true, ...host.said }] };
+          hosts: [{ id: device, name: host.name, owner: PERSON, online: true, agentMayStart: true, ...(knowing.includes(device) ? { agents: true as const } : {}), ...host.said }] };
       }
       created.push({ device, body });
-      return { session: { id: "sfar", title: "Far", ownerId: PERSON, status: "ready", permissions: [...permissions], createdAt: new Date(0).toISOString() },
+      const wanted = body.request as { message?: string };
+      return { ...(wanted.message === undefined ? {} : { message: { id: `far-${created.length}`, kind: action, originSessionId: (body.origin as { session: string }).session, targetSessionId: "sfar", actorId: PERSON, submissionId: "sub", conversationId: "c", hops: 1, createdAt: new Date().toISOString() } }),
+        session: { id: "sfar", title: "Far", ownerId: PERSON, status: "ready", permissions: [...permissions], createdAt: new Date(0).toISOString() },
         model: { id: "faux/faux-1", provider: "faux", modelId: "faux-1" } };
     },
   };
@@ -581,6 +586,74 @@ test("a session held to an agent's tools is placed on its own host wherever that
   assert.ok(gpu[1].includes("Host: no GPU its sessions can use (gpu true)") && gpu[1].includes(`GPU box: ${placementRefusals.hostLacks.held}`), gpu[1]);
   assert.match((await refused(at.between.ask(held, request("app-64", { action: "create", title: "There", placement: { hosts: [GPU_BOX] } }))))[1], /starts sessions on this host only/);
   assert.equal(created.length, 1);
+});
+
+test("a create that names an agent starts it on the first of its choices that can run now, with its model and level, and never on a host that would drop the agent", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const agent = (name: string, more: Partial<ListedWorkspaceAgent>): ListedWorkspaceAgent => ({ name, description: "", instructions: `You are ${name}.`, digest: name[0]!.repeat(43), runs: [faux], ...more });
+  const claude = { provider: "anthropic", modelId: "claude-x" };
+  const agents = [agent("builder", { description: "Builds", runs: [{ ...faux, host: BOS_HOST }, { ...faux, host: GPU_BOX }, faux] }), agent("claude", { runs: [claude] }), agent("old", { runs: [{ ...faux, host: OLD_HOST }] }),
+    agent("scout", { tools: ["read"] }), agent("relay", { tools: ["read", "sessions"], starts: ["builder"] })];
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true, schild1: true }, across: placing(created, [GPU_BOX, BUILD_BOX, BOS_HOST]), hardware: { hardware: machine(), gpu: false }, agents, childModels: { [OTHER]: true } });
+  const origin = at.sessions.get("sorigin")!;
+  const held = (starts?: string[]): HostedSession => ({ ...origin, agent: { name: "dispatcher", digest: "d".repeat(43), instructions: "", tools: ["read", "sessions"], ...(starts ? { starts } : {}) } });
+  const create = (from: HostedSession, id: string, name: string, more: Partial<SessionsToolRequest> = {}) => at.between.ask(from, request(id, { action: "create", title: "The part", message: "Go", agent: name, ...more }));
+  const forwarded = () => created.at(-1)!.body.request as Record<string, unknown>;
+
+  const far = await create(held(["builder"]), "app-80", "builder") as unknown as { session: { id: string }; placement: { host: { id: string }; conditions: string } };
+  assert.deepEqual([far.session.id, far.placement.host.id, far.placement.conditions], [`sfar.${GPU_BOX}`, GPU_BOX, "agent @builder"], "its first choice takes no session of this person, so its second starts it, on another host though the session is held");
+  assert.deepEqual([forwarded().agent, forwarded().agentDigest, forwarded().modelId], ["builder", "b".repeat(43), "faux/faux-1"]);
+  await at.between.ask(held(["builder"]), request("app-81", { targetSessionId: `sfar.${GPU_BOX}`, message: "Go on" }));
+  assert.equal(created.length, 2, "and it follows up on the session it started there");
+  await assert.rejects(at.between.ask(held(["builder"]), request("app-82", { targetSessionId: `sother.${GPU_BOX}`, message: "Push it" })), refusal(403, /only what changes nothing/), "but on no other there");
+  const idle = await create(held(["builder"]), "app-100", "builder", { message: undefined }) as unknown as { session: { id: string }; message?: unknown };
+  assert.equal(idle.message, undefined);
+  const again = await at.again();
+  at.between.close();
+  await again.between.ask(held(["builder"]), request("app-101", { targetSessionId: idle.session.id, message: "Its task" }));
+  await assert.rejects(again.between.ask({ ...held(["builder"]), id: "starget" }, request("app-102", { sessionId: "starget", admissionId: admission("starget", PERSON, "app-102"), targetSessionId: idle.session.id, message: "Push it" })),
+    refusal(403, /only what changes nothing/), "a session started without a message is given its task by the one that started it, after a restart too, and by no other");
+
+  await assert.rejects(create(held(), "app-83", "builder"), refusal(403, /starts @builder only once an owner or admin lists @builder among the agents @dispatcher may start/));
+  await assert.rejects(create(held(), "app-84", "relay"), refusal(403, /lists @relay/), "nor one that would start it in its place");
+  await create(held(), "app-85", "scout", { placement: { hosts: [DEVICE] } });
+  assert.deepEqual(at.started.at(-1), { agent: { name: "scout", digest: "s".repeat(43) }, model: faux, sandboxed: true }, "one with no more tools than its own needs no leave");
+  await assert.rejects(create(held(["builder"]), "app-86", "builder", { workspace: OTHER }), refusal(403, /no agent of another workspace/));
+
+  const here = await create(held(["builder"]), "app-87", "builder", { placement: { hosts: [DEVICE] } }) as unknown as { session: { id: string }; agent: unknown };
+  assert.deepEqual(here.agent, { name: "builder" });
+  await at.between.ask(held(["builder"]), request("app-88", { targetSessionId: here.session.id, message: "Go on" }));
+  at.sessions.set("stheirs", { ...hosted("stheirs"), agent: at.sessions.get(here.session.id)!.agent! });
+  await assert.rejects(at.between.ask(held(["builder"]), request("app-89", { targetSessionId: "stheirs", message: "Push it" })), refusal(403, /no session with other tools act for it/), "a session of that agent it didn't start isn't its to steer");
+  const plain = await at.between.ask(held(["builder"]), request("app-90", { action: "create", title: "No agent" })) as unknown as { agent: unknown };
+  assert.deepEqual(plain.agent, { name: "dispatcher", inherited: true }, "a session started without one says whose instructions it has");
+
+  const said = await refused(create(origin, "app-91", "old"));
+  assert.deepEqual(said, [409, "@old can't run now: Old host needs a newer connector to run agents. Its choices are under Workspaces → the workspace → Agents."]);
+  assert.match((await refused(create(origin, "app-92", "old", { placement: { hosts: [DEVICE] } })))[1], /Host isn't among the hosts it runs on/);
+  await create(origin, "app-93", "claude");
+  assert.deepEqual([created.at(-1)!.device, forwarded().modelId], [GPU_BOX, "anthropic/claude-x"]);
+  assert.match((await refused(create(origin, "app-94", "claude", { placement: { minCpus: 999 } })))[1], /GPU box doesn't meet placement \(32 CPUs \(min_cpus 999\)\)/);
+  assert.match((await refused(create(origin, "app-95", "scout", { placement: { hosts: [OLD_HOST] } })))[1], /Old host needs a newer connector/, "naming an older host doesn't get past that");
+  for (const more of [{ modelId: "faux/faux-1" }, { thinkingLevel: "low" as const }, { placement: { models: ["faux/*"] } }]) await assert.rejects(create(origin, "app-96", "scout", more), refusal(400, /leave out model, thinking and placement models/));
+  await assert.rejects(create(origin, "app-97", "nobody"), refusal(404, /no agent @nobody/));
+  await assert.rejects(create(origin, "app-98", "Not one"), refusal(400, /An agent's name is/));
+  await assert.rejects(create(origin, "app-98", "scout", { agentDigest: "s".repeat(43) }), refusal(400, /Invalid sessions request/));
+
+  const names = async (from: HostedSession) => ((await at.between.ask(from, request("app-99", { action: "list" }))) as unknown as { agents: { name: string; create?: false }[] }).agents.filter(item => item.create !== false).map(item => item.name);
+  assert.deepEqual(await names(origin), ["builder", "claude", "old", "scout", "relay"]);
+  assert.deepEqual(await names(held(["builder"])), ["builder", "scout", "relay"]);
+  assert.deepEqual(await names(held()), ["scout"]);
+
+  const asked = { origin: { session: "sremote", title: "Remote", model: faux }, hops: 0, chain: [], sandboxed: true };
+  for (const agentDigest of [undefined, "short"]) {
+    await assert.rejects(at.between.across(PEER, PERSON, WORKSPACE, "create", { ...asked, request: { title: "Asked", agent: "builder", ...(agentDigest ? { agentDigest } : {}) } }), refusal(400, /names no agent as this host takes one/));
+  }
+  await at.between.across(PEER, PERSON, WORKSPACE, "create", { ...asked, request: { title: "Asked", agent: "builder", agentDigest: "b".repeat(43), modelId: "faux/faux-1" } });
+  assert.deepEqual(at.started.at(-1)!.agent, { name: "builder", digest: "b".repeat(43) }, "the host that starts it is given the name and digest, and reads the agent itself");
+
+  const fixed = await stand(t, { sandboxed: { sorigin: true }, agents, childModels: { [WORKSPACE]: false } });
+  assert.match((await refused(fixed.between.ask(fixed.sessions.get("sorigin")!, request("app-1", { action: "create", title: "The part", agent: "scout" }))))[1], /runs the sessions agents start on their parent's model/);
 });
 
 test("a create whose placement no host meets is refused with what each host lacks, in the words the sub-agents extension reads", async t => {

@@ -9,7 +9,7 @@ import { text, type ToolContext } from "./context.js";
 
 const WAIT_POLL_MS = 3000;
 const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sessions, as the person whose message you are working on, with exactly their permissions in each session. "
-  + "action list: the sessions they can see (id, title, status, activity, their permissions, parent), the models create can use, with the thinking levels each offers and the host each runs on, the hosts that answered (description: what the host is for, in words its owner or this workspace's admins wrote, where it has one; whether you may start sessions there, sandbox, active sessions: those working or waiting there now, in every workspace; and, where the host reports its hardware, gpu: whether its sessions can use a GPU, and hardware: platform, arch, CPUs, memory and free memory, free disk, GPUs), and whether this workspace lets create choose models (childModels); "
+  + "action list: the sessions they can see (id, title, status, activity, their permissions, parent), the models create can use, with the thinking levels each offers and the host each runs on, the hosts that answered (description: what the host is for, in words its owner or this workspace's admins wrote, where it has one; whether you may start sessions there, sandbox, active sessions: those working or waiting there now, in every workspace; and, where the host reports its hardware, gpu: whether its sessions can use a GPU, and hardware: platform, arch, CPUs, memory and free memory, free disk, GPUs), whether this workspace lets create choose models (childModels), and the workspace's agents create can name (agents, create false where this session may not start one); "
   + "in a message of the session's owner, also their workspaces on this host (workspaces, this one marked current, create false where create starts none there), where there are others. "
   + "read {session, limit?, message_id?}: a session's latest shared-conversation entries (a failed model turn with why, as far as the host tells); with message_id, also the outcome of a message this session sent it (status, done, reply). "
   + "search {query, limit?}: look through the workspace's earlier sessions they can read for what one did or decided: the words of query (all of them; \"quoted phrases\" kept whole) in titles and shared messages, "
@@ -17,8 +17,11 @@ const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sess
   + "ask {session, message, notify?}: a read-only side question to that session's agent. "
   + "send {session, message, access?, notify?}: a message to that session's agent, as if typed in its chat (access read: inspect only; left out, it acts as that session's tools allow); refused while it is busy. "
   + "wait {session, message_id, timeout_seconds?}: block until a message this session sent finishes (default 300 seconds), then return its outcome and reply. "
-  + "create {message?, title?, workspace?, model?, thinking?, placement?, host_environment?, access?, notify?}: start a new session for a sub-task, as the same person, and send it message. Where childModels allows, pick the model (one list returns) and thinking level (for its opening message, which its conversation keeps) to suit the sub-task: a capable model with more thinking for hard work, a fast one with less for simple work; what you leave out, and everything where childModels is off, is this session's current model and thinking level. "
-  + "Without placement (or with {}), the new session starts on this session's host. placement {hosts: [id]} starts it on that one host (its id, as list returns it). "
+  + "create {message?, title?, workspace?, agent?, model?, thinking?, placement?, host_environment?, access?, notify?}: start a new session for a sub-task, as the same person, and send it message. Where childModels allows, pick the model (one list returns) and thinking level (for its opening message, which its conversation keeps) to suit the sub-task: a capable model with more thinking for hard work, a fast one with less for simple work; what you leave out, and everything where childModels is off, is this session's current model and thinking level. "
+  + "agent (a name list returns under agents) starts it as that agent of the workspace, with its instructions, tools, model and thinking level, on the first of its choices that can run now, on any host list shows or the one placement hosts names: "
+  + "leave out model, thinking and placement models, and send its task as message, since its thinking level goes with the opening message alone. Where this session was itself started as an agent held to some tools, a session it starts without agent is that same agent, with the same instructions and tools (the result's agent says inherited), "
+  + "so to hand work to a session that can do more, name an agent it may start. "
+  + "Without agent and placement (or with placement {}), the new session starts on this session's host. placement {hosts: [id]} starts it on that one host (its id, as list returns it). "
   + "placement with conditions and no hosts has this session's host choose: among the hosts list shows that you may start sessions on and that offer the model (model, any of placement models, or else this session's model), "
   + "those that meet every condition, and of them the one with the fewest active sessions (ties: this session's host, then by name): "
   + "{models?, gpu?, gpu_vendor?, gpu_memory_gb?, min_cpus?, min_memory_gb?, min_free_memory_gb?, min_free_disk_gb?, platform?, arch?}, such as {gpu: true, min_memory_gb: 32} for a task that needs a GPU; "
@@ -61,7 +64,7 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
   return defineTool({ name: "sessions", description: SESSIONS_TOOL_DESCRIPTION,
     executionMode: "sequential", parameters: obj({
     action: StringEnum(sessionsToolActions), session: opt(str()), message: opt(str()),
-    access: opt(StringEnum(accessModes)), notify: opt(bool()), title: opt(str()), model: opt(str()),
+    access: opt(StringEnum(accessModes)), notify: opt(bool()), title: opt(str()), agent: opt(str()), model: opt(str()),
     thinking: opt(StringEnum(thinkingLevels)), message_id: opt(str()),
     placement: opt(obj({
       hosts: opt(arr(str())), models: opt(arr(str())), gpu: opt(bool()), gpu_vendor: opt(StringEnum(gpuVendors)), gpu_memory_gb: opt(num({ minimum: 0 })),
@@ -76,7 +79,7 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
   }, { open: true }), execute: async (args, api) => {
     await context.requireSessionTool("sessions");
     const attribution = await calls.actor(api, true);
-    const fields = Object.fromEntries(Object.entries({ targetSessionId: args.session, message: args.message, access: args.access, notify: args.notify, title: args.title,
+    const fields = Object.fromEntries(Object.entries({ targetSessionId: args.session, message: args.message, access: args.access, notify: args.notify, title: args.title, agent: args.agent?.replace(/^@/, ""),
       modelId: args.model, thinkingLevel: args.thinking, placement: placementRequest(args.placement), hostEnvironment: args.host_environment, workspace: args.workspace, messageId: args.message_id,
       limit: args.limit, query: args.query })
       .filter(([, value]) => value !== undefined)) as

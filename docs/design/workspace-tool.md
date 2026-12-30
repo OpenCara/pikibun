@@ -23,7 +23,8 @@ The Pikibun server's routes went with it, and every call to the tool was refused
    extension's do, since a definition has at most 16 flat parameters. The profile is read only into its person's own
    session: a transcript is read by others.
 5. **An agent held to some tools passes none on.** It changes no agents, tool groups, extensions or profile, and
-   gives no roles, each of which has tools of its own, as it starts no sessions with more tools than it has.
+   gives no roles, each of which has tools of its own, as it starts no sessions with more tools than it has, but for the
+   agents an owner or admin lists in its `starts`. It so can't write that list itself.
 6. **No `add_member`.** A member joins with an invitation, whose code is a secret, or by asking. Invitations stay with a
    person (decision 10); the tool answers requests to join.
 7. **Recorded in the session** as `session.settings.changed`, with what the call named and never `settings`.

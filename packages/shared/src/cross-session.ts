@@ -49,6 +49,8 @@ export interface UnreachedHost { host: string; name: string; reason: string }
 
 export interface SessionsWorkspace { id: string; name: string; current?: true; create?: false }
 
+export interface StartableAgent { name: string; description?: string; create?: false }
+
 export interface PlacementHostSummary {
   id: string;
   name: string;
@@ -59,6 +61,7 @@ export interface PlacementHostSummary {
   agentMayStart: boolean;
   sandbox: "sandbox" | "unsandboxed" | "unverified";
   activeSessions: number;
+  agents?: true;
   gpu?: boolean;
   hardware?: DescribedHardware;
 }
@@ -73,7 +76,7 @@ export interface PlacementResult {
 
 export const placementRefusals = {
   childModels: (elsewhere: boolean): string => `${elsewhere ? "That" : "This"} workspace runs the sessions agents start on their parent's model and reasoning level. `
-    + "Leave out model, thinking and placement models.",
+    + "Leave out agent, model, thinking and placement models.",
   noHost: (conditions: string, hosts: { name: string; lacks: string[] }[], unreached = 0): string => `No host qualifies for placement (${conditions}): `
     + hosts.map(host => `${host.name}: ${host.lacks.join(", ")}`).join("; ")
     + (unreached ? `; ${unreached} more ${unreached === 1 ? "host" : "hosts"} didn't answer (list names them under unreached)` : "")
@@ -130,6 +133,8 @@ export interface SessionsToolRequest {
   access?: AccessMode;
   notify?: boolean;
   title?: string;
+  agent?: string;
+  agentDigest?: string;
   modelId?: string;
   thinkingLevel?: ThinkingLevel;
   placement?: PlacementRequirements;
@@ -161,12 +166,12 @@ export interface SessionSearchSkipped {
 export type SessionsToolResult =
   | { query: string; searched: number; results: SessionSearchResult[]; skipped?: SessionSearchSkipped[]; more?: number; unreached?: UnreachedHost[] }
   | { sessions: CrossSessionSummary[]; models: { id: string; name: string; provider: string; modelId: string; thinkingLevels?: ThinkingLevel[]; host?: string }[];
-    hosts?: PlacementHostSummary[]; childModels: boolean; workspaces?: SessionsWorkspace[]; more?: number; unreached?: UnreachedHost[] }
+    hosts?: PlacementHostSummary[]; childModels: boolean; agents?: StartableAgent[]; workspaces?: SessionsWorkspace[]; more?: number; unreached?: UnreachedHost[] }
   | { session: CrossSessionSummary; busy: boolean; entries: Pick<EntryView, "id" | "role" | "kind" | "actorId" | "text" | "error">[];
     message?: CrossSessionMessage; outcome?: CrossSessionOutcome }
   | { message: CrossSessionMessage }
   | { session: CrossSessionSummary; model?: { id: string; provider: string; modelId: string; thinkingLevel?: ThinkingLevel }; placement?: PlacementResult;
-    hostEnvironment?: true; message?: CrossSessionMessage }
+    agent?: { name: string; inherited?: true }; hostEnvironment?: true; message?: CrossSessionMessage }
   | { stopped: number }
   | { archived: string }
   | { consent: "audience"; target: string; reason: string };

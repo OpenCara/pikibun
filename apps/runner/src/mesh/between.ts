@@ -1,4 +1,6 @@
-import { handOnRefusal, handsOn, heldWithin } from "../../../../packages/shared/src/workspace-agents.js";
+import {
+  chooseAgentRun, handOnRefusal, handsOn, heldWithin, mayStartAgent, parseNamedAgent, validAgentName, workspaceAgentNameRule, type AgentHost, type ListedWorkspaceAgent, type NamedAgent,
+} from "../../../../packages/shared/src/workspace-agents.js";
 import { randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -27,6 +29,8 @@ const UNATTENDED_DAYS_MS = 7 * 24 * 3600_000;
 const ADMISSION = /^[A-Za-z0-9_-]{43}$/;
 const ARCHIVING_FILE = "scheduled-archiving.json";
 const ARCHIVING_KEPT = 500;
+const STARTED_AWAY_FILE = "started-away.json";
+const STARTED_AWAY_KEPT = 10_000;
 const BYTES = 8 * 1024 * 1024;
 const KEPT = 2000;
 const LISTED = 200;
@@ -116,7 +120,7 @@ export interface BetweenAcross {
   ask(device: string, person: string, workspace: string, action: MeshBetweenAction, body: Record<string, unknown>): Promise<unknown>;
 }
 
-const carried = ["targetSessionId", "message", "access", "notify", "title", "modelId", "thinkingLevel", "placement", "hostEnvironment", "messageId", "limit", "query"] as const;
+const carried = ["targetSessionId", "message", "access", "notify", "title", "agent", "agentDigest", "modelId", "thinkingLevel", "placement", "hostEnvironment", "messageId", "limit", "query"] as const;
 
 export interface BetweenSession {
   title: string;
@@ -141,12 +145,13 @@ export interface BetweenHost {
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
   start(origin: { id: string; workspace: string; title?: string }, person: string,
-    input: { title: string; model: { provider: string; modelId: string }; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }): Promise<HostedSession>;
+    input: { title: string; model: { provider: string; modelId: string }; agent?: NamedAgent; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }): Promise<HostedSession>;
   reached?(person: string, workspace: string, action: string, from: AskingSession, session?: HostedSession): Promise<void>;
   sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
   unattended(admission: string): Promise<boolean>;
   models(): Promise<MeshModel[]>;
   childModels(session: { workspace: string }): Promise<boolean>;
+  agents?(workspace: string): Promise<ListedWorkspaceAgent[]>;
   takes(workspace: string, person: string): Promise<boolean>;
   autoModels?(workspace: string, person: string): Promise<MeshModel[] | undefined>;
   name(person: string): Promise<string | undefined>;
@@ -511,6 +516,7 @@ export class SessionsBetween {
     const held = await this.host.permissions(request.actorId, origin);
     const record = await this.host.kept(origin);
     if (!workspace || record.archived || !hasPermission(held, "write")) throw new RunnerError(403, "The requester can no longer write to this session.");
+    if (request.agentDigest !== undefined) throw new RunnerError(400, "Invalid sessions request");
     request = this.#checked(request);
     const toParent = (request.action === "ask" || request.action === "send") && record.parent !== undefined
       && localId(request.targetSessionId!, this.host.device) === localId(record.parent, this.host.device);
@@ -533,6 +539,7 @@ export class SessionsBetween {
     if (request.action === "create" && request.hostEnvironment === true) {
       if (hosts?.length !== 1) throw new RunnerError(400, "A session directly on a host names that one host in placement hosts, as list returns it.");
     }
+    if (request.action === "create" && request.agent !== undefined) return this.#asAgent(from, workspace, home, local, chain, request.agent);
     if (request.action === "create" && chooses(request.placement)) return this.#placed(from, workspace, home, local, chain);
     if (request.action === "create" && hosts?.length && !hosts.includes(self)) {
       if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
@@ -566,6 +573,7 @@ export class SessionsBetween {
     if (message !== undefined && (typeof message !== "string" || !message.trim() || message.length > 50_000)) throw new RunnerError(400, "The message is empty, or longer than 50,000 characters.");
     if (request.access !== undefined && !accessModes.includes(request.access)) throw new RunnerError(400, "Access is read or auto.");
     if (request.notify === true && message === undefined) throw new RunnerError(400, "Only a message is notified about.");
+    if (request.agent !== undefined && !validAgentName(request.agent)) throw new RunnerError(400, `An agent's name is ${workspaceAgentNameRule}: name one as list does under agents.`);
     if (request.hostEnvironment !== undefined && typeof request.hostEnvironment !== "boolean") throw new RunnerError(400, "host_environment is true or false.");
     if (request.thinkingLevel !== undefined && (!thinkingLevels.includes(request.thinkingLevel) || message === undefined)) throw new RunnerError(400, "A reasoning level goes with the opening message: send one, or leave thinking out.");
     if (action === "search" && (typeof request.query !== "string" || !searchTerms(request.query).length || request.query.length > crossSessionLimits.queryChars)) {
@@ -584,8 +592,8 @@ export class SessionsBetween {
     const across = this.host.across;
     if (!across) throw new RunnerError(404, "This host reaches no other host's sessions.");
     const agent = handsOn(origin.local?.agent);
-    if (agent && request.action === "create") throw new RunnerError(403, handOnRefusal(agent, "it starts sessions on this host only, where they are held to the same ones: name no other host"));
-    if (agent && request.action === "send" && request.access !== "read") throw new RunnerError(403, handOnRefusal(agent, "it sends a session on another host only what changes nothing: ask it, or send with access read"));
+    if (agent && request.action === "create" && request.agentDigest === undefined) throw new RunnerError(403, handOnRefusal(agent, "it starts sessions on this host only, where they are held to the same ones: name no other host"));
+    if (agent && request.action === "send" && request.access !== "read" && !await this.#startedThere(origin, request.targetSessionId!, device)) throw new RunnerError(403, handOnRefusal(agent, "it sends a session on another host only what changes nothing: ask it, or send with access read"));
     const reach = await across.reach(workspace, request.actorId);
     if (reach.refusal) throw new RunnerError(403, reach.refusal);
     if (!reach.hosts.some(host => host.device === device)) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
@@ -593,10 +601,36 @@ export class SessionsBetween {
     return counted ? this.#counted(origin, () => this.#sentAway(device, origin, workspace, request, chain)) : this.#sentAway(device, origin, workspace, request, chain);
   }
 
+  async #startedThere(origin: Origin, target: string, device: string): Promise<boolean> {
+    return (await this.#startedAwayNow()).includes(`${origin.id}\0${target}.${device}`);
+  }
+
+  #startedAway?: string[];
+
+  async #startedAwayNow(): Promise<string[]> {
+    if (this.#startedAway) return this.#startedAway;
+    let listed: unknown = [];
+    try { listed = (JSON.parse(await readFile(join(dirname(this.#path), STARTED_AWAY_FILE), "utf8")) as { sessions?: unknown }).sessions; }
+    catch { listed = []; }
+    return this.#startedAway ??= Array.isArray(listed) ? listed.filter((item): item is string => typeof item === "string" && item.length <= 400 && item.includes("\0")).slice(-STARTED_AWAY_KEPT) : [];
+  }
+
+  async #keepStartedAway(origin: Origin, session: string): Promise<void> {
+    await this.#serial(async () => {
+      const sessions = [...await this.#startedAwayNow(), `${origin.id}\0${session}`].slice(-STARTED_AWAY_KEPT);
+      this.#startedAway = sessions;
+      await writePrivate(join(dirname(this.#path), STARTED_AWAY_FILE), JSON.stringify({ version: 1, sessions }), "replace");
+    });
+  }
+
   async #sentAway(device: string, origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
     const across = this.host.across!;
     const result = await across.ask(device, request.actorId, workspace, request.action, await this.#carried(origin, request, chain));
     const shown = qualified(result, device, this.host.device);
+    const made = request.action === "create" && handsOn(origin.local?.agent) ? (shown as { session?: CrossSessionSummary }).session?.id : undefined;
+    if (made !== undefined && SESSION.test(made) && splitSession(made).host === device) {
+      await this.#keepStartedAway(origin, made).catch(error => this.host.report("Keeping which session an agent started on another host failed", error));
+    }
     const sent = (shown as { message?: CrossSessionMessage }).message;
     if (sent && ["ask", "send", "create"].includes(request.action) && MESSAGE.test(sent.id) && SESSION.test(sent.targetSessionId)) {
       const kept: Kept = {
@@ -621,9 +655,11 @@ export class SessionsBetween {
     };
   }
 
-  async #everywhere(action: "list" | "search", origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, here: SessionsToolResult): Promise<SessionsToolResult> {
+  async #everywhere(action: "list" | "search", origin: Origin, workspace: string, request: SessionsToolRequest, chain: Chain, here: SessionsToolResult, asAgent = false): Promise<SessionsToolResult> {
     const across = this.host.across;
     if (!across) return here;
+    const held = handsOn(origin.local?.agent);
+    const leaves = asAgent || !held || Boolean(held.starts?.length);
     const reach = await across.reach(workspace, request.actorId);
     if (!reach.hosts.length) return here;
     if (reach.refusal) return { ...here, unreached: reach.hosts.map(host => ({ host: host.device, name: host.name, reason: reach.refusal! })) };
@@ -650,7 +686,7 @@ export class SessionsBetween {
         hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => {
           const { load: _load, description: _said, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
           const description = descriptions?.get(rest.id);
-          return { ...rest, ...(description ? { description } : {}), ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && !handsOn(origin.local?.agent) };
+          return { ...rest, ...(description ? { description } : {}), ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && leaves };
         }))],
         ...(unreached.length ? { unreached } : {}),
       };
@@ -690,6 +726,9 @@ export class SessionsBetween {
     const fields = input.request as Record<string, unknown>;
     const request = this.#checked({ sessionId: origin.id, actorId: person, admissionId: "", callId: typeof input.call === "string" ? input.call : "", action,
       ...Object.fromEntries(carried.flatMap(name => (fields[name] === undefined ? [] : [[name, fields[name]]]))) } as SessionsToolRequest);
+    if ((request.agent !== undefined || request.agentDigest !== undefined) && !parseNamedAgent({ name: request.agent, digest: request.agentDigest })) {
+      throw new RunnerError(400, "That request from another host names no agent as this host takes one");
+    }
     if (request.targetSessionId !== undefined) {
       const target = splitSession(request.targetSessionId);
       if (target.host && target.host !== self) throw new RunnerError(404, "That session is on another host: ask that host.");
@@ -794,7 +833,8 @@ export class SessionsBetween {
     if (action === "ask" || action === "send") {
       const other = await this.#other(origin, workspace, request.actorId, target!, action === "ask" ? "ask" : "write", chain.person, request.workspace);
       await this.#keptInSandbox(origin, chain, action, other.session);
-      if (action === "send" && request.access !== "read" && !heldWithin(origin.local?.agent, other.session.agent)) {
+      if (action === "send" && request.access !== "read" && !heldWithin(origin.local?.agent, other.session.agent)
+        && !(mayStartAgent(origin.local?.agent, other.session.agent) && (await this.host.kept(other.session)).parent === origin.id)) {
         throw new RunnerError(403, handOnRefusal(origin.local!.agent!, "it has no session with other tools act for it: ask that session, or send with access read"));
       }
       const sent = await this.#counted(origin, () => this.#deliver(origin, other.elsewhere ?? workspace, request, chain, other.session, action, message!, request.access, request.notify === true));
@@ -825,8 +865,13 @@ export class SessionsBetween {
       workspaces = [...reads, ...starting.filter(item => !reads.some(read => read.id === item.id))]
         .map(item => ({ ...item, ...(item.id === workspace ? { current: true as const } : {}), ...(starts.has(item.id) ? {} : { create: false as const }) }));
     }
+    const childModels = await this.host.childModels(origin);
+    const held = handsOn(origin.local?.agent);
+    const own = held && await this.host.workspace(origin.local!) === workspace;
+    const agents = childModels && !origin.host ? (await this.host.agents?.(workspace) ?? []).map(agent => ({ name: agent.name, ...(agent.description ? { description: agent.description } : {}),
+      ...(!held || (own && mayStartAgent(held, agent)) ? {} : { create: false as const }) })) : [];
     return {
-      sessions, models, childModels: await this.host.childModels(origin), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
+      sessions, models, childModels, ...(agents.length ? { agents } : {}), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
       hosts: [await this.#hostEntry(origin, workspace, person)],
     };
   }
@@ -842,24 +887,76 @@ export class SessionsBetween {
     const activeSessions = kept.filter(item => !item.archived && (item.activity === "working" || item.activity === "waiting")).length;
     const description = (await this.host.descriptions?.(workspace))?.get(this.host.device);
     return { id: this.host.device, name: host.name, ...(description ? { description } : {}), owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true,
-      agentMayStart: !origin.host || await this.host.takes(workspace, person), sandbox: host.sandboxed ? "sandbox" : "unsandboxed", activeSessions,
+      agentMayStart: !origin.host || await this.host.takes(workspace, person), sandbox: host.sandboxed ? "sandbox" : "unsandboxed", activeSessions, ...(this.host.agents ? { agents: true as const } : {}),
       ...(host.hardware ? { gpu: host.gpu === true, hardware: describedHardware(host.hardware) } : {}) };
   }
 
   async #childModelsAllowed(origin: Origin, request: SessionsToolRequest, workspace: string, home: string): Promise<void> {
     const elsewhere = home !== workspace;
-    if ((request.modelId !== undefined || request.thinkingLevel !== undefined || request.placement?.models?.length) && !await this.host.childModels(elsewhere ? { workspace: home } : origin)) {
+    if ((request.agent !== undefined || request.modelId !== undefined || request.thinkingLevel !== undefined || request.placement?.models?.length) && !await this.host.childModels(elsewhere ? { workspace: home } : origin)) {
       throw new RunnerError(403, placementRefusals.childModels(elsewhere));
     }
+  }
+
+  async #hosts(origin: Origin, workspace: string, everywhere: boolean, request: SessionsToolRequest, chain: Chain, asAgent = false): Promise<ListResult> {
+    const here: ListResult = { sessions: [], models: await this.#models(), childModels: false, hosts: [await this.#hostEntry(origin, workspace, request.actorId)] };
+    const asked: SessionsToolRequest = { sessionId: request.sessionId, actorId: request.actorId, admissionId: request.admissionId, callId: request.callId, action: "list" };
+    return (everywhere ? await this.#everywhere("list", origin, workspace, asked, chain, here, asAgent) : here) as ListResult;
+  }
+
+  async #asAgent(origin: Origin, workspace: string, home: string, request: SessionsToolRequest, chain: Chain, name: string): Promise<SessionsToolResult> {
+    if (request.modelId !== undefined || request.thinkingLevel !== undefined || request.placement?.models?.length) {
+      throw new RunnerError(400, "An agent brings its own model and reasoning level: name the agent and leave out model, thinking and placement models.");
+    }
+    await this.#childModelsAllowed(origin, request, workspace, home);
+    const held = handsOn(origin.local?.agent);
+    if (held && home !== workspace) throw new RunnerError(403, handOnRefusal(held, "it starts no agent of another workspace"));
+    const agent = (await this.host.agents?.(home) ?? []).find(item => item.name === name);
+    if (!agent) throw new RunnerError(404, `${home === workspace ? "This" : "That"} workspace has no agent @${name}, or this host hasn't heard of it yet: list names this workspace's under agents.`);
+    if (!mayStartAgent(held, agent)) throw new RunnerError(403, handOnRefusal(held!, `it starts @${name} only once an owner or admin lists @${name} among the agents @${held!.name} may start`));
+    const self = this.host.device;
+    const { hosts: asked = [], models: _models, ...conditions } = request.placement ?? {};
+    const only = asked.includes(self) ? self : asked[0];
+    if (only !== undefined && only !== self) {
+      if (home !== workspace) throw new RunnerError(400, "A session in another workspace starts on this session's host: leave placement hosts out.");
+      if (asked.length > 1) throw new RunnerError(400, "Name one host in placement hosts for a session on another host, as list returns it.");
+    }
+    const listed = await this.#hosts(origin, workspace, home === workspace && only !== self, request, chain, true);
+    const byName = (left: PlacementHostSummary, right: PlacementHostSummary) => Number(right.id === self) - Number(left.id === self) || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    const known: (AgentHost & { summary?: PlacementHostSummary })[] = [
+      ...[...listed.hosts ?? []].sort(byName).map(host => {
+        const short = placementShortfalls(candidate(host), conditions).filter(item => only === undefined || !item.unreported);
+        const lacks = only === undefined && origin.sandboxed && host.sandbox !== "sandbox" ? placementRefusals.hostLacks.sandbox
+          : short.length ? `doesn't meet placement (${short.map(item => item.text).join(", ")})` : undefined;
+        return { device: host.id, name: host.name, state: !host.agentMayStart ? "refuses" as const : host.agents !== true ? "older" as const : "ready" as const,
+          models: listed.models.filter(model => model.host === host.id), active: Number.isFinite(host.activeSessions) ? host.activeSessions : Number.POSITIVE_INFINITY, ...(lacks ? { lacks } : {}), summary: host };
+      }),
+      ...(listed.unreached ?? []).map(host => ({ device: host.host, name: host.name, state: "away" as const, models: [], active: 0 })),
+    ];
+    const hosts = only === undefined ? known : known.filter(host => host.device === only);
+    if (!hosts.length) throw new RunnerError(404, "That isn't a host of this workspace that this host reaches: list names the ones it does.");
+    const runs = only === undefined ? agent.runs : agent.runs.filter(run => run.host === undefined || run.host === only);
+    const choice = chooseAgentRun({ runs }, hosts);
+    if (!("host" in choice)) {
+      const lacks = runs.length ? choice.lacks : [`${hosts[0]!.name} isn't among the hosts it runs on`];
+      throw new RunnerError(409, `@${name} can't run now: ${lacks.join("; ")}. Its choices are under Workspaces → the workspace → Agents.`);
+    }
+    const { agent: _agent, placement: _placement, ...rest } = request;
+    const forwarded: SessionsToolRequest = { ...rest, agent: name, agentDigest: agent.digest, modelId: `${choice.provider}/${choice.modelId}`,
+      ...(choice.thinkingLevel && request.message !== undefined ? { thinkingLevel: choice.thinkingLevel } : {}), ...(Object.keys(conditions).length ? { placement: conditions } : {}) };
+    const started = choice.host === self ? await this.#perform(origin, workspace, forwarded, chain, home) : await this.#away(choice.host, origin, workspace, forwarded, chain);
+    if (only !== undefined) return started;
+    const chosen = hosts.find(host => host.device === choice.host)!;
+    const ready = hosts.filter(host => host.state === "ready" && !host.lacks && host.models.some(model => model.provider === choice.provider && model.modelId === choice.modelId));
+    return { ...started, placement: { host: { id: chosen.device, name: chosen.name }, conditions: [`agent @${name}`, ...(Object.keys(conditions).length ? [placementTarget(conditions)] : [])].join(", "), activeSessions: chosen.summary!.activeSessions,
+      qualified: ready.length, considered: hosts.length } } as SessionsToolResult;
   }
 
   async #placed(origin: Origin, workspace: string, home: string, request: SessionsToolRequest, chain: Chain): Promise<SessionsToolResult> {
     const { hosts: _hosts, ...placement } = request.placement!;
     await this.#childModelsAllowed(origin, request, workspace, home);
     const self = this.host.device;
-    const here: ListResult = { sessions: [], models: await this.#models(), childModels: false, hosts: [await this.#hostEntry(origin, workspace, request.actorId)] };
-    const asked: SessionsToolRequest = { sessionId: request.sessionId, actorId: request.actorId, admissionId: request.admissionId, callId: request.callId, action: "list" };
-    const listed = (home === workspace ? await this.#everywhere("list", origin, workspace, asked, chain, here) : here) as ListResult;
+    const listed = await this.#hosts(origin, workspace, home === workspace, request, chain);
     const hosts = listed.hosts ?? [];
     const patterns = placement.models;
     const named = request.modelId !== undefined && request.modelId !== "auto" ? request.modelId : undefined;
@@ -1035,8 +1132,10 @@ export class SessionsBetween {
     const where = request.hostEnvironment === true ? { onHost: "asked" as const }
       : request.hostEnvironment === false || origin.sandboxed ? { sandboxed: true as const }
       : origin.local && chain.person ? { onHost: "inherited" as const } : {};
+    const agent = request.agent !== undefined && request.agentDigest !== undefined ? { name: request.agent, digest: request.agentDigest } : undefined;
+    const inheritedAgent = agent ? undefined : handsOn(origin.local?.agent);
     const started = await this.host.start({ id: origin.id, workspace: place, title: origin.title }, request.actorId,
-      { title, model: { provider: model.provider, modelId: model.modelId }, ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
+      { title, model: { provider: model.provider, modelId: model.modelId }, ...(agent ? { agent } : {}), ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
     const onHost = await this.host.sandboxed(started) === false;
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
@@ -1044,6 +1143,7 @@ export class SessionsBetween {
     return {
       session: { ...await this.#summary(started, permissions), ...(elsewhere ? { workspace: home } : {}) }, model: { id: `${model.provider}/${model.modelId}`, provider: model.provider, modelId: model.modelId, ...(thinkingLevel ? { thinkingLevel } : {}),
         ...(auto ? { auto: { complexity: auto.complexity, reasons: auto.reasons } } : {}) },
+      ...(agent ? { agent: { name: agent.name } } : inheritedAgent ? { agent: { name: inheritedAgent.name, inherited: true as const } } : {}),
       ...(onHost ? { hostEnvironment: true as const } : {}), ...(sent ? { message: sent } : {}),
     };
   }
