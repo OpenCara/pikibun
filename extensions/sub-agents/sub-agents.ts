@@ -117,7 +117,7 @@ export class SubAgentsState {
     }
     if (input.host_environment !== true) {
       const given = record(input.placement) ? { ...input.placement } : undefined;
-      const namesModel = typeof input.model === "string" && input.model !== "";
+      const namesModel = [input.model, input.agent].some(value => typeof value === "string" && value !== "");
       const defaults: Placement = { ...settings.placement };
       if (namesModel || this.modelsRefused || (given && "models" in given)) delete defaults.models;
       const merged: Record<string, unknown> = { ...defaults, ...given };
@@ -174,13 +174,15 @@ export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgen
   const lines = [
     "## Sub-agents",
     "",
-    "With the sessions tool you can hand sub-tasks to sub-agents: new sessions you start with sessions create {title, message, placement?, model?, thinking?}, each on the host that suits its task. "
+    "With the sessions tool you can hand sub-tasks to sub-agents: new sessions you start with sessions create {title, message, agent?, placement?, model?, thinking?}, each on the host that suits its task. "
       + "Without the sessions tool (the workspace adds it as Other sessions), none of this applies.",
     whenLine(settings),
     "- Where: a sub-agent with no placement conditions starts on this session's host, or on the one host placement hosts names (its id, as sessions list returns it). "
       + "With conditions and no hosts, this session's host chooses, among the hosts you may start sessions on that offer the sub-agent's model and meet every condition, the one with the fewest active sessions: "
       + `{gpu: true} for rendering, ML or CUDA work, min_cpus and min_memory_gb for heavy builds, min_free_disk_gb for large data, platform and arch for platform-specific work${state.modelsRefused ? "" : ", models for the models a task may run on (a strong one for hard work, a fast one for simple work; any match qualifies, so name one alone to insist on it)"}. `
       + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen, and a refusal says what each host lacks.",
+    ...(state.modelsRefused ? [] : ["- As whom: agent names one of the workspace's agents (sessions list shows them under agents, create false where this session may not start one). It brings its own instructions, tools, model and hosts, so leave out model, thinking and placement models. "
+      + "A session started as an agent held to some tools starts others as that same agent unless it names one: to hand on work it can't do itself, it names an agent it may start."]),
     ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[
       defaults ? `conditions ${defaults}` : "", models ? `models ${models} for sub-agents that name no model` : "",
     ].filter(Boolean).join("; ")}.`] : []),

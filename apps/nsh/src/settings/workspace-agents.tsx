@@ -51,6 +51,7 @@ export function WorkspaceAgents(props: { workspace: Workspace }) {
                   hint={<View style={{ gap: 2 }}>
                     <If when={agent().description}><Small>{agent().description}</Small></If>
                     <Small>{`${agent().runs.map(run => runText(run, hosts())).join("; then ")} · ${agent().tools ? toolSummary(agent().tools!) : "Every tool its session's people have"}`}</Small>
+                    <If when={agent().tools && agent().starts?.length}><Small testID={`agent-starts-${agent().name}`}>{`May start ${(agent().starts ?? []).map(name => `@${name}`).join(", ")}`}</Small></If>
                   </View>}
                   trailing={admin() ? <DropdownMenu label={`Actions for @${agent().name}`} testID={`agent-menu-${agent().name}`} items={[
                     { label: "Edit", icon: "pencil", testID: `agent-edit-${agent().name}`, disabled: action.busy(), onSelect: () => editing.set(agent()) },
@@ -63,7 +64,7 @@ export function WorkspaceAgents(props: { workspace: Workspace }) {
         <If when={action.error() || action.notice()}><CardBody><Feedback error={action.error()} notice={action.notice()} /></CardBody></If>
       </Section>
       <If when={editing()}>
-        {agent => <AgentEditor path={`${base()}/agents`} workspace={props.workspace} hosts={hosts()} agent={agent() === "new" ? null : agent() as ListedWorkspaceAgent} close={() => editing.set(null)} saved={resource.refresh} />}
+        {agent => <AgentEditor path={`${base()}/agents`} workspace={props.workspace} hosts={hosts()} others={agents().map(item => item.name)} agent={agent() === "new" ? null : agent() as ListedWorkspaceAgent} close={() => editing.set(null)} saved={resource.refresh} />}
       </If>
     </>
   );
@@ -71,7 +72,7 @@ export function WorkspaceAgents(props: { workspace: Workspace }) {
 
 interface DraftRun { id: number; model: string; host: string; level: ThinkingLevel | "" }
 
-function AgentEditor(props: { path: string; workspace: Workspace; hosts: ConnectorInfo[]; agent: ListedWorkspaceAgent | null; close: () => void; saved: () => void }) {
+function AgentEditor(props: { path: string; workspace: Workspace; hosts: ConnectorInfo[]; others: string[]; agent: ListedWorkspaceAgent | null; close: () => void; saved: () => void }) {
   const given = untracked(() => props.agent);
   const name = signal(given?.name ?? "");
   const description = signal(given?.description ?? "");
@@ -79,6 +80,13 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
   const everyTool = signal(given?.tools === undefined);
   const tools = signal<ReadonlySet<GroupTool>>(new Set(canonicalGroupTools(given?.tools ?? groupTools)));
   const unknownTools = (given?.tools ?? []).filter(tool => !(groupTools as readonly string[]).includes(tool));
+  const starts = signal<ReadonlySet<string>>(new Set(given?.starts ?? []));
+  const startable = () => [...new Set([...props.others.filter(other => other !== given?.name), ...(given?.starts ?? [])])].sort();
+  const allow = (other: string, on: boolean) => starts.update(current => {
+    const chosen = new Set(current);
+    if (on) chosen.add(other); else chosen.delete(other);
+    return chosen;
+  });
   let next = 0;
   const draft = (run?: WorkspaceAgentRun): DraftRun => ({ id: next++, model: run ? modelKey(run) : "", host: run?.host ?? ANY, level: run?.thinkingLevel ?? "" });
   const runs = signal<DraftRun[]>(given ? given.runs.map(draft) : [draft()]);
@@ -124,6 +132,7 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
     const models = offered();
     const body = {
       description: description().trim(), instructions: instructions().trim(), tools: everyTool() ? null : [...tools(), ...unknownTools],
+      starts: everyTool() || !starts().size ? null : [...starts()],
       runs: runs().map(run => { const model = models.get(run.model)!; return { provider: model.provider, modelId: model.modelId, ...(run.level ? { thinkingLevel: run.level } : {}), ...(run.host !== ANY ? { host: run.host } : {}) }; }),
     };
     void action.run(async () => {
@@ -181,6 +190,15 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
       <If when={!everyTool()}>
         <Note testID="agent-tools-note">These are Pikibun's own tools. The tools of other extensions and of MCP servers stay on for every agent, so one that looks read-only here may still have one that writes: they are switched under Extensions.</Note>
         <ToolChecklist tools={tools()} onToggle={toggle} disabled={action.busy()} />
+        <Field label="May start" hint="Its sessions can hand work to these agents, on any host they run on, though they have tools it lacks. Any other agent it starts is held to its tools too">
+          <View style={{ gap: 6 }}>
+            <Each of={startable()} key={other => other}>
+              {other => <Checkbox testID={`agent-start-${other()}`} label={`@${other()}`} hint={props.others.includes(other()) ? undefined : "No agent of this workspace has this name now"}
+                checked={starts().has(other())} disabled={action.busy()} onChange={on => allow(other(), on)} />}
+            </Each>
+            <If when={!startable().length}><Small>This workspace has no other agent yet.</Small></If>
+          </View>
+        </Field>
       </If>
       <Feedback error={action.error()} />
     </FormSheet>
