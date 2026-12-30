@@ -65,6 +65,7 @@ export function hostDescription(state: Pick<WorkspaceLogState, "settings" | "rol
     return { text: decided.text, from: "workspace", ...said, ...(owners !== undefined && owners !== decided.owners && owners !== decided.text ? { waiting: true as const } : {}) };
   }
   if (owners === undefined) return {};
-  if (state.roles[person] === "owner" || state.roles[person] === "admin" || decided?.text === owners) return { text: owners, from: "owner", owners };
-  return { ...(decided?.round === words.round ? { text: decided.text, from: "owner" as const } : {}), owners, waiting: true };
+  const accepted = decided?.round === words.round ? decided.text : undefined;
+  if (state.roles[person] === "owner" || state.roles[person] === "admin" || accepted === owners) return { text: owners, from: "owner", owners };
+  return { ...(accepted !== undefined ? { text: accepted, from: "owner" as const } : {}), owners, waiting: true };
 }

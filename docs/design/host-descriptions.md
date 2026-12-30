@@ -24,8 +24,8 @@ took the description away, and the decision copies it.
   do: they could sign the acceptance the moment after anyway. Anyone else's wait.
 - **Accepted.** That text stands. If its owner changes it, the accepted text stays and the new one waits, so nobody
   accepts one thing and gets another. If the owner is an owner or admin, the change stands at once. If the owner takes
-  the description away, nothing stands, and what was accepted before doesn't come back when they write another: its
-  `round` is an earlier one.
+  the description away, nothing stands, and what was accepted before doesn't come back when they write one again, the
+  same words included: its `round` is an earlier one.
 - **Replaced.** The workspace's text stands over anyone's, an owner's own host included. If the host's owner then
   writes something new, it waits beside it.
 

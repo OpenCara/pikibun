@@ -38,6 +38,7 @@ test("a workspace says of a host what its owners and admins accepted or wrote, a
   assert.deepEqual(changedWords(words(null, 1), "Two GPUs"), words("Two GPUs", 1));
   assert.equal(changedWords(words("GPU box"), "GPU box"), undefined);
   assert.deepEqual(read("member", "Two GPUs", accepted, 1), { owners: "Two GPUs", waiting: true }, "and don't come back once the owner writes others");
+  assert.deepEqual(read("member", "GPU box", accepted, 1), { owners: "GPU box", waiting: true }, "nor the same again, which wait for a new answer");
   const replaced = descriptionDecision("Builds only", words("GPU box"));
   assert.deepEqual(read("owner", "GPU box", replaced), { text: "Builds only", from: "workspace", owners: "GPU box" }, "the workspace's words stand over anyone's");
   assert.deepEqual(read("owner", "Two GPUs", replaced), { text: "Builds only", from: "workspace", owners: "Two GPUs", waiting: true });
