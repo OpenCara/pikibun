@@ -27,11 +27,11 @@ describe("Machines", () => {
     await app.waitFor("id:machines-page");
   });
 
-  test("says which pikibun each machine runs and which is older than the newest release known, and of a member's machine only what it told", async () => {
+  test("says which pikibun each machine runs and which is older than the newest release known, and of a member's machine what any workspace was told", async () => {
     const told = { ...desk, version: "0.75.0" };
     const app = await start({
       [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...studio, version: "0.74.0" }, attic, { ...desk, connectedWorkspaceIds: ["w1", "w2"] }] } },
-      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [studio, told] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [studio, desk] } },
       [`GET ${ORIGIN}/api/workspaces/w2/connectors`]: { body: { connectors: [studio, told] } },
     });
     await app.waitFor("text:pikibun 0.74.0, older than 0.75.0");
