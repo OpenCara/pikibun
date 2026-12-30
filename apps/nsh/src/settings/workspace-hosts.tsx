@@ -27,7 +27,8 @@ export function WorkspaceHosts(props: { workspace: Workspace; admin: boolean }) 
     const host = editing();
     if (!host || action.busy()) return;
     const next = text().trim();
-    const { owners } = said(host);
+    const { owners, text: standing } = said(host);
+    if (next && next === standing) { editing.set(null); return; }
     const saved = await (!next ? answer(host, null, `The workspace says nothing of its own about ${host.name} now.`)
       : next === owners ? answer(host, { accept: owners }, `Sessions here now read ${host.ownerName}'s description of ${host.name}.`)
         : answer(host, { text: next }, `Sessions here now read the workspace's description of ${host.name}.`));

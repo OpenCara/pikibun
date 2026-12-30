@@ -237,7 +237,7 @@ test("an app describes its person's host, and a workspace's owner accepts that o
   await assert.rejects(describe({}), refused(400, "invalid_input"));
   await assert.rejects(describe({ description: 7 }), refused(400, "invalid_input"));
   await describe({ description: null });
-  assert.equal(await seen(bo), undefined);
+  await until(async () => { await bo.client.sync(); return seen(bo); }, found => found === undefined, "the host's owner hearing that the workspace took its own words back");
 });
 
 test("workspaces, members, roles, invitations, tool groups and a hand-over are read from the logs and signed into them", bounded, async t => {

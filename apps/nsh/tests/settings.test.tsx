@@ -1238,6 +1238,12 @@ describe("settings", () => {
     await app.press("id:workspace-host-save");
     await app.waitFor("text:grace · For renders only");
     await app.waitFor("text:Workspace's own");
+    const written = app.requests().filter(item => item.method === "PUT").length;
+    await app.press("id:workspace-host-describe-c2");
+    await app.waitFor("id:workspace-host-text");
+    await app.press("id:workspace-host-save");
+    await app.waitUntil(() => !app.shows("id:workspace-host-text"));
+    expect(app.requests().filter(item => item.method === "PUT").length).toBe(written);
 
     said = { owners: "Has two GPUs", waiting: true };
     const member = await openSettings("workspaces", {

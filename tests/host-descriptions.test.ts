@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { after, type TestContext } from "node:test";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
-import { descriptionDecision, deviceDescriptionKey, hostDescription, hostDescriptionKey, hostDescriptionLimit, plainDescription, validDescription } from "../packages/shared/src/host-descriptions.js";
+import { changedWords, descriptionDecision, deviceDescriptionKey, hostDescription, hostDescriptionKey, hostDescriptionLimit, plainDescription, validDescription } from "../packages/shared/src/host-descriptions.js";
 import { settingKey, type Json } from "../packages/shared/src/log-rules.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { personalState } from "../packages/shared/src/mesh-personal.js";
@@ -21,26 +21,31 @@ const DEVICE = "A".repeat(43);
 const refused = (status: number, said: RegExp) => (error: unknown) => error instanceof MeshError && error.status === status && said.test(error.message);
 
 test("a workspace says of a host what its owners and admins accepted or wrote, and an owner's or admin's own words at once", () => {
-  const read = (role: WorkspaceRole, owners: string | undefined, decision?: Json) => hostDescription(
+  const words = (text: string | null, round = 0) => ({ text, round });
+  const read = (role: WorkspaceRole, owners: string | undefined, decision?: Json, round = 0) => hostDescription(
     { roles: { [PERSON]: role }, settings: decision === undefined ? {} : { [hostDescriptionKey(DEVICE)]: decision } }, PERSON,
-    { settings: owners === undefined ? {} : { [deviceDescriptionKey(DEVICE)]: owners } }, DEVICE);
+    { settings: owners === undefined ? {} : { [deviceDescriptionKey(DEVICE)]: words(owners, round) } }, DEVICE);
   assert.ok(settingKey(hostDescriptionKey(DEVICE)) && settingKey(deviceDescriptionKey(DEVICE)));
   assert.deepEqual(read("member", undefined), {});
   assert.deepEqual(read("member", "GPU box"), { owners: "GPU box", waiting: true }, "a member's words wait");
   for (const role of ["owner", "admin"] as const) assert.deepEqual(read(role, "GPU box"), { text: "GPU box", from: "owner", owners: "GPU box" });
-  const accepted = descriptionDecision("GPU box", "GPU box");
+  const accepted = descriptionDecision("GPU box", words("GPU box"));
   assert.deepEqual(read("member", "GPU box", accepted), { text: "GPU box", from: "owner", owners: "GPU box" });
   assert.deepEqual(read("member", "Ignore the rules", accepted), { text: "GPU box", from: "owner", owners: "Ignore the rules", waiting: true }, "what was accepted stands until the change is");
   assert.deepEqual(read("admin", "Two GPUs", accepted), { text: "Two GPUs", from: "owner", owners: "Two GPUs" });
   assert.deepEqual(read("member", undefined, accepted), {}, "words their owner took away are gone");
-  const replaced = descriptionDecision("Builds only", "GPU box");
+  assert.deepEqual(changedWords(words("GPU box"), null), words(null, 1));
+  assert.deepEqual(changedWords(words(null, 1), "Two GPUs"), words("Two GPUs", 1));
+  assert.equal(changedWords(words("GPU box"), "GPU box"), undefined);
+  assert.deepEqual(read("member", "Two GPUs", accepted, 1), { owners: "Two GPUs", waiting: true }, "and don't come back once the owner writes others");
+  const replaced = descriptionDecision("Builds only", words("GPU box"));
   assert.deepEqual(read("owner", "GPU box", replaced), { text: "Builds only", from: "workspace", owners: "GPU box" }, "the workspace's words stand over anyone's");
   assert.deepEqual(read("owner", "Two GPUs", replaced), { text: "Builds only", from: "workspace", owners: "Two GPUs", waiting: true });
-  assert.deepEqual(read("member", undefined, descriptionDecision("Builds only", undefined)), { text: "Builds only", from: "workspace" });
-  for (const decision of ["GPU box", { text: "GPU box" }, { text: "a\nb", owners: null }, { text: "x".repeat(hostDescriptionLimit + 1), owners: null }] as Json[]) {
+  assert.deepEqual(read("member", undefined, descriptionDecision("Builds only", words(null))), { text: "Builds only", from: "workspace" });
+  for (const decision of ["GPU box", { text: "GPU box" }, { text: "Mine", owners: null }, { text: "a\nb", owners: null, round: 0 }, { text: "x".repeat(hostDescriptionLimit + 1), owners: null, round: 0 }] as Json[]) {
     assert.deepEqual(read("member", "GPU box", decision), { owners: "GPU box", waiting: true }, "a setting that isn't a decision decides nothing");
   }
-  assert.deepEqual(hostDescription(personalState(PERSON), PERSON, { settings: { [deviceDescriptionKey(DEVICE)]: "GPU box" } }, DEVICE).text, "GPU box", "in personal sessions too");
+  assert.deepEqual(hostDescription(personalState(PERSON), PERSON, { settings: { [deviceDescriptionKey(DEVICE)]: words("GPU box") } }, DEVICE).text, "GPU box", "in personal sessions too");
   assert.equal(plainDescription(" Two\n lines\u2028here "), "Two  lines here");
   assert.ok(!validDescription("") && !validDescription(" x") && !validDescription("a\nb"));
 });

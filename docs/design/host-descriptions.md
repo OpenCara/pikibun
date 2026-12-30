@@ -11,11 +11,12 @@ sessions read the result.
 
 | What | Where | Who signs it |
 |---|---|---|
-| The owner's words | `device-description.<the device key in hex>` in the owner's own log, beside `device-name.` | Any device of the host's person |
-| The workspace's decision | `host-description.<the device key in hex>` in the workspace's log, `{ "text": …, "owners": … }` | An owner or admin, as any setting |
+| The owner's words | `device-description.<the device key in hex>` in the owner's own log, beside `device-name.`: `{ "text": …, "round": n }` | Any device of the host's person |
+| The workspace's decision | `host-description.<the device key in hex>` in the workspace's log, `{ "text": …, "owners": …, "round": n }` | An owner or admin, as any setting |
 
 The decision holds the text itself, and the owner's words as they read when it was made (`null` where there were none).
-`text` equal to `owners` means the owner's words were accepted; anything else is the workspace's own text.
+`text` equal to `owners` means the owner's words were accepted; anything else is the workspace's own text. `round` counts how often the owner
+took the description away, and the decision copies it.
 
 `hostDescription` in `packages/shared/src/host-descriptions.ts` reads the two together:
 
@@ -23,7 +24,8 @@ The decision holds the text itself, and the owner's words as they read when it w
   do: they could sign the acceptance the moment after anyway. Anyone else's wait.
 - **Accepted.** That text stands. If its owner changes it, the accepted text stays and the new one waits, so nobody
   accepts one thing and gets another. If the owner is an owner or admin, the change stands at once. If the owner takes
-  the description away, nothing stands.
+  the description away, nothing stands, and what was accepted before doesn't come back when they write another: its
+  `round` is an earlier one.
 - **Replaced.** The workspace's text stands over anyone's, an owner's own host included. If the host's owner then
   writes something new, it waits beside it.
 

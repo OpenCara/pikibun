@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Json } from "../../../packages/shared/src/log-rules.js";
 import { decodeMeshAddress, decodeMeshCode, decodeNetworkLink, encodeMeshAddress, type MeshAddress, type MeshModel, type MeshSessionSummary } from "../../../packages/shared/src/mesh.js";
-import { ownersDescription } from "../../../packages/shared/src/host-descriptions.js";
+import { ownersWords } from "../../../packages/shared/src/host-descriptions.js";
 import { peerState, type PeerState } from "../../../packages/shared/src/mesh-peers.js";
 import type { ConsoleJoinRequests } from "../../../packages/shared/src/mesh-console.js";
 import { MeshEndpoint, MeshError, type MeshPath } from "../../../packages/shared/src/mesh-endpoint.js";
@@ -1586,7 +1586,7 @@ export async function meshMain(given: string[], write: Write = text => { process
     if (values.remove && rest[0] !== undefined) throw new ConnectorSetupError("describe takes a text or --remove, not both.");
     if (rest[0] === undefined && !values.remove) {
       const { logs } = await mine(context);
-      write(`${ownersDescription((await logs.me()).state, logs.device) ?? "This host has no description. \"pikibun mesh describe TEXT\" gives it one."}\n`);
+      write(`${ownersWords((await logs.me()).state, logs.device).text ?? "This host has no description. \"pikibun mesh describe TEXT\" gives it one."}\n`);
       return;
     }
     const { description } = await act<{ description: string | null }>(context, { type: "describe", text: rest[0] ?? null }, "dial");

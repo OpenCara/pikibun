@@ -17,9 +17,15 @@ export const plainDescription = (text: string): string => text.replace(/[\x00-\x
 export const validDescription = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= hostDescriptionLimit && plainDescription(value) === value;
 
+export interface OwnersWords {
+  text: string | null;
+  round: number;
+}
+
 export interface HostDescriptionDecision {
   text: string;
   owners: string | null;
+  round: number;
 }
 
 export interface HostDescription {
@@ -29,21 +35,30 @@ export interface HostDescription {
   waiting?: true;
 }
 
-export const descriptionDecision = (text: string, owners: string | undefined): Json => ({ text, owners: owners ?? null });
+const round = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+export const descriptionDecision = (text: string, owners: OwnersWords): Json => ({ text, owners: owners.text, round: owners.round });
+
+export function changedWords(before: OwnersWords, text: string | null): OwnersWords | undefined {
+  if (text === before.text) return undefined;
+  return { text, round: text === null ? before.round + 1 : before.round };
+}
 
 export function parseDescriptionDecision(value: unknown): HostDescriptionDecision | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { text, owners } = value as Record<string, unknown>;
-  return validDescription(text) && (owners === null || validDescription(owners)) ? { text, owners } : undefined;
+  const { text, owners, round: made } = value as Record<string, unknown>;
+  return validDescription(text) && (owners === null || validDescription(owners)) && round(made) ? { text, owners, round: made } : undefined;
 }
 
-export function ownersDescription(user: Pick<UserLogState, "settings"> | undefined, device: string): string | undefined {
+export function ownersWords(user: Pick<UserLogState, "settings"> | undefined, device: string): OwnersWords {
   const value = user?.settings[deviceDescriptionKey(device)];
-  return validDescription(value) ? value : undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !round(value.round)) return { text: null, round: 0 };
+  return { text: validDescription(value.text) ? value.text : null, round: value.round };
 }
 
 export function hostDescription(state: Pick<WorkspaceLogState, "settings" | "roles">, person: string, user: Pick<UserLogState, "settings"> | undefined, device: string): HostDescription {
-  const owners = ownersDescription(user, device);
+  const words = ownersWords(user, device);
+  const owners = words.text ?? undefined;
   const decided = parseDescriptionDecision(state.settings[hostDescriptionKey(device)]);
   const said = owners === undefined ? {} : { owners };
   if (decided && decided.text !== decided.owners) {
@@ -51,5 +66,5 @@ export function hostDescription(state: Pick<WorkspaceLogState, "settings" | "rol
   }
   if (owners === undefined) return {};
   if (state.roles[person] === "owner" || state.roles[person] === "admin" || decided?.text === owners) return { text: owners, from: "owner", owners };
-  return { ...(decided ? { text: decided.text, from: "owner" as const } : {}), owners, waiting: true };
+  return { ...(decided?.round === words.round ? { text: decided.text, from: "owner" as const } : {}), owners, waiting: true };
 }
