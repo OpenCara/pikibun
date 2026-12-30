@@ -1,11 +1,13 @@
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { BrowserUnavailableReason } from "../../../../../packages/shared/src/browser.js";
+import type { ComputerUnavailableReason } from "../../../../../packages/shared/src/computer.js";
 import type { SessionsToolRequest, SessionsToolResult } from "../../../../../packages/shared/src/cross-session.js";
 import type { HostConfig } from "../../../../../packages/shared/src/host-config.js";
 import type { EgressGrant } from "../../../../../packages/shared/src/network.js";
 import type { HostTunnelStatus, TunnelUnavailableReason } from "../../../../../packages/shared/src/tunnel.js";
 import type { BrokeredToolDefinition } from "../../../../../packages/shared/src/tool-definitions.js";
 import type { GitHubIssueView, GitHubReadRequest, RunnerBinding, ScheduleToolRequest, ScheduleToolResult } from "../../../../../packages/shared/src/types.js";
+import type { ComputerDriver } from "../../computer-driver.js";
 import type { StoredOperation } from "../../operation-record.js";
 import type { BuildCacheMount } from "../../build-caches.js";
 import type { SessionWorkspace } from "../../workspace.js";
@@ -23,6 +25,7 @@ export interface ToolsConfig {
   schedules?: (request: ScheduleToolRequest) => Promise<ScheduleToolResult>;
   crossSessions?: (request: SessionsToolRequest) => Promise<SessionsToolResult>;
   tunnels?: { status(): HostTunnelStatus | undefined };
+  privateEnvironment?: readonly string[];
 }
 
 export interface ToolContext {
@@ -44,6 +47,8 @@ export interface ToolContext {
   programMissing(tool: { programs: readonly string[]; path: string | readonly string[]; toolchain?: "node" }, program: string): string | undefined;
   browserUnavailable(): BrowserUnavailableReason | undefined;
   tunnelUnavailable(): TunnelUnavailableReason | undefined;
+  computerUnavailable(): ComputerUnavailableReason | undefined;
+  computerDriver(): ComputerDriver | undefined;
   tunnel(): SessionTunnel | undefined;
   startTunnel(): SessionTunnel;
   grant(): Promise<EgressGrant>;

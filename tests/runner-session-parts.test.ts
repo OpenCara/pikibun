@@ -575,7 +575,7 @@ function toolsFixture(state: Metadata, sandbox: Partial<SessionWorkspace> = {}, 
     wholeResults: new WholeResults(), operations: { run: async () => { events.push("run"); return {} as never; }, internalGitHub: async () => ({}), internalBroker: async () => ({}) },
     requireSessionTool: async tool => { events.push(`tool ${tool}`); }, requireSenderTool: async () => {}, remoteDefinition: async () => undefined,
     metadata: async () => structuredClone(state), mutate: async change => { change(state); },
-    authorize, hostConfig: async () => defaultHostConfig, programMissing: () => undefined, browserUnavailable: () => undefined, tunnelUnavailable: () => undefined,
+    authorize, hostConfig: async () => defaultHostConfig, programMissing: () => undefined, browserUnavailable: () => undefined, tunnelUnavailable: () => undefined, computerUnavailable: () => undefined, computerDriver: () => undefined,
     tunnel: () => undefined, startTunnel: () => { throw new Error("no tunnel"); }, grant: async () => ({ repositories: [] }) as never,
     ...overrides,
   };
@@ -619,7 +619,7 @@ test("tools: the families keep their order, git_push comes last and only for a c
   const names = buildTools(context, false).map(tool => tool.name);
   const python = process.platform === "win32" ? [] : ["python"];
   assert.deepEqual(names, ["identity", "read", "ls", "grep", "find", "show_image", "write", "edit", "move_file", "copy_file", "delete_file", "git", ...python, "browser",
-    "tunnel", "github_read", "github_comment", "github_merge", "github_issue", "schedule", "sessions", "publish_artifact"]);
+    "tunnel", "computer", "github_read", "github_comment", "github_merge", "github_issue", "schedule", "sessions", "publish_artifact"]);
   assert.deepEqual(buildTools(context, true).map(tool => tool.name), [...names, "git_push"]);
 });
 
@@ -998,7 +998,7 @@ test("view: extensions show what runs, what is missing, the built-ins, and tools
   const base: ExtensionViewSource = {
     binding: { session: { workspaceId: "w", connectorOwnerId: "github:1" }, owner: { id: "github:1" } } as unknown as RunnerBinding,
     config: undefined, builtins: () => undefined, hostConfig: async () => defaultHostConfig, requiredExtensions: async () => [], toolNames: () => ["read"],
-    definedToolsOff: off => off, browserUnavailable: () => "missing", tunnelUnavailable: () => undefined, missingPrograms: () => [{ tool: "node", source: "piki:node", programs: ["yarn"] }],
+    definedToolsOff: off => off, browserUnavailable: () => "missing", tunnelUnavailable: () => undefined, computerUnavailable: () => undefined, missingPrograms: () => [{ tool: "node", source: "piki:node", programs: ["yarn"] }],
   };
   assert.deepEqual(await extensionView(base), {}, "a host without extensions or built-ins shows none");
   const builtins = { select: (enabled: string[]) => enabled.map(name => ({ name })) } as never;
@@ -1445,9 +1445,9 @@ test("availability: why the browser or a tunnel isn't offered, from where the se
 test("availability: a message runs the tools both its sender and the session's owner have, while the workspace keeps them on", async () => {
   const groups = { "github:1": { name: "Owners", off: ["github_merge"] }, "github:2": { name: "Guests", off: ["tunnel"] } };
   const tools = availability({}, { toolGroups: groups });
-  assert.deepEqual([...await tools.sessionToolsOff()].sort(), ["github_merge", "memory", "workspace"], "workspace management and memory are off until the workspace adds them");
-  assert.deepEqual([...await tools.sessionToolsOff("github:2")].sort(), ["github_merge", "memory", "tunnel", "workspace"]);
-  assert.deepEqual([...await tools.sessionToolsOff("github:1")].sort(), ["github_merge", "memory", "workspace"]);
+  assert.deepEqual([...await tools.sessionToolsOff()].sort(), ["computer", "github_merge", "memory", "workspace"], "computer use, workspace management and memory are off until the workspace adds them");
+  assert.deepEqual([...await tools.sessionToolsOff("github:2")].sort(), ["computer", "github_merge", "memory", "tunnel", "workspace"]);
+  assert.deepEqual([...await tools.sessionToolsOff("github:1")].sort(), ["computer", "github_merge", "memory", "workspace"]);
   await tools.requireSenderTool("tunnel", "github:1");
   await tools.requireSenderTool("git", "github:2");
   await assert.rejects(tools.requireSenderTool("tunnel", "github:2"), (error: unknown) => error instanceof RunnerError && error.status === 403
@@ -1471,7 +1471,7 @@ test("availability: a message runs the tools both its sender and the session's o
   const unknown = availability({ config: { extensions: { workspace: async () => ({ extensions: [], automaticTools: false }), lastKnown: () => undefined } } });
   assert.ok((await unknown.sessionToolsOff()).has("git"), "a connector that never heard its owner's group gives only the read tools");
   const heard = availability({}, { toolGroups: groups }, { toolGroups: groups });
-  assert.deepEqual([...await heard.sessionToolsOff("github:2")].sort(), ["github_merge", "memory", "tunnel", "workspace"], "once heard, the last answer's groups hold");
+  assert.deepEqual([...await heard.sessionToolsOff("github:2")].sort(), ["computer", "github_merge", "memory", "tunnel", "workspace"], "once heard, the last answer's groups hold");
   assert.deepEqual([...await availability({ config: {} }).documentKindsOff()], []);
 });
 

@@ -1,4 +1,5 @@
 import { browserUnavailableReason, type BrowserUnavailableReason, type HostBrowserStatus } from "../../../../packages/shared/src/browser.js";
+import type { ComputerUnavailableReason } from "../../../../packages/shared/src/computer.js";
 import { offeredRemoteTools, type WorkspaceExtensionsAnswer, type WorkspaceSkills } from "../../../../packages/shared/src/host-extensions.js";
 import { documentKindsOff, extensionSwitchOn, sessionToolExtensions, sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
 import { programInstallStep } from "../../../../packages/shared/src/program-install.js";
@@ -7,6 +8,7 @@ import type { ProgramToolDefinition, ToolDefinition } from "../../../../packages
 import { forgeWriteTools, unknownToolGroup, type MemberToolGroup } from "../../../../packages/shared/src/tool-groups.js";
 import { tunnelUnavailableReason, type HostTunnelStatus, type TunnelUnavailableReason } from "../../../../packages/shared/src/tunnel.js";
 import type { RunnerBinding } from "../../../../packages/shared/src/types.js";
+import { computerDriver, type ComputerDriver } from "../computer-driver.js";
 import { sandboxMissingPrograms } from "../program-availability.js";
 import { RunnerError } from "../protocol.js";
 import { pythonPrograms } from "../python-command.js";
@@ -32,6 +34,7 @@ export interface ToolAvailabilityOptions {
     sandboxBackend?: SandboxBackendConfig;
     browserStatus?: () => HostBrowserStatus | undefined;
     tunnels?: { status(): HostTunnelStatus | undefined };
+    computer?: () => ComputerDriver | undefined;
   };
   sandbox: SessionWorkspace;
   onHost: boolean;
@@ -66,6 +69,16 @@ export class ToolAvailability {
     else if (config.sandboxBackend || !(sandbox instanceof Sandbox)) return "sandbox";
     const status = config.tunnels.status();
     return status ? tunnelUnavailableReason(status.state) : "missing";
+  }
+
+  computerUnavailable(): ComputerUnavailableReason | undefined {
+    if (!this.options.onHost) return "sandbox";
+    if (!onOwnHost(this.options.binding)) return "owner";
+    return this.computerDriver() ? undefined : "missing";
+  }
+
+  computerDriver(): ComputerDriver | undefined {
+    return (this.options.config.computer ?? computerDriver)();
   }
 
   private hostServices(): boolean {

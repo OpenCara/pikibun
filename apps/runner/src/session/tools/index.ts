@@ -2,6 +2,7 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { wholeForScripts } from "../../script-output.js";
 import { publishArtifactTool } from "./artifacts.js";
 import { browserTool, tunnelTool } from "./browser.js";
+import { computerTool } from "./computer.js";
 import type { ToolContext } from "./context.js";
 import { fileTools } from "./files.js";
 import { githubTools } from "./github.js";
@@ -16,6 +17,7 @@ export function sessionTools(context: ToolContext): ToolRegistration[] {
     ...programTools(context),
     browserTool(context),
     tunnelTool(context),
+    computerTool(context),
     ...githubTools(context),
     scheduleTool(context),
     sessionsTool(context),

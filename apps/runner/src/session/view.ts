@@ -5,6 +5,7 @@ import type { BrowserUnavailableReason } from "../../../../packages/shared/src/b
 import { extensionPackageKey, hostRunsExtension, isExtensionIntegrity, missingRequiredExtensions, offeredRemoteTools, sessionExtensions, type WorkspaceExtension, type WorkspaceExtensionsAnswer } from "../../../../packages/shared/src/host-extensions.js";
 import type { HostConfig, RequiredExtension } from "../../../../packages/shared/src/host-config.js";
 import { sessionToolsOff } from "../../../../packages/shared/src/piki-extensions.js";
+import type { ComputerUnavailableReason } from "../../../../packages/shared/src/computer.js";
 import type { TunnelUnavailableReason } from "../../../../packages/shared/src/tunnel.js";
 import type { ToolDefinition } from "../../../../packages/shared/src/tool-definitions.js";
 import type { PromptTokens, RepositoryPreparationView, RunnerBinding, SessionUsageView, SessionView, SudoPromptView, TokenUsage } from "../../../../packages/shared/src/types.js";
@@ -211,6 +212,7 @@ export interface ExtensionViewSource {
   definedToolsOff(off: Set<string>, extensions: Parameters<typeof sessionToolsOff>[0], remoteTools?: readonly ToolDefinition[]): Set<string>;
   browserUnavailable(): BrowserUnavailableReason | undefined;
   tunnelUnavailable(): TunnelUnavailableReason | undefined;
+  computerUnavailable(): ComputerUnavailableReason | undefined;
   missingPrograms(off: ReadonlySet<string>): { tool: string; source: string; programs: string[] }[];
 }
 
@@ -246,8 +248,10 @@ export async function extensionView(source: ExtensionViewSource): Promise<Pick<S
     const off = source.definedToolsOff(sessionToolsOff(answer.extensions), answer.extensions, offeredRemoteTools(answer, binding.session.connectorOwnerId === binding.owner.id));
     const browserReason = off.has("browser") ? undefined : source.browserUnavailable();
     const tunnelReason = off.has("tunnel") ? undefined : source.tunnelUnavailable();
+    const computerReason = off.has("computer") ? undefined : source.computerUnavailable();
     const unavailable = [...(browserReason ? [{ source: "piki:browser", tools: ["browser"], reason: browserReason }] : []),
       ...(tunnelReason ? [{ source: "piki:tunnel", tools: ["tunnel"], reason: tunnelReason }] : []),
+      ...(computerReason ? [{ source: "piki:computer", tools: ["computer"], reason: computerReason }] : []),
       ...source.missingPrograms(off).map(item => ({ source: item.source, tools: [item.tool], reason: "programs", programs: item.programs }))];
     return running.length || missing.length || fetching.length || builtin.length || missingRequired.length || unavailable.length
       ? { extensions: { running, missing, ...(fetching.length ? { fetching } : {}), ...(builtin.length ? { builtin } : {}), ...(missingRequired.length ? { missingRequired } : {}),

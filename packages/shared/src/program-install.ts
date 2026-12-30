@@ -24,6 +24,7 @@ const list = (items: readonly string[]) => items.length < 2 ? items.join("") : `
 const hostPrograms: Readonly<Record<string, InstallStep>> = Object.freeze({
   browser: { programs: ["chromium"], how: "the distribution's chromium package (sudo apt install chromium on Debian; Ubuntu's is a snap, which can't run in another sandbox, so Google Chrome's .deb there), or npx playwright install chromium-headless-shell as the connector's user; the connector finds it within a minute while the host's page (Machines → the host → Extensions → piki:browser) says Find it" },
   tunnel: { programs: ["cloudflared"], how: "Cloudflare's cloudflared package (sudo apt install cloudflared from Cloudflare's repository) or its release in /usr/local/bin; the connector finds it within a minute while the host's page (Machines → the host → Extensions → piki:tunnel) says Find it" },
+  computer: { programs: ["agent-desktop"], how: "npm install -g agent-desktop as the connector's user (its npm package has the programs for macOS, Windows and Linux; in WSL, Pikibun runs the Windows one, for Windows' own desktop); sessions find it from their next message. On macOS, the app that runs Pikibun then needs Accessibility and Screen Recording under System Settings → Privacy & Security, which only the person at the computer can allow" },
 });
 
 export function hostToolPrograms(tool: string): readonly string[] | undefined {
