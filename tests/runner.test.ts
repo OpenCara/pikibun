@@ -943,6 +943,116 @@ test("a run Pi settles without an answer shows as a failed model turn instead of
   assert.equal(entries[1]!.actorId, "test:alice");
 });
 
+function agentModels(...ids: string[]) {
+  const faux = fauxProvider({ models: ids.map(id => ({ id, reasoning: true })) });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const off = new Set<string>();
+  const resolveModels: RunnerService["config"]["resolveModels"] = async (model, session) => {
+    if (session?.use === "fallback" && off.has(model.modelId)) throw new Error("That model is turned off on this host");
+    return { models, provider: model.provider, modelId: model.modelId };
+  };
+  const agentBinding = (id: string, runs = ids.map(modelId => ({ provider: "faux", modelId }))): RunnerBinding =>
+    ({ ...binding(id), workspaceAgent: { name: "reviewer", digest: "d".repeat(43), instructions: "Review.", runs } });
+  return { faux, off, resolveModels, agentBinding };
+}
+const refusedKey = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "401 invalid key sk-provider-detail" });
+
+test("an agent whose model fails goes on with its next choice from where the work stopped, and stays on it", hostMode, async t => {
+  const { faux, resolveModels, agentBinding } = agentModels("faux-1", "faux-2", "faux-3");
+  const asked: string[] = [];
+  const heard: string[][] = [];
+  const told: string[] = [];
+  const answer = (message: ReturnType<typeof fauxAssistantMessage>): Parameters<typeof faux.setResponses>[0][number] => (given, _options, _state, model) => {
+    asked.push(model.id);
+    heard.push(given.messages.filter(item => item.role !== "system").map(item => item.role));
+    told.push(JSON.stringify(given.messages.filter(item => item.role === "system").at(-1)));
+    return message;
+  };
+  faux.setResponses([
+    answer(fauxAssistantMessage([fauxToolCall("write", { path: "once.txt", content: "written" })], { stopReason: "toolUse" })),
+    answer(refusedKey()), answer(refusedKey()), answer(fauxAssistantMessage("done by the third")), answer(fauxAssistantMessage("still the third")),
+  ]);
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "agent-fallback";
+  const runs = [{ provider: "faux", modelId: "faux-1" }, { provider: "faux", modelId: "faux-2" }, { provider: "faux", modelId: "faux-3", thinkingLevel: "high" as const }];
+  const session = await service.provision(agentBinding(id, runs), await ticket(id, "create"));
+  await session.submit(await ticket(id, "submit"), { content: "write it", requestId: "work" }, "write");
+  await idle(session);
+  assert.deepEqual(asked, ["faux-1", "faux-1", "faux-2", "faux-3"]);
+  assert.deepEqual(heard.at(-1), ["user", "assistant", "toolResult"], "the next model gets the same conversation: one user message, the finished tool call, no failed answer");
+  assert.match(told.at(-1)!, /faux-3/, "and is told which model it is");
+  const view = await session.view();
+  assert.deepEqual([view.agent, view.activity], [{ provider: "faux", modelId: "faux-3", thinkingLevel: "high" }, "done"]);
+  assert.equal(view.entries.filter(entry => entry.role === "user").length, 1);
+  assert.equal(view.entries.filter(entry => entry.role === "toolResult").length, 1, "the tool ran once");
+  assert.deepEqual(view.entries.filter(entry => entry.kind !== "pi.system").slice(-5).map(entry => entry.error?.modelId ?? entry.text), [
+    "faux-1", "faux/faux-1 failed. Continuing with faux/faux-2, the agent's next choice.",
+    "faux-2", "faux/faux-2 failed. Continuing with faux/faux-3, the agent's next choice.", "done by the third",
+  ]);
+  assert.equal(view.entries.some(entry => entry.kind === "workspace.run-failure"), false);
+  assert.equal(JSON.stringify(view).includes("sk-provider-detail"), false);
+  await session.submit(await ticket(id, "submit"), { content: "and on", requestId: "next" }, "write");
+  await idle(session);
+  assert.equal(asked.at(-1), "faux-3");
+});
+
+test("an agent's fallbacks end once each choice failed for the message, skip one the host turned off, and leave a model chosen outside them alone", hostMode, async t => {
+  const { faux, off, resolveModels, agentBinding } = agentModels("faux-1", "faux-2", "faux-3", "faux-4");
+  off.add("faux-2");
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "agent-fallback-ends";
+  const session = await service.provision(agentBinding(id, ["faux-1", "faux-2", "faux-3"].map(modelId => ({ provider: "faux", modelId }))), await ticket(id, "create"));
+  const send = async (requestId: string, mode: "write" | "ask" = "write", modelId?: string) => {
+    await session.submit(await ticket(id, mode === "ask" ? "ask" : "submit"), { content: requestId, requestId, ...(modelId ? { options: { model: { provider: "faux", modelId } } } : {}) }, mode);
+    await idle(session);
+    return session.view();
+  };
+  faux.setResponses([refusedKey(), refusedKey()]);
+  const failed = await send("all fail");
+  assert.equal(faux.state.callCount, 2, "the first and the third, each once");
+  assert.equal(failed.activity, "failed");
+  assert.deepEqual(failed.entries.at(-1)?.error?.modelId, "faux-3");
+  faux.setResponses([refusedKey(), fauxAssistantMessage("back on the first")]);
+  const again = await send("wraps");
+  assert.deepEqual([again.agent?.modelId, again.entries.at(-1)?.text], ["faux-1", "back on the first"], "a new message tries them all again, from the one it was on");
+  faux.setResponses([refusedKey(), fauxAssistantMessage("aside answered")]);
+  const aside = await send("aside", "ask");
+  assert.ok(aside.entries.some(entry => entry.text === "aside answered"), "a side ask falls back too");
+  assert.equal(aside.agent?.modelId, "faux-1", "without moving the shared conversation");
+  faux.setResponses([refusedKey(), fauxAssistantMessage("must not run")]);
+  const chosen = await send("chosen", "write", "faux-4");
+  assert.equal(faux.getPendingResponseCount(), 1);
+  assert.deepEqual([chosen.activity, chosen.agent?.modelId], ["failed", "faux-4"]);
+});
+
+test("a message that steered the work goes on with it on the agent's next model, and both end answered", hostMode, async t => {
+  const { faux, resolveModels, agentBinding } = agentModels("faux-1", "faux-2");
+  let asked = () => {};
+  const asking = new Promise<void>(resolve => { asked = resolve; });
+  let release = () => {};
+  const released = new Promise<void>(resolve => { release = resolve; });
+  const heard: number[] = [];
+  faux.setResponses([async () => { asked(); await released; return refusedKey(); }, given => {
+    heard.push(given.messages.filter(item => item.role === "user").length);
+    return fauxAssistantMessage("both answered");
+  }, fauxAssistantMessage("must not run")]);
+  const { service } = await hostFixture(t, { resolveModels });
+  const id = "agent-fallback-steer";
+  const session = await service.provision(agentBinding(id), await ticket(id, "create"));
+  await session.submit(await ticket(id, "submit"), { content: "go", requestId: "first" }, "write");
+  await asking;
+  await session.submit(await ticket(id, "submit"), { content: "also this", requestId: "second" }, "write");
+  for (const end = Date.now() + 5000; Date.now() < end && (await session.view()).queue!.some(item => item.status === "queued");) await delay(10);
+  release();
+  await idle(session);
+  const view = await session.view();
+  assert.deepEqual(heard, [2]);
+  assert.equal(faux.getPendingResponseCount(), 1, "one run answered both");
+  assert.deepEqual(view.queue!.map(item => item.status), ["settled", "settled"]);
+  assert.deepEqual([view.activity, view.entries.some(entry => entry.kind === "workspace.run-failure")], ["done", false]);
+});
+
 test("a conversation starts at the host's level for its model, and a model switch without a level takes the new model's", hostMode, async t => {
   const levels = { "faux-1": "high", "faux-2": "low" } as const;
   const { service } = await hostFixture(t, { resolveModels: async model => {

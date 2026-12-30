@@ -10,7 +10,7 @@ import { parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh
 import { groupTools } from "../packages/shared/src/tool-groups.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 import {
-  agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, heldWithin, mayStartAgent, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
+  agentFallbacks, agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, heldWithin, mayStartAgent, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
   type AgentHost, type SessionAgent,
 } from "../packages/shared/src/workspace-agents.js";
 
@@ -60,6 +60,22 @@ test("an agent runs on the first of its choices a host can take now, on the leas
   const waits = chooseAgentRun(reviewer, [host(a, { state: "checking" })]);
   assert.ok(!("host" in waits) && waits.checking, "a host that hasn't answered may still take it");
   assert.deepEqual([agentRunsOn(reviewer, a, opus), agentRunsOn(reviewer, b, opus), agentRunsOn(reviewer, b, sonnet), agentRunsOn(reviewer, a, { provider: "openai", modelId: "x" })], [true, false, true, false]);
+});
+
+test("after a model fails, an agent's other choices on that host follow in order, then those before it, each model once", () => {
+  const [a, b] = [key("a"), key("b")];
+  const gpt = { provider: "openai", modelId: "gpt" };
+  const runs = [{ ...opus, host: a }, { ...sonnet, thinkingLevel: "low" as const }, { ...gpt, host: b }, gpt, { ...opus, thinkingLevel: "high" as const }];
+  assert.deepEqual(agentFallbacks(runs, a, opus), [runs[1], runs[3]], "not another host's, and not the failed model at another level");
+  assert.deepEqual(agentFallbacks(runs, a, sonnet, [opus]), [runs[3]], "what already failed for the message isn't tried again");
+  assert.deepEqual(agentFallbacks(runs, a, gpt), [runs[4], runs[0], runs[1]]);
+  assert.deepEqual(agentFallbacks(runs, a, gpt, [opus, sonnet]), []);
+  assert.deepEqual(agentFallbacks(runs, a, { provider: "x", modelId: "chosen" }), [], "a model someone chose outside them has no fallback");
+  assert.deepEqual([agentFallbacks(undefined, a, opus), agentFallbacks([opus], a, opus)], [[], []]);
+  const kept = sessionAgent({ name: "reviewer", description: "", digest: key("d"), instructions: "Review only.", runs });
+  assert.deepEqual(kept.runs, runs);
+  assert.deepEqual(parseSessionAgent(kept), kept, "a session keeps them");
+  for (const broken of [[], "opus", [{ provider: "../x", modelId: "m" }]]) assert.equal(parseSessionAgent({ ...kept, runs: broken }), undefined);
 });
 
 test("an agent held to some tools may start the agents it lists, and others only where they reach no further than it does", () => {
