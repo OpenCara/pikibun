@@ -357,10 +357,10 @@ test("members on different hosts talk in a workspace's room, and one who mention
   assert.deepEqual((await bo.api<RoomInfo>(room)), { home: null, posts: true, manages: false, choices: [] });
   await assert.rejects(ana.api(`${room}/messages`), refused(404, "refused", /has no room/));
   await assert.rejects(call(bo.api, "PUT", room, { host: keeper.device }), refused(403, "refused", /owners and admins/));
-  const ask = ana.client.endpoint.ask.bind(ana.client.endpoint);
-  ana.client.endpoint.ask = ((...given: Parameters<typeof ask>) => ((given[1] as { type: string }).type === "room" ? Promise.reject(new MeshError(400, "That request wasn't understood")) : ask(...given))) as typeof ask;
+  const request = ana.client.endpoint.request.bind(ana.client.endpoint);
+  ana.client.endpoint.request = ((to, asked, ...rest) => request(to, (asked as { type: string }).type === "room" ? { ...asked, type: "room-from-later" } as never : asked, ...rest)) as typeof request;
   await assert.rejects(call(ana.api, "PUT", room, { host: keeper.device }), refused(409, "connector_update_required", /older than rooms/), "a host from before rooms can't be made one's home");
-  ana.client.endpoint.ask = ask;
+  ana.client.endpoint.request = request;
   const started = await call<RoomInfo>(ana.api, "PUT", room, { host: keeper.device });
   assert.deepEqual([started.home?.device, started.home?.name], [keeper.device, "Keeper"]);
   await assert.rejects(call(ana.api, "PUT", room, { host: worker.device }), refused(409, "refused", /can't move to another host yet/));
