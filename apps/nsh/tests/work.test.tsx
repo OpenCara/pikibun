@@ -33,7 +33,8 @@ describe("Work", () => {
 
   test("what was said opens in full in its row, as Markdown, and closes again", async () => {
     const reply = `## What I found\n\n${"The cookie is read too early. ".repeat(40)}\n\n\`\`\`ts\nawait redirected();\n\`\`\`\n\nThe very end.`;
-    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: reply } } });
+    const asked = { ...mention, text: "@ada which of these?\n\n- **1 October**\n- 1 November" };
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: reply } }, [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [asked], requests: [], offers: [] } } });
     await app.waitFor("id:turn-expand-s1");
     expect((app.requests() as Asked[]).some(item => item.url.includes("/api/sessions/s1/reply?") && item.url.endsWith("&full=1"))).toBe(true);
     expect(app.shows("id:turn-message-s1")).toBe(false);
@@ -49,11 +50,12 @@ describe("Work", () => {
     expect(app.shows("id:turn-message-s1")).toBe(false);
   });
 
-  test("a short plain message, which its row shows whole, has nothing to open", async () => {
+  test("a short message, which its row shows whole, has nothing to open", async () => {
     const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "All done." } } });
     await app.waitFor("text:All done.");
     expect(app.shows("id:turn-expand-s1")).toBe(false);
     expect(app.shows("id:turn-expand-s4")).toBe(false);
+    expect(app.shows(`id:turn-expand-${mention.messageId}`)).toBe(false);
   });
 
   test("a session is answered from the list, and leaves it at once", async () => {

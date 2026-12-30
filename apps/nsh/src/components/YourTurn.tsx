@@ -89,7 +89,7 @@ const SURELY_SHOWN = 120;
 
 interface FullMessage { id: string; markdown: string; render: () => JSX.Element }
 
-const hasMore = (full: FullMessage, words: string): boolean => full.markdown.trim() !== words || words.length > SURELY_SHOWN;
+const hasMore = (full: FullMessage, words: string): boolean => full.markdown.replace(/\*\*|__|`/g, "").trim() !== words || words.length > SURELY_SHOWN;
 
 function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; full?: FullMessage | null; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
   const opened = signal(false);
