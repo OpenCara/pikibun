@@ -12,6 +12,7 @@ import { session } from "../lib/auth";
 import { machinesTabs, type MachinesAt, type MachinesTab } from "../lib/own-tabs";
 import type { PageRoute } from "../lib/page";
 import { hostsHere } from "../lib/this-computer";
+import { connectorVersionLine, newestConnector } from "../lib/connector-version";
 import { HostDefaultsSection } from "../settings/host-defaults";
 import { BROWSER_ONLY_SERVED, createTrust, PairHostSheet, sharedInfo } from "../settings/Hosts";
 import { SectionPage } from "../settings/parts";
@@ -63,8 +64,12 @@ function MachineList(props: { openSession: (id: string) => void; go: (route: Pag
     const owner = connector.role === "admin" ? `${connector.ownerName}'s, and you are an admin` : "Yours";
     return `${owner}, ${sharedWith.length ? `shared with ${list(sharedWith)}` : "shared with nobody"}`;
   };
-  const machine = (connector: () => ConnectorInfo, says: () => string) => (
-    <Machine connector={connector()} whose={says()} keeps={rooms.keptBy(connector().id)} sessions={sessionsOn(connector().id)} openSession={props.openSession}
+  const versionLine = (connector: ConnectorInfo, own: boolean): string | undefined => {
+    if (!connector.version && !(own && connector.online)) return undefined;
+    return connectorVersionLine(connector, newestConnector());
+  };
+  const machine = (connector: () => ConnectorInfo, says: () => string, own: boolean) => (
+    <Machine connector={connector()} whose={says()} version={versionLine(connector(), own)} keeps={rooms.keptBy(connector().id)} sessions={sessionsOn(connector().id)} openSession={props.openSession}
       open={() => props.go({ name: "machine", id: connector().id })} />
   );
   const add = (variant: "primary" | "outline") => <Button small variant={variant} icon="plus" label="Add a machine" testID="pair-host" onPress={() => pairing.set(true)} />;
@@ -76,14 +81,14 @@ function MachineList(props: { openSession: (id: string) => void; go: (route: Pag
       <Section title="Your machines" testID="settings-hosts" info={machinesInfo} bare={empty()} action={mine().length ? add("outline") : undefined}>
         <ResourceState inline loading={own.loading() && !own.data()} error={own.error()} retry={own.refresh}>
           <If when={!empty()} else={<EmptyState title="No machines yet" action={add("primary")}>Agents run on computers you own. Add one to start.</EmptyState>}>
-            <Each of={mine()} key={item => item.id}>{item => machine(item, () => whose(item()))}</Each>
+            <Each of={mine()} key={item => item.id}>{item => machine(item, () => whose(item()), true)}</Each>
           </If>
         </ResourceState>
         <PublicRelayNote connectors={mine()} go={props.go} />
       </Section>
       <Section title="Shared with you" testID="hosts-shared" info={sharedInfo}>
         <Each of={theirs()} key={item => item.connector.id}>
-          {item => machine(() => item().connector, () => `${item().connector.ownerName}'s, shared with ${list(item().workspaces)}${trust.trusted(item().connector.id) ? ". You trust it with your account" : ""}`)}
+          {item => machine(() => item().connector, () => `${item().connector.ownerName}'s, shared with ${list(item().workspaces)}${trust.trusted(item().connector.id) ? ". You trust it with your account" : ""}`, false)}
         </Each>
         <Each of={shared.failed()} key={item => item.workspace}>
           {item => <Row leading={<StatusDot tone="danger" />} title={`Unable to load hosts for ${item().workspace}`} hint={item().error} trailing={<Button small variant="outline" label="Try again" onPress={item().refresh} />} />}
@@ -112,7 +117,7 @@ function reached(connector: ConnectorInfo): string {
   return [state === "Online" ? "" : state, link ? meshLinkSummary(link) : ""].filter(Boolean).join(" · ") || state;
 }
 
-function Machine(props: { connector: ConnectorInfo; whose: string; keeps: string[]; sessions: MachineSessions; open: () => void; openSession: (id: string) => void }) {
+function Machine(props: { connector: ConnectorInfo; whose: string; version: string | undefined; keeps: string[]; sessions: MachineSessions; open: () => void; openSession: (id: string) => void }) {
   const beside = () => windowSize().width >= 820;
   const column = (grow: number) => (beside() ? { flexGrow: grow, flexShrink: 1, flexBasis: 0, minWidth: 0, gap: 4 } : { gap: 4 });
   const awake = () => (props.connector.online ? [...props.sessions.yours.map(item => ({ item, turn: true })), ...props.sessions.working.map(item => ({ item, turn: false }))] : []);
@@ -127,6 +132,7 @@ function Machine(props: { connector: ConnectorInfo; whose: string; keeps: string
           <Text style={{ flexShrink: 1, numberOfLines: 1, fontSize: text.reading, fontWeight: weight.semibold, color: palette().text }}>{props.connector.name}</Text>
         </BaseButton>
         <Small testID={`host-row-${props.connector.id}-reached`}>{reached(props.connector)}</Small>
+        <If when={props.version}>{line => <Small testID={`host-row-${props.connector.id}-version`}>{line()}</Small>}</If>
         <If when={props.connector.hardware}>{hardware => <Small>{hardwareSummary(hardware())}</Small>}</If>
         <Each of={props.keeps} key={name => name}>{name => <Small>{`Keeps ${name()}'s room, so leave it on`}</Small>}</Each>
       </View>

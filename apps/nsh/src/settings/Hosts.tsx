@@ -9,6 +9,7 @@ import { timestamp } from "../lib/format";
 import { createAction, createResource } from "../lib/resource";
 import { hostTabs, type HostTab } from "../lib/own-tabs";
 import { computerTitle, hostsHere, localHosts } from "../lib/this-computer";
+import { connectorVersionShown, newestConnector } from "../lib/connector-version";
 import { palette, text, weight } from "../theme";
 import { ConnectionStatus, createConnections, HostCapabilities, HostLinkRows, hostTone } from "../hosts";
 import { CheckControl, Field, TextField } from "../form";
@@ -76,9 +77,10 @@ export function createTrust(): Trust {
   return trust;
 }
 
-function SharedMachine(props: { host: SharedHost; openSession: (id: string) => void; back?: JSX.Element }) {
+function SharedMachine(props: { host: SharedHost; newest: () => string | undefined; openSession: (id: string) => void; back?: JSX.Element }) {
   const trust = createTrust();
   const connector = () => props.host.connector;
+  const version = () => connectorVersionShown(connector(), props.newest(), "member");
   return (
     <SectionPage testID="shared-host">
       <View style={{ gap: 10 }}>
@@ -106,6 +108,8 @@ function SharedMachine(props: { host: SharedHost; openSession: (id: string) => v
           <Card>
             <Row title="Status" trailing={<ConnectionStatus connector={connector()} />} />
             <HostLinkRows connector={connector()} />
+            <Row title="Connector" testID="shared-host-version" hint={connector().version ? version().hint : "Shown to a workspace's owners and admins, by connectors that tell it"}
+              trailing={<Badge tone={version().behind ? "warning" : "neutral"}>{version().label}</Badge>} />
           </Card>
           <HostCapabilities connector={connector()} />
         </View>
@@ -149,6 +153,7 @@ export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: Host
   const connector = () => own.data()?.connectors.find(item => item.id === props.id && runsIt(item));
   const lent = () => shared.listed().find(item => item.connector.id === props.id);
   const looking = () => (own.loading() && !own.data()) || shared.loading();
+  const newest = () => newestConnector();
   const back = () => (
     <If when={props.onBack}>
       <View style={{ flexDirection: "row", marginLeft: -8 }}>
@@ -163,10 +168,10 @@ export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: Host
       <Each of={[kind()]} key={value => value}>
         {value => {
           const found = untracked(value);
-          if (found === "own") return <HostSections connector={untracked(connector)!} connectorOf={connector} tab={props.tab} onTab={props.onTab} openSession={props.openSession} refresh={own.refresh} go={props.go} back={back()} />;
+          if (found === "own") return <HostSections connector={untracked(connector)!} connectorOf={connector} newest={newest} tab={props.tab} onTab={props.onTab} openSession={props.openSession} refresh={own.refresh} go={props.go} back={back()} />;
           if (found === "shared") {
             const first = untracked(lent)!;
-            return <SharedMachine host={lent() ?? first} openSession={props.openSession} back={back()} />;
+            return <SharedMachine host={lent() ?? first} newest={newest} openSession={props.openSession} back={back()} />;
           }
           return (
             <SectionPage testID="host-detail">
@@ -180,7 +185,7 @@ export function MachinePage(props: { id: string; tab: HostTab; onTab: (tab: Host
   );
 }
 
-function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; tab: HostTab; onTab: (tab: HostTab) => void; openSession: (id: string) => void; refresh: () => void; go: SectionProps["go"]; back: JSX.Element }) {
+function HostSections(props: { connector: ConnectorInfo; connectorOf: () => ConnectorInfo | undefined; newest: () => string | undefined; tab: HostTab; onTab: (tab: HostTab) => void; openSession: (id: string) => void; refresh: () => void; go: SectionProps["go"]; back: JSX.Element }) {
   const data = useAppData();
   const connector = () => props.connectorOf() ?? props.connector;
   const local = () => (hostsHere ? localHosts().withDevice(connector().id) : undefined);
@@ -192,6 +197,7 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
   const renaming = signal(false);
   const newName = signal("");
   const owner = () => connector().role !== "admin";
+  const version = () => connectorVersionShown(connector(), props.newest(), "own");
   const describeAction = createAction();
   const describing = signal(false);
   const newDescription = signal("");
@@ -285,8 +291,8 @@ function HostSections(props: { connector: ConnectorInfo; connectorOf: () => Conn
             <If when={!describing() && describeAction.notice()}><CardBody><Feedback notice={describeAction.notice()} /></CardBody></If>
             <If when={!renaming() && renameAction.notice()}><CardBody><Feedback notice={renameAction.notice()} /></CardBody></If>
             <Row title="Owner" trailing={connector().ownerName} />
-            <Row title="Connector" hint={connector().version ? undefined : "Connectors from 0.23 and older don't report it. Update with npx pikibun@latest connect"}
-              trailing={connector().version ?? "Not reported"} />
+            <Row title="Connector" testID="host-version" hint={version().hint}
+              trailing={<Badge tone={version().behind ? "warning" : "neutral"}>{version().label}</Badge>} />
             <Row title="Paired" trailing={timestamp(connector().createdAt)} />
             <If when={connector().revokedAt}><Row title="Revoked" trailing={timestamp(connector().revokedAt!)} /></If>
           </Card>

@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { ORIGIN, signedIn } from "./fixtures";
-import { machines } from "./work-fixtures";
+import { attic, desk, machines, studio } from "./work-fixtures";
 
 type App = Awaited<ReturnType<typeof open>>;
 const desktop = { storage: signedIn, platform: "macos" as const, width: 1280, height: 1600 };
@@ -25,6 +25,35 @@ describe("Machines", () => {
     await app.waitFor("id:session-header");
     await app.press("id:header-back");
     await app.waitFor("id:machines-page");
+  });
+
+  test("says which pikibun each machine runs and which is older than the newest release known, and of a member's machine only what it told", async () => {
+    const told = { ...desk, version: "0.75.0" };
+    const app = await start({
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...studio, version: "0.74.0" }, attic, { ...desk, connectedWorkspaceIds: ["w1", "w2"] }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: { body: { connectors: [studio, told] } },
+      [`GET ${ORIGIN}/api/workspaces/w2/connectors`]: { body: { connectors: [studio, told] } },
+    });
+    await app.waitFor("text:pikibun 0.74.0, older than 0.75.0");
+    await app.waitFor("text:pikibun 0.75.0");
+    expect(app.shows("id:host-row-c2-version")).toBe(false);
+    await app.press("id:host-row-c1");
+    await app.waitFor("id:host-version");
+    await app.waitFor("text:Older than pikibun 0.75.0, the newest release this app knows of. Update with npx pikibun@latest connect");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c3");
+    await app.waitFor("id:shared-host-version");
+    await app.waitFor("text:The newest release this app knows of");
+  });
+
+  test("an own machine that is on and doesn't say its version shows it as unknown, and a member's shows that only owners and admins are told", async () => {
+    const app = await start();
+    await app.waitFor("text:pikibun version unknown");
+    await app.press("id:host-row-c1");
+    await app.waitFor("text:Connectors from 0.23 and older don't report it. Update with npx pikibun@latest connect");
+    await app.press("id:hosts-back");
+    await app.press("id:host-row-c3");
+    await app.waitFor("text:Shown to a workspace's owners and admins, by connectors that tell it");
   });
 
   test("lists a machine shared through two workspaces once, naming both", async () => {

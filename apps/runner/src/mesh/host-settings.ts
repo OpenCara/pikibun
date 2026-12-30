@@ -58,6 +58,7 @@ export interface HostDescription {
 
 export interface HostFacet {
   readonly unsandboxed: boolean;
+  readonly version?: string;
   describe(): Promise<HostDescription>;
   hardware?(): Promise<{ hardware: HostHardware; gpu: boolean } | undefined>;
   config?(): Promise<HostConfig>;

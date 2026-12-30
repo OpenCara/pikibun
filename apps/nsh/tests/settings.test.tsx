@@ -1256,6 +1256,28 @@ describe("settings", () => {
     expect(member.shows("id:workspace-host-describe-c2")).toBe(false);
   });
 
+  test("a workspace's owners and admins see which pikibun each of its hosts runs, which is older than the newest one known, and members don't", async () => {
+    const connectors = { body: { connectors: [
+      { ...host, id: "c2", ownerId: "u2", ownerName: "grace", name: "grace-box", version: "0.70.0", mesh: { state: "listed", creates: true } },
+      { ...host, id: "c3", ownerId: "u3", ownerName: "alan", name: "alan-box", version: "0.75.0", mesh: { state: "listed", creates: true } },
+      { ...host, id: "c4", ownerId: "u4", ownerName: "edsger", name: "edsger-box", mesh: { state: "listed", creates: true } },
+    ] } };
+    const app = await openSettings("workspaces", { [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: connectors });
+    await openWorkspacePage(app, "network");
+    await app.waitFor("id:workspace-host-version-c2");
+    await app.waitFor("text:pikibun 0.70.0, older than 0.75.0");
+    await app.waitFor("id:workspace-host-version-c4");
+    await app.waitFor("text:pikibun version unknown");
+
+    const member = await openSettings("workspaces", {
+      [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [{ ...workspace, ownerId: "u2", role: "member" }] } },
+      [`GET ${ORIGIN}/api/workspaces/w1/connectors`]: connectors,
+    });
+    await openWorkspacePage(member, "network");
+    await member.waitFor("id:workspace-host-c2");
+    expect(member.shows("id:workspace-host-version-c2")).toBe(false);
+  });
+
   test("a host's sharing lists every workspace with a toggle that offers the host to it or, once confirmed, withdraws that, and says where an offer waits for an answer", async () => {
     const second = { id: "w2", name: "Difference Engine", ownerId: "u1", role: "owner" };
     const third = { id: "w3", name: "Loom Room", ownerId: "u2", role: "member" };

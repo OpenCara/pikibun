@@ -169,10 +169,10 @@ function seenAnswer(value: unknown): SettledAnswer | undefined {
   const given = value as Record<string, unknown>;
   if (given.state === "listed") {
     const listing = parseMeshResponse({ type: "sessions", workspace: given.workspace, sessions: given.sessions, creates: given.creates, models: given.models,
-      ...(given.archived === undefined ? {} : { archived: given.archived }), ...(given.agents === undefined ? {} : { agents: given.agents }) });
+      ...(given.archived === undefined ? {} : { archived: given.archived }), ...(given.agents === undefined ? {} : { agents: given.agents }), ...(given.version === undefined ? {} : { version: given.version }) });
     if (listing?.type !== "sessions") return undefined;
     return { state: "listed", workspace: listing.workspace, sessions: listing.sessions, creates: listing.creates, models: listing.models,
-      ...(listing.archived === undefined ? {} : { archived: listing.archived }), ...(listing.agents ? { agents: true as const } : {}) };
+      ...(listing.archived === undefined ? {} : { archived: listing.archived }), ...(listing.agents ? { agents: true as const } : {}), ...(listing.version ? { version: listing.version } : {}) };
   }
   if (given.state !== "refused" && given.state !== "unreachable" && given.state !== "unaddressed") return undefined;
   const error = seenError(given.error);
@@ -410,6 +410,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   const listsAll = new Map<string, number>();
   const listsAgents = new Map<string, number>();
   const listsTimes = new Map<string, number>();
+  const listsVersions = new Map<string, number>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
   const media = options.media ?? mediaStore();
@@ -532,7 +533,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean; times?: boolean }): Promise<SessionListing | undefined> => {
+    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean; times?: boolean; version?: boolean }): Promise<SessionListing | undefined> => {
       const refusedAt = refusals.get(device);
       if (refusedAt !== undefined && now() - refusedAt <= LISTS_ALL_MS) return undefined;
       try {
@@ -545,7 +546,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         return undefined;
       }
     };
-    const known = await asks(listsTimes, { active, agents: true, times: true }) ?? await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
+    const known = await asks(listsVersions, { active, agents: true, times: true, version: true }) ?? await asks(listsTimes, { active, agents: true, times: true }) ?? await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
     if (known) return known;
     const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
     if (!active) return answer;
@@ -570,7 +571,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         const answer = await listingOf(person, host.address, host.device, workspace, active);
         const creates = answer.creates && takesSessions(host);
         return { host, state: "listed", workspace: answer.workspace, sessions: answer.sessions, creates, models: creates ? answer.models : [],
-          ...(answer.archived === undefined ? {} : { archived: answer.archived }), ...(answer.agents ? { agents: true as const } : {}) };
+          ...(answer.archived === undefined ? {} : { archived: answer.archived }), ...(answer.agents ? { agents: true as const } : {}), ...(answer.version ? { version: answer.version } : {}) };
       } catch (error) {
         if (!(error instanceof MeshError)) throw error;
         const unreachable = error.status === 502 || error.status === 504;
@@ -641,7 +642,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         ...(model.thinkingLevels ? { thinkingLevels: [...model.thinkingLevels] } : {}), ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}) })),
       workspaceIds: found.host.offer === "accepted" ? [workspace] : [], connectedWorkspaceIds: [workspace],
       capabilities: { platform: "", sandbox: false, productionShell: false, chatOptions: true, chatImages: true, fileUploads: true, fileBrowser: true, artifacts: true, sessionResources: true, hostMigration: true, ...(found.agents ? { workspaceAgents: true } : {}) },
-      ...(found.host.yours ? { role: "owner" as const } : {}), mesh,
+      ...(found.host.yours ? { role: "owner" as const } : {}), ...(found.version ? { version: found.version } : {}), mesh,
     };
   }
 
@@ -2296,7 +2297,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         for (const found of answered[index]!) {
           const row = hostRow(found, workspace.id);
           const known = hosts.get(row.id);
-          if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
+          if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models, ...(known.version ?? row.version ? { version: known.version ?? row.version } : {}),
             workspaceIds: [...known.workspaceIds, ...row.workspaceIds], connectedWorkspaceIds: [...(known.connectedWorkspaceIds ?? []), workspace.id],
             mesh: { ...(known.mesh.state === "listed" || row.mesh.state === "asking" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}),
               ...(known.mesh.descriptions || row.mesh.descriptions ? { descriptions: { ...known.mesh.descriptions, ...row.mesh.descriptions } } : {}) } });

@@ -29,7 +29,9 @@ import { runnerModels } from "../apps/runner/src/provider.js";
 import {
   decodeMeshCode, meshLimits, parseMeshFrame, parseMeshRequest, parseMeshResponse, type MeshAddress, type MeshFrame, type MeshModel, type MeshRequest, type MeshResponse,
 } from "../packages/shared/src/mesh.js";
-import { askOwn } from "../packages/shared/src/mesh-asks.js";
+import { askOwn, listSessions } from "../packages/shared/src/mesh-asks.js";
+import { defaultHostConfig } from "../packages/shared/src/host-config.js";
+import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { MeshEndpoint, MeshError, type MeshAsked } from "../packages/shared/src/mesh-endpoint.js";
 import { trustedHostKey, trustedHosts, trustsHost } from "../packages/shared/src/mesh-trust.js";
 import { extensionOfferName, extensionOfferValue, offeredExtension, starterExtensionOffers, workspaceExtensions } from "../packages/shared/src/mesh-offers.js";
@@ -63,10 +65,10 @@ async function temporary(t: TestContext): Promise<string> {
 
 type Host = HostMesh & { directory: string };
 
-async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number; directory?: string; log?: LogLine } = {}): Promise<Host> {
+async function host(t: TestContext, name: string, options: { serves?: boolean; now?: () => number; directory?: string; log?: LogLine; facet?: HostFacet } = {}): Promise<Host> {
   const directory = options.directory ?? await temporary(t);
   const mesh = await HostMesh.start(directory, {
-    ...loopback, name, ...(options.now ? { now: options.now } : {}),
+    ...loopback, name, ...(options.now ? { now: options.now } : {}), ...(options.facet ? { host: options.facet } : {}),
     ...(options.serves ? {
       sessions: (authority, device) => new RunnerRuntime({
         directory: join(directory, "mesh", "runner"), device,
@@ -119,6 +121,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
     { type: "sessions", person, workspace },
     { type: "sessions", person, workspace, active: true },
     { type: "sessions", person, workspace, active: true, agents: true, times: true },
+    { type: "sessions", person, workspace, active: true, agents: true, times: true, version: true },
     { type: "session-create", person, workspace, session, title: "Fix the parser", model: faux },
     { type: "session", person, session, action: "submit", body: true },
     { type: "session", person, session, action: "stop" },
@@ -128,6 +131,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
   for (const invalid of [
     { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 }, { type: "sessions", person, workspace, active: false }, { type: "sessions", person, workspace, times: false },
+    { type: "sessions", person, workspace, version: false }, { type: "sessions", person, workspace, version: "0.80.0" },
     { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
     { type: "session-create", person, workspace, session, title: "x", model: { provider: "../x", modelId: "m" } }, { type: "session-create", person, workspace, session, title: "a\nb", model: faux },
     { type: "session", person, session, action: "create" }, { type: "session", person, session, action: "delete" }, { type: "session", person, session, action: "view", body: false },
@@ -141,6 +145,8 @@ test("session requests, their answers and a watch's frames are parsed strictly",
     { type: "sessions", workspace, sessions: [{ ...summary, activity: "waiting" }], creates: true, models: [] },
     { type: "sessions", workspace, sessions: [{ ...summary, activity: "done", activityAt: "2026-11-30T10:00:00.000Z" }], creates: true, models: [] },
     { type: "sessions", workspace, sessions: [summary], creates: true, models: [], archived: 3 },
+    { type: "sessions", workspace, sessions: [], creates: true, models: [], agents: true, version: "0.80.0" },
+    { type: "sessions", workspace, sessions: [], creates: true, models: [], version: "0.80.0-beta.1" },
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "high" }, { ...fauxModel, modelId: "faux-2", thinkingLevels: ["off"] }] },
     { type: "session", status: 200, body: { submissionId: "x" } },
     { type: "session", status: 403, body: null },
@@ -149,6 +155,7 @@ test("session requests, their answers and a watch's frames are parsed strictly",
   for (const invalid of [
     { type: "sessions", workspace, sessions: [{ ...summary, owner: "short" }], creates: true, models: [] }, { type: "sessions", workspace, sessions: [], creates: "yes", models: [] },
     ...[-1, 1.5, "2"].map(archived => ({ type: "sessions", workspace, sessions: [], creates: true, models: [], archived })),
+    ...[true, 80, "", "0.80.0\n", "x".repeat(65), " 0.80.0"].map(version => ({ type: "sessions", workspace, sessions: [], creates: true, models: [], version })),
     ...[{ activityAt: "2026-11-30T10:00:00.000Z" }, { activity: "done", activityAt: "yesterday" }, { activity: "done", activityAt: 7 }].map(extra => ({ type: "sessions", workspace, sessions: [{ ...summary, ...extra }], creates: true, models: [] })),
     ...["busy", "toString", 1, null].map(activity => ({ type: "sessions", workspace, sessions: [{ ...summary, activity }], creates: true, models: [] })),
     { type: "sessions", workspace, sessions: [], creates: true, models: [{ provider: "faux", modelId: "m" }] }, { type: "session", status: 99, body: {} }, { type: "session", status: 200 },
@@ -518,6 +525,21 @@ async function watched(asker: Host, at: Host, session: string, done: (view: Sess
   assert.ok(view && done(view), `the watch never showed what was waited for: ${frames.join(",")} ${view ? texts(view).slice(0, 2000) : "no view"}`);
   return { view, frames };
 }
+
+test("a host tells a workspace's owners and admins which connector it runs when they ask, and its other members nothing", bounded, async t => {
+  const facet = (version?: string) => ({ unsandboxed: false, ...(version ? { version } : {}), config: async () => defaultHostConfig }) as unknown as HostFacet;
+  const [a, b, c, d] = await Promise.all([host(t, "Fay's host", { serves: true, facet: facet("0.80.0") }), host(t, "Cy"), host(t, "Mo"), host(t, "Dev build", { serves: true, facet: facet() })]);
+  const ws = await a.logs.foundWorkspace("Team");
+  await joins(a, ws, b, "admin");
+  await joins(a, ws, c, "collaborator");
+  const to = a.address();
+  assert.equal((await listSessions(b.endpoint, b.person, to, ws, { version: true })).version, "0.80.0");
+  assert.equal("version" in await listSessions(b.endpoint, b.person, to, ws, { agents: true }), false, "only when asked: an app from before it refuses a listing that names a version");
+  assert.equal("version" in await listSessions(c.endpoint, c.person, to, ws, { version: true }), false, "a collaborator isn't told");
+  const other = await d.logs.foundWorkspace("Builds");
+  await joins(d, other, b, "admin");
+  assert.equal("version" in await listSessions(b.endpoint, b.person, d.address(), other, { version: true }), false, "a connector that knows no version of its own says none");
+});
 
 async function settled(asker: Host, at: Host, session: string, shows: RegExp): Promise<SessionView> {
   return until(async () => ((await asker.sessions.actAt(at.address(), session, "view", {})).body as { view: SessionView }).view, view => !view.busy && shows.test(texts(view)), `the session showing ${shows}`);
