@@ -2238,11 +2238,11 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "PATCH /api/workspaces/:workspace/room/messages/:message": async ({ params, body }) => rooms.edit(await state(params.workspace!), roomMessage(params.message), body.text),
     "DELETE /api/workspaces/:workspace/room/messages/:message": async ({ params }) => rooms.remove(await state(params.workspace!), roomMessage(params.message)),
     "POST /api/workspaces/:workspace/room/messages/:message/threads/:agent": async ({ params, body }) => rooms.start(await state(params.workspace!), roomMessage(params.message), params.agent!, body),
-    "GET /api/sessions/:session/reply": async ({ params }) => {
+    "GET /api/sessions/:session/reply": async ({ params, query }) => {
       const said = await act(params.session!, "view", { brief: true });
       const view = said.view as SessionView | undefined;
       if (!view || !Array.isArray(view.entries) || !Array.isArray(view.conversations)) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't its view.");
-      return { text: lastReply(view) };
+      return { text: lastReply(view, query.get("full") === "1") };
     },
     "GET /api/workspaces/:workspace/agents": async ({ params }) => agentList(params.workspace!),
     "POST /api/workspaces/:workspace/agents": async ({ params, body }) => {
