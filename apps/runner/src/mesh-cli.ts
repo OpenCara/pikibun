@@ -1019,14 +1019,20 @@ const heldKeys = (made: PersonBackup): string => (made.backupKeys?.length
     + "another host restored from it lists them with \"pikibun mesh backups bring\".\n"
   : "");
 
-async function keysLeftOut(context: Context, logs: HostLogs, made: PersonBackup): Promise<string[]> {
+async function keysLeftOut(context: Context, logs: HostLogs, made: PersonBackup): Promise<{ hosts: string[]; unclaimed: number }> {
   const { hosts } = await new HostBackups(meshDirectory(context.directory)).held(logs.device);
-  const ids = new Set((made.backupKeys ?? []).map(item => backupKeyId(new Uint8Array(Buffer.from(item.key, "base64url")))));
-  return (await logs.me()).state.devices.filter(device => device.kind === "host" && device.key !== logs.device).filter(device => {
+  const ids = (made.backupKeys ?? []).map(item => backupKeyId(new Uint8Array(Buffer.from(item.key, "base64url"))));
+  const claimed = new Set(Object.values(hosts));
+  const left = (await logs.me()).state.devices.filter(device => device.kind === "host" && device.key !== logs.device).filter(device => {
     const id = hosts[device.key];
-    return id === undefined || (id !== null && !ids.has(id));
+    return id === undefined || (id !== null && !ids.includes(id));
   }).map(device => device.name || device.key.slice(0, 12));
+  return { hosts: left, unclaimed: left.length ? ids.filter(id => !claimed.has(id)).length : 0 };
 }
+
+const unclaimedKeys = (count: number): string => (count
+  ? ` It holds ${counted(count, "backup key")} whose host this host wasn't told, which may be theirs: a host that is gone for good is removed from your devices, and is then named no more.`
+  : "");
 
 async function keptKeys(context: Context, backup: PersonBackup): Promise<string> {
   if (!backup.backupKeys?.length) return "";
@@ -1131,9 +1137,10 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     if (existing && !values.replace) {
       throw new ConnectorSetupError(`${backups.session.origin} already keeps a backup, saved on ${existing.savedAt}. --replace puts this one in its place; on a new host, "pikibun mesh account restore" first.`);
     }
-    const leftOut = existing ? await keysLeftOut(context, logs, made) : [];
+    const missing = existing ? await keysLeftOut(context, logs, made) : { hosts: [], unclaimed: 0 };
+    const leftOut = missing.hosts;
     if (leftOut.length && !values["leave-out-keys"]) {
-      throw new ConnectorSetupError(`This backup would hold no backup key of ${leftOut.join(", ")}: this host has none from ${leftOut.length === 1 ? "that host" : "those hosts"}. `
+      throw new ConnectorSetupError(`This backup may hold no backup key of ${leftOut.join(", ")}: this host was never told ${leftOut.length === 1 ? "that host's" : "those hosts'"}.${unclaimedKeys(missing.unclaimed)} `
         + `If the backup ${backups.session.origin} keeps holds one, the session backups ${leftOut.length === 1 ? "that host" : "those hosts"} saved in a folder or a bucket can't be brought back once ${leftOut.length === 1 ? "it is" : "they are"} lost. `
         + "Start them, and trust them with your tokens, so that your hosts give each other their keys, and try again; or --leave-out-keys replaces it all the same.");
     }
@@ -1141,7 +1148,7 @@ async function accountCommand(context: Context, rest: readonly string[], values:
     const saved = await refusing(() => backups.save(sealed));
     write(`${backups.session.origin} keeps a backup of person ${made.person} now, saved on ${saved.savedAt}, in place of any before it.\n`
       + heldKeys(made)
-      + (leftOut.length ? `It holds no backup key of ${leftOut.join(", ")}.\n` : "")
+      + (leftOut.length ? `It may hold no backup key of ${leftOut.join(", ")}.${unclaimedKeys(missing.unclaimed)}\n` : "")
       + "It is sealed with your passphrase, which the account service never sees: don't make it your account's password. Without the passphrase nobody restores it, the service included.\n"
       + "On a new host, \"pikibun mesh account sign-in\" and then \"pikibun mesh account restore\" make it one of your devices.\n");
     return;

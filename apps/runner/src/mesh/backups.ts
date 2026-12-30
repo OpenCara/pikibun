@@ -285,7 +285,8 @@ export class HostBackups {
     return own ? backupKeyId(keyBytes(own)) : null;
   }
 
-  async held(device: string): Promise<{ keys: BackupKey[]; hosts: KeyHolders }> {
+  async held(device: string, make = false): Promise<{ keys: BackupKey[]; hosts: KeyHolders }> {
+    if (make) await this.#backupKey();
     const { hosts } = await this.#otherFile();
     return { keys: await this.keys(), hosts: { ...Object.fromEntries(Object.entries(hosts).filter(([host]) => host !== device)), [device]: await this.ownKeyId() } };
   }

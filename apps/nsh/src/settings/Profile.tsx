@@ -170,15 +170,16 @@ interface AccountState {
   hosts: number;
   unreachable: string[];
 }
-interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean; backupKeys?: number }; unanswered?: string[]; leftOut?: string[] }
-interface KeyHosts { keys: number; unanswered: { device: string; name: string }[]; leftOut: { device: string; name: string }[] }
+interface MadeBackup { backup: string; name: string; madeAt: string; bytes: number; holds: { workspaces: number; people: number; preferences: boolean; backupKeys?: number }; unanswered?: string[]; leftOut?: string[]; unclaimed?: number }
+interface KeyHosts { keys: number; unanswered: { device: string; name: string }[]; leftOut: { device: string; name: string }[]; unclaimed?: number }
 
 const hostNames = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-export function keysLeftOut(leftOut: readonly string[], unanswered: readonly string[]): string {
+export function keysLeftOut(leftOut: readonly string[], unanswered: readonly string[], unclaimed = 0): string {
   const held = unanswered.filter(name => !leftOut.includes(name));
   return [
-    leftOut.length ? `It holds no backup key of ${hostNames(leftOut)}, which didn't answer: the session backups ${leftOut.length === 1 ? "that host" : "those hosts"} saved in a folder or a bucket can't be brought back from it.` : "",
+    leftOut.length ? `It may hold no backup key of ${hostNames(leftOut)}, which didn't answer, and none of your hosts that did says it holds ${leftOut.length === 1 ? "its key" : "theirs"}: the session backups ${leftOut.length === 1 ? "that host" : "those hosts"} saved in a folder or a bucket may not be brought back from it.` : "",
+    leftOut.length && unclaimed ? `It holds ${unclaimed} backup key${unclaimed === 1 ? "" : "s"} whose host your hosts weren't told, which may be ${leftOut.length === 1 ? "its" : "theirs"}: a host that is gone for good is removed under Devices, and is then named no more.` : "",
     held.length ? `${hostNames(held)} didn't answer, and ${held.length === 1 ? "its key is" : "their keys are"} held by your hosts that did.` : "",
   ].filter(Boolean).join(" ");
 }
@@ -222,7 +223,7 @@ export function BackupSection() {
       passphrase.set("");
       again.set("");
       code.set("");
-      made.set({ text: savedText(saved), holds: answer.holds, keys: keysLeftOut(answer.leftOut ?? [], answer.unanswered ?? []), ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
+      made.set({ text: savedText(saved), holds: answer.holds, keys: keysLeftOut(answer.leftOut ?? [], answer.unanswered ?? [], answer.unclaimed ?? 0), ...(saved.how === "unsaved" ? { unsaved: saved.text } : {}) });
     });
   };
   const keep = () => {
@@ -233,9 +234,9 @@ export function BackupSection() {
       const hosts = kept.backup ? await session().api<KeyHosts>("/api/me/backup/keys") : undefined;
       const leftOut = hosts?.leftOut ?? [];
       const lost = leftOut.length
-        ? ` ${keysLeftOut(leftOut.map(host => host.name), hosts!.unanswered.map(host => host.name))} If the one it replaces holds ${leftOut.length === 1 ? "that key" : "those keys"}, they are lost with it: start ${leftOut.length === 1 ? "that host" : "those hosts"} first to keep ${leftOut.length === 1 ? "it" : "them"}.`
+        ? ` ${keysLeftOut(leftOut.map(host => host.name), hosts!.unanswered.map(host => host.name), hosts!.unclaimed ?? 0)} If the one it replaces holds ${leftOut.length === 1 ? "that key" : "those keys"}, they are lost with it: start ${leftOut.length === 1 ? "that host" : "those hosts"} first to keep ${leftOut.length === 1 ? "it" : "them"}.`
         : hosts?.unanswered.length ? ` ${keysLeftOut([], hosts.unanswered.map(host => host.name))}` : "";
-      if (kept.backup && !await confirm({ title: leftOut.length ? `Replace it without the backup key of ${hostNames(leftOut.map(host => host.name))}?` : "Replace the backup your account keeps?",
+      if (kept.backup && !await confirm({ title: leftOut.length ? `Replace it, maybe without the backup key of ${hostNames(leftOut.map(host => host.name))}?` : "Replace the backup your account keeps?",
         confirmLabel: "Replace it", destructive: true,
         message: `${kept.origin} keeps a backup saved on ${timestamp(kept.backup.savedAt)}. This one takes its place, and that one can't be restored afterwards.${lost}` })) return;
       made.set(null);

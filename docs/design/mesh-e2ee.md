@@ -88,6 +88,15 @@ agreed afresh, and no certificate authority: a peer is its key, which the logs n
      (`hosts`, beside `keys`). With it the app's `hostBackupKeys` returns the hosts that didn't answer, and of
      those the ones whose key none of the hosts that did holds; `pikibun mesh account backup` reads the host's own
      record against the person's hosts.
+   - **A host makes its key when it first passes keys**, to another host or to a device (`backup-keys`), rather than
+     at its first session backup. A host that said it had none and made one later, while the others weren't in
+     reach, would otherwise stay recorded as having none, and a replacement made without it wouldn't name it (found
+     in review of #924). So a host's record says `null` only where its key couldn't be made, and every key a host
+     seals with was already passed on at the next round.
+   - **A key whose host isn't known.** A host restored from a backup holds the keys in it with nobody named for
+     them, until a round with the hosts that know tells it. Where the hosts named as left out may be those keys'
+     own, the warning says how many keys it holds whose host it wasn't told, rather than that it holds none of
+     theirs, and that a host gone for good is removed from the person's devices, after which it is named no more.
    - **Replacing the account's backup says what it leaves out.** #777 proposed the key IDs in the sealed file's
      readable header, to compare the backup kept with the new one without the passphrase. Every Pikibun so far
      reads that header's keys exactly and authenticates it as additional data rebuilt from the fields it knows, so

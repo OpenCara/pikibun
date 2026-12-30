@@ -1024,8 +1024,13 @@ test("a person's devices keep tokens on their hosts, and the hosts that person t
     "backup keys go between the same hosts as tokens");
   assert.equal((await ask(b, a, "backup-keys-sync", { keys: [{ key: "short", madeAt: "2026-12-01T10:00:00.000Z" }], hosts: {} }))[0], 400);
   assert.equal((await ask(b, a, "backup-keys-sync", { keys: [], hosts: { nobody: null } }))[0], 400);
-  assert.deepEqual(await ask(b, a, "backup-keys-sync", { keys: [], hosts: {} }), [200, { keys: [], hosts: { [a.device]: null, [b.device]: null } }],
-    "a host that sealed nothing has no key of its own to give, and heard as it synced that the other has none either");
+  const [aKey, bKey] = [await a.sessions.backups.ownKeyId(), await b.sessions.backups.ownKeyId()];
+  assert.ok(aKey && bKey, "a host that sealed nothing yet makes its backup key as it first passes keys to another");
+  assert.deepEqual(await ask(b, a, "backup-keys-sync", { keys: [], hosts: {} }), [200, { keys: await a.sessions.backups.keys(), hosts: { [a.device]: aKey, [b.device]: bKey } }],
+    "and the hosts a person trusts hold each other's keys, and know whose each is");
+  assert.equal((await a.sessions.backups.keys()).length, 2);
+  await b.sessions.backups.put({ sessionId: "s1", workspace: a.person, owner: a.person, title: "First", createdAt: new Date().toISOString(), from: b.device }, Buffer.from("{}"));
+  assert.equal(await b.sessions.backups.ownKeyId(), bKey, "so the key a host seals its first session backup with is already with the others");
 
   const own = `glpat-${"b".repeat(20)}`;
   const second = ((await ask(a, b, "credential-add", { host: "gitlab.com", token: own }))[1] as { credential: { id: string } }).credential.id;

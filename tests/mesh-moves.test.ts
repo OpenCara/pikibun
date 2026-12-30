@@ -506,8 +506,9 @@ test("the app backs a session up to its person's host, restores it, and moves it
   assert.deepEqual(listed.backups.map(item => item.id).sort(), [backup.id, brief.id].sort());
   const passphrase = "correct horse battery staple";
   const personal = await post<{ backup: string; holds: { backupKeys: number } }>("/api/me/backup", { passphrase, recoveryCode: await first.logs.savedRecovery() });
-  assert.equal(personal.holds.backupKeys, 1, "a person's backup made in the app holds the backup key their host sealed their sessions' backups with");
-  assert.deepEqual((await openPersonBackup(personal.backup, passphrase)).backupKeys, await first.sessions.backups.keys());
+  assert.equal(personal.holds.backupKeys, 2, "a person's backup made in the app holds the backup key their host sealed their sessions' backups with, and the other host's, made as it was asked");
+  const held = new Set((await openPersonBackup(personal.backup, passphrase)).backupKeys?.map(item => item.key));
+  assert.ok((await first.sessions.backups.keys()).every(item => held.has(item.key)));
 
   await assert.rejects(post(`/api/sessions/${made.id}/backups/${"x".repeat(22)}/restore`), declined(404, "not_found"));
   const restored = await post<{ session: SessionRecord; restore: { status: string; sourceSessionId: string; backupId: string; targetSessionId: string } }>(`/api/sessions/${made.id}/backups/${backup.id}/restore`, { title: "The notes again" });

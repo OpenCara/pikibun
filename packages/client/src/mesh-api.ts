@@ -825,8 +825,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return { found, reached };
   }
 
-  async function hostBackupKeys(): Promise<{ keys: BackupKey[]; unanswered: OwnHost[]; leftOut: OwnHost[] }> {
-    if (ownAvailable(client.logs.kind, "backupKeys") !== true) return { keys: [], unanswered: [], leftOut: [] };
+  async function hostBackupKeys(): Promise<{ keys: BackupKey[]; unanswered: OwnHost[]; leftOut: OwnHost[]; unclaimed: number }> {
+    if (ownAvailable(client.logs.kind, "backupKeys") !== true) return { keys: [], unanswered: [], leftOut: [], unclaimed: 0 };
     const keys = new Map<string, BackupKey>();
     const told = new Map<string, string | null>();
     const hosts = await client.ownHosts();
@@ -845,13 +845,15 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       }
     }));
     const kept = [...keys.values()].slice(0, backupLimits.keys);
-    const ids = new Set(await Promise.all(kept.map(backupKeyIdOf)));
+    const named = await Promise.all(kept.map(backupKeyIdOf));
+    const ids = new Set(named);
     const unanswered = hosts.filter(host => !answered.has(host.device));
     const leftOut = unanswered.filter(host => {
       const id = told.get(host.device);
       return id === undefined || (id !== null && !ids.has(id));
     });
-    return { keys: kept, unanswered, leftOut };
+    const claimed = new Set(told.values());
+    return { keys: kept, unanswered, leftOut, unclaimed: leftOut.length ? named.filter(id => !claimed.has(id)).length : 0 };
   }
 
   async function found(name: string): Promise<SessionRecord> {
@@ -2082,14 +2084,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       return {
         backup: sealed, name: `pikibun-backup-${backup.madeAt.slice(0, 10)}.json`, madeAt: backup.madeAt, bytes: new TextEncoder().encode(sealed).length,
         holds: { workspaces, people, preferences: backup.preferences !== undefined, ...(backup.backupKeys ? { backupKeys: backup.backupKeys.length } : {}) },
-        unanswered: gathered.unanswered.map(host => host.name), leftOut: gathered.leftOut.map(host => host.name),
+        unanswered: gathered.unanswered.map(host => host.name), leftOut: gathered.leftOut.map(host => host.name), unclaimed: gathered.unclaimed,
       };
     },
     "GET /api/me/backup/keys": async () => {
       await identity();
       const gathered = await hostBackupKeys();
       const named = (hosts: readonly OwnHost[]) => hosts.map(host => ({ device: host.device, name: host.name }));
-      return { keys: gathered.keys.length, unanswered: named(gathered.unanswered), leftOut: named(gathered.leftOut) };
+      return { keys: gathered.keys.length, unanswered: named(gathered.unanswered), leftOut: named(gathered.leftOut), unclaimed: gathered.unclaimed };
     },
     "GET /api/me/backup/account": async () => {
       await identity();
@@ -2125,8 +2127,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const confirmed = new Set(Array.isArray(body.leaveOut) ? body.leaveOut as string[] : []);
       const unconfirmed = body.replace === true ? gathered.leftOut.filter(item => !confirmed.has(item.device)) : [];
       if (unconfirmed.length) {
-        throw new ApiError(409, "keys_left_out", `This backup would hold no backup key of ${unconfirmed.map(item => item.name).join(", ")}, which didn't answer and whose key none of your hosts that did holds: `
-          + "if the backup it replaces holds one, the session backups that host saved in a folder or a bucket can't be brought back once it is lost. Start it and try again, or confirm leaving it out.");
+        throw new ApiError(409, "keys_left_out", `This backup may hold no backup key of ${unconfirmed.map(item => item.name).join(", ")}, which didn't answer and none of your hosts that did says it holds the key of: `
+          + "if the backup it replaces holds one, the session backups that host saved in a folder or a bucket can't be brought back once it is lost. Start it and try again, or confirm leaving it out."
+          + (gathered.unclaimed ? ` It holds ${gathered.unclaimed} backup key${gathered.unclaimed === 1 ? "" : "s"} whose host your hosts weren't told, which may be theirs: a host that is gone for good is removed from your devices, and is then named no more.` : ""));
       }
       const { sealed } = await client.sealedBackup(body.passphrase, recoveryCode, gathered.keys);
       if (new TextEncoder().encode(sealed).length > meshLimits.bodyBytes - 4096) {

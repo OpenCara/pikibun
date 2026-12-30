@@ -2936,7 +2936,7 @@ export class MeshSessions {
   async #ownBackups(action: "backups" | "backup-take" | "backup-hand" | "backup-remove" | "backup-keys" | "host-storage", body: unknown): Promise<unknown> {
     const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const me = await this.logs.me();
-    if (action === "backup-keys") return this.backups.held(this.logs.device);
+    if (action === "backup-keys") return this.backups.held(this.logs.device, true);
     if (action === "host-storage") return { storage: "storage" in input ? await this.backups.setStorage(input.storage) : await this.backups.storage() };
     if (action === "backups") return { backups: (await this.backups.list()).filter(backup => backup.owner === me.person), storage: await this.backups.storage() };
     if (action === "backup-remove") {

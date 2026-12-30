@@ -22,7 +22,7 @@ import { ModelKeyRefused, modelKeySummary, parseModelKeys, type HostModelKey, ty
 import { parseBackupKeys, parseKeyHolders, type BackupKey, type KeyHolders } from "../../../../packages/shared/src/mesh-backup.js";
 
 export interface HeldBackupKeys {
-  held(device: string): Promise<{ keys: BackupKey[]; hosts: KeyHolders }>;
+  held(device: string, make?: boolean): Promise<{ keys: BackupKey[]; hosts: KeyHolders }>;
   keep(value: unknown, said: { from: string; device: string; hosts: KeyHolders }): Promise<unknown>;
 }
 
@@ -277,7 +277,7 @@ export class OwnRequests {
     const theirs = parseBackupKeys(input?.keys);
     const holders = parseKeyHolders(input?.hosts);
     if (!theirs || !holders) throw new RunnerError(400, "That isn't a host's backup keys and whose they are");
-    const mine = await this.backupKeys.held(this.logs.device);
+    const mine = await this.backupKeys.held(this.logs.device, true);
     await this.backupKeys.keep(theirs, { from: peer, device: this.logs.device, hosts: holders });
     return mine;
   }
@@ -285,7 +285,7 @@ export class OwnRequests {
   async #syncBackupKeys(person: string, device: string, address: MeshAddress): Promise<void> {
     const keys = this.backupKeys!;
     try {
-      const answer = await askOwn(this.endpoint!, person, address, "backup-keys-sync", await keys.held(this.logs.device), { timeoutMs: SYNC_TIMEOUT });
+      const answer = await askOwn(this.endpoint!, person, address, "backup-keys-sync", await keys.held(this.logs.device, true), { timeoutMs: SYNC_TIMEOUT });
       if (answer.status !== 200) return;
       const said = fields(answer.body, ["keys", "hosts"]);
       const theirs = parseBackupKeys(said?.keys);

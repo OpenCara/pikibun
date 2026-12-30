@@ -310,20 +310,23 @@ test("a person's hosts give each other their backup keys, and a backup kept in t
   const keptKeys = async () => {
     const session = JSON.parse(await readFile(join(laptopDirectory, "mesh", "account.json"), "utf8")) as { token: string };
     const stored = await new AccountBackups({ origin, token: session.token, expiresAt: "", user: { id: "password:fay" } }, s.fetcher).get();
-    return (await openBackup(stored!.sealed, PASSPHRASE)).backupKeys?.map(item => item.key) ?? [];
+    return ((await openBackup(stored!.sealed, PASSPHRASE)).backupKeys?.map(item => item.key) ?? []).sort();
   };
   await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code });
-  assert.deepEqual(await keptKeys(), [deskKey.key], "with both hosts up, the app's backup holds the key the desk sealed its session backups with");
-  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: null }, "hosts their person doesn't trust with their tokens give each other no backup key");
+  const laptopKey = (await laptop.sessions.backups.keys())[0]!;
+  const laptopKeyId = backupKeyId(Buffer.from(laptopKey.key, "base64url"));
+  const both = [laptopKey.key, deskKey.key].sort();
+  assert.deepEqual(await keptKeys(), both, "with both hosts up, the app's backup holds the key the desk sealed its session backups with, and the laptop's, made as the app asked");
+  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: laptopKeyId }, "hosts their person doesn't trust with their tokens give each other no backup key");
 
   await desk.close();
-  const asked = await door.api<{ keys: number; unanswered: { device: string; name: string }[]; leftOut: { device: string; name: string }[] }>("/api/me/backup/keys");
-  assert.deepEqual(asked, { keys: 0, unanswered: [{ device: desk.device, name: "Desk" }], leftOut: [{ device: desk.device, name: "Desk" }] });
+  const asked = await door.api<{ keys: number; unanswered: { device: string; name: string }[]; leftOut: { device: string; name: string }[]; unclaimed: number }>("/api/me/backup/keys");
+  assert.deepEqual(asked, { keys: 1, unanswered: [{ device: desk.device, name: "Desk" }], leftOut: [{ device: desk.device, name: "Desk" }], unclaimed: 0 });
   await assert.rejects(keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code, replace: true }),
     (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === "keys_left_out" && /no backup key of Desk/.test(error.message),
     "with the desk off, the app refuses to replace the account's backup with one that holds no key of it, and names it");
-  await assert.rejects(run(laptopDirectory, "account", "backup", "--replace"), /would hold no backup key of Desk[^]*--leave-out-keys/, "and so does the command line on a host that never had its key");
-  assert.deepEqual(await keptKeys(), [deskKey.key], "so the account's backup still holds it");
+  await assert.rejects(run(laptopDirectory, "account", "backup", "--replace"), /may hold no backup key of Desk[^]*--leave-out-keys/, "and so does the command line on a host that never had its key");
+  assert.deepEqual(await keptKeys(), both, "so the account's backup still holds it");
 
   desk = await HostMesh.start(deskDirectory, { ...loopback, name: "Desk" });
   await laptop.logs.set(trustedHostKey(laptop.device), true);
@@ -334,27 +337,31 @@ test("a person's hosts give each other their backup keys, and a backup kept in t
     return [JSON.stringify((await laptop.logs.me()).state.devices.find(device => device.key === desk.device)?.address), trustedHosts((await desk.logs.me()).state).length] as const;
   }, ([address, trusted]) => address === JSON.stringify(desk.address()) && trusted === 2, "the desk's new address and the trust reaching both hosts");
   await laptop.sessions.own.sync();
-  assert.deepEqual((await laptop.sessions.backups.keys()).map(item => item.key), [deskKey.key], "hosts their person trusts give each other their backup keys");
-  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: null, [desk.device]: deskKeyId }, "and say whose each is");
-  assert.equal((await desk.sessions.backups.held(desk.device)).hosts[laptop.device], null, "and that a host has none");
+  assert.deepEqual((await laptop.sessions.backups.keys()).map(item => item.key), [laptopKey.key, deskKey.key], "hosts their person trusts give each other their backup keys");
+  assert.deepEqual((await laptop.sessions.backups.held(laptop.device)).hosts, { [laptop.device]: laptopKeyId, [desk.device]: deskKeyId }, "and say whose each is");
+  assert.equal((await desk.sessions.backups.held(desk.device)).hosts[laptop.device], laptopKeyId);
   await desk.close();
 
   const later = await door.api<{ keys: number; unanswered: { name: string }[]; leftOut: unknown[] }>("/api/me/backup/keys");
-  assert.deepEqual([later.keys, later.unanswered.map(item => item.name), later.leftOut], [1, ["Desk"], []], "with the desk off, the laptop gives its key");
+  assert.deepEqual([later.keys, later.unanswered.map(item => item.name), later.leftOut], [2, ["Desk"], []], "with the desk off, the laptop gives its key");
   await keep({ host: laptop.device, passphrase: PASSPHRASE, recoveryCode: code, replace: true });
-  assert.deepEqual(await keptKeys(), [deskKey.key], "so the app's backup made in the desk's absence still holds its key");
+  assert.deepEqual(await keptKeys(), both, "so the app's backup made in the desk's absence still holds its key");
   const replaced = await run(laptopDirectory, "account", "backup", "--replace");
-  assert.match(replaced, /It holds the backup key this host keeps/);
-  assert.doesNotMatch(replaced, /holds no backup key/);
-  assert.deepEqual(await keptKeys(), [deskKey.key], "and so does the command line's on the laptop");
+  assert.match(replaced, /It holds the 2 backup keys this host keeps/);
+  assert.doesNotMatch(replaced, /hold no backup key/);
+  assert.deepEqual(await keptKeys(), both, "and so does the command line's on the laptop");
 
   const fresh = await directory(t);
   given = password;
   await run(fresh, "account", "sign-in", origin, "--username", "fay");
   given = PASSPHRASE;
-  assert.match(await run(fresh, "account", "restore"), /It holds 1 backup key of your hosts, which this host keeps now/);
+  assert.match(await run(fresh, "account", "restore"), /It holds 2 backup keys of your hosts, which this host keeps now/);
   const restored = new HostBackups(join(fresh, "mesh"));
   await restored.setStorage({ kind: "filesystem", directory: folder });
-  assert.deepEqual(await restored.bring(), { keys: 1, found: 1, added: 1, refused: 0 }, "a host restored from the newest backup brings in the desk's session backups");
+  const brought = await restored.bring();
+  assert.deepEqual([brought.found, brought.added, brought.refused], [1, 1, 0], "a host restored from the newest backup brings in the desk's session backups");
+  await assert.rejects(run(fresh, "account", "backup", "--replace", "--recovery-code", code),
+    /may hold no backup key of (Laptop, Desk|Desk, Laptop)[^]*It holds 2 backup keys whose host this host wasn't told, which may be theirs/,
+    "a host restored from a backup, told by none of the others whose key each is, says it can't tell rather than that it has none");
   assert.deepEqual((await restored.list()).map(item => item.title), ["Fix the parser"]);
 });
