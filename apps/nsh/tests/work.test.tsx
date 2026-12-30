@@ -33,7 +33,6 @@ describe("Work", () => {
 
   test("a session is answered from the list, and leaves it at once", async () => {
     const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: { body: { submissionId: "q", conversationId: "0", status: "queued" } } });
-    await app.press("id:turn-reply-s1");
     await app.type("id:turn-s1-input", "Merge it.");
     await app.press("id:turn-s1-send");
     await app.waitUntil(() => !app.shows("id:turn-session:s1"));
@@ -46,7 +45,6 @@ describe("Work", () => {
   test("a refused answer keeps what was typed, and is sent again as the same request", async () => {
     let refused = true;
     const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: () => (refused ? { status: 502, body: { error: "ada-mac can't be reached." } } : { body: { submissionId: "q", conversationId: "0", status: "queued" } }) });
-    await app.press("id:turn-reply-s1");
     await app.type("id:turn-s1-input", "Merge it.");
     await app.press("id:turn-s1-send");
     await app.waitFor("text:ada-mac can't be reached.");
@@ -55,6 +53,18 @@ describe("Work", () => {
     await app.waitUntil(() => !app.shows("id:turn-session:s1"));
     const [first, second] = bodies(app, "POST", "/api/sessions/s1/submit");
     expect(second).toEqual(first);
+  });
+
+  test("what is typed in the list and in the session is one draft", async () => {
+    const app = await start();
+    await app.type("id:turn-s1-input", "Merge it");
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:composer-input");
+    expect(app.value("id:composer-input")).toBe("Merge it");
+    await app.type("id:composer-input", "Merge it once CI passes.");
+    await app.press("id:header-back");
+    await app.waitFor("id:turn-s1-input");
+    expect(app.value("id:turn-s1-input")).toBe("Merge it once CI passes.");
   });
 
   test("one put aside rests until it stops again, and is kept for the person's other devices", async () => {
@@ -114,7 +124,6 @@ describe("Work", () => {
       [`GET ${ORIGIN}/api/workspaces/w2/members`]: { body: { members: [{ userId: "u1", displayName: "Ada Lovelace", githubLogin: "ada", role: "owner" }, { userId: "u3", displayName: "Carol", role: "member" }] } },
       [`POST ${ORIGIN}/api/workspaces/w2/room/messages`]: { body: { message: {} } },
     });
-    await app.press(`id:turn-reply-${mention.messageId}`);
     await app.type(`id:turn-${mention.messageId}-input`, "@Carol can you take this? @reviewer isn't started.");
     await app.press(`id:turn-${mention.messageId}-send`);
     await app.waitUntil(() => bodies(app, "POST", "/api/workspaces/w2/room/messages").length === 1);
@@ -147,7 +156,6 @@ describe("Work", () => {
       [`POST ${ORIGIN}/api/workspaces/w1/network/requests/${request.person}`]: () => { waiting = { ...waiting, requests: [] }; return { body: { told: [] } }; },
       [`PUT ${ORIGIN}/api/workspaces/w2/offers/${offer.id}`]: () => { waiting = { ...waiting, offers: [] }; return { body: { told: [] } }; },
     });
-    await app.press(`id:turn-reply-${mention.messageId}`);
     await app.type(`id:turn-${mention.messageId}-input`, "Yes.");
     await app.press(`id:turn-${mention.messageId}-send`);
     await app.waitUntil(() => !app.shows(`id:turn-mention:${mention.messageId}`));

@@ -80,7 +80,6 @@ test("work, on a desktop and a phone", async () => {
   await app.waitFor("text:The test races the cookie. I fixed it in auth.ts.");
   await app.setColorScheme("light");
   await shot(app, "desktop-work");
-  await app.press("id:turn-reply-s1");
   await app.waitFor("id:turn-s1-input");
   await app.setColorScheme("dark");
   await shot(app, "desktop-work-dark");
