@@ -88,7 +88,10 @@ prerequisites() {
     command -v "$program" > /dev/null || die "$program isn't installed."
   done
   if [ "$network" = softnet ]; then
-    command -v softnet > /dev/null || die "NETWORK=softnet and softnet isn't installed: install it, or choose NETWORK=nat knowingly."
+    local softnet
+    softnet=$(command -v softnet) || die "NETWORK=softnet and softnet isn't installed: install it, or choose NETWORK=nat knowingly."
+    [ -u "$softnet" ] || sudo -n -l "$softnet" > /dev/null 2>&1 \
+      || die "softnet ($softnet) has neither its SUID bit nor passwordless sudo, which tart needs to start it: see softnet's README."
   fi
   grep -qxF "$image" <<< "$(tart list --source local --quiet)" || die "There is no local tart VM $image: build it with scripts/mac-runner/build-image.sh."
 }
@@ -100,7 +103,7 @@ status=
 
 call() {
   local method=$1 path=$2 bearer=$3 body=${4:-}
-  local args=(-sS -X "$method" -o "$response" -w '%{http_code}'
+  local args=(-sS --connect-timeout 10 --max-time 30 -X "$method" -o "$response" -w '%{http_code}'
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
   if [ -n "$body" ]; then
     status=$(printf '%s' "$body" | curl "${args[@]}" -H 'Content-Type: application/json' --data-binary @- \
@@ -132,18 +135,26 @@ fresh_token() {
     token_time=$now
     return 0
   fi
-  jwt=$(app_jwt)
-  call GET "/repos/$repository/installation" "$jwt" || die "The GitHub App $app_id isn't installed on $repository ($status)."
+  jwt=$(app_jwt) || { log "Couldn't sign a JWT with $app_key."; return 1; }
+  if ! call GET "/repos/$repository/installation" "$jwt"; then
+    log "Couldn't find the GitHub App $app_id's installation on $repository ($status)."
+    return 1
+  fi
   installation=$(jq -r .id "$response")
   body=$(jq -cn --arg name "${repository#*/}" '{repositories: [$name], permissions: {administration: "write"}}')
-  call POST "/app/installations/$installation/access_tokens" "$jwt" "$body" \
-    || die "Couldn't get an installation token with administration: write on $repository ($status): $(jq -r '.message? // empty' "$response")."
+  if ! call POST "/app/installations/$installation/access_tokens" "$jwt" "$body"; then
+    log "Couldn't get an installation token with administration: write on $repository ($status): $(jq -r '.message? // empty' "$response" 2> /dev/null)."
+    return 1
+  fi
   token=$(jq -r .token "$response")
   token_time=$now
 }
 
 github() {
-  fresh_token
+  if ! fresh_token && [ -z "$token" ]; then
+    status=000
+    return 1
+  fi
   call "$1" "$2" "$token" "${3:-}"
 }
 
@@ -202,7 +213,7 @@ once() {
   trap 'exit 1' TERM INT HUP
   stale
 
-  local stamp name body started now state busy_since=0 gone_since=0
+  local stamp name body started now state seen=0 busy_since=0 gone_since=0 offline_since=0 ended=0 code=0
   stamp=$(date -u +%Y%m%d%H%M%S)
   vm=$vm_prefix$stamp
   name=$label-vm-$stamp
@@ -234,13 +245,19 @@ once() {
   tart_pid=$!
   started=$(date +%s)
 
-  while kill -0 "$tart_pid" 2> /dev/null; do
+  while true; do
+    if ! kill -0 "$tart_pid" 2> /dev/null; then
+      ended=1
+      break
+    fi
     pause 30
     now=$(date +%s)
-    fresh_token
+    fresh_token || true
     state=$(runner_state)
     case "$state" in
       busy)
+        seen=1
+        offline_since=0
         [ "$busy_since" -gt 0 ] || { busy_since=$now; log "$name took a job."; }
         if [ $((now - busy_since)) -gt $((job_hours * 3600)) ]; then
           log "$name's job ran past $job_hours hours: stopping $vm."
@@ -255,6 +272,8 @@ once() {
         fi
         ;;
       online)
+        seen=1
+        offline_since=0
         if [ "$busy_since" -eq 0 ] && [ $((now - started)) -gt $((idle_hours * 3600)) ]; then
           if github DELETE "/repos/$repository/actions/runners/$runner_id"; then
             log "$name waited $idle_hours hours for a job: unregistered, stopping $vm."
@@ -262,13 +281,32 @@ once() {
           fi
         fi
         ;;
-      *)
-        if [ "$busy_since" -eq 0 ] && [ $((now - started)) -gt $((boot_minutes * 60)) ]; then
-          die "$name isn't online $boot_minutes minutes after $vm started ($state): see $logs/$vm.log."
+      offline)
+        if [ "$seen" -eq 0 ]; then
+          if [ $((now - started)) -gt $((boot_minutes * 60)) ]; then
+            die "$name isn't online $boot_minutes minutes after $vm started: see $logs/$vm.log."
+          fi
+        else
+          [ "$offline_since" -gt 0 ] || { offline_since=$now; log "$name went offline."; }
+          if [ $((now - offline_since)) -gt $((boot_minutes * 60)) ]; then
+            die "$name has been offline for $boot_minutes minutes: see $logs/$vm.log."
+          fi
         fi
+        ;;
+      *)
+        log "Couldn't read $name's state from GitHub: trying again in 30 seconds."
         ;;
     esac
   done
+
+  if [ "$ended" -eq 1 ]; then
+    wait "$tart_pid" || code=$?
+    tart_pid=''
+    [ "$code" -eq 0 ] || die "tart run ended with status $code: see $logs/$vm.log."
+    if [ "$busy_since" -eq 0 ] && [ "$(runner_state)" != gone ]; then
+      die "$vm shut down without running a job: see $logs/$vm.log."
+    fi
+  fi
   log "$vm is done."
 }
 
