@@ -993,6 +993,7 @@ export class MeshLogs {
     const waiting = (await this.store.chain(person).catch(() => undefined))?.missing?.length;
     const mine = shuffled(waiting ? await this.#listedIn(person) : await this.peers([person])).slice(0, SYNC_PEERS);
     for (const address of mine) await own(address);
+    if (waiting) await this.#fetchSuccessors();
     const accepted = await this.#accept(person).catch(error => { this.#report(`Accepting this ${this.#self}'s listing in its person's current log failed`, error); return undefined; });
     if (accepted) {
       for (const address of shuffled(await this.peers([person])).slice(0, SYNC_PEERS)) if (await this.#heldBy(address, accepted.log, accepted.id)) await own(address);
