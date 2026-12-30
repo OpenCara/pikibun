@@ -40,6 +40,7 @@ const ofWorkspaces: readonly { title: string; at: WorkspaceAt }[] = [
   { title: "Database", at: agents("memory") },
   { title: "Network access", at: network },
   { title: "Network", at: network },
+  { title: "Host descriptions", at: network },
   { title: "Requests to join", at: network },
   { title: "Relays", at: network },
   { title: "Extensions", at: tools("extensions") },

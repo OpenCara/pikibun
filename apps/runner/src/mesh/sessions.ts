@@ -620,6 +620,10 @@ export class MeshSessions {
         return { name: plain(me.state.devices.find(device => device.key === this.logs.device)?.name, 100, "This host"), owner: me.person, sandboxed: this.host?.unsandboxed === false,
           ...(described ? { hardware: described.hardware, gpu: described.gpu } : {}) };
       },
+      descriptions: async workspace => {
+        const followed = await this.#workspace(workspace);
+        return new Map((followed ? await this.logs.describedHosts(followed.state) : []).flatMap(host => (host.description.text ? [[host.device, host.description.text] as const] : [])));
+      },
       report: (context, error) => this.#failures.report(context, error),
     };
   }

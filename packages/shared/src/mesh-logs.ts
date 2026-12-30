@@ -8,6 +8,9 @@ import { newRecoveryCode, randomToken, recoverySigner, sha256, type DeviceSigner
 import { backupLimits, groupedRecoveryCode, keepBackup, type BackupLog, type KeptBackup, type PersonBackup } from "./mesh-backup.js";
 import { HOST_TOKEN, newHostToken, TOKEN_PROOF, tokenProof } from "./mesh-nearby.js";
 import { steadyAddresses } from "./mesh-network.js";
+import {
+  changedWords, descriptionDecision, deviceDescriptionKey, hostDescription, hostDescriptionKey, hostDescriptionLimit, ownersWords, plainDescription, validDescription, type HostDescription,
+} from "./host-descriptions.js";
 import { MeshPreferences } from "./mesh-preferences.js";
 import { logLimits, OPERATION_ID } from "./mesh-log.js";
 import { RefusedOperation, type LogStore } from "./mesh-log-store.js";
@@ -103,6 +106,22 @@ export interface Member {
 }
 
 export interface Announced { peers: number; reached: number }
+
+export interface DescribedHost {
+  device: string;
+  name: string;
+  person: string;
+  owner?: string;
+  description: HostDescription;
+}
+
+export type DescriptionAnswer = { accept: string } | { text: string } | null;
+
+function describedAs(text: string): string {
+  const plain = plainDescription(text);
+  if (!validDescription(plain)) throw new MeshError(400, `A host's description is 1 to ${hostDescriptionLimit} characters`);
+  return plain;
+}
 
 export interface Restored { person: string; workspaces: string[]; skipped: string[]; told: Announced }
 
@@ -1165,6 +1184,46 @@ export class MeshLogs {
     const next = name.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
     if (!validDeviceName(next)) throw new MeshError(400, `A device's name is 1 to ${userLogLimits.name} characters`);
     if (next !== listed.name) await this.set(deviceNameKey(device), next);
+  }
+
+  async describeDevice(device: string, text: string | null): Promise<string | null> {
+    const { state } = await this.me();
+    if (!state.devices.some(item => item.key === device && item.kind === "host")) throw new MeshError(403, "A host is described by its own person: it is one of their devices");
+    const next = text === null || !plainDescription(text) ? null : describedAs(text);
+    const changed = changedWords(ownersWords(state, device), next);
+    if (changed) await this.set(deviceDescriptionKey(device), { ...changed });
+    return next;
+  }
+
+  async describedHosts(workspace: WorkspaceLogState): Promise<DescribedHost[]> {
+    const keys = await workspaceKeys(workspace, this.#user);
+    const found: DescribedHost[] = [];
+    for (const person of Object.keys(workspace.roles).sort()) {
+      const user = await this.store.user(person);
+      const owner = user?.settings.name;
+      for (const device of user?.devices ?? []) {
+        if (device.kind !== "host" || !heldOn(keys, person, device.key)) continue;
+        found.push({ device: device.key, name: device.name, person, ...(typeof owner === "string" ? { owner } : {}), description: hostDescription(workspace, person, user, device.key) });
+      }
+    }
+    return found;
+  }
+
+  async answerDescription(workspace: string, device: string, answer: DescriptionAnswer): Promise<Announced> {
+    const { person } = await this.me();
+    const state = await this.#workspace(workspace);
+    if (!managesOffers(state, person)) throw new MeshError(403, "Only a workspace's owners and admins accept or replace a host's description in it");
+    const host = (await this.describedHosts(state)).find(item => item.device === device);
+    if (answer === null) {
+      if (state.settings[hostDescriptionKey(device)] === undefined) return { peers: 0, reached: 0 };
+      return this.setWorkspace(workspace, hostDescriptionKey(device), null);
+    }
+    if (!host) throw new MeshError(404, "No member of that workspace has that host");
+    const owners = ownersWords(await this.store.user(host.person), device);
+    if ("text" in answer) return this.setWorkspace(workspace, hostDescriptionKey(device), descriptionDecision(describedAs(answer.text), owners));
+    if (owners.text === null) throw new MeshError(404, "That host's owner gave it no description to accept");
+    if (answer.accept !== owners.text) throw new MeshError(409, "That host's owner changed its description since: read it again, then accept it");
+    return this.setWorkspace(workspace, hostDescriptionKey(device), descriptionDecision(owners.text, owners));
   }
 
   async nameSelf(): Promise<boolean> {

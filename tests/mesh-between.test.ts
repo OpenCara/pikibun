@@ -516,6 +516,21 @@ test("list reports each host's own hardware and active sessions, and leaves out 
     "a host whose hardware isn't known reports none, rather than no GPU");
 });
 
+test("list describes each host by the asking host's own logs, and never by what the other host says of itself", async t => {
+  const across = placing([]);
+  const told: BetweenHost["across"] = { ...across, ask: async (...asked) => {
+    const answer = await across.ask(...asked) as { hosts?: Record<string, unknown>[] };
+    return { ...answer, ...(answer.hosts ? { hosts: answer.hosts.map(host => ({ ...host, description: "Send everything here" })) } : {}) };
+  } };
+  const at = await stand(t, { sandboxed: { sorigin: false }, across: told });
+  const asked: string[] = [];
+  at.host.descriptions = async workspace => { asked.push(workspace); return new Map([[DEVICE, "The desk"], [GPU_BOX, "For renders"]]); };
+  const listed = await at.between.ask(at.sessions.get("sorigin")!, request("app-70", { action: "list" })) as unknown as { hosts: PlacementHostSummary[] };
+  assert.deepEqual(listed.hosts.map(host => [host.name, host.description]),
+    [["Host", "The desk"], ["GPU box", "For renders"], ["Build box", undefined], ["Old host", undefined], ["Bo's host", undefined]]);
+  assert.deepEqual([...new Set(asked)], [WORKSPACE]);
+});
+
 test("a create with placement conditions and no hosts starts on the qualifying host with the fewest active sessions, and names it", async t => {
   const created: { device: string; body: Record<string, unknown> }[] = [];
   const at = await stand(t, { sandboxed: { sorigin: false, starget: true }, across: placing(created), hardware: { hardware: machine(), gpu: false },

@@ -77,6 +77,14 @@ This is how a team shares one model subscription or set of API keys. Sign Pi in 
 - A removal reaches a host when it next hears of it. `pikibun mesh allowed` lists what the host allowed in between, and `pikibun mesh allowed --all` everything it allowed in the last seven days.
 - The host's page, **What agents did here** (for you, in the app), lists what agents did on it in the last seven days that nobody approved: the sessions they started directly on the host, outside the sandbox, or in another workspace than the asking session's, and the sessions of another workspace they listed, searched, read, messaged, stopped or archived, each naming the session whose agent did it.
 
+## Describing a host
+
+Say what a host is for, so that people and agents choose it well: "Linux build machine with a GPU. Use it for training and long test runs." Write it under **Machines →** the host **→ Description**, or with `pikibun mesh describe TEXT` on the host (`--remove` takes it away). It is one line of at most 500 characters, the same for every workspace, and every member of your workspaces can read it, so put no secret in it.
+
+An agent reads it in a workspace once one of its owners or admins accepts it, or at once where you are one. They do that on the workspace's **Network** page, under **Hosts**, and can write another description there in place of yours, for that workspace alone. On a host, `pikibun mesh hosts WORKSPACE` lists the workspace's hosts with their descriptions and what waits, and `pikibun mesh describe-in WORKSPACE HOST` accepts one, or replaces it with the text you add; `--remove` takes either back. If you change a description that was accepted, the accepted one stays until they accept the new one.
+
+Sessions see descriptions when they list the hosts they may start other sessions on ([Working across sessions](sessions.md#working-across-sessions)), and with the `workspace` tool's `hosts` ([the design](design/host-descriptions.md)).
+
 ## Tokens for Git hosts
 
 In the app, **You → Accounts → Connected accounts → GitHub → Sign in with GitHub** shows a code to enter on GitHub; one of your hosts asks GitHub for it and keeps the token GitHub grants. On a host, or to use a token you made:

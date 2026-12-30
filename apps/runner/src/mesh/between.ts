@@ -155,6 +155,7 @@ export interface BetweenHost {
   name(person: string): Promise<string | undefined>;
   admission(session: string, person: string, requestId: string): string;
   host(): Promise<{ name: string; owner: string; sandboxed: boolean; hardware?: HostHardware; gpu?: boolean }>;
+  descriptions?(workspace: string): Promise<ReadonlyMap<string, string>>;
   report(context: string, error: unknown): void;
   across?: BetweenAcross;
   database?(session: HostedSession, person: string, action: MeshDatabaseAction, body: Record<string, unknown>): Promise<unknown>;
@@ -649,6 +650,7 @@ export class SessionsBetween {
     if (action === "list") {
       const list = here as Extract<SessionsToolResult, { models: unknown }>;
       const others = reached as Extract<SessionsToolResult, { models: unknown }>[];
+      const descriptions = await this.host.descriptions?.(workspace);
       const all = [list.sessions, ...others.map(item => item.sessions ?? [])];
       const merged = fairly([all.map(sessions => sessions.filter(item => item.status !== "archived")), all.map(sessions => sessions.filter(item => item.status === "archived"))], LISTED);
       const more = all.reduce((sum, sessions) => sum + sessions.length, 0) - merged.length + (list.more ?? 0) + others.reduce((sum, item) => sum + (item.more ?? 0), 0);
@@ -658,8 +660,9 @@ export class SessionsBetween {
         ...(more > 0 ? { more } : {}),
         models: [...list.models, ...others.flatMap(item => item.models ?? [])],
         hosts: [...list.hosts ?? [], ...others.flatMap(item => (item.hosts ?? []).map(host => {
-          const { load: _load, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
-          return { ...rest, ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && leaves };
+          const { load: _load, description: _said, gpu, ...rest } = host as PlacementHostSummary & { load?: unknown };
+          const description = descriptions?.get(rest.id);
+          return { ...rest, ...(description ? { description } : {}), ...(rest.hardware !== undefined && typeof gpu === "boolean" ? { gpu } : {}), agentMayStart: host.agentMayStart && !reach.refusal && leaves };
         }))],
         ...(unreached.length ? { unreached } : {}),
       };
@@ -858,7 +861,8 @@ export class SessionsBetween {
     const host = await this.host.host();
     const kept = await Promise.all((await this.host.all()).map(session => this.host.kept(session)));
     const activeSessions = kept.filter(item => !item.archived && (item.activity === "working" || item.activity === "waiting")).length;
-    return { id: this.host.device, name: host.name, owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true,
+    const description = (await this.host.descriptions?.(workspace))?.get(this.host.device);
+    return { id: this.host.device, name: host.name, ...(description ? { description } : {}), owner: host.owner, ...(host.owner === person ? { yours: true as const } : {}), online: true,
       agentMayStart: !origin.host || await this.host.takes(workspace, person), sandbox: host.sandboxed ? "sandbox" : "unsandboxed", activeSessions, ...(this.host.agents ? { agents: true as const } : {}),
       ...(host.hardware ? { gpu: host.gpu === true, hardware: describedHardware(host.hardware) } : {}) };
   }

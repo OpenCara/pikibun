@@ -54,6 +54,7 @@ export interface StartableAgent { name: string; description?: string; create?: f
 export interface PlacementHostSummary {
   id: string;
   name: string;
+  description?: string;
   owner: string;
   yours?: true;
   online: boolean;
