@@ -214,7 +214,7 @@ once() {
   tart set "$vm" --cpu "$cpu" --memory "$memory_mb" --random-mac --random-serial
 
   body=$(jq -cn --arg name "$name" --arg label "$label" --argjson group "$runner_group_id" \
-    '{name: $name, runner_group_id: $group, labels: ["self-hosted", "macOS", "ARM64", $label], work_folder: "_work"}')
+    '{name: $name, runner_group_id: $group, labels: [$label], work_folder: "_work"}')
   github POST "/repos/$repository/actions/runners/generate-jitconfig" "$body" \
     || die "Couldn't register a just-in-time runner ($status): $(jq -r '.message? // empty' "$response")."
   runner_id=$(jq -r .runner.id "$response")
