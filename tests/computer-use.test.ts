@@ -76,6 +76,27 @@ test("a computer call takes agent-desktop's commands and arguments, but none tha
   assert.throws(() => computerRequest({ command: "press", args: "ctrl+s" }), /args is a list/);
 });
 
+test("a computer call doesn't read the notifications through an option: wait takes no --notification, and --surface names a surface of a window or its app", () => {
+  for (const args of [["--notification"], ["--notification", "--app", "Messages", "--text", "code"], ["--timeout", "1000", "--notification"], ["--notification=true"]]) {
+    assert.throws(() => computerRequest({ command: "wait", args, headed: true }), /--notification isn't taken: the tool doesn't read the notifications/, args.join(" "));
+  }
+  for (const command of ["snapshot", "find", "wait"]) {
+    for (const surface of ["notification-center", "notification_center", "action-center", "action_center", "quick-settings", "system-tray", "menu-bar-extras", "spotlight", "desktop", ""]) {
+      assert.throws(() => computerRequest({ command, args: ["--surface", surface] }), /--surface is one of window, /, `${command} --surface ${surface}`);
+      assert.throws(() => computerRequest({ command, args: ["-i", `--surface=${surface}`] }), /--surface is one of window, /, `${command} --surface=${surface}`);
+    }
+    assert.throws(() => computerRequest({ command, args: ["--surface"] }), /--surface is one of/);
+    assert.throws(() => computerRequest({ command, args: ["--surface", "--", "menu"] }), /--surface is one of/);
+    assert.throws(() => computerRequest({ command, args: ["--surface", "menu", "--surface=notification-center"] }), /--surface is one of/, "each one is looked at");
+    for (const surface of ["window", "focused", "menu", "menubar", "sheet", "popover", "alert", "toolbar"]) {
+      assert.deepEqual(computerRequest({ command, args: ["--app", "Notes", "--surface", surface] }).args, ["--app", "Notes", "--surface", surface]);
+      assert.deepEqual(computerRequest({ command, args: [`--surface=${surface}`] }).args, [`--surface=${surface}`]);
+    }
+  }
+  assert.deepEqual(computerRequest({ command: "wait", args: ["--app", "Notes", "--surface", "any"] }).args, ["--app", "Notes", "--surface", "any"]);
+  assert.deepEqual(computerRequest({ command: "type", args: ["@s1:e1", "--", "--notification", "--surface", "dock"] }).args, ["@s1:e1", "--", "--notification", "--surface", "dock"], "text after -- is text");
+});
+
 test("agent-desktop's own program is found in npm's package behind its launcher, or as a program of its own, never the launcher script", { skip: windows && "looks through POSIX paths" }, async t => {
   const root = await directory(t);
   const lookup = { platform: "darwin" as const, arch: "arm64", home: join(root, "home"), execPath: join(root, "node", "bin", "node"), env: { PATH: `${join(root, "bin")}:relative` } };
