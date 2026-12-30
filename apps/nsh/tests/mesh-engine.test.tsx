@@ -27,6 +27,8 @@ live("the app itself, with iroh linked, is enrolled by a host's code, shows its 
   if (!asked.said || !asked.answer) return;
   await app.type("id:new-message", asked.said);
   await app.press("id:new-start");
+  await app.waitFor("id:new-started-open", { timeout: 120_000 });
+  await app.press("id:new-started-open");
   await app.waitUntil(() => app.texts().some(text => text.includes(asked.answer!)), { timeout: 120_000 });
   expect(app.texts().some(text => text.includes(asked.said!))).toBe(true);
 }, 420_000);

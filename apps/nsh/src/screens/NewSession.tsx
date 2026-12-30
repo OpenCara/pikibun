@@ -47,7 +47,7 @@ function Frame(props: { home?: boolean; children?: JSX.Element }) {
   );
 }
 
-export function NewSessionForm(props: { onStarted: (sessionId: string) => void; workspaceId?: string; home?: boolean; go?: (route: PageRoute) => void }) {
+export function NewSessionForm(props: { onStarted: (sessionId: string, unsent: boolean) => void; openSession: (sessionId: string) => void; workspaceId?: string; home?: boolean; go?: (route: PageRoute) => void }) {
   const data = useAppData();
   const workspaces = () => data.workspaces().filter(item => canCreateSessions(item.role));
   const chosen = signal(props.workspaceId ?? "");
@@ -88,7 +88,7 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
           }>
           {current => (
             <Each of={[current()]} key={item => item.id}>
-              {item => <Form workspace={item()} onStarted={props.onStarted} home={props.home} workspacePicker={workspacePicker(item())} go={props.go} />}
+              {item => <Form workspace={item()} onStarted={props.onStarted} openSession={props.openSession} home={props.home} workspacePicker={workspacePicker(item())} go={props.go} />}
             </Each>
           )}
         </If>
@@ -97,7 +97,7 @@ export function NewSessionForm(props: { onStarted: (sessionId: string) => void; 
   );
 }
 
-function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => void; home?: boolean; workspacePicker: JSX.Element; go?: (route: PageRoute) => void }) {
+function Form(props: { workspace: Workspace; onStarted: (sessionId: string, unsent: boolean) => void; openSession: (sessionId: string) => void; home?: boolean; workspacePicker: JSX.Element; go?: (route: PageRoute) => void }) {
   const { user } = untracked(session);
   const data = useAppData();
   const workspacePath = `/api/workspaces/${segment(props.workspace.id)}`;
@@ -125,6 +125,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
   const onHost = signal<boolean | null>(null);
   const personal = () => props.workspace.personal === true;
   const action = createAction();
+  const startedSession = signal<{ id: string; title: string } | null>(null);
 
   const modelList = () => models.data()?.models;
   const connectors = () => connections.data()?.connectors;
@@ -222,6 +223,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
     const hostEnvironment = runOnHost();
     const chosenDirectory = hostEnvironment ? directory() : "";
     const started = agent()?.name;
+    startedSession.set(null);
     void action.run(async () => {
       const { api } = session();
       const images = await encodeImages(pasted);
@@ -234,6 +236,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       const sessionId = result.session.id;
       data.setLastWorkspaceId(props.workspace.id);
       if (!chosenByAuto && !started) data.rememberChat(current, selection());
+      let unsent = false;
       if (message || images.length || attached.length) {
         try {
           const note = await attachments.upload(sessionId, attached);
@@ -241,6 +244,7 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
             content: withFilesNote(message, note), requestId: randomId(), ...(options ? { options } : {}), ...(images.length ? { images } : {}),
           } });
         } catch {
+          unsent = true;
           saveDraft(sessionId, message);
           handOverAttachments(sessionId, pasted, attached);
         }
@@ -248,7 +252,8 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
       forgetSentDraft(draftId, typed);
       attachments.sent(pasted, attached);
       data.refreshSessions();
-      props.onStarted(sessionId);
+      if (!unsent) startedSession.set({ id: sessionId, title: result.session.title });
+      props.onStarted(sessionId, unsent);
     });
   }
 
@@ -465,6 +470,14 @@ function Form(props: { workspace: Workspace; onStarted: (sessionId: string) => v
         </If>
         <If when={foreign() && !action.busy() ? host() : undefined}>{current => <UnsandboxedHost connector={current()} />}</If>
         <Feedback error={action.error()} />
+        <If when={props.home ? startedSession() : null}>
+          {item => (
+            <Banner testID="new-started" tone="success" title="Session started"
+              actions={<Button testID="new-started-open" small variant="outline" label="Open session" onPress={() => { const { id } = item(); startedSession.set(null); props.openSession(id); }} />}>
+              <Text>{item().title}</Text>
+            </Banner>
+          )}
+        </If>
         <If when={props.home}><RoomHint workspace={props.workspace} go={props.go} /></If>
         <If when={action.busy()}>
           <Small>Resolving repository commits and downloading snapshots to the Pi host's private session cache. The agent starts once every repository is ready.</Small>
