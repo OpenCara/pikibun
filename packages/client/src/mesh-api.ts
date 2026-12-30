@@ -24,6 +24,7 @@ import type { LentMcpServer } from "../../shared/src/remote-mcp";
 import { isPersonal, PERSONAL_NAME, personalState } from "../../shared/src/mesh-personal";
 import { ApiError, type Api, type RequestOptions } from "./api";
 import { createRoomDoor, lastReply } from "./mesh-room";
+import { suggestedReplies } from "./message-actions";
 import { createWaitingDoor } from "./mesh-waiting";
 import { JOIN_REQUESTS_SETTING } from "../../shared/src/mesh-logs";
 import { roomHome, validRoomMessageId } from "../../shared/src/workspace-room";
@@ -2242,7 +2243,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const said = await act(params.session!, "view", { brief: true });
       const view = said.view as SessionView | undefined;
       if (!view || !Array.isArray(view.entries) || !Array.isArray(view.conversations)) throw new ApiError(502, "invalid_answer", "The session's host answered with something that isn't its view.");
-      return { text: lastReply(view, query.get("full") === "1") };
+      return { text: lastReply(view, query.get("full") === "1"), replies: suggestedReplies(view) };
     },
     "GET /api/workspaces/:workspace/agents": async ({ params }) => agentList(params.workspace!),
     "POST /api/workspaces/:workspace/agents": async ({ params, body }) => {

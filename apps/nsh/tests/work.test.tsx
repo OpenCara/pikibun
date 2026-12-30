@@ -98,6 +98,25 @@ describe("Work", () => {
     expect(second).toEqual(first);
   });
 
+  test("a suggested reply is sent by one press, as it reads, and leaves what is typed", async () => {
+    let refused = true;
+    const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: () => (refused ? { status: 502, body: { error: "ada-mac can't be reached." } } : { body: { submissionId: "q", conversationId: "0", status: "queued" } }) });
+    await app.type("id:turn-s1-input", "Half a thought");
+    await app.press("id:turn-s1-suggested-1");
+    await app.waitFor("text:ada-mac can't be reached.");
+    expect(app.value("id:turn-s1-input")).toBe("Half a thought");
+    refused = false;
+    await app.press("id:turn-s1-suggested-1");
+    await app.waitUntil(() => !app.shows("id:turn-session:s1"));
+    const [first, second] = bodies(app, "POST", "/api/sessions/s1/submit");
+    expect(first.content).toBe("Wait, I'll review it first");
+    expect(second).toEqual(first);
+    await app.press("id:session-row-s1");
+    await app.waitFor("id:composer-input");
+    expect(app.value("id:composer-input")).toBe("Half a thought");
+    expect(app.shows("id:turn-s5-suggested")).toBe(false);
+  });
+
   test("what is typed in the list and in the session is one draft", async () => {
     const app = await start();
     await app.type("id:turn-s1-input", "Merge it");

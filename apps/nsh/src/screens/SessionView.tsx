@@ -4,7 +4,7 @@ import { writeClipboard } from "../lib/clipboard";
 import {
   activeStatuses, ApiError, autoChatOptionsBody, browserUnavailableText, chatOptionsBody, choosableEntry, compactRefusal, CONNECTOR_UPDATE_HINT, copyText, excerptText, findModel,
   hostCommand, hostCommands, initialSelection, levelLabels, managesSession, messageCut, modelUnavailable, offeredLevels, pairToolResults, parseSlashDraft, preparingRepositories,
-  REDACTED, redactSecrets, resendText, rewindable, seesEntryImages, segment, selectModel, slashCommand, slashLevel, slashModel, slashSuggestions,
+  REDACTED, redactSecrets, resendText, rewindable, seesEntryImages, segment, selectModel, slashCommand, slashLevel, slashModel, slashSuggestions, suggestedReplies,
   type ChatSelection, type ConnectorInfo, type EntryView, type SessionRecord, type SlashCommandName, type SubmitResult, type YourTurn,
 } from "../shared";
 import { RenameSheet, sessionLink } from "../components/SessionMenu";
@@ -13,6 +13,7 @@ import { ChatOptionsBar } from "../components/ChatOptionsBar";
 import { OfflineHostBanner } from "../components/OfflineHost";
 import { hostAsking } from "../hosts";
 import { SudoPrompt } from "../components/SudoPrompt";
+import { SuggestedReplies } from "../components/SuggestedReplies";
 import { Composer } from "../components/Composer";
 import { PullRequestLink } from "../components/PullRequest";
 import { RepositoryPreparationCard } from "../components/RepositoryPreparation";
@@ -533,10 +534,15 @@ function Conversation(props: {
     });
   }
 
-  async function submit(aside = false) {
-    const text = content();
-    const pasted = untracked(attachments.images);
-    const attached = untracked(attachments.files);
+  const answered = signal("");
+  const lastEntry = () => view().entries.at(-1)?.id ?? "";
+  const suggested = computed(() => (actualMode() === "write" && permitted() && canWrite() && activeQueue().length === 0 && answered() !== lastEntry() ? suggestedReplies(view()) : []));
+
+  async function submit(aside = false, reply?: string) {
+    const text = reply ?? content();
+    const pasted = reply === undefined ? untracked(attachments.images) : [];
+    const attached = reply === undefined ? untracked(attachments.files) : [];
+    const last = untracked(lastEntry);
     if (!permitted() || (!text.trim() && !pasted.length && !attached.length) || submission.busy()) return;
     commanding.clear();
     const command = aside ? null : slashCommand(text);
@@ -564,9 +570,10 @@ function Conversation(props: {
       const result = await session().api<SubmitResult>(`/api/sessions/${segment(props.id)}/${kind}`, { method: "POST",
         body: { content: withFilesNote(message, note), requestId: pending.id, ...(sending ? { options: sending } : {}), ...(images.length ? { images } : {}) } });
       receipt.set(result);
+      if (kind === "submit") answered.set(last);
       if (sending && !auto) data.rememberChat(host, chosen, view().agent);
       if (kind === "ask") { mode.set("ask"); conversationId.set(result.conversationId); void data.refreshSessions(); }
-      forgetSentDraft(props.id, sent);
+      if (reply === undefined) forgetSentDraft(props.id, sent);
       attachments.sent(pasted, attached);
       request = null;
       props.live.refresh();
@@ -1053,6 +1060,7 @@ function Conversation(props: {
             </View>
           </If>
           <If when={!choosing()}>
+          <SuggestedReplies replies={suggested()} testID="suggested-replies" disabled={submission.busy()} onPick={reply => void submit(false, reply)} />
           <Composer value={content()} onChange={value => content.set(value)} onSubmit={() => void submit()} busy={submission.busy()} disabled={!permitted()}
             onStop={canStop() ? stop : undefined} stopping={stopping.busy()} attachments={attachments}
             onRecall={permitted() && editable().length > 0 && !editBlocked() ? recall : undefined} suggestions={suggestCommands}

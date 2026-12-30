@@ -18,7 +18,7 @@ export {
 export { COMPACTION_FAILED_TITLE, compactionFailureText } from "./compaction";
 export { artifactsHref, createArtifactSource, publishedArtifact, type ArtifactContent, type ArtifactPlace, type ArtifactSource } from "./artifacts";
 export { createEntryImageCache, entryImageCaches, entryImageHref, imageSource, seesEntryImages, shownImages, textBesideImages, type EntryImageCache } from "./entry-images";
-export { choosableEntry, copyText, excerptText, messageCut, resendText, restoredDraft, rewindable, type MessageCut } from "./message-actions";
+export { choosableEntry, copyText, excerptText, messageCut, resendText, restoredDraft, rewindable, suggestedReplies, type MessageCut } from "./message-actions";
 export type { CompactionFailure } from "../../shared/src/types";
 export { formatBytes, preparingRepositories, repositoryPhaseLabel, repositoryProgressText, repositoryProgressValue } from "./repository-progress";
 export type { Waiting, WaitingMention, WaitingOffer, WaitingOfferKind, WaitingRequest } from "./mesh-waiting";

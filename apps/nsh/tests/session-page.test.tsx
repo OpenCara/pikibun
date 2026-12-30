@@ -20,6 +20,19 @@ const start = async (more?: Record<string, unknown>, options: Record<string, unk
 const entries = [...view.entries, { id: "e4", kind: "message", role: "assistant", text: "browser({\"url\":\"http://localhost:5173\"})", conversationId: "0" }];
 
 describe("a session's page", () => {
+  test("offers the replies its last message suggests, and sends the one pressed once", async () => {
+    const asking = { id: "e5", kind: "message", role: "assistant", text: "Shall I merge it?", conversationId: "0", replies: ["Yes, merge it", "/compact"] };
+    const shown = { ...view, entries: [...view.entries, asking], approvals: [], busy: false, queue: [], activity: "done" };
+    const app = await start({ [`GET ${ORIGIN}/api/sessions/s1/view`]: { body: { view: shown, revision: "r1" } }, [`POST ${ORIGIN}/api/sessions/s1/submit`]: { body: { submissionId: "q", conversationId: "0", status: "queued" } } });
+    await app.type("id:composer-input", "Half a thought");
+    await app.waitFor("id:suggested-replies-0");
+    expect(app.shows("id:suggested-replies-1")).toBe(false);
+    await app.press("id:suggested-replies-0");
+    await app.waitUntil(() => !app.shows("id:suggested-replies"));
+    expect(bodies(app, "POST", "/api/sessions/s1/submit").map(body => body.content)).toEqual(["Yes, merge it"]);
+    expect(app.value("id:composer-input")).toBe("Half a thought");
+  });
+
   test("starts with the conversation alone, and shows and hides its work beside it", async () => {
     const app = await start();
     await app.waitFor("label:Show the work");

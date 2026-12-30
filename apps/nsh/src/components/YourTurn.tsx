@@ -20,6 +20,7 @@ import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker, RowM
 import { Composer } from "./Composer";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "./PullRequest";
 import type { SessionMenu } from "./SessionMenu";
+import { SuggestedReplies } from "./SuggestedReplies";
 import { messageCodeBlockActions, messageImage } from "./TranscriptEntry";
 
 type Of<K extends YourTurn["kind"]> = Extract<YourTurn, { kind: K }>;
@@ -140,24 +141,27 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
 
 const Actions = (props: { children?: JSX.Element }) => <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingTop: 6 }}>{props.children}</View>;
 
-function Answer(props: { draftId: string; name: string; placeholder: string; send: (typed: string, requestId: string) => Promise<void>; onDone: () => void; asideID: string; asideBusy: boolean; onAside: () => void; hint?: string }) {
+function Answer(props: { draftId: string; name: string; placeholder: string; send: (typed: string, requestId: string) => Promise<void>; onDone: () => void; asideID: string; asideBusy: boolean; onAside: () => void; hint?: string; replies?: readonly string[] }) {
   const draftId = untracked(() => props.draftId);
   const draft = createDraft(draftId);
   const sending = createAction();
   let pending: { text: string; id: string } | undefined;
-  async function submit() {
-    const typed = untracked(draft);
-    const message = typed.trim();
-    if (!message) return;
+  async function deliver(message: string, typed?: string) {
+    if (!message || untracked(sending.busy)) return;
     if (pending?.text !== message) pending = { text: message, id: randomId() };
     const { id } = pending;
     if (await sending.run(() => props.send(message, id))) {
-      forgetSentDraft(draftId, typed);
+      if (typed !== undefined) forgetSentDraft(draftId, typed);
       props.onDone();
     }
   }
+  const submit = () => {
+    const typed = untracked(draft);
+    return deliver(typed.trim(), typed);
+  };
   return (
     <View style={{ gap: 8, paddingTop: 6 }}>
+      <SuggestedReplies replies={props.replies ?? []} testID={`${props.name}-suggested`} disabled={sending.busy()} onPick={reply => void deliver(reply)} />
       <Composer testID={`${props.name}-input`} sendTestID={`${props.name}-send`} value={draft()} onChange={value => draft.set(value)} onSubmit={() => void submit()} busy={sending.busy()}
         placeholder={props.placeholder} sendLabel="Send" sendText="Send" hint={props.hint ?? ""}
         tools={<Button small variant="ghost" label="Put aside" testID={props.asideID} disabled={props.asideBusy || sending.busy()} onPress={props.onAside} />} />
@@ -177,7 +181,7 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   const record = () => props.item.session;
   const place = usePlace(() => record().workspaceId);
   const prompts = () => record().activity === "waiting";
-  const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}&full=1`));
+  const reply = createResource<{ text: string | null; replies?: string[] }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}&full=1`));
   const words = () => (prompts() ? "It asks for something only you can give, such as a password for sudo. Open it to see what, and answer there." : plainWords(reply.data()?.text ?? ""));
   const imagesOf = computed(() => (seesEntryImages(record()) ? record().id : undefined));
   const full = (): FullMessage | null => {
@@ -213,7 +217,7 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
             <Button small variant="turn" label="Open and answer" testID={`turn-answer-${record().id}`} onPress={open} />
           </Actions>
         }>
-        <Answer draftId={record().id} name={`turn-${record().id}`} placeholder={record().agent ? `Reply to @${record().agent}` : "Reply to the agent"}
+        <Answer draftId={record().id} name={`turn-${record().id}`} placeholder={record().agent ? `Reply to @${record().agent}` : "Reply to the agent"} replies={reply.data()?.replies}
           asideID={`turn-aside-${record().id}`} asideBusy={props.asideBusy} onAside={() => props.putAside(props.item)}
           send={async (content, requestId) => { await session().api(`/api/sessions/${segment(record().id)}/submit`, { method: "POST", body: { content, requestId } }); }}
           onDone={() => { work.sent(untracked(() => props.item)); void data.refreshSessions(); }} />

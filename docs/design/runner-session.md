@@ -95,6 +95,14 @@ parts, opens and closes the session, holds the `exclusive` lock, reads and chang
   permission, as it spends the host's models. The app replaces code blocks with markers before it asks and puts them
   back after (`packages/shared/src/translations.ts`), so no model rewrites code, and shows no translation that lost
   one. It keeps translations in memory only. A host whose view lacks `translates` is never asked.
+- **The agent suggests the replies, in its own message.** The instructions ask it to end a turn that needs an answer with a
+  `<suggested_replies>` block of one or two lines, which costs no model call and is written by who asked the question. The
+  view takes the block out of the text and gives its lines as the entry's `replies`, so an older app, a copy, a share link
+  and another session see the message without it. It is read only at the end of a finished message, so one that quotes the
+  tag keeps it. As a press sends the text at once, and what an agent reads can sway what it suggests, the button shows
+  the whole text, wrapped, and a reply is left out when it is longer than 80 characters, starts with `/` (a command),
+  hides characters or holds a secret (`packages/shared/src/suggested-replies.ts`). The app checks them again, and offers
+  them only to those who may write, while that message is the conversation's last. Side asks have none.
 - **The view reads the session's usage once per commit.** A client following a session reads its view four times a
   second, and pi-durable's `Harness.usage()` reads every conversation's `pi.usage` document to sum them. `SessionUsage`
   keeps the last sum while no branch has a new entry, and reads it again after 10 seconds anyway, for spend a later

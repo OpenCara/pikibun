@@ -614,6 +614,7 @@ export interface EntryView {
   toolResult?: { callId?: string; tool?: string; error?: true };
   images?: { mimeType: string }[];
   trimmed?: { lines: number; chars: number };
+  replies?: string[];
 }
 export const repositoryPreparationPhases = ["queued", "authorizing", "waiting", "connecting", "enumerating", "counting", "compressing",
   "receiving", "resolving", "verifying", "checking", "checking-out", "done"] as const;

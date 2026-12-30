@@ -1,5 +1,6 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { entryImageLimits } from "../../../../packages/shared/src/entry-images.js";
+import { splitSuggestedReplies } from "../../../../packages/shared/src/suggested-replies.js";
 import type { SessionView } from "../../../../packages/shared/src/types.js";
 import { modelFailureCause } from "../model-failure.js";
 import type { ModelFallback, Run } from "./state.js";
@@ -12,9 +13,17 @@ export function entryView(entry: EntryRecord, branch: number, actorId?: string):
   const calls = messages.flatMap(message => message.role !== "assistant" ? []
     : message.content.flatMap(block => block.type === "toolCall" ? [{ id: callId(block.id), name: block.name }] : []));
   const result = toolResultOf(messages);
+  let replies: string[] = [];
   const text = messages.flatMap(message => {
     if (typeof message.content === "string") return [message.content];
-    return (message.content ?? []).flatMap(block => block.type === "text" ? [block.text] : block.type === "toolCall" ? [`${block.name}(${JSON.stringify(block.arguments)})`] : block.type === "image" ? [`[image ${block.mimeType}]`] : []);
+    const last = message.role === "assistant" && message.stopReason === "stop" ? message.content.at(-1) : undefined;
+    const said = (block: { text: string }) => {
+      if (block !== last) return block.text;
+      const split = splitSuggestedReplies(block.text);
+      replies = split.replies;
+      return split.text;
+    };
+    return (message.content ?? []).flatMap(block => block.type === "text" ? [said(block)] : block.type === "toolCall" ? [`${block.name}(${JSON.stringify(block.arguments)})`] : block.type === "image" ? [`[image ${block.mimeType}]`] : []);
   }).join("\n");
   const images = entryImages(entry).slice(0, entryImageLimits.images).map(image => ({ mimeType: image.mimeType }));
   const failed = messages.find(message => message.role === "assistant" && message.stopReason === "error");
@@ -28,7 +37,8 @@ export function entryView(entry: EntryRecord, branch: number, actorId?: string):
   const durationMs = durations.length ? durations.reduce((total, value) => total + value, 0) : undefined;
   return { id: `${branch}:${entry.id}`, kind: entry.kind, role: messages[0]?.role ?? "system", text, ...(actorId ? { actorId } : {}), conversationId: String(branch),
     ...(error ? { error } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
-    ...(images.length ? { images } : {}), ...(calls.length ? { toolCalls: calls } : {}), ...(result ? { toolResult: result } : {}) };
+    ...(images.length ? { images } : {}), ...(calls.length ? { toolCalls: calls } : {}), ...(result ? { toolResult: result } : {}),
+    ...(replies.length ? { replies } : {}) };
 }
 
 function callId(id: unknown): string {

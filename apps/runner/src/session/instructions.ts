@@ -7,6 +7,7 @@ import { workspaceMemoryPrompt, type WorkspaceMemoryPrompt } from "../../../../p
 import { programToolsInstructions } from "../defined-tools.js";
 import { githubInstructions } from "../github-wait.js";
 import { hostGitLfs } from "../sandbox.js";
+import { suggestedRepliesInstructions } from "../../../../packages/shared/src/suggested-replies.js";
 import { agentInstructionsText, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 import { skillsPrompt, type Skill } from "./skills.js";
 
@@ -152,6 +153,7 @@ export function agentInstructions(input: InstructionsInput): string {
     + "USDZ, 3DS, WRL) in a viewer the person can turn and zoom, with the files a model names (a glTF's .bin and textures, an OBJ's .mtl) beside it. "
     + "To look at an image yourself as well, call show_image with its file: "
     + "it appears in the chat and reaches you as an image. An image from an https link may not load in the chat: download it into the worktree first.";
+  if (mode !== "ask") instructions += `\n\n${suggestedRepliesInstructions}`;
   if (mode !== "ask" && input.tools.includes("move_file")) instructions += "\n\nTo move, copy or delete files and directories, "
     + "use move_file, copy_file and delete_file (write makes the directories it needs).";
   if (mode !== "ask" && input.tools.includes("git") && !off.has("git")) instructions += "\n\nRun Git with the git tool: "
