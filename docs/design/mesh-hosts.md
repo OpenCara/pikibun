@@ -199,7 +199,7 @@ for a person who never handed over: their chain is their one log, and its state 
   signed through the successor count as they arrive. It accepts a log it doesn't keep when it is told of it, where a
   person's chain waits for it. What it still lacks after a pull it fetches from the hosts of the workspaces it
   shares with that person, and from the devices any log of the chain still lists with an address; its own person's
-  sync dials those too while their chain waits. A sync pulls each member's chain, not only the log named by their
+  sync dials only those while their chain waits, never another member's host as its own. A sync pulls each member's chain, not only the log named by their
   ID. A refusal that names the removal behind it looks for that removal in every log of the chain.
 - **Signing in the current log.** A host's own operations about its person (an address, a setting, an enrolment, a
   removal) go into its person's current log (`me().log`), and it tells the hosts both the person's ID and that log.

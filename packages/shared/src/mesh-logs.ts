@@ -991,7 +991,7 @@ export class MeshLogs {
       for (const workspace of theirs) added += await this.pull(address, await this.#peopleLogs(workspace)).catch(() => 0);
     };
     const waiting = (await this.store.chain(person).catch(() => undefined))?.missing?.length;
-    const mine = shuffled(waiting ? await this.#keepersOf(person, logs) : await this.peers([person])).slice(0, SYNC_PEERS);
+    const mine = shuffled(waiting ? await this.#listedIn(person) : await this.peers([person])).slice(0, SYNC_PEERS);
     for (const address of mine) await own(address);
     const accepted = await this.#accept(person).catch(error => { this.#report(`Accepting this ${this.#self}'s listing in its person's current log failed`, error); return undefined; });
     if (accepted) {
@@ -1369,6 +1369,12 @@ export class MeshLogs {
       if (log.kind === "workspace" && (await this.people(log.id)).includes(person)) shared.push(log.id);
     }
     const found = new Map((await this.peers(shared, mine === undefined ? [person] : [person, mine])).map(address => [address.device, address]));
+    for (const address of await this.#listedIn(person)) if (!found.has(address.device)) found.set(address.device, address);
+    return [...found.values()];
+  }
+
+  async #listedIn(person: string): Promise<MeshAddress[]> {
+    const found = new Map<string, MeshAddress>();
     for (const log of await this.#chainLogs(person)) {
       for (const device of (await this.store.userLog(log).catch(() => undefined))?.devices ?? []) {
         if (device.address && device.key !== this.device && !found.has(device.key)) found.set(device.key, device.address);
