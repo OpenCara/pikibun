@@ -920,7 +920,7 @@ export class SessionsBetween {
     if (only !== undefined) return started;
     const chosen = hosts.find(host => host.device === choice.host)!;
     const ready = hosts.filter(host => host.state === "ready" && !host.lacks && host.models.some(model => model.provider === choice.provider && model.modelId === choice.modelId));
-    return { ...started, placement: { host: { id: chosen.device, name: chosen.name }, conditions: [`agent @${name}`, placementTarget(conditions)].filter(Boolean).join(", "), activeSessions: chosen.summary!.activeSessions,
+    return { ...started, placement: { host: { id: chosen.device, name: chosen.name }, conditions: [`agent @${name}`, ...(Object.keys(conditions).length ? [placementTarget(conditions)] : [])].join(", "), activeSessions: chosen.summary!.activeSessions,
       qualified: ready.length, considered: hosts.length } } as SessionsToolResult;
   }
 

@@ -132,7 +132,7 @@ function AgentEditor(props: { path: string; workspace: Workspace; hosts: Connect
     const models = offered();
     const body = {
       description: description().trim(), instructions: instructions().trim(), tools: everyTool() ? null : [...tools(), ...unknownTools],
-      starts: everyTool() || !starts().size ? null : [...starts()],
+      ...(everyTool() || !starts().size ? {} : { starts: [...starts()].sort() }),
       runs: runs().map(run => { const model = models.get(run.model)!; return { provider: model.provider, modelId: model.modelId, ...(run.level ? { thinkingLevel: run.level } : {}), ...(run.host !== ANY ? { host: run.host } : {}) }; }),
     };
     void action.run(async () => {

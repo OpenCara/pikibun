@@ -84,6 +84,7 @@ waiting thread names its agent and nothing more. The same goes for an agent that
 | `description` | One line, at most 200 characters, shown where a person picks an agent |
 | `instructions` | What it is told in every message, at most 12 KiB of UTF-8, so that the whole value fits a setting |
 | `tools` | The tools it has, named as a tool group names them (`packages/shared/src/tool-groups.ts`). Left out: every one |
+| `starts` | The agents, by name, that one held to some tools may start though they have more ([below](#its-tools)). Left out: none |
 | `runs` | One to eight choices, in order: a model (`provider`, `modelId`), a reasoning level (`thinkingLevel`, or the host's own for that model) and a host (`host`, or any that offers the model) |
 
 - **Why several choices.** `@reviewer` on one laptop is gone whenever the laptop sleeps. The first choice that can
@@ -145,13 +146,26 @@ list narrows and never adds: a member who can't merge can't merge by mentioning 
   another host, sending a session whose tools go further a message that may act, and making or changing a schedule of the
   workspace or of another session. A side ask and a message with access `read` change nothing, and go through. An agent
   that lists no tools has none to pass on, and what it starts is of no agent.
+- **But for the agents an owner or admin lists for it** (`starts`). A dispatcher that may only read and start sessions
+  was no use otherwise: each session it started was a dispatcher too, told never to do the task. Whether a held agent
+  may start others was open until then. The owner decided that it may start those listed for it, and not any agent of the
+  workspace, since every held agent would then have every tool, one session away.
+  - Beside those listed, it may start an agent that reaches no further than it does: no tool it lacks, and no agent in
+    `starts` that isn't in its own. Without the second, a narrow agent that may start the builder would be a way around
+    the list. `heldWithin` asks the same before a message that may act is sent to another session.
+  - A listed agent starts on any host it runs on, since that host reads it from its own copy of the log.
+  - It sends more work to a session it started so, on either host, and to no other session of that agent, whose
+    conversation is someone else's.
+  - The list is kept in the binding with the tools, so a change is for sessions started after. It names agents, and
+    follows no rename.
+  - It reports back as any session does: with its reply (`notify`), or by asking the one that started it.
 - **Tools the list doesn't cover.** An extension's or an MCP server's tools are in no tool group, and stay the
   workspace's to switch on or off. The page says so beside the list, since an agent that looks read-only may still
   have one that writes.
 
 ### Where they are used
 
-The picker of a new session, and then the `sessions` tool's `create` (`agent`, in place of `model` and `thinking`) and
+The picker of a new session, the `sessions` tool's `create` (`agent`, in place of `model` and `thinking`), and then
 schedules. A workspace that keeps sub-agents on their parent's model (`child-sessions`) refuses an agent in `create`,
 as it refuses a model. One that names an agent that has gone is refused, and a schedule then pauses with that as its
 reason.
@@ -403,6 +417,26 @@ host, and in the client's tests. Taking the check of an agent's tools away fails
 move of an agent's session between two real hosts (only what the new binding holds), and a real model following an
 agent's instructions.
 
+## Built: phase 2, agents that start agents
+
+Built for `create`, and not yet for schedules.
+
+- **The asking host chooses** (`#asAgent` in `apps/runner/src/mesh/between.ts`): it reads the agent from its log, asks
+  whether the session may start it (`mayStartAgent`), lists the hosts as for a placement, and takes the first of the
+  agent's `runs` that can run (`chooseAgentRun`). Conditions in `placement` narrow the hosts, and `placement.hosts`
+  names one. A sandboxed session's agent isn't put on a host without a sandbox unless it is named.
+- **The host that starts it** gets the name and digest, as in `session-create`, and reads the agent from its own log
+  (`#startChild`). It refuses a digest that differs. Where the asking session is its own, it checks once more that it may.
+- **An older host** would drop the field and start a session of no agent, with every tool. So a host says in `list` that it
+  takes one (`agents`), and one that doesn't is never asked, named or not.
+- **An older host or app can't read an agent with `starts`**, as its parser refuses a field it doesn't know. It knows no
+  such agent then, rather than one with a list it ignores.
+- **What a session started as** is in the result of `create` (`agent`, with `inherited` where none was named), so a held
+  session sees that it started another of itself.
+
+Checked by `tests/mesh-between.test.ts`, and by `tests/mesh-app.test.ts` with a dispatcher on one host and a builder on
+another. Not checked: a real model choosing among agents.
+
 ## Built: phase 3, the room
 
 - **The rules** are `packages/shared/src/workspace-room.ts`: the setting, the message and its strict parser, who may do
@@ -476,7 +510,7 @@ the host's other secrets do.
 | Phase | What | Done when |
 |---|---|---|
 | 1 | Agents: the setting, the host's start, the enforced tools, moves, **Workspaces → the workspace → Agents**, the new session's picker | A member starts a session as an agent, and a tool the agent lacks is refused in a message whose sender has it |
-| 2 | Agents in the `sessions` tool's `create` and in schedules, on other hosts too. To settle first: whether an agent held to some tools may start one with others, which its owners and admins also wrote, and how that one reports back | An agent starts another by name |
+| 2 | Agents in the `sessions` tool's `create` (built) and in schedules, on other hosts too | An agent starts another by name |
 | 3 | The room: its home, messages, mentions that start threads, cards | Two people on two hosts talk, and a mention starts a session on a third |
 | 4 | The room as the first page, notifications of a mention, the `room` tool | A closed app is told of a mention |
 | 5 | The home moved and backed up, search in the room, sharing a session to it | A room outlives its first host |

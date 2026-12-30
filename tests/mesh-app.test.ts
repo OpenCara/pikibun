@@ -2242,6 +2242,54 @@ test("a session held to an agent's tools hands no work on to a session with othe
   assert.equal(await bound(freed), undefined, "an agent that lists no tools has none to pass on");
 });
 
+test("a dispatcher held to some tools hands work to the builder it may start, on another host, which then has the tools for it", { ...sessions, timeout: 420_000 }, async t => {
+  const mine = await host(t, "Ana's desktop", { serves: true });
+  const mac = await host(t, "Ana's Mac", { serves: true, enrol: await mine.logs.enrolCode() });
+  const ana = await app(t, "Ana's phone");
+  await ana.client.enrol(await mine.logs.enrolCode());
+  const ws = await mine.logs.foundWorkspace("Team");
+  await until(async () => { await mine.logs.sync(); await mac.logs.sync(); return [await mac.logs.store.workspace(ws), (await mine.logs.peers([ws])).some(address => address.device === mac.device)]; }, ([held, reached]) => Boolean(held) && reached === true, "both hosts holding the workspace");
+  await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding the workspace");
+  await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => [mine, mac].every(item => found.models.some(model => model.connectorId === item.device)), "both hosts offering their models");
+  const path = `/api/workspaces/${ws}/agents`;
+  const dispatcher = { instructions: "Never do the task yourself.", tools: ["read", "sessions"], runs: [{ ...faux, host: mine.device }] };
+  await post(ana.api, path, { name: "builder", instructions: "Build it.", runs: [{ ...faux, host: mac.device }] });
+  await post(ana.api, path, { name: "dispatcher", ...dispatcher });
+  const heard = (starts: boolean) => until(async () => { await mine.logs.sync(); await mac.logs.sync(); return Promise.all([mine, mac].map(async item => (await item.logs.store.workspace(ws))?.settings)); },
+    found => found.every(settings => settings?.["agent.builder"] !== undefined && settings["agent.dispatcher"] !== undefined && ("starts" in (settings["agent.dispatcher"] as object)) === starts), "both hosts hearing of the agents");
+  await heard(false);
+  let asked = 0;
+  const begin = async () => (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId: `${mine.device}/faux/faux-1`, title: "Dispatch", agent: "dispatcher" })).session;
+  const call = async (session: SessionRecord, args: Record<string, unknown>): Promise<string> => {
+    const content = `TEST_CALL sessions ${JSON.stringify({ ...args, _: ++asked })}`;
+    await post(ana.api, `/api/sessions/${session.id}/submit`, { content, requestId: `call-${asked}` });
+    const answered = (view: SessionView) => {
+      const from = view.entries.findIndex(entry => entry.role === "user" && entry.text === content);
+      return from < 0 ? undefined : view.entries.slice(from + 1).find(entry => entry.role === "assistant" && /^(Deterministic test provider result:|Denied:)/.test(entry.text))?.text;
+    };
+    return answered(await shown(ana, session.id, found => !found.busy && answered(found) !== undefined))!;
+  };
+  const handOff = { action: "create", title: "The redesign", message: "Build the redesign", agent: "@builder" };
+
+  const before = await begin();
+  assert.match(await call(before, handOff), /starts @builder only once an owner or admin lists @builder/);
+  await put(ana.api, `${path}/dispatcher`, { ...dispatcher, starts: ["builder"] });
+  await heard(true);
+  assert.match(await call(before, handOff), /starts @builder only once an owner or admin lists @builder/, "a session started before keeps the agent as it was");
+
+  const said = await call(await begin(), handOff);
+  const made = JSON.parse(said.slice(said.indexOf("\n") + 1)) as { session: { id: string }; agent?: unknown };
+  assert.deepEqual([splitHost(made.session.id), made.agent], [mac.device, { name: "builder" }], said);
+  const child = parseMeshSessionName(made.session.id)!.session;
+  const directory = join(mac.directory, "mesh", "runner", "sessions", child);
+  const bound = (JSON.parse(await readFile(join(directory, "binding.json"), "utf8")) as { workspaceAgent?: { name: string; instructions: string; tools?: string[] } }).workspaceAgent;
+  assert.deepEqual([bound?.name, bound?.instructions, bound?.tools], ["builder", "Build it.", undefined], "the Mac reads the builder from its own copy of the workspace");
+  await shown(ana, made.session.id, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  await post(ana.api, `/api/sessions/${made.session.id}/submit`, { content: "TEST_WRITE redesign.txt\nbuilt", requestId: "builds" });
+  await shown(ana, made.session.id, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
+  assert.equal(await readFile(join(directory, "sandbox", "worktree", "redesign.txt"), "utf8"), "built", "and it does the work the dispatcher couldn't");
+});
+
 test("sessions are listed from a workspace's hosts, started on one, and acted on and followed there", sessions, async t => {
   const leveled: MeshModel = { ...fauxModel, thinkingLevels: ["off", "low", "high"], thinkingLevel: "low" };
   const [shared, away] = await Promise.all([host(t, "Shared host", { serves: true, models: [leveled] }), host(t, "Away host")]);
