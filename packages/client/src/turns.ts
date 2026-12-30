@@ -11,8 +11,7 @@ export function sessionTurn(session: Pick<SessionRecord, "id" | "ownerId" | "sta
   if (session.status === "provisioning" || session.activity === "working") return "working";
   if (session.ownerId !== person) return "rest";
   if (session.activity === "waiting") return "yours";
-  if ((session.activity !== "done" && session.activity !== "failed") || !session.activityAt || session.parentSessionId) return "rest";
-  if (session.activity === "done" && session.nextScheduledAt) return "rest";
+  if (!session.activity || !session.activityAt || session.parentSessionId) return "rest";
   return isAside(aside, session.id, session.activityAt) ? "rest" : "yours";
 }
 
