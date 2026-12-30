@@ -134,8 +134,9 @@ let `create` with `host_environment: true` start a session on the host from any 
 the sandbox there: an unattended agent started a fresh session for each follow-up, up to twenty, without the first
 one's context (the architecture review of 2026-12-17 on #810). It still refuses a session outside a sandbox that
 another session or a person started, such as the host owner's own on-host session, which a member without
-**Sessions on the host** couldn't start or reach from the sandbox. Where the switch above is off, an agent starts
-no such child, so nothing is reached that way either.
+**Sessions on the host** couldn't start or reach from the sandbox. Turning the switch above off stops new such
+children; one started while it was on stays reachable by the session that started it, as other sessions already
+running on the host stay reachable as before.
 
 The owner's **Personal** sessions stay reachable as before (#810, direction 2, decided to stay): in a message the
 owner sent themselves, a sandboxed session's agent lists, reads and messages them; in any other message it finds
