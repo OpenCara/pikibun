@@ -193,12 +193,14 @@ for a person who never handed over: their chain is their one log, and its state 
   private preferences that go between those, which hosts are dialled, what a relay is told to let through
   (`relay-vouch.ts`), and what a workspace's judgement vouches for all follow the chain, by asking the store as they
   did. Two successors stop the chain with no current log, and so does a successor whose rules this host doesn't know.
-- **Fetching a successor from the peer that told.** A host that pulls a person's log and finds its top named a log
-  it doesn't keep pulls that one from the same peer in the same pull, before the logs after it in the list, so the
-  workspace's operations signed through the successor count as they arrive. It accepts a log it doesn't keep when it
-  is told of it, where a person's chain waits for it. What it still lacks after a pull it fetches from the hosts of
-  the workspaces it shares with that person, as for a workspace's successor. A sync pulls each member's chain, not
-  only the log named by their ID.
+- **Fetching a successor from the peer that told.** A host that pulls a person's log pulls the rest of their chain
+  from the same peer in the same pull, before the logs after it in the list: a successor it doesn't keep, and one it
+  keeps, which may hold devices enrolled since (an unchanged log costs a digest). So the workspace's operations
+  signed through the successor count as they arrive. It accepts a log it doesn't keep when it is told of it, where a
+  person's chain waits for it. What it still lacks after a pull it fetches from the hosts of the workspaces it
+  shares with that person, and from the devices any log of the chain still lists with an address; its own person's
+  sync dials those too while their chain waits. A sync pulls each member's chain, not only the log named by their
+  ID. A refusal that names the removal behind it looks for that removal in every log of the chain.
 - **Signing in the current log.** A host's own operations about its person (an address, a setting, an enrolment, a
   removal) go into its person's current log (`me().log`), and it tells the hosts both the person's ID and that log.
 - **Accepting a listing.** Where a host finds itself listed in its person's current log and not yet accepted

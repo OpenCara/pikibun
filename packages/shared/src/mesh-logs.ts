@@ -870,8 +870,9 @@ export class MeshLogs {
 
   async #follow(from: MeshAddress, log: string, depth: number, pulled: Pulled): Promise<number> {
     const followed = pulled.followed ??= new Set();
-    const next = ((await this.store.chain(log).catch(() => undefined))?.missing ?? []).filter(successor => !followed.has(successor));
-    for (const successor of next) followed.add(successor);
+    followed.add(log);
+    const next = (await this.#chainLogs(log)).filter(other => !followed.has(other));
+    for (const other of next) followed.add(other);
     return next.length && !this.#closed ? this.#pull(from, next, depth + 1, pulled) : 0;
   }
 
@@ -989,7 +990,8 @@ export class MeshLogs {
       await from(address, [...await this.#chainLogs(person), ...new Set([...workspaces, ...theirs])], true);
       for (const workspace of theirs) added += await this.pull(address, await this.#peopleLogs(workspace)).catch(() => 0);
     };
-    const mine = shuffled(await this.peers([person])).slice(0, SYNC_PEERS);
+    const waiting = (await this.store.chain(person).catch(() => undefined))?.missing?.length;
+    const mine = shuffled(waiting ? await this.#keepersOf(person, logs) : await this.peers([person])).slice(0, SYNC_PEERS);
     for (const address of mine) await own(address);
     const accepted = await this.#accept(person).catch(error => { this.#report(`Accepting this ${this.#self}'s listing in its person's current log failed`, error); return undefined; });
     if (accepted) {
@@ -1366,7 +1368,13 @@ export class MeshLogs {
     for (const log of logs) {
       if (log.kind === "workspace" && (await this.people(log.id)).includes(person)) shared.push(log.id);
     }
-    return this.peers(shared, mine === undefined ? [person] : [person, mine]);
+    const found = new Map((await this.peers(shared, mine === undefined ? [person] : [person, mine])).map(address => [address.device, address]));
+    for (const log of await this.#chainLogs(person)) {
+      for (const device of (await this.store.userLog(log).catch(() => undefined))?.devices ?? []) {
+        if (device.address && device.key !== this.device && !found.has(device.key)) found.set(device.key, device.address);
+      }
+    }
+    return [...found.values()];
   }
 
   async workspaces(): Promise<KeptWorkspace[]> {

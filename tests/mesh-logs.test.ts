@@ -247,6 +247,12 @@ test("a person's log handed over is followed by the other members' hosts at once
   const enrolled = await spare.logs.me();
   assert.deepEqual([enrolled.person, enrolled.log, enrolled.state.rules], [person, successor, 2]);
   assert.ok(enrolled.state.devices.some(device => device.key === spare.device && device.signed), "a device enrolled by a code into a rules-2 log accepts its listing right after");
+  await a.logs.store.sign(signer, "user", { log: successor }, { type: "setting", key: "name", value: "Fay Renewed" });
+  await c.logs.pull(a.address(), [person]);
+  assert.equal((await c.logs.store.user(person))?.settings.name, "Fay Renewed", "pulling a person by their ID fetches the rest of their chain again, held or not");
+  await spare.logs.sync();
+  await spare.logs.rename(ws, "Spare");
+  await until(() => c.logs.workspaces(), found => found[0]?.name === "Spare", "a change by a device enrolled into the successor counting, the successor being fetched again with the person");
   await assert.rejects(rescued.logs.recover(code, person, a.address()), refused(403), "the old recovery code makes nobody the person");
   await rescued.logs.recover(renewed, person, a.address());
   assert.ok((await rescued.logs.me()).state.devices.some(device => device.key === rescued.device), "and the new one enrols a device that accepts right after");

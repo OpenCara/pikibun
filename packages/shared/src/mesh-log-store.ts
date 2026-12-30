@@ -150,9 +150,17 @@ export class LogStore {
     return { log, first: founding.operation.device, founding: founding.operation.action as UserFounding, ...(state ? { state } : {}) };
   }
 
-  #followed(person: string): Promise<FollowedPerson | undefined> {
+  async #followed(person: string): Promise<FollowedPerson | undefined> {
     const cached = this.#people.get(person);
-    if (cached?.version === this.#version) return cached.followed;
+    if (cached) {
+      let failed = false;
+      const known = await cached.followed.catch(() => { failed = true; return undefined; });
+      const chain = known?.chain;
+      for (const log of chain ? [...chain.logs, ...chain.missing ?? [], ...chain.contested ?? [], ...chain.unknown ?? []] : [person]) await this.#load(log);
+      if (!failed && this.#people.get(person) === cached && cached.version === this.#version) return known;
+    }
+    const current = this.#people.get(person);
+    if (current && current !== cached && current.version === this.#version) return current.followed;
     const version = this.#version;
     const followed = (async () => {
       if ((await this.#load(person))?.kind !== "user") return undefined;

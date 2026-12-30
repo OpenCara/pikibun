@@ -3137,10 +3137,13 @@ export class MeshSessions {
   }
 
   async #removalOf(person: string, device: string): Promise<RefusingChange | undefined> {
-    const counted = await this.logs.store.counted(person);
-    const removals = (await this.logs.store.entries(person)).filter(entry => counted.has(entry.id) && entry.operation.action.type === "remove" && entry.operation.action.device === device)
-      .sort((left, right) => (left.operation.at < right.operation.at ? -1 : left.operation.at > right.operation.at ? 1 : left.id < right.id ? -1 : 1));
-    return removals[0] ? { log: person, id: removals[0].id, device: removals[0].operation.device, at: removals[0].operation.at } : undefined;
+    for (const log of [...(await this.logs.store.chain(person).catch(() => undefined))?.logs ?? [person]].reverse()) {
+      const counted = await this.logs.store.counted(log);
+      const removals = (await this.logs.store.entries(log)).filter(entry => counted.has(entry.id) && entry.operation.action.type === "remove" && entry.operation.action.device === device)
+        .sort((left, right) => (left.operation.at < right.operation.at ? -1 : left.operation.at > right.operation.at ? 1 : left.id < right.id ? -1 : 1));
+      if (removals[0]) return { log, id: removals[0].id, device: removals[0].operation.device, at: removals[0].operation.at };
+    }
+    return undefined;
   }
 
   async #verdict(item: Allowance): Promise<Verdict> {

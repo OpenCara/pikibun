@@ -115,7 +115,8 @@ test("every place that asks whose a key is, and whether it is off, answers alike
 
 test("every place that asks whose a key is follows a member who handed their log over: a carried device answers once it accepted in the successor", async () => {
   const [laptop, desktop, recovery, renewed, adas] = await Promise.all([newBrowserKey(), newBrowserKey(), newBrowserKey(), newBrowserKey(), newBrowserKey()]);
-  const store = new LogStore(new MemoryLogStorage());
+  const storage = new MemoryLogStorage();
+  const store = new LogStore(storage);
   const founding = (name: string, more: object = {}) => ({ type: "found" as const, kind: "user" as const, rules: USER_RULES, nonce: `${name}-holders-test-nonce`, device: { kind: "host" as const, name }, ...more });
   const fay = (await store.sign(laptop, "user", {}, founding("Laptop", { recovery: recovery.device }))).id;
   await store.sign(laptop, "user", { log: fay }, { type: "enrol", device: desktop.device, kind: "host", name: "Desktop" });
@@ -152,8 +153,11 @@ test("every place that asks whose a key is follows a member who handed their log
   await assert.rejects(store.sign(desktop, "workspace", { log: team, actor: fay }, { type: "offer", name: "skill.later", value: { after: true } }),
     (error: unknown) => error instanceof RefusedOperation && error.reason === "device", "while what it signs since counts for nothing");
 
+  const other = new LogStore(storage);
+  assert.deepEqual((await other.user(fay))?.awaiting?.map(device => device.key), [desktop.device]);
   await store.sign(desktop, "user", { log: successor }, { type: "accept" });
   assert.deepEqual(await answers(desktop.device), holds, "once it accepted, it is the person's everywhere");
+  assert.deepEqual((await other.user(fay))?.devices.map(device => device.key).sort(), [laptop.device, desktop.device].sort(), "and another store over the same storage sees it at once");
   await store.sign(desktop, "workspace", { log: team, actor: fay }, { type: "offer", name: "skill.later", value: { after: true } });
   assert.equal((await store.workspace(team))?.offers.length, 2);
 });
