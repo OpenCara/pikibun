@@ -43,7 +43,9 @@ describe("Work", () => {
     await app.waitFor("id:turn-message-s1");
     await app.waitFor("label:Copy code");
     expect(app.shows("id:turn-s1-input")).toBe(true);
-    await app.press("id:turn-expand-s1");
+    await app.press("label:Copy code");
+    expect(app.shows("id:turn-message-s1")).toBe(true);
+    await app.press("id:turn-message-s1", { position: { x: 2, y: 2 } });
     await app.waitUntil(() => !app.shows("id:turn-message-s1"));
     await app.press(`id:turn-expand-${mention.messageId}`);
     await app.waitFor(`id:turn-message-${mention.messageId}`);
@@ -72,6 +74,20 @@ describe("Work", () => {
     expect(app.shows("id:turn-expand-s1")).toBe(false);
     expect(app.shows("id:turn-expand-s4")).toBe(false);
     expect(app.shows(`id:turn-expand-${mention.messageId}`)).toBe(false);
+  });
+
+  test("Put aside, the suggested replies and the chat box share a line, and the chat box goes under them on a phone", async () => {
+    const at = (app: App, id: string) => app.layout(`id:${id}`)!;
+    const middle = (app: App, id: string) => at(app, id).y + at(app, id).height / 2;
+    const wide = await start();
+    await wide.waitFor("id:turn-s1-suggested-1");
+    const line = ["turn-aside-s1", "turn-s1-suggested-0", "turn-s1-suggested-1", "turn-s1-input", "turn-s1-send"];
+    for (const id of line) expect(Math.abs(middle(wide, id) - middle(wide, line[0]!))).toBeLessThan(4);
+    for (const [index, id] of line.slice(1).entries()) expect(at(wide, id).x).toBeGreaterThan(at(wide, line[index]!).x);
+    const phone = await start({}, { platform: "ios", width: 390, height: 1600 });
+    await phone.waitFor("id:turn-s1-suggested-1");
+    expect(at(phone, "turn-s1-input").y).toBeGreaterThan(at(phone, "turn-s1-suggested-1").y + at(phone, "turn-s1-suggested-1").height);
+    expect(at(phone, "turn-s1-send").x + at(phone, "turn-s1-send").width).toBeLessThan(390);
   });
 
   test("a session is answered from the list, and leaves it at once", async () => {
