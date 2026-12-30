@@ -13,7 +13,7 @@ export const sessionNamespaces = Object.freeze({
   browser: { name: "browser", description: "Drive a headless browser in the sandbox to look at or test a web page, and put a web server the session runs online through a tunnel." },
   artifacts: { name: "artifacts", description: "Publish a report, chart, mock or diagram for people to look at, kept with the session outside the transcript." },
   documents: { name: "documents", description: "Read the workspace's document sources (Notion, Google Drive, Dropbox, OneDrive, Feishu, Tencent Docs) as the session owner." },
-  workspace: { name: "workspace", description: "Read the session's workspace and, when asked, change it: members, repositories, sources, extensions, tool groups, network access." },
+  workspace: { name: "workspace", description: "Read the session's workspace (in a personal session, any of the person's) and, when asked, change it: agents, members, repositories, sources, extensions, tool groups, network access." },
 } satisfies Record<string, ToolNamespace>);
 
 type SessionNamespace = keyof typeof sessionNamespaces;

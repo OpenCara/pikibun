@@ -1230,12 +1230,15 @@ export class MeshSessions {
 
   async #readsFor(person: string): Promise<{ id: string; name: string }[]> {
     const { person: mine } = await this.logs.me();
-    const logs = [...(person === mine ? [person] : []), ...(await this.logs.workspaces()).filter(item => !item.continued).map(item => item.id)];
-    const found: { id: string; name: string }[] = [];
-    for (const log of logs) {
-      const followed = await this.#workspace(log);
-      if (!followed || !followed.state.roles[person] || found.some(item => item.id === followed.id)) continue;
-      found.push({ id: followed.id, name: plain(followed.state.name, 100, "A workspace") });
+    const found = [...(person === mine ? [{ id: person, state: personalState(person) }] : []), ...await this.#workspacesOf(person)];
+    return found.map(({ id, state }) => ({ id, name: plain(state.name, 100, "A workspace") }));
+  }
+
+  async #workspacesOf(person: string): Promise<Followed[]> {
+    const found: Followed[] = [];
+    for (const { id, continued } of await this.logs.workspaces()) {
+      const followed = continued ? undefined : await this.#workspace(id);
+      if (followed?.state.roles[person] && !found.some(item => item.id === followed.id)) found.push(followed);
     }
     return found;
   }
@@ -1387,6 +1390,7 @@ export class MeshSessions {
     if (route === "workspace") {
       return runWorkspaceTool({
         logs: this.logs, now: this.#now, models: async () => await this.#runtime?.models() ?? [], followed: () => this.#workspace(session.workspace), ownWords: admission => this.#ownWords(admission),
+        workspaces: () => this.#workspacesOf(me.person),
         sharePreferences: () => { void this.own.sharePreferences(); },
         noted: (action, named) => this.#oneAtATime(session.id, async () => this.#saveRecord(session.id, this.#noted(await this.#record(session.id), me.person, "session.settings.changed", { change: action, ...named })))
           .catch(error => this.#failures.report(`Session ${session.id}: noting a change its agent made to the settings failed`, error)),

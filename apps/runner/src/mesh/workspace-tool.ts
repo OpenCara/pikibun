@@ -31,6 +31,7 @@ export interface WorkspaceToolHost {
   now(): number;
   models(): Promise<MeshModel[]>;
   followed(): Promise<Followed | undefined>;
+  workspaces(): Promise<Followed[]>;
   ownWords(admission: unknown): Promise<boolean>;
   sharePreferences(): void;
   noted(action: WorkspaceWriteAction, named: Record<string, unknown>): Promise<void>;
@@ -40,7 +41,7 @@ type Given = Record<string, unknown>;
 
 const EXTENSIONS_PAGE = "A person decides this under Workspaces → the workspace → Tools → Extensions, in the app: tell them so, and don't try another way. Nothing changed.";
 const PASSES_TOOLS_ON: readonly WorkspaceToolAction[] = ["add_agent", "update_agent", "remove_agent", "set_role", "accept_join_request", "set_tool_group", "set_extension", "remove_extension", "set_profile"];
-const NOTED = ["name", "user", "role", "repository", "extension", "enabled", "group", "domain", "mode"];
+const NOTED = ["name", "user", "role", "repository", "extension", "enabled", "group", "domain", "mode", "workspace"];
 
 const said = (error: unknown, otherwise: string): string => (error instanceof Error && error.message ? error.message : otherwise);
 
@@ -115,7 +116,7 @@ function toolGroups(state: WorkspaceLogState): Given {
   };
 }
 
-async function read(host: WorkspaceToolHost, { id, state }: Followed, action: Exclude<WorkspaceReadAction, "profile">, actor: string): Promise<Given> {
+async function read(host: WorkspaceToolHost, { id, state }: Followed, action: Exclude<WorkspaceReadAction, "profile" | "workspaces">, actor: string): Promise<Given> {
   switch (action) {
     case "get": return { workspace: { id, name: state.name, role: state.roles[actor], members: Object.keys(state.roles).length } };
     case "members": {
@@ -295,21 +296,49 @@ async function requireChange(host: WorkspaceToolHost, session: HostedSession, fo
   if (action !== "set_profile" && role !== "owner" && role !== "admin") throw new RunnerError(403, "Only the workspace's owners and admins change it. Nothing changed.");
 }
 
+function requireSwitchedOn(state: WorkspaceLogState): void {
+  if (extensionSwitchOn("piki:workspace", workspaceExtensions(state))) return;
+  throw new RunnerError(403, "Workspace management is turned off in this workspace (piki:workspace). Its owners and admins turn it on under Workspaces → the workspace → Tools → Extensions.");
+}
+
+async function fromPersonal(host: WorkspaceToolHost, named: unknown, request: Given, mine: boolean): Promise<Followed> {
+  if (named === undefined) {
+    throw new RunnerError(409, "This is a personal session, which is in no workspace: name the one you mean in workspace, by its id. workspaces lists the person's. Nothing changed.");
+  }
+  await requireOwnReach(host, request, mine);
+  const found = (await host.workspaces()).find(item => item.id === named);
+  if (!found) throw new RunnerError(404, "This host follows no workspace of yours with that id: workspaces lists the ones it does. Nothing changed.");
+  requireSwitchedOn(found.state);
+  if (!memberTools(found.state, (await host.logs.me()).person)?.tools.includes("workspace")) {
+    throw new RunnerError(403, "The person's tool group in that workspace doesn't have the workspace tool. Nothing changed.");
+  }
+  return found;
+}
+
+async function requireOwnReach(host: WorkspaceToolHost, request: Given, mine: boolean): Promise<void> {
+  if (mine && await host.ownWords(request.admissionId)) return;
+  throw new RunnerError(403, "A personal session reaches its person's workspaces only for a message they sent themselves, not one from another session or a schedule an agent wrote. "
+    + "Tell them what you would do there, so they ask for it in a message of their own. Nothing changed.");
+}
+
 export async function runWorkspaceTool(host: WorkspaceToolHost, session: HostedSession, request: Given): Promise<Given> {
   const { action, given } = parsed(() => workspaceToolFields(request), "That isn't something the workspace tool does.");
-  const followed = await host.followed();
+  const home = await host.followed();
   const actor = typeof request.actorId === "string" ? request.actorId : "";
-  if (!followed?.state.roles[actor]) throw new RunnerError(403, "Only a member's message reads or changes a workspace's settings.");
+  if (!home?.state.roles[actor]) throw new RunnerError(403, "Only a member's message reads or changes a workspace's settings.");
   const { person } = await host.logs.me();
-  const personal = isPersonal(followed.id, person);
-  if (!personal && !extensionSwitchOn("piki:workspace", workspaceExtensions(followed.state))) {
-    throw new RunnerError(403, "Workspace management is turned off in this workspace (piki:workspace). Its owners and admins turn it on under Workspaces → the workspace → Tools → Extensions.");
-  }
+  const personal = isPersonal(home.id, person);
+  if (!personal) requireSwitchedOn(home.state);
   const mine = actor === person && session.owner === person;
-  if (personal && action !== "profile" && action !== "set_profile") {
-    throw new RunnerError(409, "This is a personal session, which is in no workspace: here the tool reads and changes only the person's profile (profile, set_profile). A workspace is managed from a session in it.");
+  if (!personal && (action === "workspaces" || (given.workspace !== undefined && given.workspace !== home.id))) {
+    throw new RunnerError(403, "A session in a workspace manages that workspace alone, since its members read what the session does. The person manages their others from a personal session, or from a session in each. Nothing changed.");
   }
   try {
+    if (action === "workspaces") {
+      await requireOwnReach(host, request, mine);
+      return { action, workspaces: (await host.workspaces()).map(({ id, state }) => ({ id, name: state.name, role: state.roles[person] })) };
+    }
+    const followed = personal && action !== "profile" && action !== "set_profile" ? await fromPersonal(host, given.workspace, request, mine) : home;
     if (!isWorkspaceWrite(action)) {
       if ((action === "profile" || action === "join_requests") && !mine) throw new RunnerError(403, `${action} is read only for the host's own person, in a session of their own.`);
       return { action, ...(action === "profile" ? { profile: await profile(host) } : await read(host, followed, action, actor)) };
