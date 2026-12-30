@@ -2223,8 +2223,8 @@ test("a session held to an agent's tools hands no work on to a session with othe
   await until(async () => { await ana.client.sync(); return ana.client.workspaces(); }, found => found.some(item => item.id === ws), "the app holding its person's workspace");
   const modelId = `${shared.device}/faux/faux-1`;
   await until(() => ana.api<{ models: ModelDefinition[] }>(`/api/workspaces/${ws}/models`), found => found.models.length > 0, "the host offering its models");
-  for (const [name, tools] of [["lead", ["identity", "read", "sessions", "schedule"]], ["narrow", ["identity", "read"]], ["free", undefined]] as const) {
-    await post(ana.api, `/api/workspaces/${ws}/agents`, { name, instructions: `You are ${name}.`, ...(tools ? { tools } : {}), runs: [faux] });
+  for (const [name, tools, starts] of [["lead", ["identity", "read", "sessions", "schedule"]], ["opener", ["identity", "read", "sessions", "schedule"], ["*"]], ["narrow", ["identity", "read"]], ["free", undefined]] as const) {
+    await post(ana.api, `/api/workspaces/${ws}/agents`, { name, instructions: `You are ${name}.`, ...(tools ? { tools } : {}), ...(starts ? { starts } : {}), runs: [faux] });
   }
   await until(async () => (await shared.logs.store.workspace(ws))?.settings["agent.free"], found => found !== undefined, "the host hearing of the agents");
   const begin = async (title: string, agent?: string) => (await post<{ session: SessionRecord }>(ana.api, "/api/sessions", { workspaceId: ws, modelId, title, ...(agent ? { agent } : {}) })).session;
@@ -2271,6 +2271,18 @@ test("a session held to an agent's tools hands no work on to a session with othe
 
   const freed = made(await call(free, "sessions", { action: "create", title: "Of the free one", message: "Go on" }));
   assert.equal(await bound(freed), undefined, "an agent that lists no tools has none to pass on");
+
+  const opener = await begin("Opener", "opener");
+  const regular = `${made(await call(opener, "sessions", { action: "create", title: "The change", message: "Make the change", model: "faux/faux-1" }))}.${shared.device}`;
+  assert.equal(await bound(regular), undefined, "one that may start regular sessions starts a session of no agent");
+  await shown(ana, regular, found => !found.busy && found.entries.some(entry => entry.role === "assistant"));
+  await post(ana.api, `/api/sessions/${regular}/submit`, { content: "TEST_WRITE change.txt\nwritten", requestId: "regular-writes" });
+  await shown(ana, regular, found => !found.busy && /Deterministic test provider result/.test(texts(found)));
+  assert.equal(await readFile(join(shared.directory, "mesh", "runner", "sessions", bare(regular), "sandbox", "worktree", "change.txt"), "utf8"), "written", "which does the work it couldn't");
+  await call(opener, "schedule", { action: "create", run_in: "child", cron: "0 9 * * *", message: "Look again", name: "Morning" });
+  const [daily] = await schedules(opener);
+  const morning = await post<{ startedSessionId?: string }>(ana.api, `/api/sessions/${opener.id}/schedules/${daily!.id}/run`);
+  assert.equal((await bound(morning.startedSessionId!))?.name, "opener", "while its schedule's runs are held as before");
 });
 
 test("a dispatcher held to some tools hands work to the builder it may start, on another host, which then has the tools for it", { ...sessions, timeout: 420_000 }, async t => {

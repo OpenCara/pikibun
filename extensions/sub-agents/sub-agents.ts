@@ -183,7 +183,7 @@ export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgen
       + `{gpu: true} for rendering, ML or CUDA work, min_cpus and min_memory_gb for heavy builds, min_free_disk_gb for large data, platform and arch for platform-specific work${state.modelsRefused ? "" : ", models for the models a task may run on (a strong one for hard work, a fast one for simple work; any match qualifies, so name one alone to insist on it)"}. `
       + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen, and a refusal says what each host lacks.",
     ...(state.modelsRefused ? [] : ["- As whom: agent names one of the workspace's agents (sessions list shows them under agents, create false where this session may not start one). It brings its own instructions, tools, model and hosts, so leave out model, thinking and placement models. "
-      + "A session started as an agent held to some tools starts others as that same agent unless it names one: to hand on work it can't do itself, it names an agent it may start."]),
+      + "A session started as an agent held to some tools starts others as that same agent unless it names one, or sessions list says withoutAgent regular: then one it starts without agent is a regular session, on the model you pick. To hand on work it can't do itself, it starts one of those, or names an agent it may start."]),
     ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[
       defaults ? `conditions ${defaults}` : "", models ? `models ${models} for sub-agents that name no model` : "",
     ].filter(Boolean).join("; ")}.`] : []),

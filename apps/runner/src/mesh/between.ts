@@ -1,5 +1,5 @@
 import {
-  chooseAgentRun, handOnRefusal, handsOn, heldWithin, mayStartAgent, parseNamedAgent, validAgentName, workspaceAgentNameRule, type AgentHost, type ListedWorkspaceAgent, type NamedAgent,
+  chooseAgentRun, handOnRefusal, handsOn, heldWithin, mayStartAgent, parseNamedAgent, passesOn, validAgentName, workspaceAgentNameRule, type AgentHost, type ListedWorkspaceAgent, type NamedAgent,
 } from "../../../../packages/shared/src/workspace-agents.js";
 import { randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
@@ -145,7 +145,7 @@ export interface BetweenHost {
   stop(session: HostedSession, person: string): Promise<number>;
   archive(session: HostedSession, person: string): Promise<void>;
   start(origin: { id: string; workspace: string; title?: string }, person: string,
-    input: { title: string; model: { provider: string; modelId: string }; agent?: NamedAgent; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }): Promise<HostedSession>;
+    input: { title: string; model: { provider: string; modelId: string }; agent?: NamedAgent; regular?: true; sandboxed?: true; onHost?: "asked" | "inherited"; fromWorkspace?: string }): Promise<HostedSession>;
   reached?(person: string, workspace: string, action: string, from: AskingSession, session?: HostedSession): Promise<void>;
   sandboxed(session: HostedSession | null): Promise<boolean | undefined>;
   unattended(admission: string): Promise<boolean>;
@@ -592,7 +592,7 @@ export class SessionsBetween {
     const across = this.host.across;
     if (!across) throw new RunnerError(404, "This host reaches no other host's sessions.");
     const agent = handsOn(origin.local?.agent);
-    if (agent && request.action === "create" && request.agentDigest === undefined) throw new RunnerError(403, handOnRefusal(agent, "it starts sessions on this host only, where they are held to the same ones: name no other host"));
+    if (passesOn(agent) && request.action === "create" && request.agentDigest === undefined) throw new RunnerError(403, handOnRefusal(agent!, "it starts sessions on this host only, where they are held to the same ones: name no other host"));
     if (agent && request.action === "send" && request.access !== "read" && !await this.#startedThere(origin, request.targetSessionId!, device)) throw new RunnerError(403, handOnRefusal(agent, "it sends a session on another host only what changes nothing: ask it, or send with access read"));
     const reach = await across.reach(workspace, request.actorId);
     if (reach.refusal) throw new RunnerError(403, reach.refusal);
@@ -871,7 +871,7 @@ export class SessionsBetween {
     const agents = childModels && !origin.host ? (await this.host.agents?.(workspace) ?? []).map(agent => ({ name: agent.name, ...(agent.description ? { description: agent.description } : {}),
       ...(!held || (own && mayStartAgent(held, agent)) ? {} : { create: false as const }) })) : [];
     return {
-      sessions, models, childModels, ...(agents.length ? { agents } : {}), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
+      sessions, models, childModels, ...(agents.length ? { agents } : {}), ...(held ? { withoutAgent: own && !passesOn(held) ? "regular" as const : "inherited" as const } : {}), ...(workspaces.some(item => !item.current) ? { workspaces } : {}),
       hosts: [await this.#hostEntry(origin, workspace, person)],
     };
   }
@@ -970,7 +970,7 @@ export class SessionsBetween {
     const unoffered = (host: PlacementHostSummary) => (wanted === undefined || (host.id === self && !patterns && named === undefined) || offered(host).some(fits) ? [] : [wanted]);
     const judged = hosts.map(host => {
       const shortfalls = placementShortfalls(candidate(host), placement);
-      const lacks = host.id !== self && handsOn(origin.local?.agent) ? [placementRefusals.hostLacks.held]
+      const lacks = host.id !== self && passesOn(origin.local?.agent) ? [placementRefusals.hostLacks.held]
         : !host.agentMayStart ? [placementRefusals.hostLacks.sessions]
         : origin.sandboxed && host.sandbox !== "sandbox" ? [placementRefusals.hostLacks.sandbox]
         : [...unoffered(host), ...shortfalls.map(item => item.text)];
@@ -1133,9 +1133,11 @@ export class SessionsBetween {
       : request.hostEnvironment === false || origin.sandboxed ? { sandboxed: true as const }
       : origin.local && chain.person ? { onHost: "inherited" as const } : {};
     const agent = request.agent !== undefined && request.agentDigest !== undefined ? { name: request.agent, digest: request.agentDigest } : undefined;
-    const inheritedAgent = agent ? undefined : handsOn(origin.local?.agent);
+    const held = agent ? undefined : handsOn(origin.local?.agent);
+    const inheritedAgent = elsewhere ? held : passesOn(held);
+    const regular = held !== undefined && inheritedAgent === undefined;
     const started = await this.host.start({ id: origin.id, workspace: place, title: origin.title }, request.actorId,
-      { title, model: { provider: model.provider, modelId: model.modelId }, ...(agent ? { agent } : {}), ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
+      { title, model: { provider: model.provider, modelId: model.modelId }, ...(agent ? { agent } : {}), ...(regular ? { regular: true as const } : {}), ...where, ...(elsewhere ? { fromWorkspace: workspace } : {}) });
     const onHost = await this.host.sandboxed(started) === false;
     const permissions = await this.host.permissions(request.actorId, started);
     const sent = request.message === undefined ? undefined
