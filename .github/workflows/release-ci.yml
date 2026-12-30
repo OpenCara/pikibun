@@ -39,10 +39,10 @@ jobs:
             for id in $(jq -r '.[].id' <<<"$runs"); do
               if ! where=$(gh api "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
                 --jq '[.jobs[] | select((.runner_name // "") != "" and .runner_group_name != "GitHub Actions") | "\(.name) on \(.runner_name)"] | join(", ")'); then
-                where="jobs that couldn't be listed"
+                where="jobs this couldn't list, so not known to be on GitHub's runners"
               fi
               if [ -n "$where" ]; then
-                echo "$(jq -r --argjson id "$id" 'map(select(.id == $id)) | first | .url' <<<"$runs") doesn't count: it ran $where, not on GitHub's runners."
+                echo "$(jq -r --argjson id "$id" 'map(select(.id == $id)) | first | .url' <<<"$runs") doesn't count: it ran $where."
                 ours=$(jq -c --argjson id "$id" '. + [$id]' <<<"$ours")
               fi
             done
