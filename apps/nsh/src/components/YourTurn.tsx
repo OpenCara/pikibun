@@ -140,7 +140,7 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
 
 const Actions = (props: { children?: JSX.Element }) => <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingTop: 6 }}>{props.children}</View>;
 
-function Answer(props: { draftId: string; name: string; placeholder: string; send: (typed: string, requestId: string) => Promise<void>; onDone: () => void; onCancel: () => void; hint?: string }) {
+function Answer(props: { draftId: string; name: string; placeholder: string; send: (typed: string, requestId: string) => Promise<void>; onDone: () => void; asideID: string; asideBusy: boolean; onAside: () => void; hint?: string }) {
   const draftId = untracked(() => props.draftId);
   const draft = createDraft(draftId);
   const sending = createAction();
@@ -160,7 +160,7 @@ function Answer(props: { draftId: string; name: string; placeholder: string; sen
     <View style={{ gap: 8, paddingTop: 6 }}>
       <Composer testID={`${props.name}-input`} sendTestID={`${props.name}-send`} value={draft()} onChange={value => draft.set(value)} onSubmit={() => void submit()} busy={sending.busy()}
         placeholder={props.placeholder} sendLabel="Send" sendText="Send" hint={props.hint ?? ""}
-        tools={<Button small variant="ghost" label="Cancel" testID={`${props.name}-cancel`} disabled={sending.busy()} onPress={props.onCancel} />} />
+        tools={<Button small variant="ghost" label="Put aside" testID={props.asideID} disabled={props.asideBusy || sending.busy()} onPress={props.onAside} />} />
       <Feedback error={sending.error()} />
     </View>
   );
@@ -176,7 +176,6 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
   const work = useWork();
   const record = () => props.item.session;
   const place = usePlace(() => record().workspaceId);
-  const answering = signal(false);
   const prompts = () => record().activity === "waiting";
   const reply = createResource<{ text: string | null }>(() => (prompts() ? null : `/api/sessions/${segment(record().id)}/reply?at=${encodeURIComponent(record().activityAt ?? "")}&full=1`));
   const words = () => (prompts() ? "It asks for something only you can give, such as a password for sudo. Open it to see what, and answer there." : plainWords(reply.data()?.text ?? ""));
@@ -208,19 +207,14 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
           </View>
         </If>
       }>
-      <If when={answering() && !prompts()}
+      <If when={!prompts()}
         else={
           <Actions>
-            <If when={prompts()}
-              else={<Button small variant="turn" label="Reply" testID={`turn-reply-${record().id}`} onPress={() => answering.set(true)} />}>
-              <Button small variant="turn" label="Open and answer" testID={`turn-answer-${record().id}`} onPress={open} />
-            </If>
-            <If when={!prompts()}>
-              <Button small variant="ghost" label="Put aside" testID={`turn-aside-${record().id}`} disabled={props.asideBusy} onPress={() => props.putAside(props.item)} />
-            </If>
+            <Button small variant="turn" label="Open and answer" testID={`turn-answer-${record().id}`} onPress={open} />
           </Actions>
         }>
-        <Answer draftId={record().id} name={`turn-${record().id}`} placeholder={record().agent ? `Reply to @${record().agent}` : "Reply to the agent"} onCancel={() => answering.set(false)}
+        <Answer draftId={record().id} name={`turn-${record().id}`} placeholder={record().agent ? `Reply to @${record().agent}` : "Reply to the agent"}
+          asideID={`turn-aside-${record().id}`} asideBusy={props.asideBusy} onAside={() => props.putAside(props.item)}
           send={async (content, requestId) => { await session().api(`/api/sessions/${segment(record().id)}/submit`, { method: "POST", body: { content, requestId } }); }}
           onDone={() => { work.sent(untracked(() => props.item)); void data.refreshSessions(); }} />
       </If>
@@ -238,31 +232,23 @@ function MentionTurn(props: TurnProps & { item: Of<"mention"> }) {
   const work = useWork();
   const mention = () => props.item.mention;
   const place = usePlace(() => props.item.workspaceId);
-  const answering = signal(false);
   let id: { request: string; message: string } | undefined;
   return (
     <Frame title={`${mention().authorName} mentioned you`} words={plainWords(mention().text)} full={{ id: mention().messageId, markdown: mention().text }}
       message={<TextView markdown={roomMarkdown(mention().text, {}, [])} selectable options={MENTIONED} codeBlockActions={messageCodeBlockActions} onLinkPress={event => openMessageLink(event.url)} />}
       since={`Waiting ${waited(props.item.at, props.now)}`} place={`${place()} · Room`}
       onOpen={() => props.openRoom(props.item.workspaceId)} openID={`turn-room-${mention().messageId}`}>
-      <If when={answering()}
-        else={
-          <Actions>
-            <Button small variant="turn" label="Answer" testID={`turn-reply-${mention().messageId}`} onPress={() => answering.set(true)} />
-            <Button small variant="ghost" label="Put aside" testID={`turn-aside-${mention().messageId}`} disabled={props.asideBusy} onPress={() => props.putAside(props.item)} />
-          </Actions>
-        }>
-        <Answer draftId={`mention:${mention().messageId}`} name={`turn-${mention().messageId}`} placeholder={`Answer ${mention().authorName} in the room`} onCancel={() => answering.set(false)}
-          hint="Everyone in the room reads it. To give an agent a task, write in the room itself"
-          send={async (message, request) => {
-            if (id?.request !== request) id = { request, message: randomToken(16) };
-            const { api } = session();
-            const base = `/api/workspaces/${segment(props.item.workspaceId)}`;
-            const people = message.includes("@") ? await named(base, message) : [];
-            await api(`${base}/room/messages`, { method: "POST", body: { id: id.message, text: message, replyTo: mention().messageId, ...(people.length ? { people } : {}) } });
-          }}
-          onDone={() => { work.sent(untracked(() => props.item)); void work.refresh(); }} />
-      </If>
+      <Answer draftId={`mention:${mention().messageId}`} name={`turn-${mention().messageId}`} placeholder={`Answer ${mention().authorName} in the room`}
+        asideID={`turn-aside-${mention().messageId}`} asideBusy={props.asideBusy} onAside={() => props.putAside(props.item)}
+        hint="Everyone in the room reads it. To give an agent a task, write in the room itself"
+        send={async (message, request) => {
+          if (id?.request !== request) id = { request, message: randomToken(16) };
+          const { api } = session();
+          const base = `/api/workspaces/${segment(props.item.workspaceId)}`;
+          const people = message.includes("@") ? await named(base, message) : [];
+          await api(`${base}/room/messages`, { method: "POST", body: { id: id.message, text: message, replyTo: mention().messageId, ...(people.length ? { people } : {}) } });
+        }}
+        onDone={() => { work.sent(untracked(() => props.item)); void work.refresh(); }} />
     </Frame>
   );
 }
