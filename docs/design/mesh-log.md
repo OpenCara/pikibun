@@ -367,7 +367,8 @@ hosts holding different operations of it.
 
 **How it is tested.** `tests/user-log.test.ts` has a case for each rule, a successor founded from a log of each
 version, and 300 random rules-2 logs as well as rules-1 ones, whose devices accept their listing or never do, each
-settling the same in any order and listing under `devices` only keys that signed there.
+settling the same in any order and listing under `devices` only keys that signed there. The long runs passed once:
+3,000 people of 110 operations under each version.
 
 ## What it doesn't protect against
 

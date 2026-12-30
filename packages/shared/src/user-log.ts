@@ -2,29 +2,43 @@ import { fromBase64url } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { buildLogGraph, DEVICE_KEY, logLimits, OPERATION_ID, type LogEntry, type LogKind } from "./mesh-log.js";
 import {
-  foundingSlot, judgeRanks, latestSettings, parseSettings, seniority, settingAllowed, settingKey, settingValue, settingWrites, UnknownRules,
+  BELOW, foundingSlot, judgeRanks, jsonValue, latestSettings, parseSettings, RESERVED_SETTING, seniority, settingAllowed, settingKey, settingLimits, settingValue, settingWrites, UnknownRules,
   type Json, type Level, type Refusal, type Tier, type Vouch, type Vouching,
 } from "./log-rules.js";
 
 export const USER_RULES = 1;
+export const KNOWN_USER_RULES: readonly number[] = [1, 2];
+export const SUCCESSOR_USER_RULES = 2;
+
+export const SUCCESSOR_SETTING = `${RESERVED_SETTING}successor`;
 
 export const userLogLimits = {
   name: 100,
   keptLogs: 256,
+  foundingDevices: 256,
 } as const;
 
 export const deviceKinds = ["host", "app", "browser"] as const;
 export type DeviceKind = (typeof deviceKinds)[number];
 export type FullDeviceKind = Exclude<DeviceKind, "browser">;
 
+export interface CarriedDevice {
+  key: string;
+  kind: DeviceKind;
+  name: string;
+  until?: string;
+}
+
 export interface UserFounding {
   type: "found";
   kind: "user";
   rules: number;
   nonce: string;
-  device: { kind: FullDeviceKind; name: string };
+  device?: { kind: FullDeviceKind; name: string };
   recovery?: string;
   settings?: Record<string, Json>;
+  predecessor?: { log: string; heads: string[] };
+  devices?: CarriedDevice[];
 }
 
 export type UserAction =
@@ -32,7 +46,9 @@ export type UserAction =
   | { type: "enrol"; device: string; kind: DeviceKind; name: string; until?: string }
   | { type: "remove"; device: string; kept: Record<string, string[]> }
   | { type: "address"; relay?: string; direct?: string[] }
-  | { type: "setting"; key: string; value: Json };
+  | { type: "setting"; key: string; value: Json }
+  | { type: "accept" }
+  | { type: "succeed"; successor: string };
 
 export interface UserDevice {
   key: string;
@@ -62,6 +78,9 @@ export interface UserLogState {
   rules: number;
   recovery?: string;
   devices: UserDevice[];
+  awaiting?: UserDevice[];
+  successors?: string[];
+  predecessor?: { log: string; heads: string[] };
   leaving: string[];
   removed: Record<string, Record<string, string[]>>;
   removedBrowsers: string[];
@@ -103,21 +122,63 @@ function deviceName(value: unknown): value is string {
 
 export const DEVICE_NAME_SETTING = "device-name.";
 
+const deviceHex = (device: string): string => Array.from(fromBase64url(device), byte => byte.toString(16).padStart(2, "0")).join("");
+
 export function deviceNameKey(device: string): string {
-  return `${DEVICE_NAME_SETTING}${Array.from(fromBase64url(device), byte => byte.toString(16).padStart(2, "0")).join("")}`;
+  return `${DEVICE_NAME_SETTING}${deviceHex(device)}`;
 }
 
 export const validDeviceName = (value: unknown): value is string => deviceName(value);
 
+function parseHeads(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > logLimits.seen) malformed();
+  const heads = value as unknown[];
+  if (heads.some((head, index) => typeof head !== "string" || !OPERATION_ID.test(head) || (index > 0 && !((heads[index - 1] as string) < head)))) malformed();
+  return [...heads as string[]];
+}
+
+function parseUntil(kind: DeviceKind, until: unknown): { until?: string } {
+  if (until === undefined ? kind === "browser" : typeof until !== "string" || !TIMESTAMP.test(until)) malformed();
+  return until === undefined ? {} : { until: until as string };
+}
+
+function parseCarried(value: unknown, recovery: string): CarriedDevice[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > userLogLimits.foundingDevices) malformed();
+  const keys = new Set([recovery]);
+  return (value as unknown[]).map(item => {
+    const device = record(item);
+    if (!device || !exact(device, ["key", "kind", "name"], ["until"]) || !deviceKey(device.key) || keys.has(device.key)
+      || typeof device.kind !== "string" || !(deviceKinds as readonly string[]).includes(device.kind) || !deviceName(device.name)) malformed();
+    keys.add(device.key);
+    const kind = device.kind as DeviceKind;
+    return { key: device.key, kind, name: device.name, ...parseUntil(kind, device.until) };
+  });
+}
+
 function parseFounding(input: Record<string, unknown>): UserFounding {
-  const device = record(input.device);
-  if (!exact(input, ["type", "kind", "rules", "nonce", "device"], ["recovery", "settings"]) || input.kind !== "user"
-    || !Number.isSafeInteger(input.rules) || (input.rules as number) < 1 || typeof input.nonce !== "string" || !NONCE.test(input.nonce)
-    || !device || !exact(device, ["kind", "name"]) || (device.kind !== "host" && device.kind !== "app") || !deviceName(device.name)) malformed();
-  const founding: UserFounding = { type: "found", kind: "user", rules: input.rules as number, nonce: input.nonce, device: { kind: device.kind, name: device.name } };
+  if (input.kind !== "user" || !Number.isSafeInteger(input.rules) || (input.rules as number) < 1) malformed();
+  const rules = input.rules as number;
+  if (!KNOWN_USER_RULES.includes(rules)) {
+    if (!jsonValue(input)) malformed();
+    return input as unknown as UserFounding;
+  }
+  const succeeding = rules >= 2 && input.predecessor !== undefined;
+  const fields = succeeding ? ["type", "kind", "rules", "nonce", "recovery", "predecessor", "devices"] : ["type", "kind", "rules", "nonce", "device"];
+  if (!exact(input, fields, succeeding ? ["settings"] : ["recovery", "settings"]) || typeof input.nonce !== "string" || !NONCE.test(input.nonce)) malformed();
+  const founding: UserFounding = { type: "found", kind: "user", rules, nonce: input.nonce };
   if (input.recovery !== undefined) {
     if (!deviceKey(input.recovery)) malformed();
     founding.recovery = input.recovery;
+  }
+  if (succeeding) {
+    const predecessor = record(input.predecessor);
+    if (!predecessor || !exact(predecessor, ["log", "heads"]) || typeof predecessor.log !== "string" || !OPERATION_ID.test(predecessor.log)) malformed();
+    founding.predecessor = { log: predecessor.log, heads: parseHeads(predecessor.heads) };
+    founding.devices = parseCarried(input.devices, founding.recovery!);
+  } else {
+    const device = record(input.device);
+    if (!device || !exact(device, ["kind", "name"]) || (device.kind !== "host" && device.kind !== "app") || !deviceName(device.name)) malformed();
+    founding.device = { kind: device.kind, name: device.name };
   }
   if (input.settings !== undefined) {
     const settings = parseSettings(input.settings);
@@ -147,8 +208,11 @@ export function parseUserAction(value: unknown, founding: boolean): UserAction {
   if (input.type === "enrol" && exact(input, ["type", "device", "kind", "name"], ["until"]) && deviceKey(input.device)
     && typeof input.kind === "string" && (deviceKinds as readonly string[]).includes(input.kind) && deviceName(input.name)) {
     const kind = input.kind as DeviceKind;
-    if (input.until === undefined ? kind === "browser" : typeof input.until !== "string" || !TIMESTAMP.test(input.until)) malformed();
-    return { type: "enrol", device: input.device, kind, name: input.name, ...(input.until === undefined ? {} : { until: input.until as string }) };
+    return { type: "enrol", device: input.device, kind, name: input.name, ...parseUntil(kind, input.until) };
+  }
+  if (input.type === "accept" && exact(input, ["type"])) return { type: "accept" };
+  if (input.type === "succeed" && exact(input, ["type", "successor"]) && typeof input.successor === "string" && OPERATION_ID.test(input.successor)) {
+    return { type: "succeed", successor: input.successor };
   }
   if (input.type === "remove" && exact(input, ["type", "device", "kept"]) && deviceKey(input.device)) return { type: "remove", device: input.device, kept: parseKept(input.kept) };
   if (input.type === "address" && exact(input, ["type"], ["relay", "direct"])) {
@@ -169,13 +233,21 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
   const actions = graph.entries.map(entry => entry.operation.action);
   const founding = actions[0]!;
   if (founding.type !== "found") throw new Error("The log's founding operation is missing");
-  if (founding.rules !== USER_RULES) throw new UnknownRules(founding.rules, "person");
+  if (!KNOWN_USER_RULES.includes(founding.rules)) throw new UnknownRules(founding.rules, "person");
+  const countersigned = founding.rules >= 2;
   const first = actors[0]!;
+  const carried = new Map((founding.devices ?? []).map(device => [device.key, device]));
+  if (founding.devices && carried.get(first)?.kind !== "host" && carried.get(first)?.kind !== "app") throw new Error("A successor's founding lists the device that signs it, as a host or an app");
   const recovery = founding.recovery !== undefined && founding.recovery !== first ? founding.recovery : undefined;
   const founder = recovery ?? first;
 
   const start = new Map<string, { role: string; level: Level }>([[founder, { role: "device", level: foundingSlot(0) }]]);
-  if (recovery) start.set(first, { role: "device", level: foundingSlot(1) });
+  if (founding.devices) {
+    let place = 0;
+    for (const device of founding.devices) {
+      start.set(device.key, device.kind === "browser" ? { role: "browser", level: BELOW } : { role: "device", level: foundingSlot(++place) });
+    }
+  } else if (recovery) start.set(first, { role: "device", level: foundingSlot(1) });
 
   const left = new Map<string, number[]>();
   const addressed = new Map<string, number[]>();
@@ -186,7 +258,8 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     if (nodes) nodes.push(node); else own.set(actors[node]!, [node]);
   });
   const upfront = (action: UserAction, node: number): Refusal | undefined =>
-    node > 0 && (action.type === "found" || (action.type === "enrol" && action.device === actors[node])) ? "malformed" : undefined;
+    node > 0 && (action.type === "found" || (action.type === "enrol" && action.device === actors[node])
+      || (!countersigned && (action.type === "accept" || action.type === "succeed"))) ? "malformed" : undefined;
 
   const judged = judgeRanks(graph, {
     founder, start, actors, out: "none", tiers: TIER, ranks: RANK,
@@ -195,12 +268,18 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     refused: actions.map(upfront),
     permits: (node, level) => {
       const action = actions[node]!;
-      return action.type === "address" ? level.kind <= 2 : action.type === "setting" && settingAllowed(action.key, level, 2);
+      if (action.type === "address" || action.type === "accept") return level.kind <= 2;
+      if (action.type === "succeed") return actors[node] === founder;
+      return action.type === "setting" && settingAllowed(action.key, level, 2);
     },
   });
+  for (const [node, reason] of judged.reasons) {
+    if (reason === "unauthorised" && actions[node]!.type === "succeed" && judged.standing(node).level.kind === TIER.browser) judged.reasons.set(node, "browser");
+  }
 
   const signers = new Set(actors.filter((_, node) => judged.counts(node)));
   const enrolled: { device: UserDevice; level: Level }[] = [];
+  const awaiting: { device: UserDevice; level: Level }[] = [];
   const leaving: string[] = [];
   const removed: Record<string, Record<string, string[]>> = {};
   const removedBrowsers: string[] = [];
@@ -210,18 +289,20 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     const changes = judged.changesTo(key);
     if (now.role !== "none") {
       const by = actions[now.by]!;
-      const device: UserDevice = by.type === "enrol" ? { key, kind: by.kind, name: by.name, ...(by.until === undefined ? {} : { until: by.until }), enrolled: ids[now.by]! }
-        : { key, ...founding.device, enrolled: log };
+      const listed = by.type === "enrol" ? { kind: by.kind, name: by.name, until: by.until, enrolled: ids[now.by]! }
+        : { ...carried.get(key) ?? founding.device!, enrolled: log };
+      const device: UserDevice = { key, kind: listed.kind, name: listed.name, ...(listed.until === undefined ? {} : { until: listed.until }), enrolled: listed.enrolled };
       const reached = judged.replay(addressed.get(key) ?? []).at(-1);
       const address = reached === undefined ? undefined : actions[reached]!;
       if (device.kind === "host" && address?.type === "address" && (address.relay !== undefined || address.direct !== undefined)) {
         device.address = { device: key, ...(address.relay === undefined ? {} : { relay: address.relay }), ...(address.direct === undefined ? {} : { direct: address.direct }) };
       }
       if (signers.has(key)) device.signed = true;
-      enrolled.push({ device, level: now.level });
+      (countersigned && !signers.has(key) ? awaiting : enrolled).push({ device, level: now.level });
       continue;
     }
     if (!start.has(key) && !changes.some(node => actions[node]!.type === "enrol")) continue;
+    if (countersigned && !signers.has(key)) continue;
     if (now.granted !== "none") leaving.push(key);
     const enrolments = changes.map(node => actions[node]!).filter(action => action.type === "enrol");
     if (enrolments.at(-1)?.kind === "browser") removedBrowsers.push(key);
@@ -251,8 +332,17 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
   for (const [key, value] of Object.entries(founding.settings ?? {})) {
     if (trusting(key)) trustWrites[key] = [{ value, by: { device: first } }, ...trustWrites[key] ?? []];
   }
+  const successors = new Set<string>();
+  actions.forEach((action, node) => {
+    if (!judged.counts(node)) return;
+    if (action.type === "succeed") successors.add(action.successor);
+    if (!countersigned && action.type === "setting" && action.key === SUCCESSOR_SETTING && actors[node] === founder) {
+      const named = record(action.value);
+      if (named && exact(named, ["log"]) && typeof named.log === "string" && OPERATION_ID.test(named.log)) successors.add(named.log);
+    }
+  });
   if (Object.keys(settings).some(key => key.startsWith(DEVICE_NAME_SETTING))) {
-    for (const { device } of enrolled) {
+    for (const { device } of [...enrolled, ...awaiting]) {
       let renamed: Json | undefined;
       try { renamed = settings[deviceNameKey(device.key)]; } catch { continue; }
       if (deviceName(renamed)) device.name = renamed;
@@ -263,7 +353,10 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
     state: {
       log, rules: founding.rules,
       ...(recovery ? { recovery } : {}),
-      devices: enrolled.sort((left, right) => seniority(left.level, right.level) || (left.device.key < right.device.key ? -1 : 1)).map(item => item.device),
+      devices: enrolled.sort(bySeniority).map(item => item.device),
+      ...(countersigned ? { awaiting: awaiting.sort(bySeniority).map(item => item.device) } : {}),
+      ...(successors.size ? { successors: [...successors].sort() } : {}),
+      ...(founding.predecessor ? { predecessor: founding.predecessor } : {}),
       leaving, removed, removedBrowsers: removedBrowsers.sort(),
       settings,
       ...(Object.keys(trustWrites).length ? { trustWrites: Object.fromEntries(Object.entries(trustWrites).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) } : {}),
@@ -277,8 +370,51 @@ export function judgeUser(log: string, given: Iterable<LogEntry<UserAction>>): U
   };
 }
 
+const bySeniority = (left: { device: UserDevice; level: Level }, right: { device: UserDevice; level: Level }) =>
+  seniority(left.level, right.level) || (left.device.key < right.device.key ? -1 : 1);
+
 export function resolveUser(log: string, entries: Iterable<LogEntry<UserAction>>): UserLogState {
   return judgeUser(log, entries).state;
+}
+
+export interface PersonSuccessor {
+  founding: UserFounding;
+  settings: Record<string, Json>;
+}
+
+export function personSuccessor(state: UserLogState, options: { signer: string; recovery: string; nonce: string; devices?: readonly string[] }): PersonSuccessor {
+  if (state.successors?.length) throw new Error("This person's log was handed over already");
+  if (state.heads.length > logLimits.seen) throw new Error("The person's log has too many open ends to hand over: sign an operation that names them first");
+  const chosen = options.devices ? new Set(options.devices) : undefined;
+  const devices = state.devices.filter(device => !chosen || chosen.has(device.key));
+  if (chosen && devices.length !== chosen.size) throw new Error("Only the person's devices are carried over");
+  if (!devices.some(device => device.key === options.signer && device.kind !== "browser")) throw new Error("A person's log is handed over by one of their hosts or apps, which is carried over");
+  if (!state.recovery && state.devices[0] && !devices.some(device => device.key === state.devices[0]!.key)) throw new Error("A log with no recovery key carries its first device over");
+  if (!deviceKey(options.recovery) || options.recovery === state.recovery || devices.some(device => device.key === options.recovery)) throw new Error("A successor has a new recovery key of its own");
+  if (devices.length > userLogLimits.foundingDevices) throw new Error(`A person's log is handed over with at most ${userLogLimits.foundingDevices} devices: remove some first`);
+  const hexes = new Set(devices.flatMap(device => { try { return [deviceHex(device.key)]; } catch { return []; } }));
+  const owned = (prefix: string, key: string) => !key.startsWith(prefix) || hexes.has(key.slice(prefix.length));
+  const trusting = (key: string) => key.startsWith(TRUSTED_SETTING) || key.startsWith(SERVED_SETTING);
+  const settings: Record<string, Json> = {};
+  for (const [key, value] of Object.entries(state.settings)) {
+    if (key !== SUCCESSOR_SETTING && !trusting(key) && owned(DEVICE_NAME_SETTING, key)) settings[key] = value;
+  }
+  for (const [key, writes] of Object.entries(state.trustWrites ?? {})) {
+    const honoured = writes.filter(write => !write.by.browser).at(-1)?.value;
+    if (owned(TRUSTED_SETTING, key) && honoured !== undefined && honoured !== null) settings[key] = honoured;
+  }
+  const ordered = Object.keys(settings).sort();
+  const founded = Object.fromEntries(ordered.slice(0, settingLimits.founding).map(key => [key, settings[key]!]));
+  const rest = Object.fromEntries(ordered.slice(settingLimits.founding).map(key => [key, settings[key]!]));
+  return {
+    founding: {
+      type: "found", kind: "user", rules: SUCCESSOR_USER_RULES, nonce: options.nonce, recovery: options.recovery,
+      predecessor: { log: state.log, heads: state.heads },
+      devices: devices.map(device => ({ key: device.key, kind: device.kind, name: device.name, ...(device.until === undefined ? {} : { until: device.until }) })),
+      ...(ordered.length ? { settings: founded } : {}),
+    },
+    settings: rest,
+  };
 }
 
 export function deviceHolder(listed: readonly DeviceListing[]): string | undefined {

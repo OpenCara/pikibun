@@ -51,6 +51,8 @@ function json(value: unknown, depth: number): value is Json {
   return (prototype === Object.prototype || prototype === null) && Object.values(value as Record<string, unknown>).every(item => json(item, depth + 1));
 }
 
+export const jsonValue = (value: unknown): value is Json => json(value, 0);
+
 export function settingKey(value: unknown): value is string {
   return typeof value === "string" && value.length <= settingLimits.key && SETTING_KEY.test(value);
 }
