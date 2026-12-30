@@ -125,22 +125,18 @@ describe("Work", () => {
     await again.waitUntil(() => !again.shows("id:turn-session:s5"));
   });
 
-  test("a session you started waits for you once it stops, stopped by someone or with a schedule to come, until you put it aside", async () => {
+  test("a session you started waits for you once someone stops it, until you put it aside, and one with a schedule to come rests", async () => {
     const stopped = { ...done, id: "s8", title: "Rename the flag", activity: "idle", activityAt: ago(3) };
     const scheduled = { ...done, id: "s9", title: "Watch the release", activityAt: ago(6), nextScheduledAt: ago(-30) };
     const replies = Object.fromEntries(["s8", "s9"].map(id => [`GET ${ORIGIN}/api/sessions/${id}/reply?at=*`, { body: { text: null } }]));
     const app = await start({ [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [stopped, scheduled] } }, ...replies });
     await app.waitFor("id:turn-session:s8");
-    await app.waitFor("id:turn-session:s9");
-    expect(app.shows("id:turn-scheduled-s9")).toBe(true);
-    expect(app.shows("id:turn-scheduled-s8")).toBe(false);
-    expect(app.shows("id:work-rest")).toBe(false);
-    for (const id of ["s8", "s9"]) {
-      await app.press(`id:turn-aside-${id}`);
-      await app.waitUntil(() => !app.shows(`id:turn-session:${id}`));
-      await app.waitFor(`id:session-row-${id}`);
-    }
-    expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { s8: stopped.activityAt, s9: scheduled.activityAt } });
+    await app.waitFor("id:session-row-s9");
+    expect(app.shows("id:turn-session:s9")).toBe(false);
+    await app.press("id:turn-aside-s8");
+    await app.waitUntil(() => !app.shows("id:turn-session:s8"));
+    await app.waitFor("id:session-row-s8");
+    expect(bodies(app, "PUT", "/api/me/preferences").at(-1)).toEqual({ aside: { s8: stopped.activityAt } });
   });
 
   test("a refused put-aside brings it back and says why", async () => {

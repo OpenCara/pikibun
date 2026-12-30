@@ -67,7 +67,8 @@ sidebar stays until steps 3 and 4 replace it, with a row for Work that says how 
 | Working, or starting | The agent's |
 | Another member's, stopped | Theirs: it rests for you |
 | Waiting for a password for sudo | Yours, until it is answered |
-| Done, failed or idle (someone stopped it), at a time its host says | Yours, until you answer it or put it aside. A session its person started never goes from working straight to rest: a schedule to come doesn't take it from them either, and its row says **Scheduled** |
+| Done, failed or idle (someone stopped it), at a time its host says | Yours, until you answer it or put it aside. A session its person started doesn't go from working straight to rest |
+| Done or idle, with a schedule to come | Nobody's: it goes on by itself. One that failed still waits for its person |
 | Started by another session, and stopped | That session's |
 | Stopped, with no time said | Nobody's. A host from before this step says none, and neither does a session that stopped before its host was updated, so an update doesn't bring back everything that ever finished |
 
