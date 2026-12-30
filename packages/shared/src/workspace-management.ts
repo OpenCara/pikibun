@@ -4,7 +4,7 @@ import { gitProviders } from "./repositories.js";
 import { networkModes } from "./network.js";
 import { sessionSettingNames } from "./mesh-workspace.js";
 
-export const workspaceReadActions = ["get", "members", "agents", "settings", "repositories", "sources", "extensions", "tool_groups", "network", "join_requests", "profile", "workspaces"] as const;
+export const workspaceReadActions = ["get", "members", "hosts", "agents", "settings", "repositories", "sources", "extensions", "tool_groups", "network", "join_requests", "profile", "workspaces"] as const;
 export const workspaceWriteActions = [
   "rename", "set_role", "remove_member", "accept_join_request", "decline_join_request", "set_tool_group", "add_agent", "update_agent", "remove_agent", "set_setting",
   "add_repository", "remove_repository", "set_extension", "remove_extension", "set_network_mode", "allow_domain", "disallow_domain", "set_profile",
@@ -19,7 +19,7 @@ export const workspaceToolLimits = Object.freeze({ settingsChars: 16 * 1024, lis
 export const profileFields = ["display_name", "git_name", "git_email", "environment", "instructions"] as const;
 
 export const workspaceToolDescription = "Manage Pikibun's settings: this session's workspace, and the profile of the person whose message you are working on, as that person and with exactly their workspace role. "
-  + "Reads: get (the workspace, their role), members, agents (the workspace's agents, and this host's models to run one on), settings (its session settings), repositories, sources, extensions, tool_groups, network, "
+  + "Reads: get (the workspace, their role), members, hosts (its members' hosts, each with its description where it has one), agents (the workspace's agents, and this host's models to run one on), settings (its session settings), repositories, sources, extensions, tool_groups, network, "
   + "join_requests, profile (their own name, commit identity, environment and instructions), workspaces (in a personal session: the person's workspaces, with their role in each). "
   + "A personal session is in no workspace: there, name the one to read or change in workspace (an id workspaces lists), one call for each workspace; every action but profile, set_profile and workspaces needs it. "
   + "A session in a workspace manages that one alone. "
@@ -64,7 +64,7 @@ export const workspaceToolDefinition: BrokeredToolDefinition = {
 };
 
 const fields: Readonly<Record<WorkspaceToolAction, readonly [required: readonly string[], optional?: readonly string[]]>> = {
-  get: [[]], members: [[]], agents: [[]], settings: [[]], repositories: [[]], sources: [[]], extensions: [[]], tool_groups: [[]], network: [[]], join_requests: [[]], profile: [[]], workspaces: [[]],
+  get: [[]], members: [[]], hosts: [[]], agents: [[]], settings: [[]], repositories: [[]], sources: [[]], extensions: [[]], tool_groups: [[]], network: [[]], join_requests: [[]], profile: [[]], workspaces: [[]],
   rename: [["name"]], set_role: [["user", "role"]], remove_member: [["user"]], accept_join_request: [["user"], ["role"]], decline_join_request: [["user"]], set_tool_group: [["user", "group"]],
   add_agent: [["name", "settings"]], update_agent: [["name", "settings"]], remove_agent: [["name"]], set_setting: [["name", "settings"]],
   add_repository: [["repository"], ["provider", "host", "ref"]], remove_repository: [["repository"]], set_extension: [["extension"], ["enabled", "settings"]], remove_extension: [["extension"]],

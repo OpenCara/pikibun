@@ -234,7 +234,8 @@ waits("later", "POST", `${W}/preset`, "A workspace's presets");
 logs("GET", `${W}/export`, "A workspace's export, made on this device as one file: its members, roles, settings, offers and their answers and the history of its log, as this device keeps them, and the sessions its members' hosts list");
 
 const hostSettings = "Other people who manage a host: a host answers for its settings to its own person's devices alone";
-logs("PATCH", C, "Renaming one of the person's hosts: a setting in their log that names the device, shown instead of the name it was enrolled with");
+logs("PATCH", C, "Renaming or describing one of the person's hosts: settings in their log that name the device, shown instead of the name it was enrolled with, and say what it is for");
+logs("PUT DELETE", `${W}/connectors/:host/description`, "An owner's or admin's word on what a workspace says a host is for: accepting its owner's description, replacing it, or neither, a setting in the workspace's log ([host descriptions](host-descriptions.md))", true);
 host("PATCH", `${C}/config`, "A host's own settings, which the host keeps and changes for its own person's devices");
 host("PATCH", `${C}/models`, "Which of its models a host offers, which it keeps and changes for its own person's devices");
 waits("open", "PUT DELETE", `${C}/admins/:person`, hostSettings);

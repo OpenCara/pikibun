@@ -631,7 +631,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   function hostRow(found: HostSessions, workspace: string): MeshHost {
-    const mesh: MeshHostState = { state: found.state, creates: found.creates, ...(found.error ? { said: found.error.message } : {}), ...(found.host.offer ? { offers: { [workspace]: found.host.offer } } : {}) };
+    const mesh: MeshHostState = { state: found.state, creates: found.creates, ...(found.error ? { said: found.error.message } : {}), ...(found.host.offer ? { offers: { [workspace]: found.host.offer } } : {}),
+      ...(found.host.description ? { descriptions: { [workspace]: found.host.description } } : {}) };
     reached.set(found.host.device, mesh);
     return {
       id: found.host.device, ownerId: found.host.person, ownerName: found.host.owner ?? shortId(found.host.person), name: found.host.name, createdAt: "", revokedAt: null,
@@ -2291,7 +2292,8 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
           const known = hosts.get(row.id);
           if (known) hosts.set(row.id, { ...known, online: known.online || row.online, models: known.models.length ? known.models : row.models,
             workspaceIds: [...known.workspaceIds, ...row.workspaceIds], connectedWorkspaceIds: [...(known.connectedWorkspaceIds ?? []), workspace.id],
-            mesh: { ...(known.mesh.state === "listed" || row.mesh.state === "asking" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}) } });
+            mesh: { ...(known.mesh.state === "listed" || row.mesh.state === "asking" ? known.mesh : row.mesh), ...(known.mesh.offers || row.mesh.offers ? { offers: { ...known.mesh.offers, ...row.mesh.offers } } : {}),
+              ...(known.mesh.descriptions || row.mesh.descriptions ? { descriptions: { ...known.mesh.descriptions, ...row.mesh.descriptions } } : {}) } });
           else hosts.set(row.id, row);
         }
       }
@@ -2386,11 +2388,14 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     },
     "PATCH /api/connectors/:host": async ({ params, body }) => {
       const mine = await identity();
-      if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is renamed by its own person: it is one of their devices.");
-      if (Object.keys(body).some(item => item !== "name")) throw invalid("Only a host's name is changed here.");
-      const name = text(body.name, "A name", 120).replace(/[\x00-\x1f\x7f]+/g, " ").trim();
-      if (name.length > 100) throw invalid("A host's name is at most 100 characters.");
-      await client.nameDevice(key(params.host, "A host"), name);
+      if (!mine.devices.some(device => device.key === params.host && device.kind === "host")) throw new ApiError(403, "refused", "A host is renamed and described by its own person: it is one of their devices.");
+      if (!Object.keys(body).length || Object.keys(body).some(item => item !== "name" && item !== "description")) throw invalid("Only a host's name and description are changed here.");
+      const { description } = body;
+      if (description !== undefined && description !== null && typeof description !== "string") throw invalid("A host's description is text, or null for none.");
+      const name = body.name === undefined ? undefined : text(body.name, "A name", 120).replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+      if (name !== undefined && name.length > 100) throw invalid("A host's name is at most 100 characters.");
+      if (description !== undefined) await client.describeHost(key(params.host, "A host"), description);
+      if (name !== undefined) await client.nameDevice(key(params.host, "A host"), name);
       return { ok: true };
     },
     "DELETE /api/connectors/:host": async ({ params }) => {
@@ -2633,6 +2638,16 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       describeOwnHosts();
       const held = await state(params.workspace!);
       return { connectors: await withSettings((await askedQuickly(held.id, { active: true, asking: true })).map(found => hostRow(found, held.id)), false) };
+    },
+    "PUT /api/workspaces/:workspace/connectors/:host/description": async ({ params, body }) => {
+      const held = await state(params.workspace!);
+      const fields = Object.keys(body);
+      if (fields.length !== 1 || (typeof body.accept !== "string" && typeof body.text !== "string")) throw invalid("Accept the owner's description as it reads, or give the workspace's own.");
+      return { told: await client.answerDescription(held.id, key(params.host, "A host"), typeof body.accept === "string" ? { accept: body.accept } : { text: body.text as string }) };
+    },
+    "DELETE /api/workspaces/:workspace/connectors/:host/description": async ({ params }) => {
+      const held = await state(params.workspace!);
+      return { told: await client.answerDescription(held.id, key(params.host, "A host"), null) };
     },
     "GET /api/workspaces/:workspace/models": async ({ params }) => {
       const held = await state(params.workspace!);
