@@ -217,7 +217,9 @@ jobs:
       - name: ${{ matrix.steps[7] || 'Nothing more' }}
         if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[7] }}
         run: ${{ matrix.steps[7] }}
+      # After a failed command too, so the commands that passed keep their builds (they did as jobs of their own).
       - uses: ./.github/actions/cargo/save
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' }}
         with:
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
@@ -237,10 +239,14 @@ jobs:
   # What a red run means. A job that gets no hosted runner in 15 minutes is cancelled with no steps ("The job was not
   # acquired by Runner of type hosted"), and the run fails as it does when a test fails; this tells the two apart in
   # the run's summary, so a morning's red run whose tests all passed doesn't read like a break (#875). It only reports:
-  # it neither fails nor passes the run, and re-runs nothing ("Re-run failed jobs" does).
+  # it neither fails nor passes the run, and re-runs nothing ("Re-run failed jobs" does). On main and the nightly it runs
+  # however the run ended (their runs are never superseded); on a pull request not when a newer push cancelled the run,
+  # whose queued jobs would read as never having got a runner.
   report:
     needs: [plan, mesh]
-    if: ${{ always() && needs.plan.result == 'success' && needs.mesh.result != 'success' && needs.mesh.result != 'skipped' }}
+    if: >-
+      ${{ always() && (github.event_name != 'pull_request' || !cancelled()) && needs.plan.result == 'success'
+      && needs.mesh.result != 'success' && needs.mesh.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true

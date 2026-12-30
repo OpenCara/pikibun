@@ -37,7 +37,7 @@ jobs:
               --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {id, status, conclusion, url: .html_url}]')
             ours="[]"
             for id in $(jq -r '.[].id' <<<"$runs"); do
-              if ! where=$(gh api "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
+              if ! where=$(gh api --paginate "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
                 --jq '[.jobs[] | select((.runner_name // "") != "" and .runner_group_name != "GitHub Actions") | "\(.name) on \(.runner_name)"] | join(", ")'); then
                 where="jobs this couldn't list, so not known to be on GitHub's runners"
               fi
