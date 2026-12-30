@@ -61,7 +61,7 @@ describe("Work", () => {
     await app.press("id:session-row-s1");
     await app.waitFor("id:composer-input");
     expect(app.value("id:composer-input")).toBe("Merge it");
-    await app.type("id:composer-input", "Merge it once CI passes.");
+    await app.type("id:composer-input", " once CI passes.");
     await app.press("id:header-back");
     await app.waitFor("id:turn-s1-input");
     expect(app.value("id:turn-s1-input")).toBe("Merge it once CI passes.");
