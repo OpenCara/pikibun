@@ -22,8 +22,8 @@ boot_minutes=10
 idle_hours=6
 job_hours=3
 
-log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-die() { log "$*" >&2; exit 1; }
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
+die() { log "$*"; exit 1; }
 
 private_file() {
   local file=$1 owner mode
