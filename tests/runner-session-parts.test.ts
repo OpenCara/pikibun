@@ -16,6 +16,7 @@ import { defaultHostConfig } from "../packages/shared/src/host-config.js";
 import { MessageInputs } from "../apps/runner/src/session/inputs.js";
 import { MIRROR_CONFIRM_MS, refused, SessionMirrors } from "../apps/runner/src/session/mirrors.js";
 import { MAX_STAGED_UPLOADS, SessionUploads, STALE_UPLOAD_MS } from "../apps/runner/src/session/uploads.js";
+import { suggestedRepliesInstructions } from "../packages/shared/src/suggested-replies.js";
 import { agentInstructions, lfsInstructions, type InstructionsInput } from "../apps/runner/src/session/instructions.js";
 import { bundledToolDefinitions } from "../packages/shared/src/tool-definitions.js";
 import { preparationFailure, SessionRepositories, type SessionRepositoriesOptions } from "../apps/runner/src/session/repositories.js";
@@ -1377,7 +1378,7 @@ test("availability: a person's own instructions go only to their own sessions on
   assert.equal(await availability({ binding: bound("p1", "p1") }).ownerInstructions(), undefined);
   assert.equal(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerInstructions: "  " }).ownerInstructions, undefined);
   assert.equal(parseWorkspaceExtensionsAnswer({ extensions: [], automaticTools: false, ownerInstructions: "Hi" }).ownerInstructions, "Hi");
-  assert.match(instructions({ personal: " Answer briefly. " }), /keeps these instructions for every session of theirs[^\n]*\n\nAnswer briefly\.$/);
+  assert.match(instructions({ personal: " Answer briefly. " }), /keeps these instructions for every session of theirs[^\n]*\n\nAnswer briefly\.\n\nWhen you end your turn/);
   assert.doesNotMatch(instructions(), /keeps these instructions/);
   assert.doesNotMatch(instructions({ personal: "  " }), /keeps these instructions/);
 });
@@ -1482,9 +1483,10 @@ function instructions(input: Partial<InstructionsInput> = {}): string {
 }
 
 test("instructions: a plain session gets its agent's own and the mode's last words", () => {
-  assert.equal(instructions(), "Base.");
+  assert.equal(instructions(), `Base.\n\n${suggestedRepliesInstructions}`);
   assert.match(instructions({ mode: "ask" }), /^Base\.\n\nThis is a read-only ask\./);
-  assert.match(instructions({ mode: "read" }), /^Base\.\n\nThis request is read-only\./);
+  assert.doesNotMatch(instructions({ mode: "ask" }), /suggested_replies/);
+  assert.match(instructions({ mode: "read" }), /\n\nThis request is read-only\./);
   assert.match(instructions({ conversationOnlyRestore: true }), /kept only its conversation/);
 });
 

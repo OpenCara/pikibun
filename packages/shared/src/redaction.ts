@@ -224,7 +224,10 @@ export function redactOperationRecord(approval: OperationRecord): OperationRecor
 }
 
 export function redactEntry(entry: EntryView): EntryView {
-  return entry && typeof entry === "object" && typeof entry.text === "string" ? { ...entry, text: redactSecrets(entry.text) } : entry;
+  if (!entry || typeof entry !== "object" || typeof entry.text !== "string") return entry;
+  const { replies, ...rest } = entry;
+  const kept = Array.isArray(replies) ? replies.filter(reply => redactSecrets(reply) === reply) : [];
+  return { ...rest, text: redactSecrets(entry.text), ...(kept.length ? { replies: kept } : {}) };
 }
 
 export function redactView(view: SessionView): SessionView {

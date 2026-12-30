@@ -1,5 +1,6 @@
 import type { EntryView, SessionView } from "../../shared/src/types";
 import { splitToolCalls } from "../../shared/src/transcript";
+import { offeredReplies } from "../../shared/src/suggested-replies";
 import { withoutImageLines } from "../../shared/src/entry-images";
 
 export type MessageCut = { entryId: string; before: boolean };
@@ -28,6 +29,17 @@ export function restoredDraft(draft: string, text: string): string {
 
 export function copyText(entry: EntryView): string {
   return entry.role === "assistant" ? splitToolCalls(entry.text).prose.trim() : entry.text;
+}
+
+export function lastSharedEntry(view: Pick<SessionView, "entries" | "conversations">): EntryView | undefined {
+  const shared = new Set(view.conversations.filter(item => item.mode === "write").map(item => item.id));
+  return view.entries.findLast(entry => entry.conversationId === undefined || shared.has(entry.conversationId));
+}
+
+export function suggestedReplies(view: Pick<SessionView, "entries" | "conversations" | "busy">): string[] {
+  if (view.busy) return [];
+  const last = lastSharedEntry(view);
+  return last?.role === "assistant" ? offeredReplies(last.replies) : [];
 }
 
 export function choosableEntry(entry: EntryView): boolean {

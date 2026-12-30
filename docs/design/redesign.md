@@ -85,6 +85,8 @@ sidebar stays until steps 3 and 4 replace it, with a row for Work that says how 
 - **An answer is given in the row**, in a chat box that is always there and shares its draft with the session's own. It is
   sent with the model the session already uses. A password for sudo isn't: the row opens the session, where the whole
   command is shown beside the prompt.
+- **One or two replies are offered as buttons** where the agent suggests them, above the chat box here and in the session.
+  A press sends the button's text at once and leaves what is typed ([how](runner-session.md)).
 - **Offers are accepted here**, which the app had no place for except MCP servers. Where an offer needs more than a
   sentence to judge (an MCP server, the workspace's database), the row leads to its page. Each can be refused in its row.
   A refused offer is accepted again on its page where it has one; otherwise its member takes it back and offers it anew.

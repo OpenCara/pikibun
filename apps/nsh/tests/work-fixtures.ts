@@ -15,7 +15,7 @@ export const offer = { workspaceId: "w2", id: "o".repeat(43), kind: "host", name
 export const everything = (more: Record<string, unknown> = {}) => server({
   [`GET ${ORIGIN}/api/workspaces`]: { body: { workspaces: [workspace, team] } },
   [`GET ${ORIGIN}/api/sessions`]: { body: { sessions: [done, asks, failed, working, theirs] } },
-  [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "The test **races** the cookie. I fixed it in `auth.ts`." } },
+  [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "The test **races** the cookie. I fixed it in `auth.ts`.", replies: ["Merge #7", "Wait, I'll review it first"] } },
   [`GET ${ORIGIN}/api/sessions/s5/reply?at=*`]: { body: { text: null } },
   [`GET ${ORIGIN}/api/waiting`]: { body: { mentions: [mention], requests: [request], offers: [offer] } },
   ...more,
