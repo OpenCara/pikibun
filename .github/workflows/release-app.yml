@@ -13,7 +13,7 @@ name: Release app
 #
 # Every one of them carries iroh, which the app reaches its person's devices and hosts by, in a Rust module
 # (apps/nsh/ext/pikibun-mesh): scripts/nsh.mjs links it into every package but the web's, so each job builds its
-# runner from source with the Rust the module pins and the crates apps/nsh/locks pins, and the terminal app's six
+# runner from source with the Rust the module pins and the crates apps/nsh/locks pins, and the terminal app's four
 # hosts are built on runners of their kinds (docs/design/mesh-native.md).
 #
 # A release is a run on its tag: pushed, or started by hand on the tag (Actions → Release app → Run workflow, "Use
@@ -927,8 +927,8 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP/profile.mobileprovision"
 
-  # The terminal app's six hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
-  # module (apps/nsh/tui, with plain Cargo: Native Shell's CLI runs on three of the six). A host built for another
+  # The terminal app's four hosts, each built on a runner of its kind: Native Shell's terminal host with the mesh's
+  # module (apps/nsh/tui, with plain Cargo). macOS on Intel and Windows on Arm have none. A host built for another
   # computer than its job's fails here, and again where it is packed. The Linux hosts are built on Ubuntu 22.04, never
   # ubuntu-latest: a host needs the glibc of the image it was built on, and 0.56.0's, built on Ubuntu 26.04, needed
   # glibc 2.43 and started nowhere older. 22.04's 2.35 runs on Debian 12, Ubuntu 22.04, RHEL 10 and newer;
@@ -946,13 +946,8 @@ jobs:
             os: ubuntu-22.04-arm
           - host: darwin-arm64
             os: macos-latest
-          - host: darwin-x64
-            os: macos-15-intel
           - host: win32-x64
             os: windows-latest
-          - host: win32-arm64
-            os: windows-11-arm
-            rust-host: aarch64-pc-windows-msvc
     name: tui-host (${{ matrix.host }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -966,16 +961,11 @@ jobs:
         with:
           node-version-file: .node-version
       - name: The Rust toolchain the mesh's module pins
-        env:
-          RUST_HOST: ${{ matrix.rust-host }}
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' apps/nsh/ext/pikibun-mesh/rust-toolchain.toml)
-          [ -z "$RUST_HOST" ] || rustup set default-host "$RUST_HOST"
           rustup toolchain install "$channel" --profile minimal --no-self-update
           RUSTUP_TOOLCHAIN="$channel" rustc --version --verbose
-      # huacnlee/cargo has no build for Windows on Arm: that host is built with rustup's cargo, from scratch.
       - uses: ./.github/actions/cargo
-        if: matrix.host != 'win32-arm64'
         with:
           cache: release-app-tui-host-${{ matrix.host }}-${{ matrix.os }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh/tui/**') }}
@@ -987,7 +977,6 @@ jobs:
         run: node packages/tui/scripts/host.mjs --out "$RUNNER_TEMP/tui-hosts"
       # Packed, so that the host keeps its executable bit, which an artifact's files lose.
       - uses: ./.github/actions/cargo/save
-        if: matrix.host != 'win32-arm64'
         with:
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
           r2-bucket: ${{ vars.R2_BUCKET }}
@@ -1067,7 +1056,7 @@ jobs:
           pattern: tui-host-*
           merge-multiple: true
           path: ${{ runner.temp }}/tui-host-archives
-      - name: The six hosts
+      - name: The four hosts
         run: |
           mkdir -p "$RUNNER_TEMP/tui-hosts"
           for file in "$RUNNER_TEMP"/tui-host-archives/*.tar.gz; do tar -xzf "$file" -C "$RUNNER_TEMP/tui-hosts"; done
@@ -1087,7 +1076,7 @@ jobs:
             (cd "$dir" && npm pack --pack-destination "$RUNNER_TEMP/npm-tui")
           done
           ls -l "$RUNNER_TEMP/npm-tui"
-          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 7 ] || { echo "::error::Expected 7 tarballs: @pikibun/tui and its 6 hosts."; exit 1; }
+          [ "$(ls "$RUNNER_TEMP/npm-tui"/*.tgz | wc -l)" = 5 ] || { echo "::error::Expected 5 tarballs: @pikibun/tui and its 4 hosts."; exit 1; }
       - name: Each host is executable in its tarball
         run: |
           for file in "$RUNNER_TEMP"/npm-tui/pikibun-tui-[a-z]*.tgz; do
@@ -1102,7 +1091,7 @@ jobs:
 
   # What npm would install on each kind of computer, unpacked from the tarballs and started on a terminal kept in
   # memory: the app has made its device's key within a minute only where its host carries the mesh's module and its
-  # bundle loads it. Nothing is published before each of the six did. Linux starts on the oldest Ubuntu the hosts
+  # bundle loads it. Nothing is published before each of the four did. Linux starts on the oldest Ubuntu the hosts
   # support, 22.04, where a host needing a newer glibc would fail to start.
   tui-start:
     needs: [check, ci, prerequisites, tui]
@@ -1117,12 +1106,8 @@ jobs:
             os: ubuntu-22.04-arm
           - host: darwin-arm64
             os: macos-latest
-          - host: darwin-x64
-            os: macos-15-intel
           - host: win32-x64
             os: windows-latest
-          - host: win32-arm64
-            os: windows-11-arm
     name: tui-start (${{ matrix.host }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -1155,7 +1140,7 @@ jobs:
 
   # The hosts first, then @pikibun/tui, which names them: an install never finds its host missing from the registry.
   # A re-run skips what the registry already has. npm auth: a trusted publisher on npmjs.com for this workflow file
-  # (release-app.yml) and environment `release` for each of the seven packages, or the NPM_TOKEN secret.
+  # (release-app.yml) and environment `release` for each of the five packages, or the NPM_TOKEN secret.
   npm-tui:
     if: github.ref_type == 'tag' && needs.check.outputs.released != 'true'
     needs: [check, tui, tui-start]

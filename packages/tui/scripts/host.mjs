@@ -4,7 +4,7 @@ import { chmodSync, cpSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { meshToolchain, NSH_TUI_HOST, NSH_TUI_HOSTS, NSH_VERSION } from "../../../scripts/nsh.mjs";
+import { meshToolchain, NSH_TUI_HOST, NSH_VERSION, TUI_PACKAGE_HOSTS } from "../../../scripts/nsh.mjs";
 import { hostFile, hostOf } from "./binary.mjs";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -26,7 +26,7 @@ export function buildHost(out) {
   const made = executableOf(built.stdout, NSH_TUI_HOST.package);
   if (!made) throw new Error(`cargo build named no executable of ${NSH_TUI_HOST.package}`);
   const host = hostOf(made);
-  if (!host || !NSH_TUI_HOSTS[host]) throw new Error(`${made} is built for ${host ?? "a computer this doesn't know"}, which the terminal app has no package for`);
+  if (!host || !TUI_PACKAGE_HOSTS.includes(host)) throw new Error(`${made} is built for ${host ?? "a computer this doesn't know"}, which the terminal app has no package for`);
   const file = path.join(out, host, hostFile(host));
   mkdirSync(path.dirname(file), { recursive: true });
   cpSync(made, file);

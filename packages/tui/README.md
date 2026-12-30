@@ -34,7 +34,7 @@ the terminal and its own selection. `pikibun-tui --help` lists the options.
 
 ## Requirements
 
-Linux, macOS or Windows, on x64 or arm64, and Node.js 18 or newer for the launcher. npm installs the terminal host for
+Linux on x64 or arm64, macOS on Apple silicon or Windows on x64, and Node.js 18 or newer for the launcher. npm installs the terminal host for
 the computer it installs on (`@pikibun/tui-<platform>-<arch>`, an optional dependency): don't leave optional
 dependencies out. A terminal with 256 colors or true color looks best; 16 colors and `NO_COLOR` work too.
 

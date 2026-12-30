@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { NSH_TUI_HOSTS, NSH_VERSION, unpackPinned } from "../../../scripts/nsh.mjs";
+import { NSH_TUI_HOSTS, NSH_VERSION, TUI_PACKAGE_HOSTS, unpackPinned } from "../../../scripts/nsh.mjs";
 import { glibcTooNew, hostFile, hostOf } from "./binary.mjs";
 import { buildHost } from "./host.mjs";
 
@@ -46,10 +46,10 @@ if (values.help) {
 const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 const version = values.version ?? manifest.version;
 if (!VERSION.test(version)) throw new Error(`Not a semantic version: ${JSON.stringify(version)}.\n${usage}`);
-const allHosts = Object.keys(NSH_TUI_HOSTS);
+const allHosts = [...TUI_PACKAGE_HOSTS];
 const current = `${process.platform}-${process.arch}`;
 const hosts = values.hosts === "all" ? allHosts : values.hosts === "current" ? [current] : values.hosts.split(",").map(host => host.trim()).filter(Boolean);
-for (const host of hosts) if (!NSH_TUI_HOSTS[host]) throw new Error(`No terminal host is pinned for ${host} (${allHosts.join(", ")}).`);
+for (const host of hosts) if (!allHosts.includes(host)) throw new Error(`The terminal app has no package for ${host} (${allHosts.join(", ")}).`);
 if (values.built && values.prebuilt) throw new Error(`--built and --prebuilt can't both be given.\n${usage}`);
 const out = path.resolve(values.out);
 const built = values.built ? path.resolve(values.built) : null;
