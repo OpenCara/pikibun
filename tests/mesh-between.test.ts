@@ -509,6 +509,10 @@ test("the session's owner has its agent start a session in another workspace of 
   assert.deepEqual((await follow("app-41", `sstranger.${PEER}`) as { existing?: unknown }).existing, { title: "sstranger" }, "one it didn't start is said to be an existing session");
 
   const before = asked.length;
+  for (const action of ["list", "search"] as const) {
+    await assert.rejects(at.between.ask(origin, request("schedule:x:40", { action, targetSessionId: child, workspace: OTHER, ...(action === "search" ? { query: "stranger" } : {}) })),
+      refusal(403, /only from a message the session's owner sent/), "naming that session opens no list or search of its workspace");
+  }
   await assert.rejects(create("schedule:x:40"), refusal(403, /only from a message the session's owner sent themselves/));
   await assert.rejects(create("app-42", { actorId: COLLABORATOR, admissionId: admission("sorigin", COLLABORATOR, "app-42") }), refusal(403, /Only the session's owner/));
   await assert.rejects(create("app-42", { workspace: NOWHERE }), refusal(404, /follows no workspace of yours/));

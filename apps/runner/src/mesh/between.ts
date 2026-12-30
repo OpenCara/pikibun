@@ -456,7 +456,8 @@ export class SessionsBetween {
     if (!this.#owners(origin, request.actorId)) {
       throw new RunnerError(403, "Only the session's owner has its agent reach sessions of another workspace, and this message is someone else's: work with this workspace's sessions, or ask the owner.");
     }
-    const target = request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
+    const follows = ["read", "ask", "send", "stop", "archive"].includes(request.action);
+    const target = !follows || request.targetSessionId === undefined ? undefined : splitSession(request.targetSessionId);
     if (!chain.person && !(target?.host && await this.#startedThere(origin, target.session, target.host))) {
       throw new RunnerError(403, "Sessions of another workspace are reached only from a message the session's owner sent themselves, not one from another session or a scheduled run "
         + "(but for the sessions this one started there, by their ids). Tell the person what you would look for there, so they ask for it in a message of their own.");
