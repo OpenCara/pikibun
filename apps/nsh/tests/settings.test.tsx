@@ -1993,11 +1993,12 @@ describe("settings", () => {
     await app.waitFor("id:agent-tools-note");
     await app.press("id:tool-github_merge");
     await app.press("id:agent-start-reviewer");
+    await app.press("id:agent-start-regular");
     await app.waitUntil(() => app.enabled("id:agent-save"));
     await app.press("id:agent-save");
     await app.waitUntil(() => bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/agents`) !== undefined);
     const added = bodyOf(app, "POST", `${ORIGIN}/api/workspaces/w1/agents`);
-    expect({ ...added, tools: undefined }).toEqual({ name: "fixer", description: "", instructions: "Fix it.", tools: undefined, starts: ["reviewer"],
+    expect({ ...added, tools: undefined }).toEqual({ name: "fixer", description: "", instructions: "Fix it.", tools: undefined, starts: ["*", "reviewer"],
       runs: [{ provider: "anthropic", modelId: "claude-opus", thinkingLevel: "high" }, { provider: "anthropic", modelId: "claude-sonnet", host: key("b") }] });
     expect(added.tools.includes("git_push")).toBe(true);
     expect(added.tools.includes("github_merge")).toBe(false);

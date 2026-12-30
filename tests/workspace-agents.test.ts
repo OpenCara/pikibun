@@ -10,7 +10,7 @@ import { parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh
 import { groupTools } from "../packages/shared/src/tool-groups.js";
 import type { RunnerBinding } from "../packages/shared/src/types.js";
 import {
-  agentFallbacks, agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, heldWithin, mayStartAgent, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
+  agentFallbacks, agentRunsOn, agentSettingKey, agentToolGroup, chooseAgentRun, heldWithin, mayStartAgent, namedWorkspaceAgent, parseSessionAgent, parseWorkspaceAgent, passesOn, REGULAR_SESSION, sessionAgent, validAgentName, workspaceAgentLimits, workspaceAgents, workspaceAgentValue,
   type AgentHost, type SessionAgent,
 } from "../packages/shared/src/workspace-agents.js";
 
@@ -92,9 +92,15 @@ test("an agent held to some tools may start the agents it lists, and others only
   assert.deepEqual([mayStartAgent(alone, relay), heldWithin(alone, relay), mayStartAgent(lead, relay)], [false, false, true], "one that may start more than it may is out of its reach too");
   assert.deepEqual([mayStartAgent(undefined, builder), mayStartAgent({ name: "free" }, relay), mayStartAgent({ name: "free" }, undefined)], [true, true, true], "a session held to no tools starts any");
   assert.equal(heldWithin(lead, builder), false, "being listed isn't being held to the same tools");
+  const open = { ...alone, starts: [REGULAR_SESSION] };
+  assert.deepEqual(parseWorkspaceAgent("lead", { tools: open.tools, starts: ["builder", REGULAR_SESSION], runs: [sonnet] })!.starts, [REGULAR_SESSION, "builder"]);
+  assert.deepEqual([mayStartAgent(open, undefined), mayStartAgent(open, builder), mayStartAgent(alone, open), mayStartAgent(lead, open)], [true, false, false, false], "regular sessions are listed on their own, and are no way around another's list");
   const bound: SessionAgent = { ...lead, digest: key("d"), instructions: "Hand it on." };
   assert.deepEqual(parseSessionAgent(bound), bound);
   assert.equal(parseSessionAgent({ ...bound, starts: ["Not one"] }), undefined);
+  const regular = { ...bound, starts: [REGULAR_SESSION] };
+  assert.deepEqual(parseSessionAgent(regular), regular);
+  assert.deepEqual([passesOn(bound), passesOn(regular), passesOn({ ...bound, tools: undefined }), passesOn(undefined)], [bound, undefined, undefined, undefined]);
 });
 
 test("asking for agents, and naming one, is parsed strictly, and is only in a request or an answer that means it", () => {

@@ -83,7 +83,7 @@ import {
   type ApiAccessKind, type ApiCredentialGrant, type ApiReach, type EgressApi, type EgressGrant, type GitDirectGrant, type GitDirectRequest,
 } from "../../../../packages/shared/src/network.js";
 import { forgeWriteTools } from "../../../../packages/shared/src/tool-groups.js";
-import { agentRunsOn, agentToolGroup, handOnRefusal, handsOn, mayStartAgent, namedWorkspaceAgent, sessionAgent, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
+import { agentRunsOn, agentToolGroup, handOnRefusal, handsOn, mayStartAgent, namedWorkspaceAgent, passesOn, sessionAgent, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type SessionAgent } from "../../../../packages/shared/src/workspace-agents.js";
 import { apiAuthorization, apiHostOf, credentialLimits, forgeAuthorization, gitAuthorization, HostCredentials, type HostCredential } from "./credentials.js";
 import { HostCredentialError, hostGitCredential } from "../git-credentials.js";
 import { HostModelKeys, keyCatalog, keyedModels, type HostModelKey } from "./model-keys.js";
@@ -637,7 +637,7 @@ export class MeshSessions {
   }
 
   async #startChild(origin: { id: string; workspace: string; title?: string }, person: string,
-    input: { title: string; model: { provider: string; modelId: string }; agent?: NamedAgent; sandboxed?: true; onHost?: Exclude<HostEnvironment, "unsandboxed">; fromWorkspace?: string }): Promise<HostedSession> {
+    input: { title: string; model: { provider: string; modelId: string }; agent?: NamedAgent; regular?: true; sandboxed?: true; onHost?: Exclude<HostEnvironment, "unsandboxed">; fromWorkspace?: string }): Promise<HostedSession> {
     const runtime = this.#serving();
     const workspace = await this.#workspace(origin.workspace);
     if (!workspace || !await this.#takes(person, workspace)) throw new RunnerError(403, "This host takes no session of yours in this workspace: its person hasn't shared it with the workspace, or you start none there");
@@ -654,7 +654,7 @@ export class MeshSessions {
     const held = origin.id && !origin.id.includes(".") ? handsOn((await runtime.session(origin.id))?.agent) : undefined;
     const named = input.agent && await this.#agentNamed(workspace, input.agent, input.model).catch(error => { throw error instanceof MeshError ? new RunnerError(error.status, error.message) : error; });
     if (held && named && (input.fromWorkspace !== undefined || !mayStartAgent(held, named))) throw new RunnerError(403, handOnRefusal(held, `it doesn't start @${named.name}`));
-    const agent = named ?? held;
+    const agent = named ?? (input.regular && input.fromWorkspace === undefined ? passesOn(held) : held);
     const hosted = await runtime.start({
       id: `s${randomBytes(16).toString("hex")}`, workspace: workspace.id, title: input.title, model: input.model,
       owner: await this.#owner(person, user?.settings), host: { device: this.logs.device, person: host.person },

@@ -7,6 +7,7 @@ import { canonicalToolNames, thinkingLevels, type ThinkingLevel } from "./types.
 
 export const AGENT_SETTING = "agent.";
 export const workspaceAgentLimits = Object.freeze({ agents: 50, name: 32, description: 200, instructionsBytes: 12 * 1024, runs: 8, tools: 100 });
+export const REGULAR_SESSION = "*";
 export const workspaceAgentNameRule = `1 to ${workspaceAgentLimits.name} lowercase letters, digits and dashes, starting with a letter`;
 
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -86,7 +87,7 @@ function parseTools(value: unknown): string[] | undefined {
 }
 
 function parseStarts(value: unknown): string[] | undefined {
-  if (!Array.isArray(value) || value.length > workspaceAgentLimits.agents || !value.every(validAgentName)) return undefined;
+  if (!Array.isArray(value) || value.length > workspaceAgentLimits.agents || !value.every(name => name === REGULAR_SESSION || validAgentName(name))) return undefined;
   return [...new Set(value)].sort();
 }
 
@@ -120,7 +121,7 @@ export function workspaceAgentChange(name: string, change: Readonly<Record<strin
   if (!Array.isArray(runs) || !runs.length || runs.length > workspaceAgentLimits.runs) throw new Error(`An agent runs on 1 to ${workspaceAgentLimits.runs} choices of a model, in order.`);
   const agent = parseWorkspaceAgent(name, { ...(description === undefined ? {} : { description }), ...(instructions === undefined ? {} : { instructions }), ...(tools === undefined || tools === null ? {} : { tools }),
     ...(starts === undefined || starts === null ? {} : { starts }), runs });
-  if (!agent) throw new Error(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, the names of the agents it may start, and its choices of a model, each with a reasoning level and a host where one is wanted.`);
+  if (!agent) throw new Error(`An agent has a description of one line, at most ${workspaceAgentLimits.description} characters, its instructions, the tools it is held to where it is held to some, the names of the agents it may start (${REGULAR_SESSION} for regular sessions), and its choices of a model, each with a reasoning level and a host where one is wanted.`);
   return workspaceAgentValue(agent);
 }
 
@@ -177,7 +178,9 @@ export function heldWithin(agent: Reach | undefined, other: Reach | undefined): 
 export const handsOn = (agent: SessionAgent | undefined): SessionAgent | undefined => (agentToolGroup(agent) ? agent : undefined);
 
 export const mayStartAgent = (agent: Reach | undefined, other: Reach | undefined): boolean =>
-  (other !== undefined && agent?.starts?.includes(other.name) === true) || heldWithin(agent, other);
+  agent?.starts?.includes(other?.name ?? REGULAR_SESSION) === true || heldWithin(agent, other);
+
+export const passesOn = (agent: SessionAgent | undefined): SessionAgent | undefined => (mayStartAgent(agent, undefined) ? undefined : handsOn(agent));
 
 export const handOnRefusal = (agent: Pick<SessionAgent, "name">, what: string): string =>
   `This session was started as @${agent.name}, which is held to some tools, so ${what}. Do it in this session with the tools it has, or ask a person to.`;

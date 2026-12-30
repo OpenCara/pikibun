@@ -84,7 +84,7 @@ waiting thread names its agent and nothing more. The same goes for an agent that
 | `description` | One line, at most 200 characters, shown where a person picks an agent |
 | `instructions` | What it is told in every message, at most 12 KiB of UTF-8, so that the whole value fits a setting |
 | `tools` | The tools it has, named as a tool group names them (`packages/shared/src/tool-groups.ts`). Left out: every one |
-| `starts` | The agents, by name, that one held to some tools may start though they have more ([below](#its-tools)). Left out: none |
+| `starts` | The agents, by name, that one held to some tools may start though they have more ([below](#its-tools)), and `*` for regular sessions, those of no agent. Left out: none |
 | `runs` | One to eight choices, in order: a model (`provider`, `modelId`), a reasoning level (`thinkingLevel`, or the host's own for that model) and a host (`host`, or any that offers the model) |
 
 - **Why several choices.** `@reviewer` on one laptop is gone whenever the laptop sleeps. The first choice that can
@@ -153,6 +153,12 @@ list narrows and never adds: a member who can't merge can't merge by mentioning 
   - Beside those listed, it may start an agent that reaches no further than it does: no tool it lacks, and no agent in
     `starts` that isn't in its own. Without the second, a narrow agent that may start the builder would be a way around
     the list. `heldWithin` asks the same before a message that may act is sent to another session.
+  - `*` among them (**Regular sessions** in the editor) lets it start sessions of no agent. A dispatcher that picks a
+    model for each task had nothing to name otherwise, short of an agent for every model. It is a choice of its own,
+    off until an owner or admin makes it, since a regular session has every tool and starts any agent. It is no valid
+    name, so no agent can take it, and `heldWithin` treats it as any other entry: an agent without it can't start one
+    that has it. It counts for `create` in the session's own workspace; in another workspace, and in a schedule's runs,
+    what it starts is still the same agent (`passesOn`, and `regular` in what `#startChild` is given).
   - A listed agent starts on any host it runs on, since that host reads it from its own copy of the log.
   - It sends more work to a session it started so, on either host, and to no other session of that agent, whose
     conversation is someone else's. The asking host keeps which sessions a held one started on others in
