@@ -193,10 +193,9 @@ function SessionTurn(props: TurnProps & { item: Of<"session"> }) {
       place={[place(), ...(record().agent ? [`@${record().agent}`] : [])].join(" · ")}
       trailing={<DropdownMenu label={`${record().title} options`} testID={`turn-menu-${record().id}`} items={props.menu.items(record())} />}
       facts={
-        <If when={record().activity === "failed" || record().nextScheduledAt || record().pullRequest || record().tunnel}>
+        <If when={record().activity === "failed" || record().pullRequest || record().tunnel}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 2 }}>
             <If when={record().activity === "failed"}><Text style={{ fontSize: text.small, fontWeight: weight.medium, color: palette().tones.danger.text }}>Failed</Text></If>
-            <If when={record().nextScheduledAt}><Text testID={`turn-scheduled-${record().id}`} style={{ fontSize: text.small, color: palette().tones.info.text }}>Scheduled</Text></If>
             <If when={record().pullRequest}>
               {pull => (
                 <Text accessibilityLabel={pullRequestTitle(pull())} style={{ fontSize: text.small, color: pullRequestColor(pull()) }}>

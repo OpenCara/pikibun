@@ -27,10 +27,8 @@ test("whose turn a session is follows what it does, whose it is, and whether it 
     assert.equal(turn({ activity, activityAt: at(5) }, { [ASIDE_BEFORE]: at(5) }), "rest");
   }
   assert.equal(turn({ activity: "waiting", activityAt: at(5) }, { s: at(5) }), "yours", "a prompt is answered, not put aside");
-  for (const activity of ["done", "failed", "idle"] as const) {
-    assert.equal(turn({ activity, activityAt: at(5), nextScheduledAt: at(50) }), "yours", "a schedule to come doesn't take it from its person");
-    assert.equal(turn({ activity, activityAt: at(5), nextScheduledAt: at(50) }, { s: at(5) }), "rest");
-  }
+  for (const activity of ["done", "idle"] as const) assert.equal(turn({ activity, activityAt: at(5), nextScheduledAt: at(50) }), "rest", "with a schedule to come, it goes on by itself");
+  assert.equal(turn({ activity: "failed", activityAt: at(5), nextScheduledAt: at(50) }), "yours", "a failure waits for its person, schedule or not");
   assert.equal(turn({}), "rest", "a host that says nothing of what it does");
 });
 
@@ -43,8 +41,8 @@ test("work is every workspace's, the newest first, with what waits beside sessio
   const work = workOf([session("a", { activity: "done", activityAt: at(5) }), session("b", { activity: "working", activityAt: at(1) }), session("c", { activity: "working", activityAt: at(2) }),
     session("d", { activity: "idle" }), session("e", { status: "archived" }), session("f", { activity: "done", activityAt: at(8), workspaceId: "v" }),
     session("g", { activity: "idle", activityAt: at(6) }), session("h", { activity: "done", activityAt: at(4), nextScheduledAt: at(50) }), session("i", { activity: "idle", activityAt: at(2) })], waiting, "ana", { m2: at(3), i: at(2) });
-  assert.deepEqual(work.yours.map(item => item.key), ["request:v:cy", "session:f", "mention:m1", "session:g", "session:a", "session:h", "offer:v:o"]);
-  assert.deepEqual([work.working.map(item => item.id), work.rest.map(item => item.id)], [["c", "b"], ["i", "d"]]);
+  assert.deepEqual(work.yours.map(item => item.key), ["request:v:cy", "session:f", "mention:m1", "session:g", "session:a", "offer:v:o"]);
+  assert.deepEqual([work.working.map(item => item.id), work.rest.map(item => item.id)], [["c", "b"], ["h", "i", "d"]]);
   assert.deepEqual(workOf([], null, "ana", {}), { yours: [], working: [], rest: [] });
 });
 
