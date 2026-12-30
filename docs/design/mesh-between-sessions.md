@@ -29,7 +29,8 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   with a message, on any host), counted by the host of the session that sends them from what it keeps, so a restart
   doesn't reset the count, and from those still being sent, so sending several at once doesn't pass it (finding 102
   of #654). A sandboxed session's agent sends or asks a session outside a
-  sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)).
+  sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)), or one it started
+  itself, its record's parent, in any message ([below](#a-sessions-own-children-outside-the-sandbox)).
 - **Who sent a message**: the host records every message it submits itself (from another session, a notification,
   a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and a message is a person's only where it
   isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
@@ -99,11 +100,53 @@ starts on the host that meets them, by what each host reports, with the fewest a
 ([Placement on the mesh](host-placement.md#placement-on-the-mesh)); with none, a session starts on the asking host
 or the one `placement.hosts` names.
 
+### The host's switch
+
+A host's own person turns both off with one setting of the host, `agentHostSessions` (**Agents start sessions on
+the host** in **Machines →** the host **→ Configuration**, or `pikibun mesh host agentHostSessions false`), on by
+default. While it is off, `#startChild` refuses with 403 a `create` that would start a session directly on the host
+for either case, asked or inherited, before anything starts, in any message: the refusal says the host's owner
+turned it off, and tells the agent to start it in the sandbox (`host_environment: false`) or to tell the person.
+`host_environment: false` still starts one in the sandbox. The asking host carries the request to the host it
+names as before, and that host decides by its own setting.
+
+- **Why one switch per host** (the owner's decision on #810, 2026-12-30): what an agent's `create` risks is the
+  host's computer, which is its person's, so the person who decides whether sessions run on it at all
+  (`hostSessions`, grants) decides this too. One switch for both cases, rather than one per reach or per kind of
+  message, since an agent that may not ask for a session on the host would otherwise still get one beside a parent
+  there. It is on by default, so nothing changes until the person turns it off.
+- **Why it is the host's file and no log**: like the host's other settings
+  ([A host's own settings](mesh-host-settings.md)), it says how one computer runs sessions, and nothing but the host
+  decides by it.
+- **What it doesn't cover**: sessions a person starts on the host themselves, and a session an agent starts in its
+  person's **Personal** workspace without either case (a workspace's schedule, or a relayed message to a session on
+  the host), which a host with a sandbox runs on the host as it runs Personal sessions; and reaching sessions that
+  already run there, which stays as it is ([below](#a-sessions-own-children-outside-the-sandbox)). Nor does it
+  cover a host without a sandbox, where every session runs on the computer and there is no sandbox to keep an
+  agent's session in: the setting does nothing there, and the app doesn't show it.
+
+### A session's own children outside the sandbox
+
+`#keptInSandbox` refuses a sandboxed session's `send` and `ask` to a session outside a sandbox in a message no
+person sent (a relay or a scheduled run), but not to one the asking session started itself (its record's
+`parent`), as `#other` already lets such a message reach the sessions it started in another workspace. Since #812
+let `create` with `host_environment: true` start a session on the host from any message, the rule kept nothing in
+the sandbox there: an unattended agent started a fresh session for each follow-up, up to twenty, without the first
+one's context (the architecture review of 2026-12-17 on #810). It still refuses a session outside a sandbox that
+another session or a person started, such as the host owner's own on-host session, which a member without
+**Sessions on the host** couldn't start or reach from the sandbox. Where the switch above is off, an agent starts
+no such child, so nothing is reached that way either.
+
+The owner's **Personal** sessions stay reachable as before (#810, direction 2, decided to stay): in a message the
+owner sent themselves, a sandboxed session's agent lists, reads and messages them; in any other message it finds
+none of them.
+
 ### What the host records
 
-Nothing asks a person before an agent starts a session directly on its host or reaches another workspace. Whether
-something should, and whether a switch should turn either off, is left to a later decision (#810). The host records
-both, so its person can see afterwards that an agent left the sandbox or crossed workspaces:
+Nothing asks a person before an agent starts a session directly on its host or reaches another workspace: its
+host's person turns the first off ([The host's switch](#the-hosts-switch)), and reaching the owner's other
+workspaces, Personal included, stays as it is (#810). The host records both, so its person can see afterwards that
+an agent left the sandbox or crossed workspaces:
 
 - **The new session's activity.** `session.created` names the asking session by its ID, `parent` (or `by` a
   workspace's schedule), and by its title, `fromTitle` (one line, cut to 100 characters), and, where they hold,
@@ -259,7 +302,10 @@ ledger its ID); the app's `agent-activity` lists all of them but the one in the 
 and the sessions' titles, and `pikibun mesh allowed --all` lists them with their marks, while `pikibun mesh allowed`
 still lists only what the logs refuse. On a host without a sandbox, sessions an agent started, with
 `host_environment` or without, in this workspace or another, say `hostEnvironment: unsandboxed`, in the event and
-the ledger. The ledger keeps those marks in its file and on its list, an entry for each asking session with its
+the ledger. The host's switch is on by default and lets both cases start; turned off, a `create` asked for on the
+host and one beside a parent there are refused with 403 and start nothing, `host_environment: false` and a sandboxed
+session's child still start in the sandbox, and turned on again it starts one (`tests/host-config.test.ts`: the
+setting is its owner's, on by default, and on for a host's settings from before it). The ledger keeps those marks in its file and on its list, an entry for each asking session with its
 latest title, and reads an older entry without them; `pikibun mesh allowed` names them, and so does `--all`, most
 recent first; the app's line for each kind of entry reads from what it holds, and what isn't an entry is left out.
 `apps/nsh/tests/settings.test.tsx`: the host's page lists them as those lines, with whose message, how often and
@@ -278,7 +324,8 @@ runs the probe) and two real hosts.
 
 `tests/mesh-between.test.ts`, with the host's side stood in for: a sandboxed session's `send` and `ask` to a session
 outside a sandbox, refused in a scheduled run and taken in a person's message, and taken to a sandboxed session or from
-one outside a sandbox; a run recorded as unattended though its submission failed, and still so after a restart; the
+one outside a sandbox; taken to one outside a sandbox that the asking session started, in a scheduled run and in a
+relayed message, and refused to one another session started; a run recorded as unattended though its submission failed, and still so after a restart; the
 ten messages of one message, across a restart; another host's request refused unless it says a person sent it or its
 session runs outside a sandbox; a `create` with a message refused on a host without a sandbox, and a sandboxed
 session's child asked for in the sandbox. Not run: a real sandbox, and two real hosts (the cross-host rule is checked

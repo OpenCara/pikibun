@@ -2301,6 +2301,33 @@ describe("settings", () => {
     expect(admin.shows("id:host-owner-forge-access-use")).toBe(false);
   });
 
+  test("Hosts let their owner turn off agents starting sessions directly on the host, on by default, and say an older connector predates it", async () => {
+    const app = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0",
+        config: { ...defaultHostConfig }, capabilities: { ...host.capabilities, hostConfig: true } }] } },
+      [`PATCH ${ORIGIN}/api/connectors/c1/config`]: { body: { ok: true } },
+    });
+    await app.press("id:host-row-c1");
+    await openTab(app, "host", "setup");
+    await app.waitFor("id:host-agent-sessions-allow");
+    await app.press("id:host-agent-sessions-allow");
+    await app.press("id:host-config-save");
+    await app.waitUntil(() => bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`) !== undefined);
+    expect(bodyOf(app, "PATCH", `${ORIGIN}/api/connectors/c1/config`)).toEqual({ agentHostSessions: false });
+    app.dispose();
+
+    const { agentHostSessions: _left, ...older } = defaultHostConfig;
+    const old = await openSettings("hosts", {
+      [`GET ${ORIGIN}/api/connectors`]: { body: { connectors: [{ ...host, role: "owner", connectedWorkspaceIds: ["w1"], version: "0.40.0",
+        config: older, capabilities: { ...host.capabilities, hostConfig: true } }] } },
+    });
+    await old.press("id:host-row-c1");
+    await openTab(old, "host", "setup");
+    await old.waitFor("id:host-agent-sessions");
+    expect(old.shows("id:host-agent-sessions-allow")).toBe(false);
+    expect(old.texts().join(" ")).toContain("Older connector");
+  });
+
   test("Profile saves a workspace as a template and removes one once confirmed, and a new workspace starts as a copy of one", async () => {
     const kept = { id: "0123456789abcdef", name: "Team defaults", addedAt: "2026-12-13T12:00:00.000Z", from: { workspace: workspace.id, name: workspace.name },
       settings: ["agent.notes"], extensions: [{ source: "piki:git", enabled: true }] };

@@ -63,7 +63,7 @@ function gibOf(value: string): number | undefined {
 
 const configInfo = (
   <View style={{ gap: 8 }}>
-    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, how large a file the app previews from its sessions, runs their sessions without the sandbox or trusts a fake-IP proxy on it.</Note>
+    <Note>How this host runs sessions. Its owner and admins change the command time limit and the GPU; only its owner decides whether it uses its Git credentials, keeps a repository cache or build caches, lets workspaces warm prompt caches with its model accounts, how large a file the app previews from its sessions, runs their sessions without the sandbox, lets agents start sessions without it, or trusts a fake-IP proxy on it.</Note>
     <Note>Running sessions pick up a change within a minute. A repository cache change applies when the host's connector next connects.</Note>
     <Note>Build caches are directories this host keeps for each workspace's declared caches (Workspaces → the workspace → Settings → Advanced settings → Build caches), which commands find through an environment variable, so tools such as ccache, Gradle or Bazel reuse earlier builds. Past the size limit, the caches holding more than their fair share lose their least recently changed files first. They never enter backups, packs or moves.</Note>
     <Note>The service lifetime bounds a session service: a server a session keeps running after the call that started it, such as the one the tunnel tool puts online. It stops then, and goes offline.</Note>
@@ -138,6 +138,7 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
   const choices = () => [...new Set([...timeouts, saved().commandTimeoutSeconds])].sort((a, b) => a - b);
   const lifetimeChoices = () => [...new Set([...lifetimes, saved().serviceLifetimeSeconds])].sort((a, b) => a - b);
   const previewKnown = () => typeof saved().previewMiB === "number";
+  const agentSessionsKnown = () => typeof saved().agentHostSessions === "boolean";
   const previewChoices = () => [...new Set([...previewSizes, ...(previewKnown() ? [saved().previewMiB] : [])])].sort((a, b) => a - b);
   const gpuHint = () => (capabilities().unsandboxed ? "Commands on an unsandboxed host already run on the machine itself"
     : !capabilities().gpu ? "No GPU render device found on this host (WSL's /dev/dxg, Linux render nodes or a Mac's Metal GPU)"
@@ -160,6 +161,13 @@ export function HostConfigSection(props: { connector: ConnectorInfo; refresh: ()
         trailing={capabilities().unsandboxed ? <Badge tone="danger">Every session</Badge>
           : owner() ? <Checkbox label={capabilities().ownerHostSessions ? "Allow members' sessions on the host" : "Allow sessions on the host"} checked={config().hostSessions} disabled={!editable()} onChange={hostSessions => set({ hostSessions })} />
           : <Badge tone={saved().hostSessions ? "danger" : "neutral"}>{saved().hostSessions ? "On" : "Off"}</Badge>} />
+      <If when={!capabilities().unsandboxed}>
+        <Row title="Agents start sessions on the host" testID="host-agent-sessions" hint={!agentSessionsKnown() ? "This host's connector predates this setting, and agents start sessions directly on it as people may: update it (npx pikibun@latest connect) to turn that off"
+          : owner() ? "A session's agent, yours or a member's you grant sessions on the host, may start a session that runs directly on this machine, without the sandbox: one it asks for (host_environment), or one beside its own session where that runs here. Off refuses both, and tells the agent to start it in the sandbox or ask you. Sessions people start themselves aren't affected"
+          : "Only the host's owner changes this"}
+          trailing={owner() && agentSessionsKnown() ? <Checkbox label="Allow" testID="host-agent-sessions-allow" checked={config().agentHostSessions} disabled={!editable()} onChange={agentHostSessions => set({ agentHostSessions })} />
+            : <Badge tone={saved().agentHostSessions === false ? "neutral" : "warning"}>{!agentSessionsKnown() ? "Older connector" : saved().agentHostSessions ? "Allowed" : "Off"}</Badge>} />
+      </If>
       <If when={owner() && props.connector.profileSettings}>
         <Row title="Your profile's defaults" testID="host-profile-defaults"
           hint={[

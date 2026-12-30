@@ -127,6 +127,8 @@ const FOLLOWED_MS = 2_000;
 const ENTRIES_MOST = 200;
 const NO_SESSION = "This host has no such session for you";
 const NO_WORKSPACE = "This host keeps no such workspace for you";
+const AGENT_HOST_SESSIONS_OFF = (inherited: boolean) => `This host's owner turned off agents starting sessions directly on it, outside the sandbox (its setting agentHostSessions)${inherited ? ", and this session runs there, so a session it starts would too" : ""}. `
+  + "Start it in the sandbox with host_environment false, or tell the person what you would start there, so the host's owner turns the setting back on or starts it themselves.";
 const HOST_SESSIONS_GRANTED = "A session runs directly on a host's computer for the host's own person, and for a member that person granted sessions on the host: another member's runs in its sandbox";
 const WATCHED = "watch";
 const LISTED = "sessions";
@@ -649,6 +651,9 @@ export class MeshSessions {
     if (input.onHost === "asked" && !mayOnHost) {
       if (sandboxes) throw new RunnerError(403, HOST_SESSIONS_GRANTED);
       if (!this.host) throw new RunnerError(409, "This host runs no session directly on its computer");
+    }
+    if (mayOnHost && this.host && !(this.host.config ? await this.host.config() : (await this.host.describe()).config).agentHostSessions) {
+      throw new RunnerError(403, AGENT_HOST_SESSIONS_OFF(input.onHost === "inherited"));
     }
     const onHost = mayOnHost || (isPersonal(workspace.id, person) && sandboxes && input.sandboxed !== true);
     const held = origin.id && !origin.id.includes(".") ? handsOn((await runtime.session(origin.id))?.agent) : undefined;

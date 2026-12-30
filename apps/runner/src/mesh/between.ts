@@ -336,7 +336,7 @@ export function recordingUnattended(host: Omit<BetweenHost, "unattended">, runs:
 }
 
 const SANDBOX_REQUIRED = (action: "ask" | "send") => "This session runs in a sandbox, and that session runs without one (directly on its host, or on a host that runs sessions without one), "
-  + `so its agent doesn't ${action === "ask" ? "ask" : "message"} that session from a message that came from another session or a scheduled run. `
+  + `so its agent doesn't ${action === "ask" ? "ask" : "message"} that session from a message that came from another session or a scheduled run, unless this session started it. `
   + "Only a message a person sent in this session reaches it: tell the person what you would send, so they ask for it in a message of their own or send it themselves, or work with a session that runs in a sandbox.";
 
 export class SessionsBetween {
@@ -490,6 +490,7 @@ export class SessionsBetween {
   async #keptInSandbox(origin: Origin, chain: Chain, action: "ask" | "send", target: HostedSession): Promise<void> {
     if (chain.person || !origin.sandboxed) return;
     if (await this.host.sandboxed(target) === true) return;
+    if ((await this.host.kept(target)).parent === origin.id) return;
     throw new RunnerError(403, SANDBOX_REQUIRED(action));
   }
 
