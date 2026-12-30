@@ -145,7 +145,8 @@ export class RunQueue {
       const run = runs[key];
       if (!run || run.status !== "running" || run.stopped) return false;
       const root = run.steered !== undefined && runs[run.steered] ? run.steered : key;
-      const next = await this.options.nextModel(run, failed, (runs[root]!.fallbacks ?? []).map(item => item.from));
+      const images = run.images ?? runs[root]!.images;
+      const next = await this.options.nextModel({ ...run, ...(images ? { images } : {}) }, failed, (runs[root]!.fallbacks ?? []).map(item => item.from));
       if (!next) return false;
       await this.options.authorize(run.initiatedBy, run.mode === "ask" ? "ask" : "write");
       const together: string[] = [];

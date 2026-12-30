@@ -1288,6 +1288,27 @@ test("run queue: the sender's next message steers the run at work, the queue beh
   assert.equal(state.runs.r2!.status, "running", "then the queue goes on");
 });
 
+test("run queue: a fallback asked for by a message that steered the run counts the images of the one it steered, and moves both", async t => {
+  const steer = steerHarness();
+  const [first, second] = [steer.track("placed"), steer.track("placed")];
+  const images = { count: 1, bytes: 4 };
+  const asked: Run["images"][] = [];
+  const conversation = { ...await steer.harness.conversation(), agent: async () => ({ model: { provider: "p", modelId: "one" } }) };
+  const { queue, state, idle } = await queueFixture(t, [{ status: "running", submissionId: first, images }, { status: "running", submissionId: second, steered: "r0" }], {
+    ...steer.options, harness: () => ({ ...steer.harness, conversation: async () => conversation }) as never,
+    nextModel: async run => { asked.push(run.images); return { provider: "p", modelId: "two" }; },
+    continueOn: async (_conversation, _run, _next, change) => { const id = steer.track("placed"); change(state, id as never); return id as never; },
+  });
+  steer.submissions.get(first)!.record = { status: "unanswered", reason: "model_error", detail: "401" };
+  queue.observe("r1", second as never);
+  steer.submissions.get(second)!.settle({ status: "unanswered", reason: "model_error", detail: "401" });
+  await idle();
+  assert.deepEqual(asked, [images]);
+  assert.deepEqual([state.runs.r0!.submissionId, state.runs.r1!.submissionId], [9, 9]);
+  assert.deepEqual(state.runs.r0!.fallbacks, [{ from: { provider: "p", modelId: "one" }, to: { provider: "p", modelId: "two" }, after: 4 }]);
+  assert.deepEqual([state.runs.r0!.status, state.runs.r1!.status, state.runs.r1!.failure], ["running", "running", undefined]);
+});
+
 test("run queue: a steer that finds the run ended waits in the queue; one a failed run left unplaced runs on its own next", async t => {
   const idleSteer = steerHarness();
   const late = await queueFixture(t, [{ status: "running", submissionId: 7 }, { content: "late" }], idleSteer.options);
