@@ -16,7 +16,7 @@ test("whose turn a session is follows what it does, whose it is, and whether it 
   assert.equal(turn({ activity: "working", ownerId: "bo" }), "working");
   assert.equal(turn({ activity: "waiting" }), "yours");
   assert.equal(turn({ activity: "waiting", parentSessionId: "p" }), "yours", "a prompt waits for a person whoever started the session");
-  for (const activity of ["done", "failed"] as const) {
+  for (const activity of ["done", "failed", "idle"] as const) {
     assert.equal(turn({ activity, activityAt: at(5) }), "yours");
     assert.equal(turn({ activity }), "rest", "what stopped before its host said when isn't news");
     assert.equal(turn({ activity, activityAt: at(5), ownerId: "bo" }), "rest", "another member's session waits for them");
@@ -27,9 +27,11 @@ test("whose turn a session is follows what it does, whose it is, and whether it 
     assert.equal(turn({ activity, activityAt: at(5) }, { [ASIDE_BEFORE]: at(5) }), "rest");
   }
   assert.equal(turn({ activity: "waiting", activityAt: at(5) }, { s: at(5) }), "yours", "a prompt is answered, not put aside");
-  assert.equal(turn({ activity: "done", activityAt: at(5), nextScheduledAt: at(50) }), "rest");
-  assert.equal(turn({ activity: "failed", activityAt: at(5), nextScheduledAt: at(50) }), "yours");
-  for (const activity of ["idle", undefined] as const) assert.equal(turn(activity ? { activity } : {}), "rest");
+  for (const activity of ["done", "failed", "idle"] as const) {
+    assert.equal(turn({ activity, activityAt: at(5), nextScheduledAt: at(50) }), "yours", "a schedule to come doesn't take it from its person");
+    assert.equal(turn({ activity, activityAt: at(5), nextScheduledAt: at(50) }, { s: at(5) }), "rest");
+  }
+  assert.equal(turn({}), "rest", "a host that says nothing of what it does");
 });
 
 test("work is every workspace's, the newest first, with what waits beside sessions among them", () => {
@@ -39,9 +41,10 @@ test("work is every workspace's, the newest first, with what waits beside sessio
     offers: [{ workspaceId: "v", id: "o", kind: "host", name: "desk", memberId: "bo", memberName: "Bo" }],
   };
   const work = workOf([session("a", { activity: "done", activityAt: at(5) }), session("b", { activity: "working", activityAt: at(1) }), session("c", { activity: "working", activityAt: at(2) }),
-    session("d", { activity: "idle" }), session("e", { status: "archived" }), session("f", { activity: "done", activityAt: at(8), workspaceId: "v" })], waiting, "ana", { m2: at(3) });
-  assert.deepEqual(work.yours.map(item => item.key), ["request:v:cy", "session:f", "mention:m1", "session:a", "offer:v:o"]);
-  assert.deepEqual([work.working.map(item => item.id), work.rest.map(item => item.id)], [["c", "b"], ["d"]]);
+    session("d", { activity: "idle" }), session("e", { status: "archived" }), session("f", { activity: "done", activityAt: at(8), workspaceId: "v" }),
+    session("g", { activity: "idle", activityAt: at(6) }), session("h", { activity: "done", activityAt: at(4), nextScheduledAt: at(50) }), session("i", { activity: "idle", activityAt: at(2) })], waiting, "ana", { m2: at(3), i: at(2) });
+  assert.deepEqual(work.yours.map(item => item.key), ["request:v:cy", "session:f", "mention:m1", "session:g", "session:a", "session:h", "offer:v:o"]);
+  assert.deepEqual([work.working.map(item => item.id), work.rest.map(item => item.id)], [["c", "b"], ["i", "d"]]);
   assert.deepEqual(workOf([], null, "ana", {}), { yours: [], working: [], rest: [] });
 });
 

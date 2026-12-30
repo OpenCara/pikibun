@@ -67,10 +67,9 @@ sidebar stays until steps 3 and 4 replace it, with a row for Work that says how 
 | Working, or starting | The agent's |
 | Another member's, stopped | Theirs: it rests for you |
 | Waiting for a password for sudo | Yours, until it is answered |
-| Done or failed, at a time its host says | Yours, until you answer it or put it aside |
-| Done, with a schedule to come | Nobody's: it goes on by itself |
+| Done, failed or idle (someone stopped it), at a time its host says | Yours, until you answer it or put it aside. A session its person started never goes from working straight to rest: a schedule to come doesn't take it from them either, and its row says **Scheduled** |
 | Started by another session, and stopped | That session's |
-| Done or failed, with no time said | Nobody's. A host from before this step says none, and neither does a session that stopped before its host was updated, so an update doesn't bring back everything that ever finished |
+| Stopped, with no time said | Nobody's. A host from before this step says none, and neither does a session that stopped before its host was updated, so an update doesn't bring back everything that ever finished |
 
 - **Since when** is new in a host's answer: it keeps when a session's activity changed (`activityAt`), and says it to an
   app that asks for `times`, since an older app refuses an answer with a field it doesn't know.
