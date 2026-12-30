@@ -1494,6 +1494,24 @@ test("a session's agent works with sessions on the workspace's other hosts, as i
   const back = await there({ action: "read", session: `${parseMeshSessionName(parent.id)!.session}.${mine.device}`, limit: 50 });
   assert.equal((back.session as { title: string }).title, "Ana's parent", String(back.said ?? ""));
 
+  assert.deepEqual(sent.existing, { title: "Bo's notes" }, "Bo's host said that Ana's session didn't start the one it messaged");
+  const other = await mine.logs.foundWorkspace("Other");
+  await theirs.logs.join(decodeMeshCode(await mine.logs.inviteCode(other, "collaborator")) as never);
+  await until(async () => { await mine.logs.sync(); await theirs.logs.sync(); return (await mine.logs.peers([other])).map(address => address.device); }, devices => devices.includes(theirs.device), "Ana's host knowing Bo's in the other workspace");
+  const elsewhere = { action: "create", workspace: other, title: "In the other workspace", message: "Measure the gizmo", notify: true, placement: { hosts: [theirs.device] } };
+  assert.match(String((await call(elsewhere)).said), /takes no session of yours in this workspace/, "Bo's host decides whether it takes hers there");
+  await theirs.sessions.share(other, true);
+  const second = await until(async () => { await mine.logs.sync(); return (await mine.logs.store.workspace(other))?.offers.find(item => item.member === theirs.person); }, item => item !== undefined, "Bo's offer of his host there");
+  await mine.logs.answerOffer(other, second!.id, "accepted");
+  await until(async () => { await theirs.logs.sync(); return (await theirs.logs.store.workspace(other))?.offers.find(item => item.id === second!.id)?.answer; }, answer => answer === "accepted", "Bo's host hearing it is that workspace's");
+  const far = await call(elsewhere);
+  const started = far.session as { id: string; workspace?: string; host?: string; parentSessionId?: string };
+  assert.deepEqual([started.workspace, started.host, started.parentSessionId], [other, theirs.device, parseMeshSessionName(parent.id)!.session], String(far.said ?? ""));
+  const opened = (far.message as { id: string }).id;
+  await shown(ana, parent.id, view => !view.busy && view.entries.some(entry => entry.role === "user" && entry.text.includes(`finished message xs:${opened}`)));
+  const marked = (await theirs.sessions.keptAllowed()).find(item => item.action === "create" && item.session === parseMeshSessionName(started.id)!.session && item.fromSession !== undefined);
+  assert.deepEqual([marked?.workspace, marked?.fromWorkspace, marked?.fromTitle], [other, ws, "Ana's parent"], "Bo's host records the workspace it was asked from");
+
   const stranger = mine.sessions.authority();
   await assert.rejects(stranger.crossSessions({ id: parseMeshSessionName(parent.id)!.session, workspace: ws, owner: mine.person, title: "x", createdAt: new Date().toISOString(), model: faux },
     { sessionId: parseMeshSessionName(parent.id)!.session, actorId: theirs.person, admissionId: "a person's message", callId: "c", action: "read", targetSessionId: away } as never),
