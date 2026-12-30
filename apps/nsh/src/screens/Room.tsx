@@ -19,7 +19,7 @@ import type { PageRoute } from "../lib/page";
 import { keptRooms } from "../lib/kept-lists";
 import { createAction, createResource, refreshWhenTold } from "../lib/resource";
 import { againRoom, changedRoom, followsOn, keptRoom, latestRoom, memberName, mentionsIn, mentionSuggestions, olderRoom, readAgain, roomHandles, roomMarkdown, type Handle, type RoomMember, type RoomShown } from "../lib/room";
-import { errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
+import { ApiError, errorMessage, findModel, levelLabels, segment, sessionStatus, type SessionRecord, type SessionStatus, type Workspace } from "../shared";
 import { palette, radius, text, weight } from "../theme";
 import { Banner, Button, confirm, DropdownMenu, EmptyState, Feedback, FormSheet, IconButton, IdentityBadge, Loading, Small, StatusDot, type MenuAction } from "../ui";
 
@@ -28,6 +28,8 @@ const TRUSTED_KEPT = 100;
 const STARTING_MS = 60_000;
 const SAID = { html: false, images: false } as const;
 const WIDTH = { width: "100%", maxWidth: 760, alignSelf: "center" } as const;
+
+const UNSENT = new Set(["not_found", "invalid_input", "host_unreachable", "connector_update_required"]);
 
 interface Run { agent: string; modelId: string; thinkingLevel?: string }
 interface Planned { agent: string; choice: AgentChoice }
@@ -122,7 +124,7 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
   const list = signal<ListRef>();
   const trusted = signal<string[]>([]);
   Storage.getItem(TRUSTED_KEY).then(raw => trusted.set(parseTrusted(raw)), () => undefined);
-  let pending: { key: string; id: string; runs: Run[] } | undefined;
+  let pending: { key: string; id: string; runs?: Run[] } | undefined;
 
   const agents = () => agentList.data()?.agents ?? [];
   const handles = computed(() => roomHandles(agents(), members.data()?.members ?? []));
@@ -175,9 +177,14 @@ function Conversation(props: { workspace: Workspace; base: string; home: RoomHos
     await sending.run(async () => {
       if (!await trusts(plans)) return;
       const key = JSON.stringify([message, answers?.id ?? null]);
-      if (pending?.key !== key) pending = { key, id: randomToken(16), runs: plans.map(runOf).filter((item): item is Run => item !== null) };
-      const { runs } = pending;
-      await session().api(`${base}/room/messages`, { method: "POST", body: { id: pending.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } });
+      if (pending?.key !== key) pending = { key, id: randomToken(16) };
+      const runs = pending.runs ??= plans.map(runOf).filter((item): item is Run => item !== null);
+      const sent = pending;
+      await session().api(`${base}/room/messages`, { method: "POST", body: { id: sent.id, text: message, ...(answers ? { replyTo: answers.id } : {}), ...(people.length ? { people } : {}), ...(runs.length ? { agents: runs } : {}) } })
+        .catch((reason: unknown) => {
+          if (reason instanceof ApiError && UNSENT.has(reason.code)) delete sent.runs;
+          throw reason;
+        });
       pending = undefined;
       forgetSentDraft(draftId, typed);
       replying.set(null);
