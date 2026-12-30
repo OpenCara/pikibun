@@ -1,3 +1,4 @@
+import { DEVICE_DESCRIPTION_SETTING } from "./host-descriptions.js";
 import { fromBase64url } from "./identity.js";
 import { parseMeshAddress, type MeshAddress } from "./mesh.js";
 import { buildLogGraph, DEVICE_KEY, logLimits, OPERATION_ID, type LogEntry, type LogKind } from "./mesh-log.js";
@@ -386,9 +387,12 @@ export function personSuccessor(state: UserLogState, options: { signer: string; 
   if (state.successors?.length) throw new Error("This person's log was handed over already");
   if (state.heads.length > logLimits.seen) throw new Error("The person's log has too many open ends to hand over: sign an operation that names them first");
   const chosen = options.devices ? new Set(options.devices) : undefined;
-  const devices = state.devices.filter(device => !chosen || chosen.has(device.key));
+  const waiting = state.awaiting ?? [];
+  const listed = [...state.devices.filter(device => device.kind !== "browser"), ...waiting.filter(device => device.kind !== "browser"),
+    ...state.devices.filter(device => device.kind === "browser"), ...waiting.filter(device => device.kind === "browser")];
+  const devices = listed.filter(device => !chosen || chosen.has(device.key));
   if (chosen && devices.length !== chosen.size) throw new Error("Only the person's devices are carried over");
-  if (!devices.some(device => device.key === options.signer && device.kind !== "browser")) throw new Error("A person's log is handed over by one of their hosts or apps, which is carried over");
+  if (!devices.some(device => device.key === options.signer && device.kind !== "browser" && state.devices.includes(device))) throw new Error("A person's log is handed over by one of their hosts or apps, which is carried over");
   if (!state.recovery && state.devices[0] && !devices.some(device => device.key === state.devices[0]!.key)) throw new Error("A log with no recovery key carries its first device over");
   if (!deviceKey(options.recovery) || options.recovery === state.recovery || devices.some(device => device.key === options.recovery)) throw new Error("A successor has a new recovery key of its own");
   if (devices.length > userLogLimits.foundingDevices) throw new Error(`A person's log is handed over with at most ${userLogLimits.foundingDevices} devices: remove some first`);
@@ -397,7 +401,7 @@ export function personSuccessor(state: UserLogState, options: { signer: string; 
   const trusting = (key: string) => key.startsWith(TRUSTED_SETTING) || key.startsWith(SERVED_SETTING);
   const settings: Record<string, Json> = {};
   for (const [key, value] of Object.entries(state.settings)) {
-    if (key !== SUCCESSOR_SETTING && !trusting(key) && owned(DEVICE_NAME_SETTING, key)) settings[key] = value;
+    if (key !== SUCCESSOR_SETTING && !trusting(key) && owned(DEVICE_NAME_SETTING, key) && owned(DEVICE_DESCRIPTION_SETTING, key)) settings[key] = value;
   }
   for (const [key, writes] of Object.entries(state.trustWrites ?? {})) {
     const honoured = writes.filter(write => !write.by.browser).at(-1)?.value;

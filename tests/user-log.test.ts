@@ -8,6 +8,7 @@ import {
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
+import { deviceDescriptionKey } from "../packages/shared/src/host-descriptions.js";
 import { servedFromBrowserOnly, servedHostKey, servedHosts, servesOn, trustedFromBrowserOnly, trustedHostKey, trustedHosts, untrustsHost } from "../packages/shared/src/mesh-trust.js";
 import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
 
@@ -583,6 +584,8 @@ test("a successor's founding carries the person's devices in their order, a new 
   await fay.enrol(home, page, "browser");
   await fay.act(home, { type: "setting", key: deviceNameKey(studio), value: "Studio" });
   await fay.act(home, { type: "setting", key: deviceNameKey(pocket), value: "Pocket" });
+  await fay.act(home, { type: "setting", key: deviceDescriptionKey(studio), value: { text: "The studio's host" } });
+  await fay.act(home, { type: "setting", key: deviceDescriptionKey(pocket), value: { text: "The pocket app" } });
   await fay.act(home, { type: "setting", key: trustedHostKey(studio), value: true });
   await fay.act(home, { type: "setting", key: trustedHostKey(pocket), value: true });
   await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
@@ -608,10 +611,10 @@ test("a successor's founding carries the person's devices in their order, a new 
     type: "found", kind: "user", rules: 2, nonce: options.nonce, recovery: renewed, predecessor: { log: fay.log, heads: state.heads },
     devices: [{ key: home, kind: "host", name: "Laptop" }, { key: studio, kind: "host", name: "Studio" }, { key: page, kind: "browser", name: "A browser", until }],
     settings: {
-      "claim.github": { login: "fay" }, [deviceNameKey(studio)]: "Studio", name: "Fay", "reserved.trusted": [home],
+      "claim.github": { login: "fay" }, [deviceDescriptionKey(studio)]: { text: "The studio's host" }, [deviceNameKey(studio)]: "Studio", name: "Fay", "reserved.trusted": [home],
       [servedHostKey(renewed)]: true, [trustedHostKey(studio)]: true,
     },
-  }, "in the old log's order; a device left out takes its name and trust with it, a browser's trust is no full device's, and the old successor isn't carried");
+  }, "in the old log's order; a device left out takes its name, description and trust with it, a browser's trust is no full device's, and the old successor isn't carried");
   assert.deepEqual(parseOperation({ device: home, seen: [], at: "2026-12-30T00:00:00.000Z", action: founding }, userLog).action, founding);
 
   const next = await Person.from(founding, home);
@@ -633,6 +636,13 @@ test("a successor's founding carries the person's devices in their order, a new 
   const ruled = await Person.found({ rules: 2, recovery: phrase });
   const again = personSuccessor(ruled.state(), { signer: laptop, recovery: renewed, nonce: options.nonce });
   assert.deepEqual(again.founding.devices, [{ key: laptop, kind: "host", name: "Laptop" }], "a rules-2 log is handed over the same way, to start again shorter");
+  await next.enrol(home, pocket, "app");
+  await next.enrol(home, other, "browser");
+  assert.deepEqual([next.devices(), next.awaiting()], [[home, studio], [pocket, other]]);
+  const onward = personSuccessor(next.state(), { signer: home, recovery: phrase, nonce: options.nonce });
+  assert.deepEqual(onward.founding.devices?.map(device => device.key), [home, studio, pocket, other],
+    "a device still awaiting is carried again, after the full devices that accepted, and a browser after every full device");
+  assert.throws(() => personSuccessor(next.state(), { signer: pocket, recovery: phrase, nonce: options.nonce }), /hosts or apps/, "but hands nothing over");
 
   const ordered = await Person.from({ ...founding, devices: [founding.devices![2]!, founding.devices![1]!, founding.devices![0]!] }, home);
   await ordered.accept(page);

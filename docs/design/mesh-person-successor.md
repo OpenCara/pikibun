@@ -439,7 +439,10 @@ In this order, each its own pull request:
    the founding of a successor (`personSuccessor`) and the founding's version read first. Two details were settled
    in building it: a successor's founding lists its devices in place of naming its own `device`, and under rules 2 a
    key removed before it ever signed is listed nowhere, since its removal would keep what a key that never agreed
-   to be the person's had signed. The random logs of the native check (`apps/nsh-mesh/src/random-logs.ts`) still
+   to be the person's had signed. A device still awaiting in a rules-2 log is carried again at its next hand-over,
+   after the full devices that accepted (and a browser after every full device), since a key that never agreed ranks
+   below those that did; it hands nothing over. A device left out takes its name, its description
+   (`device-description.`) and its trust with it. The random logs of the native check (`apps/nsh-mesh/src/random-logs.ts`) still
    build rules-1 logs only. Its plan was: `packages/shared/src/user-log.ts` (`KNOWN_USER_RULES`; `parseUserAction` for `accept`,
    `succeed` and a founding's `predecessor` and `devices`; `judgeUser` with `awaiting` and the successors the top
    named, under either version), with `tests/user-log.test.ts` (a case for each rule, and random logs whose devices
