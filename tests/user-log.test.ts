@@ -4,10 +4,11 @@ import { base64url, publicKeyOf } from "../packages/shared/src/identity.js";
 import { UnknownRules } from "../packages/shared/src/log-rules.js";
 import { parseOperation, signOperation, verifyOperation, type LogEntry, type LogOperation } from "../packages/shared/src/mesh-log.js";
 import {
-  deviceHolder, deviceNameKey, judgeUser, resolveUser, userLog, USER_RULES, vouchFor, vouching,
+  deviceHolder, deviceNameKey, judgeUser, KNOWN_USER_RULES, personSuccessor, resolveUser, SUCCESSOR_SETTING, userLog, USER_RULES, vouchFor, vouching,
   type DeviceKind, type UserAction, type UserFounding, type UserLogState,
 } from "../packages/shared/src/user-log.js";
 import { resolveWorkspace, WORKSPACE_RULES, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
+import { deviceDescriptionKey } from "../packages/shared/src/host-descriptions.js";
 import { servedFromBrowserOnly, servedHostKey, servedHosts, servesOn, trustedFromBrowserOnly, trustedHostKey, trustedHosts, untrustsHost } from "../packages/shared/src/mesh-trust.js";
 import { generator, padded, shuffle, UnsignedLog } from "./helpers/logs.js";
 
@@ -27,6 +28,16 @@ class Person {
     await person.#log.add({ device: first }, { type: "found", kind: "user", rules: USER_RULES, nonce, device: { kind: "host", name: "Laptop" }, ...more }, []);
     return person;
   }
+
+  static async from(founding: UserFounding, signer: string): Promise<Person> {
+    const person = new Person();
+    await person.#log.add({ device: signer }, founding, []);
+    return person;
+  }
+
+  accept(device: string, seen?: string[]): Promise<string> { return this.act(device, { type: "accept" }, seen); }
+
+  awaiting(): string[] { return (this.state().awaiting ?? []).map(device => device.key); }
 
   heads(): string[] { return this.#log.heads(); }
 
@@ -57,8 +68,9 @@ test("a person's log starts from their first device, and from a recovery key abo
   assert.deepEqual(careful.state().settings, { name: "Fay" });
   assert.equal((await Person.found({ recovery: laptop })).state().recovery, undefined, "a device isn't its own recovery key");
 
-  const newer = await Person.found({ rules: 2 });
-  assert.throws(() => newer.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 2 && error.kind === "person");
+  const newer = await Person.found({ rules: 3 });
+  assert.throws(() => newer.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 3 && error.kind === "person");
+  assert.deepEqual([USER_RULES, KNOWN_USER_RULES], [1, [1, 2]], "people are founded with rules 1 still, and rules 2 are known");
   assert.throws(() => resolveUser(fay.log, []), /founding operation is missing/);
 });
 
@@ -336,20 +348,21 @@ test("in a workspace, what a person's browser signs is a browser's, enrolled or 
     "a key enrolled again as a full device is one in all it ever signed: a browser that comes back makes a new key instead");
 });
 
-async function randomPerson(seed: number, size: number): Promise<Person> {
+async function randomPerson(seed: number, size: number, rules = 1): Promise<Person> {
   const random = generator(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const keys = [laptop, desktop, phone, tablet, browser, kiosk];
-  const person = await Person.found(seed % 2 ? { recovery: phrase } : {});
+  const person = await Person.found({ rules, ...seed % 2 ? { recovery: phrase } : {} });
   const logs = [padded("team"), padded("other")];
   for (let step = 0; step < size; step++) {
     const known = person.entries.map(entry => entry.id);
     const seen = random() < 0.35 ? person.heads() : [...new Set(Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(known)))];
-    const enrolled = person.devices();
+    const enrolled = [...person.devices(), ...person.awaiting()];
     const fresh = () => padded(`device-${seed}-${Math.floor(random() * 16)}`);
     const by = random() < 0.1 && seed % 2 ? phrase : random() < 0.8 && enrolled.length ? pick(enrolled) : pick([...keys, stranger]);
     const roll = random();
-    if (roll < 0.05) await person.act(by, { type: "address", relay: `https://relay-${step}.example/` }, seen);
+    if (rules >= 2 && random() < 0.2) await person.accept(random() < 0.8 && person.awaiting().length ? pick(person.awaiting()) : by, seen);
+    else if (roll < 0.05) await person.act(by, { type: "address", relay: `https://relay-${step}.example/` }, seen);
     else if (roll < 0.1) await person.act(by, { type: "setting", key: pick(["name", "reserved.trusted"]), value: step % 4 ? step : null }, seen);
     else if (roll < 0.6) await person.enrol(by, random() < 0.7 ? fresh() : pick(keys), pick(["host", "host", "app", "browser"] as const), seen);
     else await person.remove(by, random() < 0.2 ? by : random() < 0.8 && enrolled.length ? pick(enrolled) : fresh(), random() < 0.5 ? { [pick(logs)]: [pick(known)] } : {}, seen);
@@ -357,14 +370,15 @@ async function randomPerson(seed: number, size: number): Promise<Person> {
   return person;
 }
 
-test("random logs of a person settle in one pass, whatever order they arrive in", { timeout: 300_000 }, async () => {
+for (const rules of KNOWN_USER_RULES) test(`random logs of a person under rules ${rules} settle in one pass, whatever order they arrive in`, { timeout: 300_000 }, async () => {
   let refusedSomewhere = 0;
   let overriddenSomewhere = 0;
   let removedSomewhere = 0;
+  let awaitingSomewhere = 0;
   const seeds = Number(process.env.USER_LOG_SEEDS ?? 300);
   const longest = Number(process.env.USER_LOG_SIZE ?? 60);
   for (let seed = 1; seed <= seeds; seed++) {
-    const person = await randomPerson(seed, 20 + (seed % longest));
+    const person = await randomPerson(seed, 20 + (seed % longest), rules);
     const judged = judgeUser(person.log, person.entries);
     const { state } = judged;
     assert.equal(judged.revisions, 0, `seed ${seed}: a verdict changed once every operation was judged`);
@@ -380,12 +394,21 @@ test("random logs of a person settle in one pass, whatever order they arrive in"
     assert.ok(state.refused.every(refusal => refusal.reason !== "unsettled"), `seed ${seed}`);
     const full = state.devices.filter(device => device.kind !== "browser").length;
     assert.ok(state.devices.slice(0, full).every(device => device.kind !== "browser"), `seed ${seed}: full devices come before browsers`);
+    if (rules >= 2) {
+      const waiting = (state.awaiting ?? []).map(device => device.key);
+      assert.ok(state.devices.every(device => device.signed), `seed ${seed}: under rules 2 a device is listed only once it signed there`);
+      assert.ok(waiting.every(key => !keys.includes(key) && !(key in state.removed)), `seed ${seed}: a key awaits, is a device or was removed`);
+      const counted = judged.counted;
+      assert.ok(Object.keys(state.removed).every(key => person.entries.some(entry => entry.operation.device === key && counted.has(entry.id))), `seed ${seed}: a key removed is listed as removed only where it had signed`);
+      if (waiting.length) awaitingSomewhere++;
+    } else assert.equal(state.awaiting, undefined);
     if (state.refused.length) refusedSomewhere++;
     if (state.refused.some(refusal => refusal.reason === "overridden")) overriddenSomewhere++;
     if (Object.keys(state.removed).length) removedSomewhere++;
   }
   assert.ok(refusedSomewhere > seeds * 0.9 && overriddenSomewhere > seeds * 0.3 && removedSomewhere > seeds * 0.5,
     `of ${seeds} random logs, ${refusedSomewhere} refuse something, ${overriddenSomewhere} override something and ${removedSomewhere} remove a device`);
+  if (rules >= 2) assert.ok(awaitingSomewhere > seeds * 0.3, `of ${seeds} random logs, ${awaitingSomewhere} have a key awaiting`);
 });
 
 test("a log says which of its devices have signed in it, and what a key signed in one log can't be carried into another, so a key listed by two people is the one's where it signed", async () => {
@@ -451,4 +474,210 @@ test("a person's operations name no actor, and their actions are parsed strictly
   ];
   for (const value of invalid) assert.throws(() => parseOperation(value, userLog), /Invalid (person )?operation/, JSON.stringify(value)?.slice(0, 140));
   assert.deepEqual(parseOperation({ ...valid, action: { type: "enrol", device: second.publicKey, kind: "host", name: "Server", until } }, userLog).action, { type: "enrol", device: second.publicKey, kind: "host", name: "Server", until });
+});
+
+test("a founding of rules this Pikibun doesn't know is kept as it was signed, and its log is reported as following them", async () => {
+  const later = { device: laptop, seen: [], at: "2026-12-30T00:00:00.000Z", action: { type: "found", kind: "user", rules: 3, nonce, witness: { kind: "later", keys: [desktop] } } };
+  const parsed = parseOperation(later, userLog);
+  assert.deepEqual(parsed.action, later.action, "fields of a later version are kept, so its ID is the one its signer computed");
+  const person = await Person.from(parsed.action as UserFounding, laptop);
+  assert.throws(() => person.state(), (error: unknown) => error instanceof UnknownRules && error.rules === 3 && error.kind === "person");
+  for (const action of [{ ...later.action, kind: "workspace" }, { ...later.action, rules: 0 }, { ...later.action, rules: "3" }]) {
+    assert.throws(() => parseOperation({ ...later, action }, userLog), /Invalid person operation/);
+  }
+});
+
+test("under rules 2 a listed key is one of the person's devices only once it has signed there: its countersignature (#716)", async () => {
+  const fay = await Person.found({ rules: 2 });
+  assert.deepEqual([fay.devices(), fay.awaiting(), fay.state().rules], [[laptop], [], 2], "the founding is its signer's");
+  const listed = await fay.enrol(laptop, desktop);
+  assert.deepEqual([fay.devices(), fay.awaiting()], [[laptop], [desktop]]);
+  assert.equal(vouchFor(fay.state(), desktop, padded("team")), "unknown", "an enrolment the key never countersigned vouches for nothing");
+  assert.equal(fay.reason(await fay.accept(stranger)), "unauthorised", "a key nobody listed accepts nothing");
+  assert.equal(fay.reason(await fay.accept(desktop, [fay.log])), "unauthorised", "nor does a key whose acceptance doesn't have its listing in its past");
+  assert.deepEqual(fay.awaiting(), [desktop]);
+  await fay.accept(desktop, [listed]);
+  assert.deepEqual([fay.devices(), fay.awaiting()], [[laptop, desktop], []]);
+  assert.equal(fay.state().devices[1]!.signed, true);
+  assert.equal(vouchFor(fay.state(), desktop, padded("team")), "device");
+
+  await fay.enrol(laptop, phone, "app");
+  await fay.act(phone, { type: "setting", key: "name", value: "Fay" });
+  assert.deepEqual(fay.devices(), [laptop, desktop, phone], "any operation of its own that counts is its acceptance");
+  await fay.enrol(phone, browser, "browser");
+  assert.deepEqual(fay.awaiting(), [browser]);
+  await fay.accept(browser);
+  assert.equal(vouchFor(fay.state(), browser, padded("team")), "browser", "a browser accepts too, and is a browser");
+
+  await fay.enrol(desktop, tablet);
+  await fay.remove(laptop, tablet, { [padded("team")]: [padded("kept")] });
+  assert.deepEqual([fay.awaiting(), fay.state().removed[tablet], vouchFor(fay.state(), tablet, padded("team"))], [[], undefined, "unknown"],
+    "a key removed before it countersigned is nobody's, even in what its removal kept");
+  await fay.enrol(desktop, kiosk);
+  await fay.accept(kiosk);
+  await fay.remove(laptop, kiosk, { [padded("team")]: [padded("kept")] });
+  assert.deepEqual(vouchFor(fay.state(), kiosk, padded("team")), { kept: [padded("kept")] }, "one removed after it did is removed as today");
+  assert.deepEqual(resolveUser(fay.log, shuffle(fay.entries)), fay.state());
+
+  const late = await Person.found({ rules: 2 });
+  const enrolled = await late.enrol(laptop, desktop);
+  const start = late.heads();
+  const unseen = await late.accept(desktop, [enrolled]);
+  await late.remove(laptop, desktop, {}, start);
+  assert.deepEqual([late.reason(unseen), late.awaiting(), late.devices()], ["overridden", [], [laptop]], "an acceptance its key's removal hadn't seen is dropped with it");
+
+  const ada = await Person.found({ rules: 2 }, kiosk);
+  await ada.enrol(kiosk, laptop);
+  assert.deepEqual([ada.devices(), ada.awaiting()], [[kiosk], [laptop]], "another person who lists someone's key lists it as awaiting, for good");
+  const listing = (person: string, state: UserLogState) => state.devices.some(device => device.key === laptop) ? [{ person, signed: true }] : [];
+  assert.equal(deviceHolder([...listing(fay.log, fay.state()), ...listing(ada.log, ada.state())]), fay.log, "so the key is its own person's alone");
+
+  const old = await Person.found();
+  assert.deepEqual([old.reason(await old.accept(laptop)), old.reason(await old.act(laptop, { type: "succeed", successor: padded("next") }))], ["malformed", "malformed"],
+    "under rules 1 neither operation exists: hosts older than rules 2 refuse them before checking a signature");
+  assert.equal(old.state().awaiting, undefined);
+});
+
+test("only the top of a person's log names its successor: its recovery key, or its first device where there is none", async () => {
+  const [next, rival] = [padded("next"), padded("rival")];
+  const fay = await Person.found({ recovery: phrase });
+  await fay.enrol(phrase, desktop);
+  await fay.act(laptop, { type: "setting", key: SUCCESSOR_SETTING, value: { log: rival } });
+  assert.equal(fay.state().successors, undefined, "under rules 1 a full device's reserved.successor is a setting like another, and names no successor");
+  assert.deepEqual(fay.state().settings[SUCCESSOR_SETTING], { log: rival });
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: { log: "short" } });
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: next });
+  assert.equal(fay.state().successors, undefined, "a value that names no log names none");
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: { log: next } });
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: null });
+  assert.deepEqual(fay.state().successors, [next], "the recovery key's names one, and null takes none back");
+  await fay.act(laptop, { type: "setting", key: SUCCESSOR_SETTING, value: { log: rival } });
+  assert.deepEqual(fay.state().successors, [next]);
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: { log: rival } });
+  assert.deepEqual(fay.state().successors, [next, rival].sort(), "two are both listed: what they mean is for whoever follows the person");
+  const plain = await Person.found();
+  await plain.enrol(laptop, desktop);
+  await plain.act(desktop, { type: "setting", key: SUCCESSOR_SETTING, value: { log: rival } });
+  await plain.act(laptop, { type: "setting", key: SUCCESSOR_SETTING, value: { log: next } });
+  assert.deepEqual(plain.state().successors, [next], "without a recovery key the first device is the top");
+
+  const newer = await Person.found({ rules: 2, recovery: phrase });
+  await newer.enrol(laptop, desktop);
+  await newer.accept(desktop);
+  await newer.enrol(laptop, browser, "browser");
+  await newer.accept(browser);
+  assert.equal(newer.reason(await newer.act(laptop, { type: "succeed", successor: rival })), "unauthorised", "under rules 2 a device below the top names none");
+  assert.equal(newer.reason(await newer.act(browser, { type: "succeed", successor: rival })), "browser");
+  assert.equal(newer.reason(await newer.act(stranger, { type: "succeed", successor: rival })), "unauthorised");
+  await newer.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: { log: rival } });
+  assert.equal(newer.state().successors, undefined, "and the setting names none under rules 2");
+  await newer.act(phrase, { type: "succeed", successor: next });
+  assert.deepEqual(newer.state().successors, [next]);
+  assert.deepEqual(resolveUser(newer.log, [...newer.entries].reverse()), newer.state());
+});
+
+test("a successor's founding carries the person's devices in their order, a new recovery key and their settings, and each device is in it once it accepts", async () => {
+  const [home, studio, pocket, page, other, renewed] = [1, 2, 3, 4, 5, 6].map(fill => base64url(new Uint8Array(32).fill(fill))) as [string, string, string, string, string, string];
+  const fay = await Person.found({ recovery: phrase, settings: { name: "Fay", "claim.github": { login: "fay" } } }, home);
+  await fay.enrol(home, studio);
+  await fay.enrol(home, pocket, "app");
+  await fay.enrol(home, page, "browser");
+  await fay.act(home, { type: "setting", key: deviceNameKey(studio), value: "Studio" });
+  await fay.act(home, { type: "setting", key: deviceNameKey(pocket), value: "Pocket" });
+  await fay.act(home, { type: "setting", key: deviceDescriptionKey(studio), value: { text: "The studio's host" } });
+  await fay.act(home, { type: "setting", key: deviceDescriptionKey(pocket), value: { text: "The pocket app" } });
+  await fay.act(home, { type: "setting", key: trustedHostKey(studio), value: true });
+  await fay.act(home, { type: "setting", key: trustedHostKey(pocket), value: true });
+  await fay.act(page, { type: "setting", key: trustedHostKey(studio), value: null });
+  await fay.act(page, { type: "setting", key: servedHostKey(other), value: true });
+  await fay.act(home, { type: "setting", key: servedHostKey(renewed), value: true });
+  await fay.act(home, { type: "setting", key: "reserved.trusted", value: [home] });
+  await fay.act(home, { type: "setting", key: SUCCESSOR_SETTING, value: { log: padded("abandoned") } });
+  const state = fay.state();
+  const options = { signer: home, recovery: renewed, nonce: "successor-test-nonce", devices: [page, studio, home] };
+
+  assert.throws(() => personSuccessor(state, { ...options, signer: page }), /hosts or apps/, "a browser hands nothing over");
+  assert.throws(() => personSuccessor(state, { ...options, signer: pocket }), /hosts or apps/, "the device handing over is carried over");
+  assert.throws(() => personSuccessor(state, { ...options, devices: [home, stranger] }), /person's devices/);
+  assert.throws(() => personSuccessor(state, { ...options, recovery: phrase }), /new recovery key/);
+  assert.throws(() => personSuccessor(state, { ...options, recovery: studio }), /new recovery key/);
+  const plain = await Person.found();
+  await plain.enrol(laptop, desktop);
+  assert.throws(() => personSuccessor(plain.state(), { signer: desktop, recovery: renewed, nonce, devices: [desktop] }), /first device/, "a log with no recovery key carries its first device");
+
+  const { founding, settings: rest } = personSuccessor(state, options);
+  assert.deepEqual(rest, {});
+  assert.deepEqual(founding, {
+    type: "found", kind: "user", rules: 2, nonce: options.nonce, recovery: renewed, predecessor: { log: fay.log, heads: state.heads },
+    devices: [{ key: home, kind: "host", name: "Laptop" }, { key: studio, kind: "host", name: "Studio" }, { key: page, kind: "browser", name: "A browser", until }],
+    settings: {
+      "claim.github": { login: "fay" }, [deviceDescriptionKey(studio)]: { text: "The studio's host" }, [deviceNameKey(studio)]: "Studio", name: "Fay", "reserved.trusted": [home],
+      [servedHostKey(renewed)]: true, [trustedHostKey(studio)]: true,
+    },
+  }, "in the old log's order; a device left out takes its name, description and trust with it, a browser's trust is no full device's, and the old successor isn't carried");
+  assert.deepEqual(parseOperation({ device: home, seen: [], at: "2026-12-30T00:00:00.000Z", action: founding }, userLog).action, founding);
+
+  const next = await Person.from(founding, home);
+  assert.deepEqual([next.devices(), next.awaiting(), next.state().recovery, next.state().predecessor], [[home], [studio, page], renewed, founding.predecessor]);
+  assert.deepEqual(next.state().settings, founding.settings);
+  assert.deepEqual(trustedHosts(next.state()), [], "a carried host is trusted once it is in the successor");
+  await next.act(studio, { type: "address", relay: "https://relay.example/" });
+  assert.deepEqual([next.devices(), trustedHosts(next.state())], [[home, studio], [studio]], "a host accepts by signing its address there");
+  await next.accept(page);
+  assert.deepEqual(next.devices(), [home, studio, page]);
+  assert.equal(next.reason(await next.remove(studio, home)), "unauthorised", "the carried devices keep their order");
+  assert.equal(next.reason(await next.remove(phrase, studio)), "unauthorised", "the old recovery key is nobody in the successor");
+  await next.remove(renewed, page);
+  assert.deepEqual(next.devices(), [home, studio], "the new one is its top");
+  assert.deepEqual(resolveUser(next.log, shuffle(next.entries)), next.state());
+
+  await fay.act(phrase, { type: "setting", key: SUCCESSOR_SETTING, value: { log: next.log } });
+  assert.throws(() => personSuccessor(fay.state(), options), /handed over already/);
+  const ruled = await Person.found({ rules: 2, recovery: phrase });
+  const again = personSuccessor(ruled.state(), { signer: laptop, recovery: renewed, nonce: options.nonce });
+  assert.deepEqual(again.founding.devices, [{ key: laptop, kind: "host", name: "Laptop" }], "a rules-2 log is handed over the same way, to start again shorter");
+  await next.enrol(home, pocket, "app");
+  await next.enrol(home, other, "browser");
+  assert.deepEqual([next.devices(), next.awaiting()], [[home, studio], [pocket, other]]);
+  const onward = personSuccessor(next.state(), { signer: home, recovery: phrase, nonce: options.nonce });
+  assert.deepEqual(onward.founding.devices?.map(device => device.key), [home, studio, pocket, other],
+    "a device still awaiting is carried again, after the full devices that accepted, and a browser after every full device");
+  assert.throws(() => personSuccessor(next.state(), { signer: pocket, recovery: phrase, nonce: options.nonce }), /hosts or apps/, "but hands nothing over");
+
+  const ordered = await Person.from({ ...founding, devices: [founding.devices![2]!, founding.devices![1]!, founding.devices![0]!] }, home);
+  await ordered.accept(page);
+  await ordered.accept(studio);
+  assert.deepEqual(ordered.devices(), [studio, home, page], "full devices rank in the order listed, and browsers below them all");
+  await assert.rejects(async () => (await Person.from({ ...founding, devices: [founding.devices![1]!] }, home)).state(), /lists the device that signs it/);
+  await assert.rejects(async () => (await Person.from({ ...founding, devices: [{ ...founding.devices![0]!, kind: "browser", until }] }, home)).state(), /as a host or an app/);
+});
+
+test("a founding of rules 2 is parsed strictly, with a predecessor, a recovery key and the devices it carries, or as rules 1's", () => {
+  const at = "2026-12-30T00:00:00.000Z";
+  const successor = {
+    type: "found", kind: "user", rules: 2, nonce, recovery: phrase, predecessor: { log: padded("old"), heads: [padded("head")] },
+    devices: [{ key: laptop, kind: "host", name: "Laptop" }, { key: browser, kind: "browser", name: "Page", until }],
+  };
+  const operation = (action: unknown) => ({ device: laptop, seen: [], at, action });
+  assert.deepEqual(parseOperation(operation(successor), userLog).action, successor);
+  const plain = { type: "found", kind: "user", rules: 2, nonce, device: { kind: "app", name: "Phone" } };
+  assert.deepEqual(parseOperation(operation(plain), userLog).action, plain);
+  const { recovery: _recovery, ...unrecoverable } = successor;
+  const { devices: _devices, ...empty } = successor;
+  const invalid: unknown[] = [
+    unrecoverable, empty, { ...successor, device: { kind: "host", name: "Laptop" } }, { ...successor, rules: 1 }, { ...plain, devices: successor.devices },
+    { ...plain, rules: 1, predecessor: successor.predecessor }, { ...successor, devices: [] }, { ...successor, devices: [successor.devices[0], successor.devices[0]] },
+    { ...successor, devices: [{ key: phrase, kind: "host", name: "Recovery" }] }, { ...successor, devices: [{ key: browser, kind: "browser", name: "Page" }] },
+    { ...successor, devices: [{ key: laptop, kind: "watch", name: "Watch" }] }, { ...successor, devices: [{ key: laptop, kind: "host", name: "Laptop", extra: 1 }] },
+    { ...successor, devices: Array.from({ length: 257 }, (_, index) => ({ key: padded(`device-${index}`), kind: "host", name: "Host" })) },
+    { ...successor, predecessor: { log: "short", heads: [padded("head")] } }, { ...successor, predecessor: { log: padded("old"), heads: [] } },
+    { ...successor, predecessor: { log: padded("old"), heads: [padded("b"), padded("a")] } }, { ...successor, predecessor: { log: padded("old") } },
+  ];
+  for (const action of invalid) assert.throws(() => parseOperation(operation(action), userLog), /Invalid person operation/, JSON.stringify(action).slice(0, 140));
+  const later = { log: padded("log"), device: laptop, seen: [padded("log")], at };
+  assert.deepEqual(parseOperation({ ...later, action: { type: "accept" } }, userLog).action, { type: "accept" });
+  assert.deepEqual(parseOperation({ ...later, action: { type: "succeed", successor: padded("next") } }, userLog).action, { type: "succeed", successor: padded("next") });
+  for (const action of [{ type: "accept", device: laptop }, { type: "succeed", successor: "short" }, { type: "succeed" }, { type: "succeed", successor: padded("next"), heads: [] }]) {
+    assert.throws(() => parseOperation({ ...later, action }, userLog), /Invalid person operation/, JSON.stringify(action));
+  }
 });

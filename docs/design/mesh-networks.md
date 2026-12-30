@@ -149,7 +149,10 @@ changes: a log's version can't, and a new kind of operation would need every wor
   member's host where it asks whose host is asking (lent accounts and servers, messages between sessions, the
   workspace's database). Taking the first listing, before #700, let a member who listed an owner's key be taken for
   its person; taking every listed key as nobody's, from #700 to #707, let any member, a viewer too, cut another's
-  host out of the workspace with one `enrol` in their own log.
+  host out of the workspace with one `enrol` in their own log. In a person's log of
+  [rules 2](mesh-log.md#rules-2-of-a-persons-log) a listed key is a device only once it has signed there (#716), so
+  such a log lists under `devices` only keys that agreed to be in it, and the tie arises only between rules-1 logs,
+  or a rules-1 log and the key's own.
 - **What a key signed in one log can't be carried into another.** An operation names its log (`log`), which its
   signature covers and its ID hashes, and a log's graph takes no operation that names another
   (`buildLogGraph`); a founding operation is its own log. So a host's `address` in its person's log shows nothing
@@ -248,10 +251,11 @@ someone's device that their own devices didn't approve would hand over the ident
   while two logs claim it and it has signed in neither. A host signs its founding or its address soon after it is
   enrolled, so this is mostly an app, a browser, or a host with no address yet. The refusal names both members and
   where the key has signed, so the owner or admin removes the right one, and removing that member releases the key
-  at once, since a removed member's listing counts for nothing. Having the enrolled device countersign its
-  enrolment, in a later rules version of a person's log, would close it for logs founded then (#716), and for
-  people who move to that version by a successor of their log
-  ([proposed](mesh-person-successor.md#rules-2-of-a-persons-log), #757).
+  at once, since a removed member's listing counts for nothing. [Rules 2](mesh-log.md#rules-2-of-a-persons-log) of
+  a person's log close it: the enrolled device countersigns its listing (#716). That covers people founded with rules
+  2, which is a later release's step, and people who move to rules 2 by
+  [handing their log over](mesh-log.md#handing-a-persons-log-over) (#757), once hosts follow a person's successor
+  and the hand-over is offered (its parts 2 and 3).
 
 ## Not built
 
