@@ -9,7 +9,8 @@ name: Mesh in Native Shell
 # - Pull requests that change what it builds (the module, its locks, the terminal's host, the manifest, the proof app,
 #   the scripts that link it, this CI) or the logs' rules the proof checks Native Shell's engine against Node.js on,
 #   once they are ready for review (a draft's pushes would each start Rust builds; run it by hand on a draft's branch):
-#   the macOS jobs alone (`pr: true` below), which tell whether the module builds, links and reaches a host.
+#   the macOS entries alone (`pr: true` below), as one job, which tell whether the module builds, links and reaches a
+#   host.
 # - The rest of the mesh's TypeScript (the host's side, the client, the shared protocol) changes in nearly every mesh
 #   pull request and builds nothing here: those run the whole matrix on main once merged, and every night, as do the
 #   changes above. A break that shows only with the module linked, or only on Windows, then shows on main or by the
@@ -85,6 +86,12 @@ jobs:
   #
   # Paused for now (`paused: true`): only the macOS (arm64) and Windows (x64) entries run; drop the flag to bring one
   # back.
+  #
+  # The macOS entries run as one job, their commands one after another, with one cache (mesh-native-macos): GitHub
+  # grants this repository one or two hosted macOS arm64 runners at a time, and of three jobs asking at once one or two
+  # went without for 15 minutes and failed the run with no test failed (#875). From a warm cache they took about 8, 3
+  # and 11 minutes, so one job holds one runner for about as long as the Windows ones take. Each entry's commands become
+  # its job's `steps`; a step after a failed one still runs, as the entries' jobs did, and the job fails if any did.
   plan:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
@@ -126,8 +133,16 @@ jobs:
                 "first": "pnpm test:mesh-native --package windows" }
             ]
         run: |
-          matrix=$(jq -c --arg event "$EVENT" '{ include: [ .[] | select((.paused // false) | not) | select($event != "pull_request" or (.pr // false)) ] }' <<< "$JOBS")
-          echo "$matrix" | jq -r '.include[].name'
+          matrix=$(jq -c --arg event "$EVENT" '
+            [ .[] | select((.paused // false) | not) | select($event != "pull_request" or (.pr // false))
+              | . + { steps: [.first, .second, .third | values] } | del(.first, .second, .third) ]
+            | map(select(.os != "macos-latest")) + (map(select(.os == "macos-latest")) | if length == 0 then [] else [{
+                name: ("macOS (" + (map(.name | sub(" \\(macOS\\)$"; "")) | join(", ")) + ")"),
+                cache: "macos", os: "macos-latest", timeout: 180, lenient: all(.lenient // false),
+                rust: ([.[].rust // empty] | join(" ")), steps: (map(.steps) | add) }] end)
+            | { include: . }' <<< "$JOBS")
+          jq -r '.include[] | "\(.name): \(.steps | join("; "))"' <<< "$matrix"
+          [ "$(jq '[.include[].steps | length] | max // 0' <<< "$matrix")" -le 8 ] || { echo "::error::A job has more than the 8 steps mesh runs."; exit 1; }
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   # Every job builds Native Shell's runners and hosts with the module, from source: about 700 crates when nothing is
@@ -144,7 +159,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.lenient == true }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.timeout || 120 }}
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -170,7 +185,8 @@ jobs:
         with:
           path: .cache/nsh
           key: nsh-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/nsh.mjs') }}
-      - uses: ./.github/actions/cargo
+      - id: cargo
+        uses: ./.github/actions/cargo
         with:
           cache: mesh-native-${{ matrix.cache }}
           lockfiles: ${{ hashFiles('apps/nsh/ext/pikibun-mesh/Cargo.toml', 'apps/nsh-mesh/locks/**', 'apps/nsh/locks/**', 'apps/nsh/tui/Cargo.lock', 'scripts/nsh.mjs') }}
@@ -178,14 +194,29 @@ jobs:
           r2-bucket: ${{ vars.R2_BUCKET }}
           r2-access-key-id: ${{ secrets.R2_WRITE_ACCESS_KEY_ID || secrets.R2_READ_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_WRITE_SECRET_ACCESS_KEY || secrets.R2_READ_SECRET_ACCESS_KEY }}
-      - name: ${{ matrix.first }}
-        run: ${{ matrix.first }}
-      - name: ${{ matrix.second || 'Nothing more' }}
-        if: matrix.second
-        run: ${{ matrix.second }}
-      - name: ${{ matrix.third || 'Nothing more' }}
-        if: matrix.third
-        run: ${{ matrix.third }}
+      - name: ${{ matrix.steps[0] }}
+        run: ${{ matrix.steps[0] }}
+      - name: ${{ matrix.steps[1] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[1] }}
+        run: ${{ matrix.steps[1] }}
+      - name: ${{ matrix.steps[2] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[2] }}
+        run: ${{ matrix.steps[2] }}
+      - name: ${{ matrix.steps[3] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[3] }}
+        run: ${{ matrix.steps[3] }}
+      - name: ${{ matrix.steps[4] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[4] }}
+        run: ${{ matrix.steps[4] }}
+      - name: ${{ matrix.steps[5] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[5] }}
+        run: ${{ matrix.steps[5] }}
+      - name: ${{ matrix.steps[6] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[6] }}
+        run: ${{ matrix.steps[6] }}
+      - name: ${{ matrix.steps[7] || 'Nothing more' }}
+        if: ${{ !cancelled() && steps.cargo.outcome == 'success' && matrix.steps[7] }}
+        run: ${{ matrix.steps[7] }}
       - uses: ./.github/actions/cargo/save
         with:
           r2-endpoint: ${{ vars.R2_ENDPOINT }}
@@ -202,3 +233,46 @@ jobs:
           find apps/nsh/target -maxdepth 2 -type f -name 'nsh-app-*' ! -name '*.d' -exec ls -l {} + 2>/dev/null || true
           # huacnlee/cargo's builds: the crates.io ones the job's cache keeps (shared-deps), and the workspaces' own.
           du -sh ~/.cargo/targets/* 2>/dev/null || true
+
+  # What a red run means. A job that gets no hosted runner in 15 minutes is cancelled with no steps ("The job was not
+  # acquired by Runner of type hosted"), and the run fails as it does when a test fails; this tells the two apart in
+  # the run's summary, so a morning's red run whose tests all passed doesn't read like a break (#875). It only reports:
+  # it neither fails nor passes the run, and re-runs nothing ("Re-run failed jobs" does).
+  report:
+    needs: [plan, mesh]
+    if: ${{ always() && needs.plan.result == 'success' && needs.mesh.result != 'success' && needs.mesh.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+    steps:
+      - name: Did a test fail, or did a job get no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name != "plan" and .name != "report" and .status == "completed")
+              | select(.conclusion != "success" and .conclusion != "skipped")
+              | {name, conclusion, started: ((.steps | length) > 0 and (.runner_name // "") != "")}]')
+          unstarted=$(jq -r 'map(select(.started | not) | .name) | join(", ")' <<<"$jobs")
+          failed=$(jq -r 'map(select(.started) | "\(.name) (\(.conclusion))") | join(", ")' <<<"$jobs")
+          {
+            if [ -z "$failed" ] && [ -n "$unstarted" ]; then
+              echo "### No test failed: a job never got a runner"
+              echo
+              echo "$unstarted never started: GitHub gave it no hosted runner in time, so it ran no step. Every job that started passed. \"Re-run failed jobs\" runs it again."
+            elif [ -n "$failed" ]; then
+              echo "### A job failed"
+              echo
+              echo "Failed: $failed."
+              if [ -n "$unstarted" ]; then echo; echo "Never got a runner, so ran nothing: $unstarted."; fi
+            else
+              echo "### No job failed that this could find"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+          if [ -z "$failed" ] && [ -n "$unstarted" ]; then echo "::warning::No test failed: $unstarted never got a runner."; fi

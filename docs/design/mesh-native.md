@@ -193,10 +193,15 @@ and the proof's little client waits for a relay of its own and names itself by t
 and to the host that is to dial it. `--package <target>` packages the app for a target instead, to see that it builds and how large
 it is. `--update-locks` takes the lock files a build wrote as the pinned ones.
 
-`.github/workflows/mesh-native.yml` runs these as eleven jobs (five of them paused). Pull requests that change what
+`.github/workflows/mesh-native.yml` runs these as eleven entries (five of them paused), each a job but the macOS
+ones, which run one after another in a single job with one cache: GitHub grants the repository one or two hosted
+macOS arm64 runners at a time, and of three macOS jobs asking at once one or two often went without for 15 minutes
+and were cancelled with no steps, which failed 16 of 22 runs on main in a week with no test failed (#875). A `report`
+job then says in the run's summary whether a test failed or a job only never got a runner. Pull requests that change what
 it builds (the module, its locks, the terminal's host, the manifest, the proof app, the scripts that link it, the
-workflow and its Cargo action) or the logs' rules the proof checks the engine against run its macOS jobs, once they
-are ready for review (on a draft, by hand). The rest of the mesh's TypeScript in `packages/shared`,
+workflow and its Cargo action) or the logs' rules the proof checks the engine against run its macOS entries, once they
+are ready for review (on a draft, by hand). The macOS job is GitHub's, not our own Mac's
+([CI's own Mac](security-rationale.md#cis-own-mac)): it runs on main with the `rust-cache-write` environment's keys. The rest of the mesh's TypeScript in `packages/shared`,
 `packages/client` and `apps/runner`, which nearly every mesh pull request changes and which builds nothing there, runs
 the whole matrix on main once merged, as the changes above do, every night at 02:17 UTC, which also keeps the caches
 warm, and by hand. A break that only the linked module or only Windows shows then shows on main or the next morning. It is a workflow of its own and not a job of
@@ -232,8 +237,17 @@ is thrown away after its job), and the save stores the job's key again whenever 
 `shared-deps` all the same, telling them by the inodes of their `.rlib` and `.rmeta` files against the list taken
 after the restore, and lists them in the log and, after an exact restore, the job's summary. Without the collection,
 a cache restored from an older one keeps that one's builds of crates since updated, so the key names its month
-(`cargo-v3-…-YYYYMM-…`; v3 since pull requests stopped saving) and each job's first run of a month builds from nothing; and a cache that grew past 4 GB
-compressed (`CARGO_CACHE_MAX_BYTES`), which would be one that something rebuilds every run, isn't saved.
+(`cargo-v3-…-YYYYMM-…`; v3 since pull requests stopped saving) and each job's first run of a month builds from nothing.
+A cache isn't saved past 4 GB compressed (`CARGO_CACHE_MAX_BYTES`), and within a month that is where a job ends up,
+not an anomaly: the archive keeps every build it ever restored, so it grows under an unchanged key too, and an upgrade
+of Native Shell adds a whole generation of crates beside the old one (after 0.10.1 on December 21st, four of the six
+jobs were over it on every run, restoring the last archive that fit and rebuilding 30 to 60 minutes, #874). So the
+save measures the job's builds on disk first and, in proportion to the archive it restored, skips packing one that
+would clearly pass the limit; and when one would, it starts a new generation instead of dropping the archive every run:
+it writes an empty object, `cargo/<prefix>fresh`, and a restore takes no archive of the job written before it, so the
+next run on main builds from nothing once and saves a small archive that later runs restore. A job that built from
+nothing and is still over the limit starts none, since that wouldn't help: the limit or the job has to change. Either
+way the job's summary says the cache wasn't saved.
 Two things follow from that Cargo. Its version is its own, not the Rust's, so `scripts/nsh.mjs` and
 `scripts/mesh-native.ts` check the pinned Rust by `rustc --version`, the rustup proxy that `RUSTUP_TOOLCHAIN` still
 picks. And it keeps builds in its own directories whatever `CARGO_TARGET_DIR` says, so `packages/tui/scripts/host.mjs`

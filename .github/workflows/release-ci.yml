@@ -5,7 +5,12 @@ name: Release CI
 # one is still running, as when the tag follows its merge at once, waits for it. Only when none passed (there is none,
 # as for a commit in the middle of a rebase merge, which CI runs only on the last of; or it failed, was cancelled or
 # outlasted the wait) does it run CI here, as every release did before. A pull request's or a merge queue's run doesn't
-# count: it checks a merge, another commit. The caller grants actions: read, to list the runs.
+# count: it checks a merge, another commit. Nor does a run any of whose jobs ran on a runner that isn't GitHub's (our
+# own Mac takes main's pushes' macOS part, ci.yml), in any attempt: that machine isn't reset between jobs, so its
+# result isn't one a release takes, and CI runs here instead, on GitHub's runners alone, since a run a release calls
+# never asks for the Mac (docs/design/security-rationale.md, "CI's own Mac"). A job is GitHub's when the API names its
+# runner group "GitHub Actions"; a job whose runner can't be told, or a run whose jobs can't be listed, counts as not.
+# The caller grants actions: read, to list the runs and their jobs.
 on:
   workflow_call:
 permissions:
@@ -29,7 +34,19 @@ jobs:
           deadline=$((SECONDS + 75 * 60))
           while :; do
             runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" \
-              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {status, conclusion, url: .html_url}]')
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {id, status, conclusion, url: .html_url}]')
+            ours="[]"
+            for id in $(jq -r '.[].id' <<<"$runs"); do
+              if ! where=$(gh api "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" \
+                --jq '[.jobs[] | select((.runner_name // "") != "" and .runner_group_name != "GitHub Actions") | "\(.name) on \(.runner_name)"] | join(", ")'); then
+                where="jobs that couldn't be listed"
+              fi
+              if [ -n "$where" ]; then
+                echo "$(jq -r --argjson id "$id" 'map(select(.id == $id)) | first | .url' <<<"$runs") doesn't count: it ran $where, not on GitHub's runners."
+                ours=$(jq -c --argjson id "$id" '. + [$id]' <<<"$ours")
+              fi
+            done
+            runs=$(jq -c --argjson ours "$ours" 'map(select(.id as $id | $ours | index($id) | not))' <<<"$runs")
             passed=$(jq -r 'map(select(.conclusion == "success")) | first | .url // empty' <<<"$runs")
             if [ -n "$passed" ]; then
               echo "CI passed on $SHA: $passed. It isn't run again."
@@ -38,7 +55,7 @@ jobs:
             fi
             if [ "$(jq 'map(select(.status != "completed")) | length' <<<"$runs")" = 0 ]; then
               if [ "$(jq length <<<"$runs")" = 0 ]; then
-                echo "No CI run on $SHA: CI runs here."
+                echo "No CI run on $SHA that counts: CI runs here."
               else
                 echo "CI didn't pass on $SHA ($(jq -r 'map(.conclusion) | join(", ")' <<<"$runs")): CI runs here."
               fi
