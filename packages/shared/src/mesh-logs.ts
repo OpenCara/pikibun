@@ -54,6 +54,7 @@ const ATTENDED_LOGS = 1024;
 const KEPT_RETRY_MS = 200;
 const INTRODUCE_MS = 20_000;
 const INTRODUCE_RETRY_MS = 500;
+const ACCEPTED_WAIT_MS = 5_000;
 const EXPIRY_STAGGER_MS = 3600 * 1000;
 const ANSWER_BUDGET = Math.floor(meshLimits.answerBytes * 0.8);
 const NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
@@ -295,19 +296,34 @@ export class MeshLogs {
     return { person, state, log: state.log };
   }
 
+  async #peopleLogs(workspace: string): Promise<string[]> {
+    const logs: string[] = [];
+    for (const person of await this.people(workspace)) logs.push(...await this.#chainLogs(person));
+    return [...new Set(logs)];
+  }
+
   async #chainLogs(person: string): Promise<string[]> {
     const chain = await this.store.chain(person).catch(() => undefined);
     return chain ? [...chain.logs, ...chain.missing ?? [], ...chain.contested ?? [], ...chain.unknown ?? []] : [person];
   }
 
-  async #accept(person: string, address?: MeshAddress): Promise<boolean> {
+  async #accept(person: string, address?: MeshAddress): Promise<{ log: string; id: string } | undefined> {
     const state = await this.store.user(person);
-    if (!state?.awaiting?.some(device => device.key === this.device)) return false;
+    if (!state?.awaiting?.some(device => device.key === this.device)) return undefined;
     const at = address ?? this.endpoint?.address();
     const reached = this.options.kind === "host" && at ? this.#reached(at) : {};
-    await this.#signed(() => this.store.sign(this.signer, "user", { log: state.log }, Object.keys(reached).length ? { type: "address", ...reached } : { type: "accept" }));
+    const entry = await this.#signed(() => this.store.sign(this.signer, "user", { log: state.log }, Object.keys(reached).length ? { type: "address", ...reached } : { type: "accept" }));
     void this.announce([...new Set([person, state.log])]);
-    return true;
+    return { log: state.log, id: entry.id };
+  }
+
+  async #heldBy(at: MeshAddress, log: string, id: string): Promise<boolean> {
+    const deadline = Date.now() + ACCEPTED_WAIT_MS;
+    for (;;) {
+      if (await this.#holds(at, log, id)) return true;
+      if (this.#closed || Date.now() >= deadline) return false;
+      await new Promise(resolve => { setTimeout(resolve, INTRODUCE_RETRY_MS); });
+    }
   }
 
   #reached(address: MeshAddress): { relay?: string; direct?: string[] } {
@@ -487,7 +503,7 @@ export class MeshLogs {
   }
 
   async #pullPeople(from: MeshAddress, logs: readonly string[]): Promise<void> {
-    for (const log of logs) if (await this.store.kind(log) === "workspace") await this.pull(from, await this.people(log)).catch(() => 0);
+    for (const log of logs) if (await this.store.kind(log) === "workspace") await this.pull(from, await this.#peopleLogs(log)).catch(() => 0);
   }
 
   async #offer(offer: Offer): Promise<string> {
@@ -846,20 +862,17 @@ export class MeshLogs {
         added += got;
         if (got) pulled.changed.add(log);
         if (depth === 0 && (await this.store.summary(log))?.digest !== theirs.digest) pulled.differing.add(log);
+        if (theirs.kind === "user") added += await this.#follow(from, log, depth, pulled);
       }
     }
-    const followed = pulled.followed ??= new Set();
-    const next: string[] = [];
-    for (const log of logs) {
-      if (this.#closed || await this.store.kind(log) !== "user") continue;
-      for (const successor of (await this.store.chain(log).catch(() => undefined))?.missing ?? []) {
-        if (followed.has(successor)) continue;
-        followed.add(successor);
-        next.push(successor);
-      }
-    }
-    if (next.length) added += await this.#pull(from, next, depth + 1, pulled);
     return added;
+  }
+
+  async #follow(from: MeshAddress, log: string, depth: number, pulled: Pulled): Promise<number> {
+    const followed = pulled.followed ??= new Set();
+    const next = ((await this.store.chain(log).catch(() => undefined))?.missing ?? []).filter(successor => !followed.has(successor));
+    for (const successor of next) followed.add(successor);
+    return next.length && !this.#closed ? this.#pull(from, next, depth + 1, pulled) : 0;
   }
 
   async #pullLog(from: MeshAddress, log: string, theirs: LogSummary, depth: number, pulled: Pulled): Promise<number> {
@@ -971,13 +984,19 @@ export class MeshLogs {
       if (own) for (const log of pulled.missing) if (await this.store.kind(log)) offered.add(log);
       if (offered.size) await this.#tell([address], [...offered]);
     };
-    for (const address of shuffled(await this.peers([person])).slice(0, SYNC_PEERS)) {
+    const own = async (address: MeshAddress) => {
       const theirs = await this.#reach().ask(address, { type: "kept" }, "kept", { timeoutMs: ANNOUNCE_TIMEOUT }).then(answer => answer.logs, () => []);
       await from(address, [...await this.#chainLogs(person), ...new Set([...workspaces, ...theirs])], true);
-      for (const workspace of theirs) added += await this.pull(address, await this.people(workspace)).catch(() => 0);
+      for (const workspace of theirs) added += await this.pull(address, await this.#peopleLogs(workspace)).catch(() => 0);
+    };
+    const mine = shuffled(await this.peers([person])).slice(0, SYNC_PEERS);
+    for (const address of mine) await own(address);
+    const accepted = await this.#accept(person).catch(error => { this.#report(`Accepting this ${this.#self}'s listing in its person's current log failed`, error); return undefined; });
+    if (accepted) {
+      for (const address of shuffled(await this.peers([person])).slice(0, SYNC_PEERS)) if (await this.#heldBy(address, accepted.log, accepted.id)) await own(address);
     }
     for (const workspace of workspaces) {
-      for (const address of shuffled(await this.peers([workspace])).slice(0, SYNC_PEERS)) await from(address, [workspace, ...await this.people(workspace)], false);
+      for (const address of shuffled(await this.peers([workspace])).slice(0, SYNC_PEERS)) await from(address, [workspace, ...await this.#peopleLogs(workspace)], false);
     }
     await this.#fetchSuccessors();
     await this.confirm();
@@ -1012,7 +1031,7 @@ export class MeshLogs {
       await new Promise(resolve => { setTimeout(resolve, KEPT_RETRY_MS); });
     }
     let added = await this.pull(address, [...await this.#chainLogs(person), ...new Set([...workspaces, ...theirs])]);
-    for (const workspace of new Set([...workspaces, ...theirs])) added += await this.pull(address, await this.people(workspace)).catch(() => 0);
+    for (const workspace of new Set([...workspaces, ...theirs])) added += await this.pull(address, await this.#peopleLogs(workspace)).catch(() => 0);
     if (!await this.#own(address.device, false)) {
       for (const workspace of theirs) {
         const state = workspaces.includes(workspace) ? undefined : await this.store.workspace(workspace).catch(() => undefined);
@@ -1463,7 +1482,7 @@ export class MeshLogs {
     const answer = await this.#reach().ask(code.address, { type: "join", secret: code.secret, person, address: this.#reach().address() }, "joined", { timeoutMs: JOIN_TIMEOUT });
     if (answer.workspace !== code.workspace) throw new MeshError(502, "The other host added you to another workspace than the code names");
     await this.pull(code.address, [code.workspace]);
-    await this.pull(code.address, await this.people(code.workspace));
+    await this.pull(code.address, await this.#peopleLogs(code.workspace));
     const role = (await this.store.workspace(code.workspace))?.roles[person];
     if (!role) throw new MeshError(502, "The other host answered, but its log doesn't list you as a member");
     return { workspace: code.workspace, role };
@@ -1591,7 +1610,7 @@ export class MeshLogs {
       if (!kept) await this.store.forget(asked);
       return undefined;
     }
-    await this.pull(host, await this.people(asked));
+    await this.pull(host, await this.#peopleLogs(asked));
     return state.roles[person];
   }
 

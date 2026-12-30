@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { peerDevices, type RelayLogs } from "../apps/runner/src/mesh/relay-vouch.js";
 import { workspaceHostOf, workspaceKey, workspaceKeys } from "../packages/shared/src/mesh-holders.js";
-import type { LogStore } from "../packages/shared/src/mesh-log-store.js";
+import { LogStore, RefusedOperation } from "../packages/shared/src/mesh-log-store.js";
+import { newBrowserKey } from "../packages/shared/src/mesh-keys.js";
 import { MeshLogs } from "../packages/shared/src/mesh-logs.js";
 import { peerSettingKey } from "../packages/shared/src/mesh-peers.js";
-import { memoryStorage } from "../packages/shared/src/mesh-storage.js";
-import type { UserDevice, UserLogState } from "../packages/shared/src/user-log.js";
-import type { WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
+import { MemoryLogStorage, memoryStorage } from "../packages/shared/src/mesh-storage.js";
+import { personSuccessor, SUCCESSOR_SETTING, USER_RULES, type UserDevice, type UserLogState } from "../packages/shared/src/user-log.js";
+import { WORKSPACE_RULES, type WorkspaceLogState } from "../packages/shared/src/workspace-log.js";
 
 const id = (fill: string) => fill.repeat(43).slice(0, 43);
 const [fay, ada, gus, ws] = [id("f"), id("a"), id("g"), id("w")];
@@ -110,6 +111,51 @@ test("every place that asks whose a key is, and whether it is off, answers alike
     }, item.what);
     assert.deepEqual((await logs.deviceListings(ws, key)).map(entry => entry.person), listers.map(entry => entry.person).sort(), `${item.what}: only current members' listings`);
   }
+});
+
+test("every place that asks whose a key is follows a member who handed their log over: a carried device answers once it accepted in the successor", async () => {
+  const [laptop, desktop, recovery, renewed, adas] = await Promise.all([newBrowserKey(), newBrowserKey(), newBrowserKey(), newBrowserKey(), newBrowserKey()]);
+  const store = new LogStore(new MemoryLogStorage());
+  const founding = (name: string, more: object = {}) => ({ type: "found" as const, kind: "user" as const, rules: USER_RULES, nonce: `${name}-holders-test-nonce`, device: { kind: "host" as const, name }, ...more });
+  const fay = (await store.sign(laptop, "user", {}, founding("Laptop", { recovery: recovery.device }))).id;
+  await store.sign(laptop, "user", { log: fay }, { type: "enrol", device: desktop.device, kind: "host", name: "Desktop" });
+  const ada = (await store.sign(adas, "user", {}, founding("Ada"))).id;
+  const team = (await store.sign(adas, "workspace", { actor: ada }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce: "holders-test-workspace", name: "Team", founder: ada })).id;
+  await store.sign(adas, "workspace", { log: team, actor: ada }, { type: "role", member: fay, role: "member" });
+  await store.sign(desktop, "workspace", { log: team, actor: fay }, { type: "offer", name: "skill.notes", value: { before: true } });
+
+  const { founding: next } = personSuccessor((await store.userLog(fay))!, { signer: laptop.device, recovery: renewed.device, nonce: "holders-test-successor" });
+  const successor = (await store.sign(laptop, "user", {}, next)).id;
+  const kept = { [team]: await store.heads(team) };
+  for (const device of [laptop, desktop]) await store.sign(recovery, "user", { log: fay }, { type: "remove", device: device.device, kept });
+  await store.sign(recovery, "user", { log: fay }, { type: "setting", key: SUCCESSOR_SETTING, value: { log: successor } });
+
+  const user = (person: string) => store.user(person);
+  const logs = new MeshLogs(memoryStorage().keep, store, adas, undefined, { kind: "host", name: "Ada" });
+  const relay = { device: adas.device, me: async () => ({ person: ada, state: (await store.user(ada))!, log: ada }), store } as unknown as RelayLogs;
+  const answers = async (key: string) => {
+    const state = (await store.workspace(team))!;
+    return {
+      resolver: (await workspaceKey(state, user, key)).holder, walk: (await workspaceKeys(state, user)).get(key)?.holder, deviceOwner: await logs.deviceOwner(team, key),
+      hostOf: await workspaceHostOf(state, user, key),
+      reads: await logs.answer({ type: "kept" }, key).then(answer => answer.type === "kept" && answer.logs.includes(team), () => false),
+      relayVouch: (await peerDevices(relay)).has(key),
+    };
+  };
+  const holds = { resolver: fay, walk: fay, deviceOwner: fay, hostOf: fay, reads: true, relayVouch: true };
+  const nobody = { resolver: undefined, walk: undefined, deviceOwner: undefined, hostOf: undefined, reads: false, relayVouch: false };
+  assert.deepEqual((await store.chain(fay))?.current, successor);
+  assert.deepEqual((await store.userLog(fay))?.devices, [], "the old log lists nobody");
+  assert.deepEqual(await answers(laptop.device), holds, "the device that handed over is the person's, through the successor");
+  assert.deepEqual(await answers(desktop.device), nobody, "a carried device that hasn't accepted yet is nobody's");
+  assert.equal((await store.workspace(team))?.offers.length, 1, "and what it signed that the hand-over kept stands");
+  await assert.rejects(store.sign(desktop, "workspace", { log: team, actor: fay }, { type: "offer", name: "skill.later", value: { after: true } }),
+    (error: unknown) => error instanceof RefusedOperation && error.reason === "device", "while what it signs since counts for nothing");
+
+  await store.sign(desktop, "user", { log: successor }, { type: "accept" });
+  assert.deepEqual(await answers(desktop.device), holds, "once it accepted, it is the person's everywhere");
+  await store.sign(desktop, "workspace", { log: team, actor: fay }, { type: "offer", name: "skill.later", value: { after: true } });
+  assert.equal((await store.workspace(team))?.offers.length, 2);
 });
 
 test("a device only removed members list is still kept from the log where it was turned off as theirs", async () => {

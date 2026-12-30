@@ -215,7 +215,7 @@ async function randomTeam(seed: number, size: number) {
   const members = [await member("fay", 1 + (seed % 2)), await member("ada", 1 + ((seed >> 1) % 2)), await member("gus", 1)];
   const team = new UnsignedLog<WorkspaceAction>();
   const [fay, ada, gus] = members.map(item => item.person) as [string, string, string];
-  await team.add({ actor: fay, device: members[0]!.hosts[0] }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Team", founder: fay, roles: { [ada]: "owner", [gus]: "admin" } }, []);
+  await team.add({ actor: fay, device: members[0]!.hosts[0] }, { type: "found", kind: "workspace", rules: WORKSPACE_RULES, nonce, name: "Team", founder: fay, roles: { [ada]: "admin", [gus]: "collaborator" } }, []);
   const handing = new Map(members.filter(() => random() < 0.7).map(item => [item, Math.floor(size * (0.2 + random() * 0.6))]));
   for (let step = 0; step < size; step++) {
     for (const [item, at] of handing) {

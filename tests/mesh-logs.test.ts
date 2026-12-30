@@ -10,7 +10,8 @@ import { fileLogStore } from "../apps/runner/src/mesh/storage.js";
 import { meshMain } from "../apps/runner/src/mesh-cli.js";
 import { decodeMeshCode, encodeMeshCode, parseMeshRequest, parseMeshResponse } from "../packages/shared/src/mesh.js";
 import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
-import { normalRecoveryCode, recoverySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { keySigner, newRecoveryCode, normalRecoveryCode, randomToken, recoverySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { personSuccessor, SUCCESSOR_SETTING } from "../packages/shared/src/user-log.js";
 import { signOperation } from "../packages/shared/src/mesh-log.js";
 import { parseWorkspaceExport } from "../packages/shared/src/workspace-export.js";
 import { workspaceLog, type WorkspaceAction } from "../packages/shared/src/workspace-log.js";
@@ -185,6 +186,71 @@ test("a first owner hands a workspace over to a successor log, which its members
   await assert.rejects(a.logs.handOver(ws, a.person, "owner"), refused(409));
   await assert.rejects(a.logs.follow(ws, ws), refused(400));
   await a.logs.follow(ws, handed.successor);
+});
+
+test("a person's log handed over is followed by the other members' hosts at once, and by a host of theirs that was offline once it syncs and accepts", bounded, async t => {
+  const [a, b, c] = await Promise.all([host(t, "Laptop"), host(t, "Desktop"), host(t, "Cy")]);
+  const started = Date.now();
+  await a.logs.set("name", "Fay");
+  await b.logs.enrolWith(decodeMeshCode(await a.logs.enrolCode()) as Extract<ReturnType<typeof decodeMeshCode>, { kind: "enrol" }>);
+  const ws = await a.logs.foundWorkspace("Team");
+  const invited = decodeMeshCode(await a.logs.inviteCode(ws, "member"));
+  assert.ok(invited?.kind === "join");
+  await c.logs.join(invited);
+  await b.logs.sync();
+  await b.logs.rename(ws, "Before");
+  await until(() => c.logs.workspaces(), found => found[0]?.name === "Before", "the desktop's change reaching the other member");
+  const person = a.person;
+  const desktop = b.directory;
+  await delay(Math.max(0, started + 3_500 - Date.now()));
+  await Promise.all([a.sync(), c.sync()]);
+  await b.close();
+
+  const code = (await a.logs.savedRecovery())!;
+  const recovery = await recoverySigner(code);
+  const signer = keySigner(a.device, await signingKey((await savedDeviceKey(a.directory))!.secret));
+  const renewed = newRecoveryCode();
+  const { founding } = personSuccessor((await a.logs.store.userLog(person))!, { signer: a.device, recovery: (await recoverySigner(renewed)).device, nonce: randomToken(18) });
+  const successor = (await a.logs.store.sign(signer, "user", {}, founding)).id;
+  const kept = { [ws]: await a.logs.store.heads(ws) };
+  for (const device of [a.device, b.device]) await a.logs.store.sign(recovery, "user", { log: person }, { type: "remove", device, kept });
+  await a.logs.store.sign(recovery, "user", { log: person }, { type: "setting", key: SUCCESSOR_SETTING, value: { log: successor } });
+  await a.logs.publish(a.address());
+  const mine = await a.logs.me();
+  assert.deepEqual([mine.person, mine.log, mine.state.devices.map(device => device.key), mine.state.awaiting?.map(device => device.key)], [person, successor, [a.device], [b.device]]);
+  assert.ok(mine.state.devices[0]?.address, "the host that handed over signed its address in the successor");
+  await a.logs.announce([ws, person, successor]);
+
+  const followed = await until(() => c.logs.store.chain(person), chain => chain?.current === successor, "the other member's host following the person to the successor");
+  assert.deepEqual(followed?.logs, [person, successor]);
+  assert.deepEqual((await c.logs.members(ws)).find(item => item.person === person)?.name, "Fay");
+  assert.equal(await c.logs.deviceOwner(ws, a.device), person);
+  assert.equal(await c.logs.deviceOwner(ws, b.device), undefined, "the offline desktop is nobody's until it accepts");
+  await a.logs.rename(ws, "Handed");
+  await until(() => c.logs.workspaces(), found => found[0]?.name === "Handed", "a change signed after the hand-over counting through the successor");
+
+  const back = await host(t, "Desktop", desktop);
+  assert.equal((await back.logs.me()).log, person, "until it syncs, the offline host judges its person by the old log as it had it");
+  await back.logs.sync();
+  const caught = await until(() => back.logs.me(), me => me.log === successor && me.state.devices.some(device => device.key === back.device), "the offline host following its person and accepting its listing");
+  assert.ok(caught.state.devices.find(device => device.key === back.device)?.address, "it accepted by signing its address in the successor");
+  assert.equal((await back.logs.workspaces())[0]?.name, "Handed", "and in the same sync, once its own hosts read it as theirs again, it fetched what was signed after the hand-over");
+  await until(() => a.logs.me(), me => me.state.devices.length === 2, "the acceptance reaching the host that handed over");
+  await c.logs.sync();
+  await until(() => c.logs.deviceOwner(ws, back.device), owner => owner === person, "the other member's host taking the desktop as the person's again");
+  assert.equal((await c.logs.workspaces())[0]?.name, "Handed");
+  await back.logs.rename(ws, "After");
+  await until(() => c.logs.workspaces(), found => found[0]?.name === "After", "the desktop's change after it accepted counting");
+
+  const [spare, rescued] = await Promise.all([host(t, "Spare"), host(t, "Rescued")]);
+  await spare.logs.enrolWith(decodeMeshCode(await a.logs.enrolCode()) as Extract<ReturnType<typeof decodeMeshCode>, { kind: "enrol" }>);
+  const enrolled = await spare.logs.me();
+  assert.deepEqual([enrolled.person, enrolled.log, enrolled.state.rules], [person, successor, 2]);
+  assert.ok(enrolled.state.devices.some(device => device.key === spare.device && device.signed), "a device enrolled by a code into a rules-2 log accepts its listing right after");
+  await assert.rejects(rescued.logs.recover(code, person, a.address()), refused(403), "the old recovery code makes nobody the person");
+  await rescued.logs.recover(renewed, person, a.address());
+  assert.ok((await rescued.logs.me()).state.devices.some(device => device.key === rescued.device), "and the new one enrols a device that accepts right after");
+  await until(() => a.logs.me(), me => [spare.device, rescued.device].every(key => me.state.devices.some(device => device.key === key)), "both reaching the host that handed over");
 });
 
 test("a store keeps only operations that count, whichever process wrote them", bounded, async t => {
