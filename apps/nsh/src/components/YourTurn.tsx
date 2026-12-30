@@ -16,7 +16,7 @@ import type { WorkspaceAgentList } from "../../../../packages/shared/src/workspa
 import type { AssignableWorkspaceRole } from "../../../../packages/shared/src/types";
 import { pullRequestStateLabels, seesEntryImages, segment, shortId, type WaitingOffer, type WaitingOfferKind, type YourTurn } from "../shared";
 import { palette, radius, text, weight } from "../theme";
-import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker, RowMenu, swipesRows } from "../ui";
+import { Button, Chip, confirm, DropdownMenu, Feedback, phoneWidth, Picker, RowMenu, rowPress, swipesRows } from "../ui";
 import { Composer } from "./Composer";
 import { pullRequestColor, pullRequestLabel, pullRequestTitle } from "./PullRequest";
 import type { SessionMenu } from "./SessionMenu";
@@ -95,6 +95,13 @@ const hasMore = (full: FullMessage, words: string): boolean => full.markdown.rep
 
 function Frame(props: { title: string; onOpen?: () => void; openID?: string; words?: string | null; full?: FullMessage | null; message?: JSX.Element; facts?: JSX.Element; place: string; since?: string; trailing?: JSX.Element; children?: JSX.Element }) {
   const opened = signal(false);
+  let selecting = false;
+  const expand = rowPress(() => {
+    selecting = false;
+    opened.set(true);
+  });
+  const collapse = rowPress(() => { if (!selecting) opened.set(false); });
+  const start = () => <If when={props.words}>{words => <Text style={{ numberOfLines: 3, fontSize: text.body, lineHeight: 22, maxWidth: 640, color: palette().text }}>{words()}</Text>}</If>;
   const full = () => (props.full && hasMore(props.full, props.words ?? "") ? props.full : null);
   const place = () => (
     <View style={{ flexShrink: 0, flexDirection: phoneWidth() ? "row" : "column", alignItems: phoneWidth() ? "center" : "flex-end", columnGap: 8, rowGap: 2, maxWidth: phoneWidth() ? "100%" : 200 }}>
@@ -104,16 +111,19 @@ function Frame(props: { title: string; onOpen?: () => void; openID?: string; wor
   );
   const said = () => (
     <View style={{ gap: 4 }}>
-      <If when={opened() && full() !== null}
-        else={<If when={props.words}>{words => <Text style={{ numberOfLines: 3, fontSize: text.body, lineHeight: 22, maxWidth: 640, color: palette().text }}>{words()}</Text>}</If>}>
-        <View testID={`turn-message-${props.full?.id}`}>{props.message}</View>
-      </If>
-      <If when={full()}>
-        {message => (
-          <View style={{ flexDirection: "row", marginLeft: -8 }}>
-            <Chip small testID={`turn-expand-${message().id}`} label={opened() ? "Show less" : "Show full message"} expanded={opened()} onPress={() => opened.update(open => !open)} />
+      <If when={full() !== null} else={start()}>
+        <If when={opened()}
+          else={
+            <BaseButton testID={`turn-expand-${props.full?.id}`} expanded={false} onPress={expand} style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: radius.small, cursor: "pointer" }}
+              hoverStyle={{ opacity: 0.75 }} activeStyle={{ opacity: 0.6 }}>
+              <If when={props.words} else={<Text style={{ fontSize: text.body, lineHeight: 22, color: palette().muted }}>Open message</Text>}>{start()}</If>
+            </BaseButton>
+          }>
+          <View testID={`turn-message-${props.full?.id}`} selectable accessibilityState={{ expanded: true }} accessibilityHint="Press to show less"
+            onSelectionChange={event => { selecting = event.text !== ""; }} onPress={collapse}>
+            {props.message}
           </View>
-        )}
+        </If>
       </If>
       {props.facts}
     </View>
@@ -161,10 +171,14 @@ function Answer(props: { draftId: string; name: string; placeholder: string; sen
   };
   return (
     <View style={{ gap: 8, paddingTop: 6 }}>
-      <SuggestedReplies replies={props.replies ?? []} testID={`${props.name}-suggested`} disabled={sending.busy()} onPick={reply => void deliver(reply)} />
-      <Composer testID={`${props.name}-input`} sendTestID={`${props.name}-send`} value={draft()} onChange={value => draft.set(value)} onSubmit={() => void submit()} busy={sending.busy()}
-        placeholder={props.placeholder} sendLabel="Send" sendText="Send" hint={props.hint ?? ""}
-        tools={<Button small variant="ghost" label="Put aside" testID={props.asideID} disabled={props.asideBusy || sending.busy()} onPress={props.onAside} />} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <Button small variant="ghost" label="Put aside" testID={props.asideID} disabled={props.asideBusy || sending.busy()} onPress={props.onAside} />
+        <SuggestedReplies replies={props.replies ?? []} testID={`${props.name}-suggested`} disabled={sending.busy()} onPick={reply => void deliver(reply)} />
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 280, minWidth: 0 }}>
+          <Composer inline testID={`${props.name}-input`} sendTestID={`${props.name}-send`} value={draft()} onChange={value => draft.set(value)} onSubmit={() => void submit()} busy={sending.busy()}
+            placeholder={props.placeholder} sendLabel="Send" sendText="Send" hint={props.hint ?? ""} />
+        </View>
+      </View>
       <Feedback error={sending.error()} />
     </View>
   );

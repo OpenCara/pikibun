@@ -22,6 +22,7 @@ export function Composer(props: {
   placeholder: string; sendLabel: string; hint: string; tools?: JSX.Element; minHeight?: number; testID?: string; sendTestID?: string;
   ready?: boolean;
   sendText?: string;
+  inline?: boolean;
   aside?: { label: string; testID?: string; onPress: () => void };
   attachments?: Attachments;
   onRecall?: () => void;
@@ -92,7 +93,7 @@ export function Composer(props: {
   const narrow = phoneWidth;
   const hint = () => (narrow() ? props.phoneHint ?? props.hint : props.hint);
   const hasTools = () => Boolean(props.tools || (props.attachments && !props.disabled));
-  const hintBelow = () => narrow() && hasTools();
+  const hintBelow = () => Boolean(props.inline) || (narrow() && hasTools());
   const inlineHint = () => (hintBelow() ? "" : hint());
   const tools = () => (
     <>
@@ -112,7 +113,7 @@ export function Composer(props: {
     }
   });
   return (
-    <View testID="composer" style={{ gap: narrow() ? 6 : 8, padding: narrow() ? 8 : 12, paddingLeft: narrow() ? 10 : 12, borderWidth: 1, borderRadius: radius.large,
+    <View testID="composer" style={{ gap: narrow() ? 6 : 8, padding: props.inline ? 6 : narrow() ? 8 : 12, paddingLeft: props.inline || narrow() ? 10 : 12, borderWidth: 1, borderRadius: radius.large,
       borderColor: dragging() ? palette().accent : focused() ? palette().borderStrong : palette().border, backgroundColor: palette().surface }}
       onFileDragEnter={event => dragging.set(accepting() || (writable() && (event.links?.length ?? 0) > 0))} onFileDragLeave={() => dragging.set(false)}
       onFileDrop={event => {
@@ -145,58 +146,60 @@ export function Composer(props: {
           </If>
         </View>
       </If>
-      <View style={{ maxHeight: MAX_TEXT_HEIGHT }}>
-        <Input ref={ref => { input = ref; }} testID={props.testID ?? "composer-input"} value={props.value} onChange={event => props.onChange(event.value)} multiline readonly={props.busy || props.disabled}
-          placeholder={props.placeholder} accessibilityLabel={props.placeholder}
-          submitBehavior={platform.desktop ? "submit" : "newline"} onSubmit={submit}
-          pasteMaxSize={props.attachments?.pasteLimit()}
-          onPaste={event => {
-            if (!accepting()) return;
-            if (event.uris.length) attachLocal(event.uris);
-            else if (event.files.length || event.tooLarge.length) props.attachments!.attachPasted(event.files, event.tooLarge);
-          }}
-          onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
-          style={{ fontSize: text.reading, lineHeight: 22, minHeight: props.minHeight ?? 24, maxHeight: MAX_TEXT_HEIGHT, paddingHorizontal: 4, paddingVertical: 0,
-            color: palette().text, placeholderColor: palette().muted }} />
-      </View>
-      <If when={props.attachments?.notice()}>{notice => <Small testID="composer-notice" tone="warning">{notice()}</Small>}</If>
-      <View testID="composer-controls" style={{ flexDirection: "row", flexWrap: narrow() ? "nowrap" : "wrap", alignItems: "center", rowGap: 4, columnGap: narrow() ? 4 : 8 }}>
-        <If when={hasTools()}>
-          <If when={narrow()}
-            else={
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, flexShrink: 1, ...(inlineHint() ? {} : { flexGrow: 1, flexBasis: 0, minWidth: 0 }) }}>
+      <View style={{ flexDirection: props.inline ? "row" : "column", alignItems: props.inline ? "center" : "stretch", gap: narrow() ? 6 : 8 }}>
+        <View style={{ maxHeight: MAX_TEXT_HEIGHT, ...(props.inline ? { flex: 1, minWidth: 0 } : {}) }}>
+          <Input ref={ref => { input = ref; }} testID={props.testID ?? "composer-input"} value={props.value} onChange={event => props.onChange(event.value)} multiline readonly={props.busy || props.disabled}
+            placeholder={props.placeholder} accessibilityLabel={props.placeholder}
+            submitBehavior={platform.desktop ? "submit" : "newline"} onSubmit={submit}
+            pasteMaxSize={props.attachments?.pasteLimit()}
+            onPaste={event => {
+              if (!accepting()) return;
+              if (event.uris.length) attachLocal(event.uris);
+              else if (event.files.length || event.tooLarge.length) props.attachments!.attachPasted(event.files, event.tooLarge);
+            }}
+            onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
+            style={{ fontSize: text.reading, lineHeight: 22, minHeight: props.minHeight ?? 24, maxHeight: MAX_TEXT_HEIGHT, paddingHorizontal: 4, paddingVertical: 0,
+              color: palette().text, placeholderColor: palette().muted }} />
+        </View>
+        <If when={props.attachments?.notice()}>{notice => <Small testID="composer-notice" tone="warning">{notice()}</Small>}</If>
+        <View testID="composer-controls" style={{ alignSelf: props.inline ? "flex-end" : "stretch", flexDirection: "row", flexWrap: narrow() ? "nowrap" : "wrap", alignItems: "center", rowGap: 4, columnGap: narrow() ? 4 : 8 }}>
+          <If when={hasTools()}>
+            <If when={narrow()}
+              else={
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, flexShrink: 1, ...(inlineHint() ? {} : { flexGrow: 1, flexBasis: 0, minWidth: 0 }) }}>
+                  {tools()}
+                </View>
+              }>
+              <Scroll testID="composer-tools" horizontal scrollbar={false} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}
+                contentStyle={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
                 {tools()}
-              </View>
-            }>
-            <Scroll testID="composer-tools" horizontal scrollbar={false} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}
-              contentStyle={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {tools()}
-            </Scroll>
-          </If>
-        </If>
-        <If when={inlineHint()}>
-          <Text testID="composer-hint" style={{ flexGrow: 1, flexShrink: 1, flexBasis: narrow() ? 0 : 160, minWidth: 0, fontSize: text.caption, color: palette().muted }}>{inlineHint()}</Text>
-        </If>
-        <View style={{ flexDirection: "row", gap: 4, marginLeft: "auto", alignSelf: "flex-end", flexShrink: 0 }}>
-          <If when={props.onStop}>
-            <BaseButton testID="composer-stop" accessibilityLabel={props.stopping ? "Stopping..." : "Stop"} disabled={props.stopping} onPress={() => props.onStop?.()}
-              style={{ width: control.small, height: control.small, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: palette().borderStrong }}
-              hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.8 }} disabledStyle={{ opacity: 0.5 }}>
-              <Icon name="stop" size={16} color={palette().text} />
-            </BaseButton>
-          </If>
-          <If when={props.aside}>
-            {aside => <Button small variant="ghost" label={aside().label} testID={aside().testID} disabled={props.disabled || props.busy} onPress={aside().onPress} />}
-          </If>
-          <BaseButton testID={props.sendTestID ?? "composer-send"} accessibilityLabel={props.busy ? "Sending..." : props.sendLabel} disabled={!canSend()} onPress={props.onSubmit}
-            style={{ flexDirection: "row", gap: 8, minWidth: control.small, height: control.small, borderRadius: radius.pill, paddingHorizontal: props.sendText ? 12 : 0,
-              alignItems: "center", justifyContent: "center", backgroundColor: palette().accent }}
-            hoverStyle={{ backgroundColor: palette().accentHover }} activeStyle={{ opacity: 0.8 }} disabledStyle={{ opacity: 0.5 }}>
-            <If when={props.sendText}>
-              {label => <Text style={{ fontSize: text.body, color: palette().onAccent }}>{props.busy ? `${label()}…` : label()}</Text>}
+              </Scroll>
             </If>
-            <Icon name="arrow-up" size={16} color={palette().onAccent} />
-          </BaseButton>
+          </If>
+          <If when={inlineHint()}>
+            <Text testID="composer-hint" style={{ flexGrow: 1, flexShrink: 1, flexBasis: narrow() ? 0 : 160, minWidth: 0, fontSize: text.caption, color: palette().muted }}>{inlineHint()}</Text>
+          </If>
+          <View style={{ flexDirection: "row", gap: 4, marginLeft: "auto", alignSelf: "flex-end", flexShrink: 0 }}>
+            <If when={props.onStop}>
+              <BaseButton testID="composer-stop" accessibilityLabel={props.stopping ? "Stopping..." : "Stop"} disabled={props.stopping} onPress={() => props.onStop?.()}
+                style={{ width: control.small, height: control.small, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: palette().borderStrong }}
+                hoverStyle={{ backgroundColor: palette().hover }} activeStyle={{ opacity: 0.8 }} disabledStyle={{ opacity: 0.5 }}>
+                <Icon name="stop" size={16} color={palette().text} />
+              </BaseButton>
+            </If>
+            <If when={props.aside}>
+              {aside => <Button small variant="ghost" label={aside().label} testID={aside().testID} disabled={props.disabled || props.busy} onPress={aside().onPress} />}
+            </If>
+            <BaseButton testID={props.sendTestID ?? "composer-send"} accessibilityLabel={props.busy ? "Sending..." : props.sendLabel} disabled={!canSend()} onPress={props.onSubmit}
+              style={{ flexDirection: "row", gap: 8, minWidth: control.small, height: control.small, borderRadius: radius.pill, paddingHorizontal: props.sendText ? 12 : 0,
+                alignItems: "center", justifyContent: "center", backgroundColor: palette().accent }}
+              hoverStyle={{ backgroundColor: palette().accentHover }} activeStyle={{ opacity: 0.8 }} disabledStyle={{ opacity: 0.5 }}>
+              <If when={props.sendText}>
+                {label => <Text style={{ fontSize: text.body, color: palette().onAccent }}>{props.busy ? `${label()}…` : label()}</Text>}
+              </If>
+              <Icon name="arrow-up" size={16} color={palette().onAccent} />
+            </BaseButton>
+          </View>
         </View>
       </View>
       <If when={hintBelow() ? hint() : ""}>
