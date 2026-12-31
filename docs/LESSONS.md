@@ -56,7 +56,7 @@ This file is maintained by a daily scheduled session, which distils lessons from
 - GitHub runs no pull request checks on a branch that conflicts with `main`. Merge `main` in and resolve the conflicts first.
 - The browser driver test and the web smoke test fail now and then on CI. Before blaming your change, see whether the same commit passed in another run, and say in your reply that the failure was intermittent.
 - When a test your change doesn't touch fails on CI, run it on unmodified `main` too. A test that depends on the time of day can fail on both for some hours and pass later.
-- A run that failed only because a job was cancelled (runners short on capacity) is rerun with `gh run rerun <id> --failed`, not fixed in code or tagged again.
+- A run that failed only because a job was cancelled (runners short on capacity) is rerun with `gh run rerun <id> --failed`, not fixed in code or tagged again. An app release's run on its tag is rerun by itself (`release-app-rerun.yml`): leave it alone unless that workflow's own run failed.
 
 ## Pull requests and releases
 
