@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { AllowedLedger, allowedLimits, type Allowance } from "../apps/runner/src/mesh/allowed.js";
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
-import { ANSWER_LIMIT, askHost } from "../apps/runner/src/mesh/control.js";
+import { ANSWER_LIMIT, askHost, MeshControl } from "../apps/runner/src/mesh/control.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { admission, type HostedSession, type SessionRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -1113,7 +1113,17 @@ test("a command reads a running host's large answer, such as a full ledger's, an
   await assert.rejects(answering(async path => {
     await writeFile(path, "");
     await truncate(path, ANSWER_LIMIT + 1);
-  }), (error: unknown) => error instanceof MeshError && error.status === 413 && /larger than the 32 MiB/.test(error.message));
+  }), (error: unknown) => error instanceof MeshError && error.status === 413 && /^The running host's answer is larger than 32 MiB/.test(error.message));
+
+  const control = new MeshControl(directory, {} as never, {} as never);
+  const sent = askHost(directory, { type: "name", name: "x".repeat(2 * 1024 * 1024) }, 10_000);
+  sent.catch(() => {});
+  for (let polled = 0; polled < 100 && !(await readdir(folder)).some(item => item.endsWith(".answer.json")); polled++) {
+    await control.poll();
+    await delay(10);
+  }
+  await assert.rejects(sent, (error: unknown) => error instanceof MeshError && error.status === 413 && /^What this command sends the running host is larger than 2 MiB/.test(error.message),
+    "and a command too large for the host is refused as that");
 });
 
 test("the app reads how many entries there are and from when they were dropped, and an older host's answer without either", () => {

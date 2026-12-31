@@ -392,10 +392,10 @@ async function controlDirectory(directory: string): Promise<string> {
   return path;
 }
 
-async function readControl(path: string, most: number): Promise<unknown> {
+async function readControl(path: string, most: number, what: string): Promise<unknown> {
   const found = await lstat(path);
   if (!found.isFile()) throw new Error("Not a control file");
-  if (found.size > most) throw new MeshError(413, `The running host's answer is larger than the ${most / 1024 / 1024} MiB this command reads`);
+  if (found.size > most) throw new MeshError(413, `${what} is larger than ${most / 1024 / 1024} MiB, the most that is read`);
   return JSON.parse(await readFile(path, "utf8"));
 }
 
@@ -410,7 +410,7 @@ export async function askHost(directory: string, command: MeshCommand, timeoutMs
     while (Date.now() < deadline) {
       await delay(POLL_MS / 2);
       let answer: MeshCommandAnswer;
-      try { answer = await readControl(answered, ANSWER_LIMIT) as MeshCommandAnswer; }
+      try { answer = await readControl(answered, ANSWER_LIMIT, "The running host's answer") as MeshCommandAnswer; }
       catch (error) {
         if (error instanceof MeshError) throw error;
         continue;
@@ -466,7 +466,7 @@ export class MeshControl {
           continue;
         }
         let answer: MeshCommandAnswer;
-        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readControl(join(folder, name), FILE_LIMIT) as MeshCommand, this.sessions) ?? null }; }
+        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readControl(join(folder, name), FILE_LIMIT, "What this command sends the running host") as MeshCommand, this.sessions) ?? null }; }
         catch (error) {
           if (!(error instanceof MeshError)) this.#failures.report("A mesh command failed", error);
           answer = error instanceof MeshError ? { ok: false, status: error.status, error: error.message } : { ok: false, status: 500, error: "The host couldn't do that" };
