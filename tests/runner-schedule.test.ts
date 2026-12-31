@@ -59,6 +59,8 @@ test("the agent schedules prompts from the chat for the session owner at once, n
     fauxAssistantMessage("On its own model."),
     fauxAssistantMessage([fauxToolCall("schedule", { action: "update", id: "schedule-1", model: "", thinking: "" })], { stopReason: "toolUse" }),
     fauxAssistantMessage("Back on the session's."),
+    fauxAssistantMessage([fauxToolCall("schedule", { action: "list" })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("Listed."),
   ]);
   const models = createModels();
   models.setProvider(faux.provider);
@@ -113,6 +115,10 @@ test("the agent schedules prompts from the chat for the session owner at once, n
   assert.equal(scheduleToolTarget({ action: "update", scheduleId: "schedule-1", modelId: "model-2", thinkingLevel: "high" }), "update schedule-1 model model-2 thinking high");
   assert.equal(scheduleToolTarget({ action: "update", scheduleId: "schedule-1", modelId: null, thinkingLevel: null }),
     "update schedule-1 on this session's model at this session's reasoning level");
+
+  await session.submit(await ticket(id, "submit"), { content: "A scheduled run.", requestId: "scheduled", admissionId, unattended: true }, "write");
+  await idle(session);
+  assert.deepEqual({ ...requests[5], callId: undefined }, { sessionId: id, actorId: "test:alice", admissionId, callId: undefined, action: "list", unattended: true }, "a message the host submitted itself says so with each request");
 });
 
 test("piki:schedule: the workspace turns the schedule tool off, and a call by name is refused; it stays on where the workspace never chose or can't be read", async t => {

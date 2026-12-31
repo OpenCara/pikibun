@@ -96,7 +96,7 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
       ...(wait ? { targetSessionId: fields.targetSessionId, messageId: fields.messageId, limit: 1, ...(fields.workspace !== undefined ? { workspace: fields.workspace } : {}) } : fields) };
     await calls.check(api, "sessions", { write: sessionsWriteActions.includes(args.action) });
     await context.authorize(run.initiatedBy, "write");
-    const base = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId) };
+    const base = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId), ...(run.unattended ? { unattended: true as const } : {}) };
     const broker = async (): Promise<SessionsToolResult> => {
       const result = config.crossSessions ? await config.crossSessions({ ...base, ...request }) : await context.operations.internalBroker("sessions", { ...base, ...request }) as SessionsToolResult;
       if (!("consent" in result)) return result;

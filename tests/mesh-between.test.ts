@@ -44,7 +44,7 @@ interface Stand {
 const hosted = (id: string, workspace = WORKSPACE): HostedSession => ({ id, workspace, owner: PERSON, title: id, createdAt: new Date(0).toISOString(), model: faux });
 
 async function stand(t: TestContext, options: { sandboxed: Record<string, boolean | undefined>; sandboxes?: boolean; submit?: () => never; directory?: string; childModels?: Record<string, boolean>;
-  across?: BetweenHost["across"]; hardware?: { hardware: HostHardware; gpu: boolean }; activity?: Record<string, SessionActivity>; agents?: ListedWorkspaceAgent[] }): Promise<Stand> {
+  across?: BetweenHost["across"]; hardware?: { hardware: HostHardware; gpu: boolean }; activity?: Record<string, SessionActivity>; agents?: ListedWorkspaceAgent[]; now?: () => number }): Promise<Stand> {
   const directory = options.directory ?? await mkdtemp(join(tmpdir(), "mesh-between-"));
   if (!options.directory) t.after(() => rm(directory, { recursive: true, force: true }));
   const sessions = new Map(["sorigin", "starget"].map(id => [id, hosted(id)]));
@@ -58,7 +58,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
   const view = { busy: false, entries: [], conversations: [] } as unknown as SessionView;
   const host = recordingUnattended({
     device: DEVICE,
-    now: () => Date.now(),
+    now: options.now ?? (() => Date.now()),
     listed: async workspace => [...sessions.values()].filter(session => session.workspace === workspace),
     all: async () => [...sessions.values()],
     workspaces: async person => [{ id: WORKSPACE, name: "Team" }, ...(person === PERSON ? [{ id: OTHER, name: "Other" }] : [])],
@@ -99,7 +99,7 @@ async function stand(t: TestContext, options: { sandboxed: Record<string, boolea
     report: () => {},
     ...(options.agents ? { agents: async workspace => (workspace === WORKSPACE ? options.agents! : []) } : {}),
     ...(options.across ? { across: options.across } : {}),
-  }, new UnattendedRuns(directory));
+  }, new UnattendedRuns(directory, options.now));
   const between = new SessionsBetween(directory, host);
   t.after(() => between.close());
   return { between, host, directory, submitted, started, origins, reaches, sessions, again: () => stand(t, { ...options, directory }) };
@@ -424,6 +424,22 @@ test("the session's owner has its agent reach sessions of their other workspaces
   assert.deepEqual(at.reaches.map(item => `${item.action} ${item.session ?? "-"}`),
     ["list -", "search -", "read sthere", "read sthere", "send sthere", "read sviewed", "read -", "archive sthere"],
     "only what was done there, one on another host without its session, and nothing refused");
+});
+
+test("a run its host submitted reaches no other workspace once it is older than the host's record of it, where the session says it is one", async t => {
+  const clock = { now: Date.now() };
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: false }, now: () => clock.now });
+  const origin = at.sessions.get("sorigin")!;
+  await scheduled(at, "schedule:x:60");
+  clock.now += 8 * 24 * 3600_000;
+  await scheduled(at, "schedule:x:61");
+  assert.equal(await at.host.unattended(admission("sorigin", PERSON, "schedule:x:60")), false, "the record kept it for a week");
+  const old = (change: Partial<SessionsToolRequest>) => at.between.ask(origin, request("schedule:x:60", { unattended: true, ...change }));
+  await assert.rejects(old({ action: "list", workspace: OTHER }), refusal(403, /only from a message the session's owner sent themselves/));
+  await assert.rejects(old({ action: "create", workspace: OTHER, message: "Go" }), refusal(403, /only from a message the session's owner sent themselves/));
+  await assert.rejects(old({ targetSessionId: "starget", message: "To a session on the host" }), refusal(403, /runs without one/));
+  await assert.rejects(at.between.ask(origin, request("schedule:x:61", { action: "list", workspace: OTHER })), refusal(403, /only from a message the session's owner sent themselves/),
+    "and the record alone is enough for one it still has");
 });
 
 test("the session's owner has its agent start a session in another workspace of theirs, in a message they sent, and follow up on it there", async t => {

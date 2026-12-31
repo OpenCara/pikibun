@@ -60,6 +60,8 @@ test("the agent works with other sessions through the control plane at once; a R
     fauxAssistantMessage("Placed."),
     fauxAssistantMessage([fauxToolCall("sessions", { action: "create", title: "Train", message: "Train it", placement: { gpu: true, min_memory_gb: 64 } })], { stopReason: "toolUse" }),
     fauxAssistantMessage("Refused."),
+    fauxAssistantMessage([fauxToolCall("sessions", { action: "list" })], { stopReason: "toolUse" }),
+    fauxAssistantMessage("Listed."),
   ]);
   const models = createModels();
   models.setProvider(faux.provider);
@@ -139,4 +141,8 @@ test("the agent works with other sessions through the control plane at once; a R
   await idle(session);
   assert.deepEqual(requests[7]!.placement, { gpu: true, minMemoryGb: 64 });
   assert.ok((await transcript()).includes(refusal), "the host's refusal reaches the agent as the host said it");
+
+  await session.submit(await ticket(id, "submit"), { content: "Another session's message.", requestId: "relayed", admissionId, unattended: true }, "write");
+  await idle(session);
+  assert.deepEqual(strip(requests[8]!), { sessionId: id, actorId: "test:alice", admissionId, callId: undefined, action: "list", unattended: true }, "a message the host submitted itself says so with each request");
 });

@@ -110,7 +110,7 @@ import type { UserDevice } from "../../../../packages/shared/src/user-log.js";
 import { MeshViews } from "./views.js";
 import { SessionListings } from "./session-listings.js";
 import { HostRooms } from "./rooms.js";
-import { runWorkspaceTool } from "./workspace-tool.js";
+import { runWorkspaceTool, type MessageSource } from "./workspace-tool.js";
 import { parseRoomMessage, parseRoomPage, roomHome, RoomRefusal, type MeshRoomAction, type RoomMessage } from "../../../../packages/shared/src/workspace-room.js";
 import { ROOM_EXTENSION, roomToolAsk, roomToolLimits, roomToolMessage, type RoomToolMessage } from "../../../../packages/shared/src/room-tool.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
@@ -1123,7 +1123,7 @@ export class MeshSessions {
 
   authority(): SessionAuthority {
     return { authorize: request => this.authorize(request), crossSessions: (session, request) => this.crossSessions(session, request), schedules: (session, request) => this.#schedules.tool(session, request),
-      brokered: (session, route, request) => this.brokered(session, route, request), ownWords: admission => this.#ownWords(admission),
+      brokered: (session, route, request) => this.brokered(session, route, request), ownWords: (admissionId, unattended) => this.#ownWords({ admissionId, unattended }),
       workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
       cacheWarming: session => this.cacheWarming(session), gitRelay: (session, request) => this.gitRelay(session, request),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach), modelKey: (session, provider, modelId) => this.modelKey(session, provider, modelId),
@@ -1390,9 +1390,11 @@ export class MeshSessions {
       : `No host of the member who lends ${lent.name} could be reached, and what it signs in with is on none other. Nothing ran`);
   }
 
-  async #ownWords(admission: unknown): Promise<boolean> {
+  async #ownWords(message: MessageSource): Promise<boolean> {
+    const admission = message.admissionId;
     if (typeof admission !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(admission)) return false;
-    return !await this.#unattended.has(admission) || this.#schedules.ownRun(admission);
+    const unattended = message.unattended === true || await this.#unattended.has(admission);
+    return !unattended || this.#schedules.ownRun(admission);
   }
 
   async brokered(session: HostedSession, route: string, request: Record<string, unknown>): Promise<unknown> {
@@ -1411,7 +1413,7 @@ export class MeshSessions {
     if (route === "room") return this.#roomTool(followed, request);
     if (route === "workspace") {
       return runWorkspaceTool({
-        logs: this.logs, now: this.#now, models: async () => await this.#runtime?.models() ?? [], followed: () => this.#workspace(session.workspace), ownWords: admission => this.#ownWords(admission),
+        logs: this.logs, now: this.#now, models: async () => await this.#runtime?.models() ?? [], followed: () => this.#workspace(session.workspace), ownWords: message => this.#ownWords(message),
         workspaces: () => this.#workspacesOf(me.person),
         sharePreferences: () => { void this.own.sharePreferences(); },
         noted: (action, named) => this.#oneAtATime(session.id, async () => this.#saveRecord(session.id, this.#noted(await this.#record(session.id), me.person, "session.settings.changed", { change: action, ...named })))
@@ -1422,7 +1424,7 @@ export class MeshSessions {
     const own = ownMcpRoute(route);
     if (own) {
       if (session.owner !== me.person || request.actorId !== session.owner) throw new RunnerError(403, "A person's own MCP servers run only for their own messages, in their own sessions. Nothing ran");
-      if (!await this.#ownWords(request.admissionId)) {
+      if (!await this.#ownWords(request)) {
         throw new RunnerError(403, "This MCP server is the session owner's own and isn't lent to this workspace, so it runs only for messages they send and for schedules of a session whose prompt they wrote: "
           + "not for a message from another session, a workspace's schedule, or a schedule an agent wrote on such a message or someone else ran. They can ask for it in a message of their own once this work is done, save the session's schedule again themselves, or lend the server to the workspace. Nothing ran");
       }
