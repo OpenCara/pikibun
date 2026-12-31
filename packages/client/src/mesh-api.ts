@@ -1,5 +1,5 @@
 import { entryImageRequest } from "../../shared/src/entry-images";
-import { decodeMeshCode, invitedRoles, meshLimits, parseMeshResponse, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
+import { decodeMeshCode, invitedRoles, meshLimits, meshSessionWants, parseMeshResponse, type MeshAddress, type MeshParcelSource, type MeshSessionAction, type MeshSessionSummary } from "../../shared/src/mesh";
 import { peerStates, type PeerState } from "../../shared/src/mesh-peers";
 import { askNotifications, listSessions, newSessionId, type SessionListing } from "../../shared/src/mesh-asks";
 import {
@@ -7,7 +7,7 @@ import {
   type FeedNotification, type NotificationDevice, type NotificationKind, type NotificationPreferences,
 } from "../../shared/src/notifications";
 import { meshLink, meshNetworkNames, type MeshLink, type MeshNetwork } from "../../shared/src/mesh-network";
-import { MeshError, type MeshEnd } from "../../shared/src/mesh-endpoint";
+import { MeshError, refusedAsOlder, type MeshEnd } from "../../shared/src/mesh-endpoint";
 import { GIT_EMAIL_SETTING, GIT_NAME_SETTING, gitIdentity, memberSessionPermissions, startsSessions, parseToolGroupSetting, TOOL_GROUP_SETTING, toolGroupKey, toolMemberKey } from "../../shared/src/mesh-sessions";
 import { sessionRoleOf, sessionRolePermissions, validateUserEnv } from "../../shared/src/policy";
 import { canonicalGroupTools, groupTools, roleTools, type ToolGroupSettings } from "../../shared/src/tool-groups";
@@ -88,7 +88,7 @@ const NOTED_MOST = 500;
 const FEED_HOSTS = 64;
 const ARCHIVE_CHILDREN_LIMIT = 200;
 const ARCHIVE_CHILDREN_AT_ONCE = 6;
-const LISTS_ALL_MS = 10 * 60_000;
+const OLDER_LISTING_MS = 10 * 60_000;
 const AGENT_HEARD_MS = 1_000;
 const SEEN_FILE = "seen-hosts.json";
 const SEEN_VERSION = 2;
@@ -407,10 +407,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     }
     if (dropped) sessionsChanged();
   });
-  const listsAll = new Map<string, number>();
-  const listsAgents = new Map<string, number>();
-  const listsTimes = new Map<string, number>();
-  const listsVersions = new Map<string, number>();
+  const olderListings = new Map<string, { at: number; from: number }>();
   const records = new Map<string, SessionRecord>();
   const reached = new Map<string, MeshHostState>();
   const media = options.media ?? mediaStore();
@@ -533,23 +530,25 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
   }
 
   async function listingOf(person: string, address: MeshAddress, device: string, workspace: string, active: boolean): Promise<SessionListing> {
-    const asks = async (refusals: Map<string, number>, wanted: { active?: boolean; agents?: boolean; times?: boolean; version?: boolean }): Promise<SessionListing | undefined> => {
-      const refusedAt = refusals.get(device);
-      if (refusedAt !== undefined && now() - refusedAt <= LISTS_ALL_MS) return undefined;
+    const wants = meshSessionWants.filter(want => want !== "active" || active);
+    const older = [{ active, agents: true, times: true, version: true }, { active, agents: true, times: true }, { active, agents: true }, { active }];
+    const shapes: Parameters<typeof listSessions>[4][] = [{ wants }, ...older, {}];
+    const held = olderListings.get(device);
+    const known = held && now() - held.at <= OLDER_LISTING_MS ? held : undefined;
+    let shape = known?.from ?? 0;
+    let answer: SessionListing;
+    for (;;) {
       try {
-        const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, ...wanted });
-        refusals.delete(device);
-        return answer;
+        answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs, ...shapes[shape] });
+        break;
       } catch (error) {
-        if (!(error instanceof MeshError) || error.status !== 400) throw error;
-        refusals.set(device, now());
-        return undefined;
+        if (shape === shapes.length - 1 || !(error instanceof MeshError) || error.status !== 400 || !refusedAsOlder(error)) throw error;
+        shape++;
       }
-    };
-    const known = await asks(listsVersions, { active, agents: true, times: true, version: true }) ?? await asks(listsTimes, { active, agents: true, times: true }) ?? await asks(listsAgents, { active, agents: true }) ?? (active ? await asks(listsAll, { active: true }) : undefined);
-    if (known) return known;
-    const answer = await listSessions(client.endpoint, person, address, workspace, { timeoutMs: askMs });
-    if (!active) return answer;
+    }
+    if (!shape) olderListings.delete(device);
+    else if (shape !== known?.from) olderListings.set(device, { at: known?.at ?? now(), from: shape });
+    if (!active || answer.archived !== undefined) return answer;
     const sessions = answer.sessions.filter(item => !item.archived);
     return { ...answer, sessions, archived: answer.sessions.length - sessions.length };
   }
@@ -1342,13 +1341,9 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     return found;
   }
 
-  async function givePreferences(host: OwnHost, preferences: NotificationPreferences, at: string, mentions = true): Promise<void> {
+  async function givePreferences({ host, said }: NotifyConfig, preferences: NotificationPreferences, at: string): Promise<void> {
     const sent = sentPreferences(preferences);
-    try { await ownAsk(host, "notify-preferences", mentions ? { ...sent, at } : { preferences: sent.preferences, at }); }
-    catch (error) {
-      if (!mentions || !(error instanceof ApiError) || error.status !== 400) throw error;
-      await ownAsk(host, "notify-preferences", { preferences: sent.preferences, at });
-    }
+    await ownAsk(host, "notify-preferences", said.mentions === undefined ? { preferences: sent.preferences, at } : { ...sent, at });
   }
 
   function newestPreferences(found: readonly NotifyConfig[]): NotificationPreferences {
@@ -1367,7 +1362,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       const at = new Date(newest.at).toISOString();
       for (const item of found) {
         if (item.said.preferencesAt === at) continue;
-        void givePreferences(item.host, preferences, at, mentions !== undefined).catch(() => undefined);
+        void givePreferences(item, preferences, at).catch(() => undefined);
       }
     }
     return preferences;
@@ -1440,7 +1435,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
       if (!preferences) throw invalid("A preference is approvals, finished, failed, mentions or details, each true or false.");
       if (!found.length) throw new ApiError(409, "refused", "Your notification preferences are kept by your hosts, and none of them is reached now.");
       const at = new Date(now()).toISOString();
-      for (const item of found) await givePreferences(item.host, preferences, at).catch((error: unknown) => { if (!(error instanceof ApiError)) throw error; });
+      for (const item of found) await givePreferences(item, preferences, at).catch((error: unknown) => { if (!(error instanceof ApiError)) throw error; });
       notifyPreferences = { at: now(), preferences };
       return { preferences };
     },
@@ -2415,7 +2410,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
     "GET /api/connectors/:host/agent-activity": async ({ params }) => {
       const host = await ownHost(params.host);
       const said = await ownAsk(host, "agent-activity").catch((error: unknown) => {
-        if (error instanceof ApiError && error.status === 400 && error.message === "Invalid mesh request") {
+        if (refusedAsOlder(error)) {
           throw new ApiError(409, "connector_update_required", `${host.name} runs a connector that doesn't list what agents did there yet: update it with npx pikibun@latest connect.`);
         }
         throw error;

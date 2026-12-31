@@ -259,17 +259,17 @@ test("someone a message in a room mentions is told by the room's host: in their 
   assert.equal(boxPushes.pushed.length, 2, "turned off, nothing is pushed");
 
   const ask = bo.client.askOwn.bind(bo.client);
-  let refusals = 0;
-  bo.client.askOwn = (async (...given: Parameters<typeof ask>) => {
-    if (given[1] === "notify-preferences" && (given[2] as { mentions?: unknown }).mentions !== undefined) {
-      refusals++;
-      return { type: "session", status: 400, body: { error: "Preferences are which events to tell of" } };
-    }
-    return ask(...given);
+  const given: Record<string, unknown>[] = [];
+  bo.client.askOwn = (async (...asked: Parameters<typeof ask>) => {
+    if (asked[1] === "notify-preferences") given.push(asked[2] as Record<string, unknown>);
+    const answer = await ask(...asked);
+    if (asked[1] !== "notify-config") return answer;
+    const { mentions: _mentions, ...older } = answer.body as Record<string, unknown>;
+    return { ...answer, body: older };
   }) as typeof ask;
   await delay(1_100);
   await bo.api("/api/notifications/preferences", { method: "PUT", body: { failed: false } });
-  assert.ok(refusals > 0 && (await config()).preferences.failed === false, "an older host is given what it knows");
+  assert.deepEqual([given.length > 0, given.some(sent => "mentions" in sent), (await config()).preferences.failed], [true, false, false], "a host whose config names no switch for mentions is given what it knows, and asked once");
 
   bo.client.askOwn = ask;
   const attic = await host(t, "Bo's attic", { enrol: await box.logs.enrolCode() });

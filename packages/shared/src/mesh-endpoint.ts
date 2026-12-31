@@ -91,7 +91,7 @@ export const unknownMeshRequest = (called: string) => `This ${called} doesn't an
 const UNKNOWN_REQUEST = /^This [a-z]+ doesn't answer that request$/;
 
 export function refusedAsOlder(error: unknown): boolean {
-  if (!(error instanceof MeshError)) return false;
+  if (!(error instanceof Error) || !("status" in error)) return false;
   return (error.status === 400 && error.message === UNKNOWN_MESH_FIELD) || (error.status === 404 && UNKNOWN_REQUEST.test(error.message));
 }
 

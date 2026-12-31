@@ -10,6 +10,7 @@ import { validVersion } from "./version.js";
 export const MESH_ALPN = "pikibun/mesh/1";
 
 export const meshLimits = {
+  wants: 32,
   messageBytes: 64 * 1024,
   answerBytes: 1024 * 1024,
   logs: 256,
@@ -178,7 +179,7 @@ export type MeshRequest =
   | { type: "join-asks"; workspace: string }
   | { type: "join-refuse"; workspace: string; person: string }
   | { type: "relay-vouch"; relay: string; devices: string[] }
-  | { type: "sessions"; person: string; workspace: string; active?: true; agents?: true; times?: true; version?: true }
+  | { type: "sessions"; person: string; workspace: string; active?: true; agents?: true; times?: true; version?: true; wants?: readonly string[] }
   | { type: "sessions-changed"; workspace: string }
   | { type: "room-changed"; workspace: string }
   | { type: "session-create"; person: string; workspace: string; session: string; title: string; model: { provider: string; modelId: string }; onHost?: true; directory?: string; name?: true; fork?: { session: string; entry: string };
@@ -198,6 +199,8 @@ export type MeshRequest =
   | ({ type: "relay"; service: MeshGitService; branch?: string; userAgent?: string; gitProtocol?: string; contentType?: string; contentEncoding?: string;
     command?: { old: string; new: string; ref: string } } & MeshThrough);
 
+export const meshSessionWants = ["active", "agents", "times", "version"] as const;
+export type MeshSessionWant = (typeof meshSessionWants)[number];
 export const meshSessionRequestTypes = ["sessions", "session-create", "session", "session-watch"] as const;
 export type MeshSessionRequest = Extract<MeshRequest, { type: (typeof meshSessionRequestTypes)[number] }>;
 export const meshEndpointRequestTypes = ["ping", "challenge", "device"] as const;
@@ -270,6 +273,7 @@ const ADDRESS_PREFIX = "mesh1.";
 const NONCE = /^[A-Za-z0-9_-]{16,64}$/;
 const LOG_ID = /^[A-Za-z0-9_-]{43}$/;
 const DIGEST = /^[A-Za-z0-9_-]{43}$/;
+const WANT = /^[a-z][a-z0-9-]{0,31}$/;
 const DEVICE_NAME = /^[^\x00-\x1f\x7f]{1,100}$/;
 const ERROR_TEXT = /^[\x20-\x7e\u00a0-\uffff]{1,300}$/;
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{21,127}$/;
@@ -464,6 +468,11 @@ export function parseMeshRequest(value: unknown): MeshRequest | null {
   if (input.type === "relay-vouch" && only(input, ["type", "relay", "devices"]) && validRelayUrl(input.relay) && Array.isArray(input.devices) && input.devices.length <= meshLimits.relayVouched
     && input.devices.every(device => text(device, IDENTITY_KEY))) {
     return { type: "relay-vouch", relay: input.relay, devices: [...new Set(input.devices as string[])] };
+  }
+  if (input.type === "sessions" && only(input, ["type", "person", "workspace", "wants"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
+    && Array.isArray(input.wants) && input.wants.length <= meshLimits.wants && input.wants.every(want => text(want, WANT))) {
+    const wants: readonly string[] = input.wants;
+    return { type: "sessions", person: input.person, workspace: input.workspace, ...Object.fromEntries(meshSessionWants.filter(want => wants.includes(want)).map(want => [want, true as const])) };
   }
   if (input.type === "sessions" && only(input, ["type", "person", "workspace"], ["active", "agents", "times", "version"]) && text(input.person, LOG_ID) && text(input.workspace, LOG_ID)
     && (input.active === undefined || input.active === true) && (input.agents === undefined || input.agents === true) && (input.times === undefined || input.times === true)
