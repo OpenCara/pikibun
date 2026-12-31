@@ -98,7 +98,7 @@ their backup, are built; these could move there (proposed).
 **The switch for mentions goes beside the others** (`mentions` next to `preferences`), in what a host answers and in what
 it is given. The others are parsed strictly: an app or a host from before mentions would refuse all of them for one it
 doesn't know, and an app would then show the defaults and save those. An older app that changes its own switches leaves
-this one as it was, and an older host is given the others without it.
+this one as it was, and an older host, whose config names no such switch, is given the others without it.
 
 ## The phone apps
 

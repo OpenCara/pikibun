@@ -16,7 +16,7 @@ role that person has in the session's workspace, and what that role and the work
 
 | Request | What it names | Answer |
 |---|---|---|
-| `sessions` | The asker's person, a workspace by its log's ID, `active` where only sessions that aren't archived are wanted, `times` where the asker reads since when each does what it does (`activityAt`; an older host refuses the request, and is asked again without it), and `version` where the asker shows which connector each host runs (an older host refuses it the same way, and the app asks again with `times` alone) | The sessions this host keeps for that workspace (with `active`, those that aren't archived and how many are), whether the asker may start one here, and with which models; with `version`, the `pikibun` release this host runs, to the workspace's owners and admins alone, and only where the connector knows its version (a development build doesn't). Only an asker that asked for it gets it, as an older app refuses an answer with a field it doesn't know. The person's own hosts tell them their version in what they describe of themselves (`host`), as they have since 0.24 |
+| `sessions` | The asker's person, a workspace by its log's ID, and what more the asker reads, by name (`wants`, [below](#asking-an-older-host)): `active` where only sessions that aren't archived are wanted, `agents` where it knows a session's agent, `times` where it reads since when each does what it does (`activityAt`), and `version` where it shows which connector each host runs | The sessions this host keeps for that workspace (with `active`, those that aren't archived and how many are), whether the asker may start one here, and with which models; with `version`, the `pikibun` release this host runs, to the workspace's owners and admins alone, and only where the connector knows its version (a development build doesn't). Only an asker that asked for it gets it, as an older app refuses an answer with a field it doesn't know. The person's own hosts tell them their version in what they describe of themselves (`host`), as they have since 0.24 |
 | `session-create` | The person, the workspace, an ID for the new session, its title and model | The session's record |
 | `session` | The person, a session by its ID, an action, and a body where the action takes one | The action's status and answer |
 | `session-watch` | The person, a session, and the revision of its view the asker already has | A stream: the view, then what changed, for as long as the asker may read it |
@@ -24,13 +24,35 @@ role that person has in the session's workspace, and what that role and the work
 | `room` | The person, the workspace, an action on its room, and a body | The action's status and answer, from the host that [keeps the room](rooms-and-agents.md#requests) |
 | `room-changed` | A workspace by its log's ID. The host that keeps its room sends it to a device, never the other way | `ok`: the device asks for the room again |
 
+### Asking an older host
+
+Requests and answers are parsed strictly on both sides, so one unknown field refuses the whole of it. Each new thing a
+listing says therefore took a field in the request, a refusal to recognise and a request without the field: four of them
+by #926, each with its own memory of who refused it, and each taking any 400 for an older host (#901).
+
+- **`wants` is the last such field.** It is a list of names, at most 32, and a host gives what it knows of them and
+  passes over the rest. An app may ask any host from this version on for something newer without being refused, and reads
+  from the answer whether it came. Nothing is sent unasked, so an answer stays strict: an older app never gets a field it
+  would refuse. A name's meaning never changes, and a request with `wants` has none of the older fields beside it.
+- **A host from before it** refuses `wants`, and is asked in the shapes from before, newest first (`version`, `times`,
+  `agents`, `active`, none). The shape it took is kept for the host for ten minutes, one entry in place of four
+  (`listingOf` in `packages/client/src/mesh-api.ts`), then it is asked by name again, in case it was updated.
+- **What counts as older** is the endpoint's own refusal alone, by its words (`refusedAsOlder` in
+  `packages/shared/src/mesh-endpoint.ts`): 400 "Invalid mesh request" for a field or an action it doesn't know, and 404
+  "This host doesn't answer that request" for a type it doesn't. These words are part of the protocol: released apps and
+  hosts compare them, so they don't change. Any other refusal is shown as what it is. It used to make the host an older one for ten
+  minutes, on which no agent may be started.
+- **Better than recognising a refusal is not to need one.** Where a host has said what it knows already, that is read:
+  a host whose `notify-config` names no `mentions` is given the preferences without it.
+
 - **A device that listed a host's sessions is told when they change.** A host notes, for each connection, the
   workspaces it answered `sessions` for there (64 a connection, 256 connections), and when a session of one of them
   starts, or its title, archived or packed mark, tool output, pull request, parent or activity changes, it sends
   `sessions-changed` on every such connection still open, 150 ms later so that one burst is told once
   (`apps/runner/src/mesh/session-listings.ts`). It says only which workspace changed: the device asks again, and
   is answered as any `sessions` is. A device that refuses it as a request it doesn't know, as one from before it
-  does, isn't told of that workspace again on that connection, and still sees changes when it next asks. One that
+  does, isn't told of that workspace again on that connection until it lists it again, and still sees changes when it
+  next asks. That goes for any 400 or 404: whatever the reason, it has no use for being told. One that
   was slow to answer, or that the host couldn't reach, is told again next time. The app asks once per notice, and
   notices that come while it is asking make it ask once more when it is done, rather than cancel what it asked.
 - **Why.** The app asked for its sessions every thirty seconds, ten while one worked, so a session started or

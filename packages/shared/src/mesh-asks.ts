@@ -1,5 +1,5 @@
 import {
-  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshNotificationAction, type MeshOwnAction, type MeshParcelSource, type MeshResponse, type MeshSessionAction, type MeshSessionSummary,
+  parseMeshSessionSummary, type MeshAddress, type MeshFrame, type MeshNotificationAction, type MeshOwnAction, type MeshParcelSource, type MeshResponse, type MeshSessionAction, type MeshSessionSummary, type MeshSessionWant,
 } from "./mesh.js";
 import { MeshError, type MeshEnd, type MeshEndpoint } from "./mesh-endpoint.js";
 import { randomBytes } from "./mesh-keys.js";
@@ -35,10 +35,10 @@ export function newSessionId(): string {
   return `s${Array.from(randomBytes(16), byte => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function listSessions(endpoint: MeshEndpoint, person: string, host: MeshAddress, workspace: string, options: { timeoutMs?: number; active?: boolean; agents?: boolean; times?: boolean; version?: boolean } = {}): Promise<SessionListing> {
-  const { active, agents, times, version, ...asking } = options;
+export function listSessions(endpoint: MeshEndpoint, person: string, host: MeshAddress, workspace: string, options: { timeoutMs?: number; active?: boolean; agents?: boolean; times?: boolean; version?: boolean; wants?: readonly MeshSessionWant[] } = {}): Promise<SessionListing> {
+  const { active, agents, times, version, wants, ...asking } = options;
   return endpoint.ask(host, { type: "sessions", person, workspace, ...(active ? { active: true as const } : {}), ...(agents ? { agents: true as const } : {}), ...(times ? { times: true as const } : {}),
-    ...(version ? { version: true as const } : {}) }, "sessions", asking);
+    ...(version ? { version: true as const } : {}), ...(wants ? { wants } : {}) }, "sessions", asking);
 }
 
 export async function startSession(endpoint: MeshEndpoint, person: string, host: MeshAddress, start: SessionStart, options: { timeoutMs?: number } = {}): Promise<MeshSessionSummary> {

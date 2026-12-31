@@ -129,7 +129,13 @@ test("session requests, their answers and a watch's frames are parsed strictly",
     { type: "session-watch", person, session, since: "0123456789abcdef0123456789abcdef", brief: true },
   ];
   for (const request of requests) assert.deepEqual(parseMeshRequest(request), request);
+  for (const [wants, asked] of [[[], {}], [["active"], { active: true }], [["times", "version", "agents", "active", "times"], { active: true, agents: true, times: true, version: true }],
+    [["agents", "from-a-later-app"], { agents: true }], [["from-a-later-app"], {}]] as const) {
+    assert.deepEqual(parseMeshRequest({ type: "sessions", person, workspace, wants }), { type: "sessions", person, workspace, ...asked }, `a host gives what it knows of ${JSON.stringify(wants)}, and refuses nothing for the rest`);
+  }
   for (const invalid of [
+    ...["active", [1], ["Active"], ["a b"], [""], ["x".repeat(33)], Array.from({ length: 33 }, (_, index) => `w${index}`), { active: true }, null].map(wants => ({ type: "sessions", person, workspace, wants })),
+    { type: "sessions", person, workspace, wants: ["agents"], agents: true },
     { type: "sessions", person }, { type: "sessions", person: "short", workspace }, { type: "sessions", person, workspace, extra: 1 }, { type: "sessions", person, workspace, active: false }, { type: "sessions", person, workspace, times: false },
     { type: "sessions", person, workspace, version: false }, { type: "sessions", person, workspace, version: "0.80.0" },
     { type: "session-create", person, workspace, session: "tooshort", title: "x", model: faux }, { type: "session-create", person, workspace, session, title: " ", model: faux },
@@ -534,6 +540,7 @@ test("a host tells a workspace's owners and admins which connector it runs when 
   await joins(a, ws, c, "collaborator");
   const to = a.address();
   assert.equal((await listSessions(b.endpoint, b.person, to, ws, { version: true })).version, "0.80.0");
+  assert.equal((await listSessions(b.endpoint, b.person, to, ws, { wants: ["version"] })).version, "0.80.0", "asked for by name too");
   assert.equal("version" in await listSessions(b.endpoint, b.person, to, ws, { agents: true }), false, "only when asked: an app from before it refuses a listing that names a version");
   assert.equal("version" in await listSessions(c.endpoint, c.person, to, ws, { version: true }), false, "a collaborator isn't told");
   const other = await d.logs.foundWorkspace("Builds");

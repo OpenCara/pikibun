@@ -1094,26 +1094,44 @@ test("a workspace's hosts carry the connector version their listing names, asked
   const endpoint = phone.client.endpoint;
   const ask = endpoint.ask.bind(endpoint);
   let old = false;
+  let broken = false;
   const asked: Extract<MeshRequest, { type: "sessions" }>[] = [];
   t.mock.method(endpoint, "ask", (async (to, request, expected, options) => {
     if (to.device !== shared.device || request.type !== "sessions") return ask(to, request, expected, options);
     asked.push(request);
-    if (old && request.version) throw new MeshError(400, "That request isn't one this host knows");
-    return { type: "sessions", workspace: request.workspace, sessions: [], creates: false, models: [fauxModel], ...(request.version ? { version: "0.80.0" } : {}) };
+    if (broken) throw new MeshError(400, "Something else is wrong with that");
+    if (old && (request.wants || request.version)) return ask(to, { ...request, unknown: true } as never, expected, options);
+    return { type: "sessions", workspace: request.workspace, sessions: [], creates: false, models: [fauxModel], ...(request.wants?.includes("version") ? { version: "0.80.0" } : {}) };
   }) as typeof endpoint.ask);
 
   const row = async (door: MeshDoor) => (await door.api<{ connectors: MeshHost[] }>(`/api/workspaces/${ws}/connectors`)).connectors.find(item => item.id === shared.device);
   const door = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 2_000 });
   assert.equal((await row(door))?.version, "0.80.0");
-  assert.equal(asked.at(-1)?.version, true);
+  assert.deepEqual(asked.map(request => request.wants?.includes("version")), asked.map(() => true), "asked for by name, in one ask");
 
   old = true;
   await phone.storage.keep.write("seen-hosts.json", "{}");
-  const before = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 2_000 });
+  let clock = Date.now();
+  const before = createMeshDoor({ client: phone.client, askMs: 5_000, quickMs: 2_000, now: () => clock });
   const listed = await row(before);
   assert.equal(listed?.mesh.state, "listed", "a host from before versions were asked for still lists its sessions");
   assert.equal(listed?.version, undefined, "and names no version");
-  assert.ok(asked.some(request => request.version) && asked.at(-1)?.version === undefined, "once it refused the ask, the listing is asked without it");
+  assert.ok(asked.some(request => request.version) && asked.at(-1)?.times === true && asked.at(-1)?.version === undefined, "once it refused the ask, the listing is asked without it");
+  const next = async (minutes: number) => {
+    clock += minutes * 60_000;
+    asked.length = 0;
+    const found = await row(before);
+    return { state: found?.mesh.state, version: found?.version, first: asked[0]?.wants ? "by name" : asked[0]?.version ? "version" : asked[0]?.times ? "times" : "less" };
+  };
+  assert.deepEqual(await next(5), { state: "listed", version: undefined, first: "times" }, "what it took is remembered");
+  assert.deepEqual(await next(6), { state: "listed", version: undefined, first: "by name" }, "for ten minutes, in case it was updated");
+  old = false;
+  assert.deepEqual(await next(11), { state: "listed", version: "0.80.0", first: "by name" }, "and once it is, it says its version");
+  broken = true;
+  assert.equal((await next(1)).state, "refused", "a refusal for another reason is shown as one");
+  assert.equal(asked.every(request => request.wants), true, "and isn't asked again as of an older host");
+  broken = false;
+  assert.deepEqual(await next(1), { state: "listed", version: "0.80.0", first: "by name" }, "nor does it make the host an older one afterwards");
 });
 
 test("what the door keeps is its person's alone: a change of person, or the app's word, forgets it in memory and on the device, and a file kept for another person or by an earlier app is dropped", bounded, async t => {
@@ -2253,9 +2271,9 @@ test("an owner or admin names an agent of the workspace, and a member's session 
   const ask = late.client.endpoint.ask.bind(late.client.endpoint);
   const asked: unknown[] = [];
   late.client.endpoint.ask = ((...given: Parameters<typeof ask>) => {
-    const request = given[1] as { type: string; agents?: true; times?: true; agent?: unknown };
+    const request = given[1] as { type: string; wants?: string[]; agents?: true; times?: true; agent?: unknown };
     asked.push(request);
-    return request.agents || request.agent ? Promise.reject(new MeshError(400, "That request wasn't understood")) : ask(...given);
+    return request.wants || request.agents || request.agent ? ask(given[0], { ...request, unknown: true } as never, given[2], given[3]) : ask(...given);
   }) as typeof ask;
   assert.equal(await capable(late), undefined, "a host from before agents says nothing of them");
   const untimed = (await late.api<{ sessions: SessionRecord[] }>("/api/sessions")).sessions.find(item => item.id === made.id);

@@ -365,7 +365,8 @@ about another's session. While the thread's host is off, the card says so.
 
 A finished card also says what came of it: the start of the agent's last reply. The app reads that from the session's
 `view`, in brief, when a card that has finished comes on screen. A field in the summary would save the
-request, but [an older app would drop the host's whole list for it](#older-hosts-and-apps).
+request, and since #901 it could be one more name the app `wants`; an older app, which doesn't ask, never gets it
+([how](mesh-sessions.md#asking-an-older-host)). Not built.
 
 Opening a card opens the session. Who may write there is decided as for any session: a workspace's `member` reads
 others' threads, and writes in their own and where they were given a role. A reply to the message in the room is
@@ -394,9 +395,9 @@ which posts a message with its card.
 Requests and answers are parsed strictly on both sides (`packages/shared/src/mesh.ts`): one unknown field and the whole
 of it is refused. So a new field goes only to a side that asked for it.
 
-- **Which hosts take agents.** The app asks for `sessions` with `agents: true`, and a host that knows it answers with
-  `agents: true`. An older host refuses the request with 400, and the app asks again without it, as it does for
-  `active` since #798 (`listingOf` in `packages/client/src/mesh-api.ts`). An older app never asks, so it is never sent
+- **Which hosts take agents.** The app asks for `sessions` with `agents` among what it `wants`, and a host that knows it
+  answers with `agents: true`. An older host refuses the request, and the app asks again
+  [in the shapes from before](mesh-sessions.md#asking-an-older-host). An older app never asks, so it is never sent
   a field it would refuse.
 - **An older host is no choice for an agent**, and the app names it as one to update. Starting there without the
   agent's instructions and tools would be worse than not starting.

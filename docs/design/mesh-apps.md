@@ -407,8 +407,9 @@ A screen learns of any of it through `onChange`, as before.
   host picker eight. A host that hasn't answered by then is shown as it last answered, or, where it never has,
   as `asking` ("Checking…", not online yet), and the next poll shows its answer. The models list names such hosts
   (`asking`); New session keeps offering them with the models they last answered, asks again every two seconds
-  while one is asked, and keeps no list on the device that some host was still being asked for. A host that answered
-  a `sessions` without `active` with a 400 is asked with it again ten minutes later, in case it was updated.
+  while one is asked, and keeps no list on the device that some host was still being asked for. A host that refused
+  what an older one doesn't know is asked for it again ten minutes later, in case it was updated
+  ([how](mesh-sessions.md#asking-an-older-host)).
 - **A host list asks again every two seconds while a host in it is Checking, and doesn't wait on a description.**
   The models list did, but the host list it is shown with asked every ten seconds, so New session said "Checking"
   and its host picker, like Machines, waited up to ten seconds for a host that had long answered. Every
