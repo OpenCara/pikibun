@@ -137,7 +137,7 @@ test("an app makes its key, is nobody's until a code from a host enrols it, and 
   const before = changes;
   await laptop.logs.rename(ws, "Renamed");
   await until(() => phone.workspaces(), found => found[0]?.name === "Renamed", "a host's change reaching the app as it is made");
-  assert.ok(changes > before);
+  await until(() => Promise.resolve(changes), count => count > before, "the app's screens being told, once it has fetched all that changed");
   await phone.rename(ws, "From the phone");
   await until(() => laptop.logs.workspaces(), found => found[0]?.name === "From the phone", "what the app signs reaching the host: a person's devices act as one member");
   await phone.setName("Fay B.");
