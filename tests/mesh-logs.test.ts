@@ -22,17 +22,23 @@ const bounded = { timeout: 90_000 };
 setTimeout(() => { process.stderr.write("tests/mesh-logs.test.ts: still running after 240s\n"); process.exit(1); }, 240_000).unref();
 after(() => { setTimeout(() => { process.stderr.write("tests/mesh-logs.test.ts: still running 15s after its last test\n"); process.exit(1); }, 15_000).unref(); });
 
+const hosts = new Map<string, HostMesh[]>();
+
 async function temporary(t: TestContext): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-logs-")));
   await chmod(directory, 0o700);
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  hosts.set(directory, []);
+  t.after(async () => {
+    await Promise.all(hosts.get(directory)!.map(mesh => mesh.close()));
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   return directory;
 }
 
 async function host(t: TestContext, name: string, directory?: string): Promise<HostMesh & { directory: string }> {
   const where = directory ?? await temporary(t);
   const mesh = await HostMesh.start(where, { ...loopback, name });
-  t.after(() => mesh.close());
+  hosts.get(where)!.push(mesh);
   return Object.assign(mesh, { directory: where });
 }
 
