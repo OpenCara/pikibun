@@ -59,7 +59,7 @@ import { parseTemplate, TEMPLATE_ID, templateLimits, templateName, type Workspac
 import { environment, preferenceLimits, preferenceNames } from "../../shared/src/mesh-preferences";
 import { backupKeyIdOf, backupLimits, parseBackupKeys, parseKeyHolders, type BackupKey } from "../../shared/src/mesh-backup";
 import { parseFormerChoice, parseFormerSession, type FormerSession } from "../../shared/src/mesh-former";
-import { parseAgentActivities } from "../../shared/src/mesh-agent-activity";
+import { parseAgentRecord } from "../../shared/src/mesh-agent-activity";
 import { WORKSPACE_RELAYS_SETTING, workspaceRelaysProblem, workspaceRelaysValue } from "../../shared/src/mesh-relays";
 import {
   agentSettingKey, namedWorkspaceAgent, validAgentName, workspaceAgentChange, workspaceAgentLimits, workspaceAgentNameRule, workspaceAgents, type ListedWorkspaceAgent, type NamedAgent, type WorkspaceAgentList,
@@ -2420,7 +2420,7 @@ export function createMeshDoor(options: MeshDoorOptions): MeshDoor {
         }
         throw error;
       });
-      return { activity: parseAgentActivities(said.activity) };
+      return parseAgentRecord(said);
     },
     "POST /api/connectors/:host/former-sessions": async ({ params, body }) => {
       const host = await ownHost(params.host);

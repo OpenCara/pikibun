@@ -197,14 +197,26 @@ an agent left the sandbox or crossed workspaces:
   decides these entries again as it decides the others: one with a session by the permission the action needs
   there, one without by the person's membership. An entry written before these marks has none, and reads as
   before; one with a `hostEnvironment` it doesn't know is dropped when the file is read, as any entry it can't read.
-- **Where it is read.** `pikibun mesh allowed --all` lists every entry the ledger keeps, most recent first, each
+- **Kept apart, for its seven days** (#869). The ledger was made to find what the logs refuse afterwards, and its
+  rules for dropping an entry suit that: it holds 8,192, whatever they are, and the review takes away an entry whose
+  session is gone or whose person was removed. Under those rules a busy host's ordinary requests pushed out what
+  agents did within a day, and removing a member took away what their agents had done just as someone would look. So
+  the entries this section is about (`create` with `hostEnvironment` or `fromWorkspace`, and `reached:`) are also
+  kept in a list of their own in the same file (`agents`), which nothing but age and its own bound takes from: seven
+  days, and 2,048 entries, an entry being one action of one asking session on one session in one hour. Past that the
+  oldest are dropped, and the file keeps when the latest of them was (`dropped`), so that whoever reads the list is told.
+  The ledger's own entries are reviewed as before, so `pikibun mesh allowed` lists what it did. A file from before
+  gets the list from the entries it still has, and a connector from before ignores the list and drops it.
+- **Where it is read.** `pikibun mesh allowed --all` lists every entry the ledger and that list keep, most recent first, each
   with its fields, before the entries the logs refuse; without `--all` it lists only those, as before. The app lists
   what agents did on the host's page (**Machines →** the host **→ What agents did here**, for the host's
   own person, in the app and not in a browser): each session an agent started that runs directly on the host or in
   another workspace than the asking session's, and each reach into another workspace, at most 200 of the last seven
   days, as a line such as "An agent in Team's session “Fix the parser” read the session “Notes” of Personal". The
   host answers it with the names it knows (`agent-activity`, an `own` action, in
-  `packages/shared/src/mesh-agent-activity.ts`), and an older connector's answer, which doesn't know the action,
+  `packages/shared/src/mesh-agent-activity.ts`), with how many there are (`total`) and `dropped`: the page then says
+  that it shows the 200 most recent of so many, or that there are none from before a time. A host from before says
+  neither, and with 200 the page says "200 or more". An older connector's answer, which doesn't know the action,
   says to update it.
 - **Not recorded**: the content that crossed. A session another host asked for names that host's session as
   `<session>.<host>`, as the asking host gave it.
@@ -342,7 +354,10 @@ setting is its owner's, on by default, and on for a host's settings from before 
 latest title, and reads an older entry without them; `pikibun mesh allowed` names them, and so does `--all`, most
 recent first; the app's line for each kind of entry reads from what it holds, and what isn't an entry is left out.
 `apps/nsh/tests/settings.test.tsx`: the host's page lists them as those lines, with whose message, how often and
-when, says when there is nothing, and passes on an older connector's refusal; a browser doesn't ask.
+when, says when there is nothing, when there are more than it shows and when older ones were dropped, and passes on an
+older connector's refusal; a browser doesn't ask. What agents did stays in the ledger while more than 8,192 other
+requests pass through it, after a review that finds their session gone or their person removed, and in the file; past
+its own bound the oldest go, and the answer says from when.
 
 `tests/mesh-between.test.ts`, *placement*: with this host and four others stood in for (a GPU host, a large host
 without a sandbox, an older host that reports no hardware, and another member's), `list` reports each host's active
