@@ -25,7 +25,7 @@ after(() => { setTimeout(() => { process.stderr.write("tests/mesh-logs.test.ts: 
 async function temporary(t: TestContext): Promise<string> {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "mesh-logs-")));
   await chmod(directory, 0o700);
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return directory;
 }
 
