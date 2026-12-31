@@ -138,6 +138,9 @@ test("the workflows: only a failed release on its tag is followed, and the termi
   assert.match(rerun, /workflow_run\.conclusion == 'failure' && github\.event\.workflow_run\.event != 'pull_request'\n\s+&& startsWith\(github\.event\.workflow_run\.head_branch, 'app-v'\)/);
   assert.match(rerun, /\n {4}permissions:\n {6}contents: read\n {6}actions: write\n {4}steps:/);
   assert.doesNotMatch(rerun, /\n\s+ref:|secrets\./, "main's own copy, with no secret");
+  const building = [...release.matchAll(/\n {2}([a-z-]+):\n {4}needs: \[check, ci, prerequisites[^\]]*\]\n {4}if: ([^\n]*)/g)];
+  assert.deepEqual(building.map(([, name]) => name), ["windows", "macos", "linux", "ios", "tui-host", "tui", "tui-start"]);
+  for (const [, name, condition] of building) assert.ok(condition!.includes("!contains(needs.*.result, 'cancelled')"), `${name} isn't built after a check that never got a runner`);
   assert.match(release, /\n {2}tui:\n {4}needs: \[check, ci, prerequisites, tui-host\]\n {4}if: [^\n]*needs\.tui-host\.result == 'success'/);
   assert.match(release, /\n {2}tui-start:\n {4}needs: \[check, ci, prerequisites, tui\]\n {4}if: [^\n]*needs\.tui\.result == 'success'/);
 });

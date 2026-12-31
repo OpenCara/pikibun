@@ -8,7 +8,8 @@ name: Release app, re-run
 #
 # One job follows the release to its end, rather than one run for each failed attempt: GitHub starts no workflow for
 # most of what a workflow's own GITHUB_TOKEN does, so a chain of runs could stop after its first link. To stop it, cancel
-# this run, or the release's: a run someone cancelled ends as cancelled, not as failed, and isn't re-run.
+# the release's run: one someone cancelled ends as cancelled, not as failed, and isn't re-run. Cancelling this run alone
+# may not be enough, as another that a later failed attempt started may be queued behind it.
 #
 # It runs main's copy of this file and of the script, never the tag's or a pull request's, and pull requests' runs of
 # Release app aren't followed. Its token may re-run workflows and nothing more; a re-run job reads the release's

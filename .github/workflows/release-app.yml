@@ -138,9 +138,11 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: node scripts/release-app-connector.mjs "$VERSION"
 
+  # Every job that builds waits for these three, and for none of them to have been cancelled, as a job that gets no
+  # hosted runner is: failure() doesn't count one, and the platforms would be built, and iOS uploaded, unchecked (#934).
   windows:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
@@ -303,7 +305,7 @@ jobs:
 
   macos:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
     environment: ${{ github.ref_type == 'tag' && 'release' || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'rust-cache-write' || '' }}
@@ -488,7 +490,7 @@ jobs:
   # (LINUX_APP_GLIBC) fails the job where the package needs more.
   linux:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
@@ -707,7 +709,7 @@ jobs:
   # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -938,7 +940,7 @@ jobs:
   # packages/tui/scripts/binary.mjs (LINUX_GLIBC) refuses to pack a host that needs more.
   tui-host:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1012,7 +1014,7 @@ jobs:
   # count, and this job then failed for want of that host as if its build were broken (#934).
   tui:
     needs: [check, ci, prerequisites, tui-host]
-    if: ${{ !cancelled() && !failure() && needs.tui-host.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.tui-host.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
@@ -1099,7 +1101,7 @@ jobs:
   # support, 22.04, where a host needing a newer glibc would fail to start.
   tui-start:
     needs: [check, ci, prerequisites, tui]
-    if: ${{ !cancelled() && !failure() && needs.tui.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.tui.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
       matrix:

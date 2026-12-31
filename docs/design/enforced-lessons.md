@@ -140,11 +140,14 @@ hosted runner in about 15 minutes, and GitHub cancelled it. A person or an agent
   never started they count for nothing, and that other job, if it failed, counts by itself. A release runs CI on
   GitHub's runners ([CI's own Mac](security-rationale.md)), so its macOS part can lack a runner too.
 - **`tui` waits for every host.** `failure()` doesn't count a cancelled job, so `tui` ran without the macOS host and
-  failed in its build, which read like a break. It now needs `tui-host` to have succeeded, and `tui-start` needs `tui`.
+  failed in its build, which read like a break. It now needs `tui-host` to have succeeded, and `tui-start` needs `tui`. For
+  the same reason every job that builds now stops where `check`, `ci` or `prerequisites` was cancelled: it would have
+  built, and uploaded to TestFlight, a release nothing had checked.
 - **Its bounds**: the run's 12th attempt, or five and a half hours. Then its own run fails and says so.
 - **One job follows the release to its end.** What a workflow does with its `GITHUB_TOKEN` starts few other workflows,
-  so a run for each failed attempt might stop after the first. If GitHub does start one for each, they queue behind the
-  one that follows the release, and find nothing left to do.
+  so a run for each failed attempt might stop after the first. If GitHub does start one for each, one waits behind the
+  one that follows the release: it finds nothing to do once the release passed, and goes on, within the same 12
+  attempts, where the first ran out of time or was cancelled. So cancel the release's own run to stop it all.
 - **What its token can do**: `actions: write`, in a workflow that runs `main`'s copy of itself and of the script, takes
   only a run's ID from the event, and follows no pull request's run. A re-run is of the same commit and the same
   workflow file, under the `release` environment's own rules.
