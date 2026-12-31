@@ -22,6 +22,7 @@ line for each, naming the mechanism, so an agent that meets the refusal knows wh
 | Don't release while an issue triaged "fix before release" is open (#837) | `release-check.yml` fails every line's release while an issue labelled `release-blocker` or `priority: P0` is open (`scripts/release-blockers.mjs`), unless a run by hand names it in `release-over` ([below](#release-blockers-and-the-apps-connector)) |
 | Tests ignore the host's own model provider keys and Pi login (#545) | `tests/setup.ts`, which `pnpm test`, `pnpm check:rules` and CI's test steps load with `--import`, clears the variables Pi reads for them and gives Pi a temporary agent directory; `tests/test-setup.test.ts` fails on a variable the installed Pi reads that the setup doesn't clear ([below](#tests-without-the-hosts-model-credentials)) |
 | A release tag starts its workflow once (#634) | Each release workflow queues a tag's runs one behind another (`concurrency` keyed by the tag), and `release-check.yml` says whether the version is released already (`scripts/release-published.mjs`, `tests/release-published.test.ts`): the later jobs then skip, so a second run publishes and deploys nothing and passes. `git_push` with a tag names the workflow runs its push started (below) |
+| Rerun a release that only lacked a runner, rather than fix or tag it again (#934) | `release-app-rerun.yml` re-runs an app release's failed jobs while the only trouble is jobs that never got a runner (`scripts/release-rerun.mjs`, `tests/release-rerun.test.ts`; [below](#releases-that-got-no-runner)) |
 
 Listing every such file in the `platforms` job (31 more: 19 of the mesh, the rest of the host and the sandboxes) found what
 only Windows showed, fixed in the same change: a checkout there turned line feeds into CRLF, so tests that compare a
@@ -121,6 +122,38 @@ What CI can't exercise before merge: both run only on a release tag. `tests/rele
 `release-over`, no answer; npm with, without, and late with the version) and hold the workflows to them: each
 release workflow's check runs the blocker step with `issues: read`, and every job of `release-app.yml` that waits for
 CI waits for `prerequisites`. The first releases after the merge are the test that GitHub and npm answer as recorded.
+
+### Releases that got no runner
+
+Each app release from `app-v0.63.0` to `app-v0.67.0` failed at least once with nothing wrong in it: a macOS job got no
+hosted runner in about 15 minutes, and GitHub cancelled it. A person or an agent re-ran the failed jobs each time.
+`release-app-rerun.yml` now does.
+
+- **Why it re-runs, rather than ask for fewer runners at once.** #875 put the mesh's three macOS jobs into one. That
+  wouldn't have saved these: attempts 3 to 6 of `app-v0.66.0` had one macOS job left, no other workflow of this
+  repository was running, and it got no runner for an hour. Only asking again gets one. One after another, the release's
+  macOS jobs would also take as long as all of them together.
+- **What counts as no runner**: a job that ended `cancelled` with no runner and no step, in a run that ended `failure`.
+  A run someone cancelled, or a newer one replaced, ends `cancelled` and is left alone.
+- **Any other failure stops it.** Re-running the failed jobs would run the broken one again too, and a person has to
+  look at it anyway. CI's two `verify` jobs are the exception: they fail because another job did, so beside a job that
+  never started they count for nothing, and that other job, if it failed, counts by itself. A release runs CI on
+  GitHub's runners ([CI's own Mac](security-rationale.md)), so its macOS part can lack a runner too.
+- **`tui` waits for every host.** `failure()` doesn't count a cancelled job, so `tui` ran without the macOS host and
+  failed in its build, which read like a break. It now needs `tui-host` to have succeeded, and `tui-start` needs `tui`. For
+  the same reason every job that builds now stops where `check`, `ci` or `prerequisites` was cancelled: it would have
+  built, and uploaded to TestFlight, a release nothing had checked.
+- **Its bounds**: the run's 12th attempt, or five and a half hours. Then its own run fails and says so.
+- **One job follows the release to its end.** What a workflow does with its `GITHUB_TOKEN` starts few other workflows,
+  so a run for each failed attempt might stop after the first. If GitHub does start one for each, one waits behind the
+  one that follows the release: it finds nothing to do once the release passed, and goes on, within the same 12
+  attempts, where the first ran out of time or was cancelled. So cancel the release's own run to stop it all.
+- **What its token can do**: `actions: write`, in a workflow that runs `main`'s copy of itself and of the script, takes
+  only a run's ID from the event, and follows no pull request's run. A re-run is of the same commit and the same
+  workflow file, under the `release` environment's own rules.
+
+What CI can't exercise before merge: `workflow_run` starts only from `main`. The script is tested against recorded
+shapes of GitHub's answers, and the first release that lacks a runner is the test of the rest.
 
 ### Tests without the host's model credentials
 

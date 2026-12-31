@@ -28,6 +28,9 @@ name: Release app
 # its tag, whose npm-tui skips what npm has already, or by "Re-run failed jobs", which keeps the first answer. iOS, which only TestFlight shows, is released again by starting this by hand on the tag with
 # force, which builds every platform and replaces the release's packages.
 #
+# A release whose only trouble is jobs that got no hosted runner has its failed jobs re-run by itself
+# (release-app-rerun.yml).
+#
 # Pull requests that change how the app is packaged build every platform too, without releasing, once they are ready
 # for review (a draft's pushes would each start every platform's build; run it by hand on a draft's branch); so does a
 # run by hand. Each job builds its Rust with huacnlee/cargo, from the crates the last release's run kept in the
@@ -135,9 +138,11 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
         run: node scripts/release-app-connector.mjs "$VERSION"
 
+  # Every job that builds waits for these three, and for none of them to have been cancelled, as a job that gets no
+  # hosted runner is: failure() doesn't count one, and the platforms would be built, and iOS uploaded, unchecked (#934).
   windows:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: windows-latest
     # Long enough for a release's signing request to wait for its approval in SignPath.
     timeout-minutes: 270
@@ -300,7 +305,7 @@ jobs:
 
   macos:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: macos-latest # Apple silicon: Native Shell publishes its macOS CLI and runtime for arm64.
     timeout-minutes: 75
     environment: ${{ github.ref_type == 'tag' && 'release' || github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'rust-cache-write' || '' }}
@@ -485,7 +490,7 @@ jobs:
   # (LINUX_APP_GLIBC) fails the job where the package needs more.
   linux:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
@@ -704,7 +709,7 @@ jobs:
   # the `remote-notification` background mode; the `aps-environment` entitlement comes from the provisioning profile.
   ios:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -935,7 +940,7 @@ jobs:
   # packages/tui/scripts/binary.mjs (LINUX_GLIBC) refuses to pack a host that needs more.
   tui-host:
     needs: [check, ci, prerequisites]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1005,10 +1010,11 @@ jobs:
   # launcher, and @pikibun/tui-<platform>-<arch>, the host tui-host built for each platform. The bundle is built to
   # load the mesh's module, which takes the Rust toolchain too, for the program that says what the module offers.
   # Packed here, where the hosts keep their executable bit, which an artifact would lose; npm-tui publishes the
-  # tarballs.
+  # tarballs. Only with every host built: a tui-host job that got no runner is cancelled, which failure() doesn't
+  # count, and this job then failed for want of that host as if its build were broken (#934).
   tui:
     needs: [check, ci, prerequisites, tui-host]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.tui-host.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'rust-cache-write' || '' }}
@@ -1095,7 +1101,7 @@ jobs:
   # support, 22.04, where a host needing a newer glibc would fail to start.
   tui-start:
     needs: [check, ci, prerequisites, tui]
-    if: ${{ !cancelled() && !failure() && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && needs.tui.result == 'success' && !github.event.pull_request.draft && needs.check.outputs.released != 'true' }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,48 @@
+name: Release app, re-run
+# Finishes an app release that GitHub gave no runner (#934). A job that gets no hosted runner in about 15 minutes is
+# cancelled with no steps ("The job was not acquired by Runner of type hosted"), and the release fails though nothing
+# in it did: each of app-v0.63.0 to app-v0.67.0 did so on its macOS jobs, app-v0.66.0 six times in a row, and a person
+# re-ran the failed jobs each time. This does it for them: when a release's run on an app-v tag fails, it re-runs the
+# failed jobs while the only trouble is jobs that never started, up to the run's 12th attempt
+# (scripts/release-rerun.mjs, docs/design/enforced-lessons.md). Where any job failed by itself, it re-runs nothing.
+#
+# One job follows the release to its end, rather than one run for each failed attempt: GitHub starts no workflow for
+# most of what a workflow's own GITHUB_TOKEN does, so a chain of runs could stop after its first link. To stop it, cancel
+# the release's run: one someone cancelled ends as cancelled, not as failed, and isn't re-run. Cancelling this run alone
+# may not be enough, as another that a later failed attempt started may be queued behind it.
+#
+# It runs main's copy of this file and of the script, never the tag's or a pull request's, and pull requests' runs of
+# Release app aren't followed. Its token may re-run workflows and nothing more; a re-run job reads the release's
+# secrets under the `release` environment's own rules, as when a person re-runs it.
+on:
+  workflow_run:
+    workflows: [Release app]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: release-app-rerun-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  rerun:
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'pull_request'
+      && startsWith(github.event.workflow_run.head_branch, 'app-v') }}
+    runs-on: ubuntu-latest
+    # Longer than the script follows a release (330 minutes), and within GitHub's limit of 6 hours for a job.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+      - name: Re-run the jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/release-rerun.mjs
