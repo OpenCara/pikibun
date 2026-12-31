@@ -26,6 +26,7 @@ export interface ToolCallsOptions {
   hostConfig(): Promise<HostConfig>;
   requireOwnerTool(tool: string): Promise<void>;
   requireSenderTool(tool: string, senderId: string): Promise<void>;
+  ownWords?(admissionId: string): Promise<boolean>;
 }
 
 export class ToolCalls {
@@ -84,6 +85,14 @@ export class ToolCalls {
 
   async recheck(attribution: { initiatedBy: string; mode: "write" | "ask" }): Promise<void> {
     await this.options.authorize(attribution.initiatedBy, attribution.mode === "ask" ? "ask" : "write");
+  }
+
+  async ownWords(api: ToolExecutionApi): Promise<boolean> {
+    const state = await this.options.metadata();
+    const run = state.runs[state.toolActors[String(api.taskId)]?.runKey ?? ""];
+    if (!run) return false;
+    if (!this.options.ownWords) return run.unattended !== true;
+    return run.admissionId !== undefined && this.options.ownWords(run.admissionId);
   }
 
   async browserOutcome(approval: OperationRecord, api: ToolExecutionApi, recheck: () => Promise<void>, approvalText: (approval: StoredOperation) => ToolExecutionResult): Promise<ToolExecutionResult> {

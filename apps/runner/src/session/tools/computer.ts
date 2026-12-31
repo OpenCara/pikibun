@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult, type ToolRegistration } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, opt, str } from "@earendil-works/pi-schema";
-import { computerActCommands, computerCommands, computerHelp, computerLimits, computerLookedAfter, computerReadCommands, computerRequest, computerUnavailableText, type ComputerRequest } from "../../../../../packages/shared/src/computer.js";
+import { computerActCommands, computerCommands, computerHelp, computerLimits, computerLookedAfter, computerOwnWords, computerReadCommands, computerRequest, computerUnavailableText, type ComputerRequest } from "../../../../../packages/shared/src/computer.js";
 import { EXTENSION_ARGUMENTS_SHOWN, type ExtensionToolOperation } from "../../../../../packages/shared/src/types.js";
 import { ComputerWindows, desktopBusy, desktopTurns, envelopeOf, lookResult, type DesktopHolder } from "../../computer-desktop.js";
 import { runComputer, type ComputerAnswer } from "../../computer-driver.js";
@@ -22,7 +22,7 @@ const description = "See and control the desktop of the session's host, the comp
   + "Commands work in the background, without moving the pointer or taking the focus from the person; headed: true lets one use the real pointer, keyboard and focus, which interrupts them: "
   + "only where the background way was refused (POLICY_DENIED) and the task needs it. Retry a failed command only where its error.disposition.retry is safe, and after one that is delivered_unverified see in after whether it worked rather than repeat it. "
   + "One session at a time acts on the desktop: while another one's message is at work there, an action is refused, and looking still works. "
-  + "It works only for the host's owner, in a session of theirs that runs on the host itself.";
+  + "It works only for the host's owner, in a session of theirs that runs on the host itself, and only for a message they sent themselves or a schedule whose prompt they wrote.";
 
 export function computerEnvironment(base: NodeJS.ProcessEnv, privateNames: readonly string[] = []): NodeJS.ProcessEnv {
   const excluded = new Set(privateNames.map(name => name.toUpperCase()));
@@ -73,6 +73,7 @@ export function computerTool(context: ToolContext): ToolRegistration {
         throw new RunnerError(403, `${computerUnavailableText("owner")} Nothing ran.`);
       }
       await calls.check(api, "computer", { write: true });
+      if (!await calls.ownWords(api)) throw new RunnerError(403, computerOwnWords);
       const unavailable = context.computerUnavailable();
       const driver = unavailable ? undefined : context.computerDriver();
       if (!driver) throw new RunnerError(400, `${computerUnavailableText(unavailable ?? "missing")} Nothing ran.`);
