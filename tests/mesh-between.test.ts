@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { AllowedLedger, type Allowance } from "../apps/runner/src/mesh/allowed.js";
+import { AllowedLedger, allowedLimits, type Allowance } from "../apps/runner/src/mesh/allowed.js";
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
+import { ANSWER_LIMIT, askHost, MeshControl } from "../apps/runner/src/mesh/control.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { admission, type HostedSession, type SessionRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { allowedLine, keptLine, meshMain } from "../apps/runner/src/mesh-cli.js";
-import { agentActivityLine, parseAgentActivities } from "../packages/shared/src/mesh-agent-activity.js";
+import { agentActivityLine, parseAgentActivities, parseAgentRecord } from "../packages/shared/src/mesh-agent-activity.js";
 import { crossSessionLimits, placementRefusals, type PlacementHostSummary, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
 import { describedHardware, type HostHardware } from "../packages/shared/src/hardware.js";
 import { defaultHostConfig, type HostConfig } from "../packages/shared/src/host-config.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { permissions, type SessionActivity, type SessionView } from "../packages/shared/src/types.js";
 import type { ListedWorkspaceAgent, NamedAgent } from "../packages/shared/src/workspace-agents.js";
 import { SubAgentsState, readSettings } from "../extensions/sub-agents/sub-agents.ts";
@@ -943,7 +945,8 @@ test("a session an agent started directly on its host, asked for or beside its p
     [["other", "", "from team", "sorigin", "sorigin"]], [["other", "inherited", "from team", "asked", "On the host"]],
   ], "and so does the host's ledger of what it allowed, naming the asking session by its ID too");
 
-  const activity = await at.mesh.sessions.agentActivity();
+  const { activity, total, dropped } = await at.mesh.sessions.agentActivity();
+  assert.deepEqual([total, dropped], [4, undefined]);
   assert.deepEqual(activity.map(item => [item.action, item.workspaceName, item.sessionTitle, item.hostEnvironment ?? "", item.fromTitle]).sort(), [
     ["create", "Other", "Over there, on the host", "inherited", "On the host"], ["create", "Other", "Over there", "", "sorigin"],
     ["create", "Team", "Beside it", "inherited", "On the host"], ["create", "Team", "On the host", "asked", "sorigin"],
@@ -964,6 +967,10 @@ test("a session an agent started directly on its host, asked for or beside its p
   output = "";
   await meshMain(["allowed", "--state-dir", at.directory], text => { output += text; });
   assert.equal(output, "Nothing: this host's logs refuse nothing it allowed in the last seven days.\n", "without --all, it lists what the logs refuse, as before");
+
+  at.sessions.delete(elsewhere);
+  assert.ok((await at.mesh.sessions.agentActivity()).activity.map(agentActivityLine).includes("An agent in Team's session \u201csorigin\u201d started the session \u201cOver there\u201d in Other"),
+    "a session that was deleted since is still named by the title it had");
 });
 
 test("a host lets agents start sessions directly on it by default, and refuses them, asked for or beside their parent, while its owner turns that off", bounded, async t => {
@@ -1005,7 +1012,7 @@ test("a session an agent started on a host without a sandbox says that it runs o
   ], "every session an agent starts there runs on the host, host_environment or not, and says so");
   const ledger = await at.allowed(entries => entries.filter(entry => entry.action === "create").length >= 3);
   assert.deepEqual(ledger.filter(entry => entry.action === "create").map(entry => [entry.hostEnvironment, entry.fromSession]), [["unsandboxed", "sorigin"], ["unsandboxed", "sorigin"], ["unsandboxed", "sorigin"]]);
-  assert.deepEqual((await at.mesh.sessions.agentActivity()).map(item => item.sessionTitle).sort(), ["Asked for", "Over there", "Sub-task"]);
+  assert.deepEqual((await at.mesh.sessions.agentActivity()).activity.map(item => item.sessionTitle).sort(), ["Asked for", "Over there", "Sub-task"]);
 });
 
 test("the ledger keeps whether what it allowed left the sandbox or came from another workspace, and the list says so", async t => {
@@ -1029,6 +1036,102 @@ test("the ledger keeps whether what it allowed left the sandbox or came from ano
   assert.match(lines.find(line => line.includes("beside its parent"))!, /\n {4}create in session s, directly on this host, outside the sandbox \(beside its parent there\), asked from a session of workspace o: 1 time/);
   assert.match(lines.find(line => line.includes("an agent's"))!, /\n {4}an agent's read in workspace w in session s, asked from a session of workspace o: 1 time/);
   assert.match(lines.find(line => !line.includes("outside the sandbox") && !line.includes("an agent's"))!, /\n {4}create in session s: 1 time/, "one with neither reads as before");
+});
+
+test("what agents did keeps its seven days in the ledger: other requests don't push it out, no change of the logs takes it away, and past its own bound the list says so", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-between-agents-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "allowed.json");
+  const start = Date.parse("2026-12-17T10:00:00Z");
+  let now = start;
+  const ledger = new AllowedLedger(path, () => now);
+  const actions = async (from: AllowedLedger) => (await from.agents()).entries.map(entry => entry.action);
+  ledger.record({ workspace: "w", person: "p", session: "s", action: "create", hostEnvironment: "asked", fromSession: "sa" });
+  now += 1_000;
+  ledger.record({ workspace: "w", person: "p", session: "s", action: "reached:read", fromWorkspace: "o", fromSession: "sa" });
+  ledger.record({ workspace: "w", person: "p", session: "u", action: "create", fromSession: "sa" });
+  for (let index = 0; index <= allowedLimits.entries; index++) {
+    now += 1_000;
+    ledger.record({ workspace: "w", person: "p", device: "d", session: `s${index}`, action: "view" });
+  }
+  assert.equal(ledger.entries().some(entry => entry.action !== "view"), false, "the busy host's other requests filled the ledger");
+  assert.deepEqual(await actions(ledger), ["reached:read", "create"], "and what agents did is kept beside it, a session they started in the sandbox left out");
+  assert.deepEqual((await ledger.kept()).slice(-2).map(entry => entry.action), ["reached:read", "create"], "--all lists it too");
+
+  await ledger.review(() => Promise.resolve("gone"));
+  assert.deepEqual([ledger.entries().length, await actions(ledger)], [0, ["reached:read", "create"]], "a session that was deleted leaves what agents did there");
+  ledger.record({ workspace: "w", person: "p", session: "s", action: "reached:send", fromWorkspace: "o", fromSession: "sa" });
+  assert.equal(await ledger.review(() => Promise.resolve({ reason: "member" as const })), 1);
+  assert.deepEqual([(await ledger.listed()).length, await actions(ledger)], [1, ["reached:send", "reached:read", "create"]], "and so does a person who was removed, beside the list of what the logs refuse");
+  await ledger.flush();
+  assert.deepEqual(await actions(new AllowedLedger(path, () => now)), ["reached:send", "reached:read", "create"], "it is read back from the file");
+
+  const file = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+  delete file.agents;
+  file.allowed = [{ workspace: "w", person: "p", action: "reached:list", fromWorkspace: "o", hour: "2026-12-17T10", first: new Date(start).toISOString(), last: new Date(start).toISOString(), count: 1 },
+    { workspace: "w", person: "p", action: "view", hour: "2026-12-17T10", first: new Date(start).toISOString(), last: new Date(start).toISOString(), count: 1 }];
+  const older = join(directory, "older.json");
+  await writeFile(older, JSON.stringify(file));
+  assert.deepEqual(await actions(new AllowedLedger(older, () => now)), ["reached:list"], "a file from before takes it from the entries it has");
+
+  now = start + allowedLimits.keptMs + 500;
+  assert.deepEqual(await actions(ledger), ["reached:send", "reached:read"], "each entry leaves after seven days");
+
+  const busy = new AllowedLedger(join(directory, "busy.json"), () => now);
+  const first = now;
+  for (let index = 0; index < allowedLimits.agents + 2; index++) {
+    now = first + index * 1_000;
+    busy.record({ workspace: "w", person: "p", session: `s${index}`, action: "reached:read", fromWorkspace: "o" });
+  }
+  const { entries, dropped } = await busy.agents();
+  assert.deepEqual([entries.length, entries.at(-1)!.session, dropped], [allowedLimits.agents, "s2", new Date(first + 1_000).toISOString()], "past the bound the oldest are dropped, and the latest dropped is known");
+  await busy.flush();
+  assert.equal((await new AllowedLedger(join(directory, "busy.json"), () => now).agents()).dropped, dropped);
+  now = first + 1_000 + allowedLimits.keptMs;
+  assert.equal((await busy.agents()).dropped, undefined, "for as long as it would have been kept");
+});
+
+test("a command reads a running host's large answer, such as a full ledger's, and says when one is too large rather than wait for it", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-between-control-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const folder = join(directory, "control");
+  const answering = async (answer: (path: string) => Promise<unknown>) => {
+    const asked = askHost(directory, { type: "allowed", all: true }, 10_000);
+    asked.catch(() => {});
+    for (;;) {
+      const name = (await readdir(folder).catch(() => [])).find(item => item.endsWith(".ask.json"));
+      if (name) {
+        await answer(join(folder, name.replace(".ask.json", ".answer.json")));
+        return asked;
+      }
+      await delay(10);
+    }
+  };
+  const kept = Array.from({ length: allowedLimits.entries }, (_, index) => ({ session: `s${index}`, filler: "x".repeat(400) }));
+  assert.ok(JSON.stringify(kept).length > 2 * 1024 * 1024);
+  assert.equal((await answering(path => writeFile(path, JSON.stringify({ ok: true, value: { allowed: [], kept } }))) as { kept: unknown[] }).kept.length, kept.length);
+  await assert.rejects(answering(async path => {
+    await writeFile(path, "");
+    await truncate(path, ANSWER_LIMIT + 1);
+  }), (error: unknown) => error instanceof MeshError && error.status === 413 && /^The running host's answer is larger than 32 MiB/.test(error.message));
+
+  const control = new MeshControl(directory, {} as never, {} as never);
+  const sent = askHost(directory, { type: "name", name: "x".repeat(2 * 1024 * 1024) }, 10_000);
+  sent.catch(() => {});
+  for (let polled = 0; polled < 100 && !(await readdir(folder)).some(item => item.endsWith(".answer.json")); polled++) {
+    await control.poll();
+    await delay(10);
+  }
+  await assert.rejects(sent, (error: unknown) => error instanceof MeshError && error.status === 413 && /^What this command sends the running host is larger than 2 MiB/.test(error.message),
+    "and a command too large for the host is refused as that");
+});
+
+test("the app reads how many entries there are and from when they were dropped, and an older host's answer without either", () => {
+  const entry = { action: "list", person: "p", workspace: "w", fromWorkspace: "o", count: 1, first: "2026-12-17T10:00:00.000Z", last: "2026-12-17T10:00:00.000Z" };
+  assert.deepEqual(parseAgentRecord({ activity: [entry], total: 340, dropped: "2026-12-16T10:00:00.000Z" }), { activity: [entry], total: 340, dropped: "2026-12-16T10:00:00.000Z" });
+  assert.deepEqual(parseAgentRecord({ activity: [entry] }), { activity: [entry] });
+  assert.deepEqual(parseAgentRecord({ activity: [entry], total: 0, dropped: "yesterday" }), { activity: [entry] });
+  assert.deepEqual(parseAgentRecord({}), { activity: [] });
 });
 
 test("the ledger keeps the session that asked and a host without a sandbox, lists what it keeps most recent first, and the app reads each as a line", async t => {
@@ -1065,7 +1168,7 @@ test("the ledger keeps the session that asked and a host without a sandbox, list
   const read = await new AllowedLedger(join(directory, "allowed.json"), () => now).kept();
   assert.deepEqual(read.at(-1), { workspace: "w", person: "p", action: "reached:list", fromWorkspace: "o", hour: "2026-12-17T09", first: "2026-12-17T09:00:00.000Z", last: "2026-12-17T09:00:00.000Z", count: 1 },
     "an older entry without the asking session still reads, and one with a mark it doesn't know is dropped");
-  assert.equal(read.length, 4);
+  assert.deepEqual(read.map(entry => entry.fromSession ?? ""), ["sa", "", "sa", "sb", ""], "and what an agent did stays among them once the logs refuse it");
 
   const at = { count: 1, first: "2026-12-17T10:00:00.000Z", last: "2026-12-17T10:00:00.000Z" };
   const parsed = parseAgentActivities([

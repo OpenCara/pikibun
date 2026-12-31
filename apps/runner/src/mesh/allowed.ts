@@ -1,13 +1,17 @@
 import { readFile } from "node:fs/promises";
-import { agentHostEnvironments, type AgentHostEnvironment } from "../../../../packages/shared/src/mesh-agent-activity.js";
+import { agentHostEnvironments, agentReachActions, type AgentHostEnvironment } from "../../../../packages/shared/src/mesh-agent-activity.js";
 import type { SessionRole } from "../../../../packages/shared/src/types.js";
 import { writePrivate } from "../private-file.js";
 
 const FILE_LIMIT = 8 * 1024 * 1024;
 const SAVE_AFTER_MS = 2_000;
 
+export const STARTED = "create";
+export const REACHED = "reached:";
+
 export const allowedLimits = {
   entries: 8192,
+  agents: 2048,
   listed: 1024,
   keptMs: 7 * 24 * 3_600_000,
   listedMs: 90 * 24 * 3_600_000,
@@ -29,6 +33,7 @@ export interface Allowed extends AllowedMarks {
   person: string;
   device?: string;
   session?: string;
+  title?: string;
   action: string;
   grant?: SessionRole;
 }
@@ -73,6 +78,11 @@ const marked = (item: AllowedMarks): boolean => (item.hostEnvironment === undefi
 const marks = (item: AllowedMarks): AllowedMarks => ({ ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}), ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace } : {}),
   ...(item.fromSession ? { fromSession: item.fromSession } : {}), ...(item.fromTitle ? { fromTitle: item.fromTitle } : {}) });
 
+export function agentDid(item: Allowed): boolean {
+  return item.action === STARTED ? item.hostEnvironment !== undefined || item.fromWorkspace !== undefined
+    : item.action.startsWith(REACHED) && (agentReachActions as readonly string[]).includes(item.action.slice(REACHED.length));
+}
+
 export function askingTitle(title: string): string {
   const line = title.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
   return line.length <= allowedLimits.titleChars ? line : `${line.slice(0, allowedLimits.titleChars - 1).trimEnd()}…`;
@@ -81,7 +91,7 @@ export function askingTitle(title: string): string {
 function allowance(value: unknown): Allowance | undefined {
   const item = value as Partial<Allowance> | null;
   if (!item || typeof item !== "object" || !text(item.workspace) || !text(item.person) || !optional(item.device) || !optional(item.session) || !text(item.action)
-    || !optional(item.grant) || !marked(item) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
+    || !optional(item.grant) || (item.title !== undefined && !text(item.title, allowedLimits.titleChars)) || !marked(item) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
   return item as Allowance;
 }
 
@@ -94,11 +104,14 @@ function refused(value: unknown): Refused | undefined {
 
 const allowanceKey = (item: Allowed, hour: string): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.grant ?? "",
   item.hostEnvironment ?? "", item.fromWorkspace ?? "", item.fromSession ?? "", hour]);
+const latestFirst = (left: { last: string }, right: { last: string }): number => (left.last < right.last ? 1 : left.last > right.last ? -1 : 0);
 const refusedKey = (item: Refused): string => JSON.stringify([item.workspace, item.person, item.device ?? "", item.session ?? "", item.action, item.hostEnvironment ?? "", item.fromWorkspace ?? "",
   item.fromSession ?? "", item.reason, item.change?.id ?? ""]);
 
 export class AllowedLedger {
   readonly #entries = new Map<string, Allowance>();
+  readonly #agents = new Map<string, Allowance>();
+  #dropped?: string;
   readonly #listed = new Map<string, Refused>();
   #loaded?: Promise<void>;
   #timer?: NodeJS.Timeout;
@@ -109,7 +122,7 @@ export class AllowedLedger {
 
   load(): Promise<void> {
     this.#loaded ??= (async () => {
-      let value: { version?: unknown; allowed?: unknown; refused?: unknown };
+      let value: { version?: unknown; allowed?: unknown; agents?: unknown; dropped?: unknown; refused?: unknown };
       try {
         const content = await readFile(this.path, "utf8");
         if (content.length > FILE_LIMIT) return;
@@ -119,6 +132,9 @@ export class AllowedLedger {
       }
       if (value?.version !== 1) return;
       for (const item of Array.isArray(value.allowed) ? value.allowed.map(allowance) : []) if (item) this.#entries.set(allowanceKey(item, item.hour), item);
+      const agents = Array.isArray(value.agents) ? value.agents.map(allowance) : [...this.#entries.values()].map(item => ({ ...item }));
+      for (const item of agents) if (item && agentDid(item)) this.#agents.set(allowanceKey(item, item.hour), item);
+      if (text(value.dropped)) this.#dropped = value.dropped;
       for (const item of Array.isArray(value.refused) ? value.refused.map(refused) : []) if (item) this.#listed.set(refusedKey(item), item);
       this.#prune();
     })();
@@ -127,14 +143,18 @@ export class AllowedLedger {
 
   #prune(): void {
     const now = this.now();
-    for (const [key, item] of this.#entries) if (!(Date.parse(item.last) > now - allowedLimits.keptMs)) this.#entries.delete(key);
+    for (const items of [this.#entries, this.#agents]) for (const [key, item] of items) if (!(Date.parse(item.last) > now - allowedLimits.keptMs)) items.delete(key);
+    if (this.#dropped && !(Date.parse(this.#dropped) > now - allowedLimits.keptMs)) this.#dropped = undefined;
     for (const [key, item] of this.#listed) if (!(Date.parse(item.noticed) > now - allowedLimits.listedMs)) this.#listed.delete(key);
-    const oldest = <T>(items: Map<string, T>, most: number, when: (item: T) => string) => {
-      if (items.size <= most) return;
+    const oldest = <T>(items: Map<string, T>, most: number, when: (item: T) => string): string | undefined => {
+      if (items.size <= most) return undefined;
       const sorted = [...items].sort((left, right) => (when(left[1]) < when(right[1]) ? -1 : 1));
-      for (const [key] of sorted.slice(0, items.size - most)) items.delete(key);
+      const gone = sorted.slice(0, items.size - most);
+      for (const [key] of gone) items.delete(key);
+      return when(gone.at(-1)![1]);
     };
     oldest(this.#entries, allowedLimits.entries, item => item.last);
+    this.#dropped = oldest(this.#agents, allowedLimits.agents, item => item.last) ?? this.#dropped;
     oldest(this.#listed, allowedLimits.listed, item => item.noticed);
   }
 
@@ -149,15 +169,16 @@ export class AllowedLedger {
     const at = new Date(this.now()).toISOString();
     const hour = at.slice(0, 13);
     const key = allowanceKey(item, hour);
-    const held = this.#entries.get(key);
-    if (held) {
-      held.last = at;
-      if (counted) held.count++;
-      if (item.fromTitle) held.fromTitle = item.fromTitle;
-    } else {
-      this.#entries.set(key, { ...item, hour, first: at, last: at, count: counted ? 1 : 0 });
-      if (this.#entries.size > allowedLimits.entries) this.#prune();
+    for (const items of agentDid(item) ? [this.#entries, this.#agents] : [this.#entries]) {
+      const held = items.get(key);
+      if (held) {
+        held.last = at;
+        if (counted) held.count++;
+        if (item.fromTitle) held.fromTitle = item.fromTitle;
+        if (item.title) held.title = item.title;
+      } else items.set(key, { ...item, hour, first: at, last: at, count: counted ? 1 : 0 });
     }
+    if (this.#entries.size > allowedLimits.entries || this.#agents.size > allowedLimits.agents) this.#prune();
     this.#changed();
   }
 
@@ -168,7 +189,13 @@ export class AllowedLedger {
   async kept(): Promise<Allowance[]> {
     await this.load();
     this.#prune();
-    return this.entries().sort((left, right) => (left.last < right.last ? 1 : left.last > right.last ? -1 : 0));
+    return [...new Map([...this.#entries, ...this.#agents]).values()].map(item => ({ ...item })).sort(latestFirst);
+  }
+
+  async agents(): Promise<{ entries: Allowance[]; dropped?: string }> {
+    await this.load();
+    this.#prune();
+    return { entries: [...this.#agents.values()].map(item => ({ ...item })).sort(latestFirst), ...(this.#dropped ? { dropped: this.#dropped } : {}) };
   }
 
   async review(judge: (item: Allowance) => Promise<Verdict>): Promise<number> {
@@ -206,7 +233,7 @@ export class AllowedLedger {
 
   async listed(): Promise<Refused[]> {
     await this.load();
-    return [...this.#listed.values()].map(item => ({ ...item })).sort((left, right) => (left.last < right.last ? 1 : left.last > right.last ? -1 : 0));
+    return [...this.#listed.values()].map(item => ({ ...item })).sort(latestFirst);
   }
 
   async clear(): Promise<number> {
@@ -222,7 +249,7 @@ export class AllowedLedger {
     this.#timer = undefined;
     if (!this.#dirty) return this.#saving;
     this.#dirty = false;
-    const content = JSON.stringify({ version: 1, allowed: [...this.#entries.values()], refused: [...this.#listed.values()] });
+    const content = JSON.stringify({ version: 1, allowed: [...this.#entries.values()], agents: [...this.#agents.values()], ...(this.#dropped ? { dropped: this.#dropped } : {}), refused: [...this.#listed.values()] });
     this.#saving = this.#saving.then(() => writePrivate(this.path, content, "replace")).then(() => {}, () => {});
     return this.#saving;
   }

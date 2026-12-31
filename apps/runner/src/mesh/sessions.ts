@@ -62,7 +62,7 @@ import { HostSchedules, type ScheduleFields } from "./schedules.js";
 import { writePrivate } from "../private-file.js";
 import { importOrigin } from "../imported-members.js";
 import { RunnerError } from "../protocol.js";
-import { AllowedLedger, askingTitle, type Allowance, type Allowed, type AllowedMarks, type HostEnvironment, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
+import { AllowedLedger, askingTitle, REACHED, STARTED, type Allowance, type Allowed, type AllowedMarks, type HostEnvironment, type Refused, type RefusingChange, type Verdict } from "./allowed.js";
 import { shapedAnswer } from "./answers.js";
 import {
   admission, adoptedBinding, meshRunnerDirectory, movedBinding, serverMadeSessions, type HostedSession, type RuntimeAction, type ServerMade, type ServerSessions, type SessionAuthority, type SessionRuntime,
@@ -115,7 +115,7 @@ import { parseRoomMessage, parseRoomPage, roomHome, RoomRefusal, type MeshRoomAc
 import { ROOM_EXTENSION, roomToolAsk, roomToolLimits, roomToolMessage, type RoomToolMessage } from "../../../../packages/shared/src/room-tool.js";
 import { sessionExport, type SessionExport } from "../../../../packages/shared/src/mesh-exports.js";
 import { FORMER_LISTED, parseFormerChoice, type FormerBrought, type FormerSession, type FormerSessions } from "../../../../packages/shared/src/mesh-former.js";
-import { agentActivityLimits, agentReachActions, type AgentActivity } from "../../../../packages/shared/src/mesh-agent-activity.js";
+import { agentActivityLimits, type AgentActivity, type AgentRecord } from "../../../../packages/shared/src/mesh-agent-activity.js";
 import { WORK_MARKER } from "../session.js";
 
 const ALLOWED_FILE = "allowed.json";
@@ -133,9 +133,7 @@ const AGENT_HOST_SESSIONS_OFF = (inherited: boolean) => `This host's owner turne
 const HOST_SESSIONS_GRANTED = "A session runs directly on a host's computer for the host's own person, and for a member that person granted sessions on the host: another member's runs in its sandbox";
 const WATCHED = "watch";
 const LISTED = "sessions";
-const STARTED = "create";
 const ACTED = "act:";
-const REACHED = "reached:";
 const reachedPermissions: Readonly<Record<string, Permission>> = { read: "read", ask: "ask", send: "write", stop: "write", archive: "manage" };
 const GIVEN_AT_ONCE = 50;
 const EVENTS_KEPT = 200;
@@ -372,6 +370,11 @@ interface Judged {
   standing: SessionStanding;
 }
 
+function titled(title: string): Pick<Allowed, "title"> {
+  const line = askingTitle(title);
+  return line ? { title: line } : {};
+}
+
 function asking(session: string, title: string | undefined): Pick<AllowedMarks, "fromSession" | "fromTitle"> {
   const line = title === undefined ? "" : askingTitle(title);
   return session ? { fromSession: session, ...(line ? { fromTitle: line } : {}) } : {};
@@ -527,7 +530,7 @@ export class MeshSessions {
         : OWN_LIBRARY.includes(action) ? this.library.perform(action, body, peer)
         : OWN_TEMPLATES.includes(action) ? this.templates.perform(action, body, peer)
         : OWN_SOURCES.includes(action) ? this.ownSources(action, body) : OWN_FORMER.includes(action) ? this.#ownFormer(action, body, peer)
-        : action === "agent-activity" ? this.agentActivity().then(activity => ({ activity })) : this.#ownBackups(action as "backups", body)),
+        : action === "agent-activity" ? this.agentActivity().then(record => ({ ...record })) : this.#ownBackups(action as "backups", body)),
     }, this.claims, undefined, this.modelKeys, this.backups);
     const hosting = this.#betweenHost();
     this.#unattended = new UnattendedRuns(directory, () => hosting.now(), (context, error) => hosting.report(context, error));
@@ -582,7 +585,8 @@ export class MeshSessions {
       start: (origin, person, input) => this.#startChild(origin, person, input),
       reached: async (person, workspace, action, from, session) => {
         const standing = session ? { owner: session.owner, grants: await this.#sessionGrants(session.id) } : undefined;
-        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace: from.workspace, ...asking(from.session, from.title) });
+        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace: from.workspace, ...asking(from.session, from.title),
+          ...(session ? titled((await this.#record(session.id)).title ?? session.title) : {}) });
       },
       sandboxed: async session => {
         const runtime = this.#serving();
@@ -669,7 +673,7 @@ export class MeshSessions {
     const hostEnvironment: HostEnvironment | undefined = mayOnHost && input.onHost ? input.onHost : this.host?.unsandboxed === true ? "unsandboxed" : undefined;
     const asker = asking(origin.id, origin.title);
     const marks: AllowedMarks = { ...(hostEnvironment ? { hostEnvironment } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}), ...(asker.fromTitle ? { fromTitle: asker.fromTitle } : {}) };
-    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker });
+    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker, ...(hostEnvironment || input.fromWorkspace ? titled(hosted.title) : {}) });
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
       person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...(agent ? { agent: `@${agent.name}` } : {}), ...marks })));
@@ -1220,7 +1224,7 @@ export class MeshSessions {
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
-  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true, marks: AllowedMarks = {}): void {
+  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true, marks: AllowedMarks & Pick<Allowed, "title"> = {}): void {
     const grant = standing?.grants[asker.person];
     const item: Allowed = {
       workspace, person: asker.person, ...(asker.device ? { device: asker.device } : {}), ...(session ? { session: session.id } : {}), action, ...(grant ? { grant } : {}), ...marks,
@@ -3184,9 +3188,9 @@ export class MeshSessions {
     return this.#ledger.kept();
   }
 
-  async agentActivity(): Promise<AgentActivity[]> {
-    const agents = (await this.keptAllowed()).filter(item => (item.action.startsWith(REACHED) && (agentReachActions as readonly string[]).includes(item.action.slice(REACHED.length)))
-      || (item.action === STARTED && (item.hostEnvironment !== undefined || item.fromWorkspace !== undefined))).slice(0, agentActivityLimits.listed);
+  async agentActivity(): Promise<AgentRecord> {
+    const { entries, dropped } = await this.#ledger.agents();
+    const agents = entries.slice(0, agentActivityLimits.listed);
     const workspaces = new Map<string, Promise<string | undefined>>();
     const people = new Map<string, Promise<string | undefined>>();
     const titles = new Map<string, Promise<string | undefined>>();
@@ -3205,16 +3209,17 @@ export class MeshSessions {
       const found = await value;
       return found ? { [key]: found } as Record<K, string> : {};
     };
-    return Promise.all(agents.map(async item => ({
+    const activity = await Promise.all(agents.map(async item => ({
       action: (item.action === STARTED ? "create" : item.action.slice(REACHED.length)) as AgentActivity["action"],
       person: item.person, ...await named("personName", personName(item.person)),
       workspace: item.workspace, ...await named("workspaceName", workspaceName(item.workspace)),
-      ...(item.session ? { session: item.session, ...await named("sessionTitle", title(item.session)) } : {}),
+      ...(item.session ? { session: item.session, ...await named("sessionTitle", title(item.session).then(found => found ?? item.title)) } : {}),
       ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}),
       ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace, ...await named("fromWorkspaceName", workspaceName(item.fromWorkspace)) } : {}),
       ...(item.fromSession ? { fromSession: item.fromSession } : {}), ...(item.fromTitle ? { fromTitle: item.fromTitle } : {}),
       count: item.count, first: item.first, last: item.last,
     })));
+    return { activity, total: entries.length, ...(dropped ? { dropped } : {}) };
   }
 
   async forgetAllowed(): Promise<number> {

@@ -23,6 +23,12 @@ export interface AgentActivity {
   last: string;
 }
 
+export interface AgentRecord {
+  activity: AgentActivity[];
+  total?: number;
+  dropped?: string;
+}
+
 const ID = /^[A-Za-z0-9._-]{1,200}$/;
 const line = (value: unknown, most: number): value is string => typeof value === "string" && value.length > 0 && value.length <= most && !/[\x00-\x1f\x7f]/.test(value);
 const time = (value: unknown): value is string => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
@@ -48,6 +54,15 @@ export function parseAgentActivity(value: unknown): AgentActivity | undefined {
 
 export function parseAgentActivities(value: unknown): AgentActivity[] {
   return Array.isArray(value) ? value.slice(0, agentActivityLimits.listed).map(parseAgentActivity).filter((item): item is AgentActivity => item !== undefined) : [];
+}
+
+export function parseAgentRecord(value: { activity?: unknown; total?: unknown; dropped?: unknown }): AgentRecord {
+  const activity = parseAgentActivities(value.activity);
+  return {
+    activity,
+    ...(Number.isSafeInteger(value.total) && (value.total as number) >= activity.length ? { total: value.total as number } : {}),
+    ...(time(value.dropped) ? { dropped: value.dropped } : {}),
+  };
 }
 
 const workspaceLabel = (id: string, name: string | undefined): string => name ?? `workspace ${id.slice(0, 8)}`;

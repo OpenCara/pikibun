@@ -315,10 +315,12 @@ goes on allowing what the removal ends. That can't be prevented. It is recorded:
   sessions tool did in another workspace (`reached:` and its action), also say whether that session runs directly on
   the host and why (`hostEnvironment`), and which workspace and session the agent asked from (`fromWorkspace`,
   `fromSession` and `fromTitle`) ([What the host records](mesh-between-sessions.md#what-the-host-records)).
-  `pikibun mesh allowed --all` lists every entry it keeps, most recent first, with its fields.
+  What agents did is kept a second time beside these, with a bound of its own and out of the review's reach
+  ([Kept apart](mesh-between-sessions.md#what-the-host-records)).
+  `pikibun mesh allowed --all` lists every entry of both, most recent first, with its fields.
 - **The review.** Once its logs have changed, the host decides every entry of the ledger again, against the logs
   as they are now: after a sync, after a peer said a log changed, and before it next answers anything. An entry they refuse leaves the
-  ledger, and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
+  ledger (an agent's stays in the record of what agents did), and goes on the list if it was allowed after the change that refuses it was made. Only the logs are asked
   again: a session role is taken as it was, so taking one away lists nothing. A review that the logs changed under
   is done again before it counts as done: one that had decided an entry before a removal arrived and the next
   after it used to count for the logs as they ended, and left the first entry off the list, which a test showed

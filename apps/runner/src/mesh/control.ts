@@ -33,6 +33,7 @@ const POLL_MS = 400;
 const STALE_MS = 10 * 60_000;
 const ASK_STALE_MS = 2 * 60_000;
 const FILE_LIMIT = 2 * 1024 * 1024;
+export const ANSWER_LIMIT = 32 * 1024 * 1024;
 const ASK = /^([A-Za-z0-9_-]{22})\.ask\.json$/;
 const LISTED_MS = 10_000;
 const EXPORT_MS = 75_000;
@@ -391,9 +392,10 @@ async function controlDirectory(directory: string): Promise<string> {
   return path;
 }
 
-async function readSmall(path: string): Promise<unknown> {
+async function readControl(path: string, most: number, what: string): Promise<unknown> {
   const found = await lstat(path);
-  if (!found.isFile() || found.size > FILE_LIMIT) throw new Error("Not a control file");
+  if (!found.isFile()) throw new Error("Not a control file");
+  if (found.size > most) throw new MeshError(413, `${what} is larger than ${most / 1024 / 1024} MiB, the most that is read`);
   return JSON.parse(await readFile(path, "utf8"));
 }
 
@@ -408,7 +410,11 @@ export async function askHost(directory: string, command: MeshCommand, timeoutMs
     while (Date.now() < deadline) {
       await delay(POLL_MS / 2);
       let answer: MeshCommandAnswer;
-      try { answer = await readSmall(answered) as MeshCommandAnswer; } catch { continue; }
+      try { answer = await readControl(answered, ANSWER_LIMIT, "The running host's answer") as MeshCommandAnswer; }
+      catch (error) {
+        if (error instanceof MeshError) throw error;
+        continue;
+      }
       if (answer.ok) return answer.value;
       throw new MeshError(answer.status, answer.error);
     }
@@ -460,7 +466,7 @@ export class MeshControl {
           continue;
         }
         let answer: MeshCommandAnswer;
-        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readSmall(join(folder, name)) as MeshCommand, this.sessions) ?? null }; }
+        try { answer = { ok: true, value: await runMeshCommand(this.logs, await readControl(join(folder, name), FILE_LIMIT, "What this command sends the running host") as MeshCommand, this.sessions) ?? null }; }
         catch (error) {
           if (!(error instanceof MeshError)) this.#failures.report("A mesh command failed", error);
           answer = error instanceof MeshError ? { ok: false, status: error.status, error: error.message } : { ok: false, status: 500, error: "The host couldn't do that" };

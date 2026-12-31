@@ -2186,6 +2186,26 @@ describe("settings", () => {
     expect(texts.some(item => item.includes("{"))).toBe(false);
     app.dispose();
 
+    const openWith = async (body: Record<string, unknown>) => {
+      const opened = await openSettings("hosts", { [`GET ${ORIGIN}/api/connectors/c1/agent-activity`]: { body } });
+      await opened.press("id:host-row-c1");
+      await opened.waitFor("id:host-agents-entry");
+      return opened;
+    };
+    const more = await openWith({ activity, total: 340 });
+    expect(more.texts()).toContain("340 in seven days");
+    expect(more.texts()).toContain("The 4 most recent of 340");
+    expect(more.shows("id:host-agents-dropped")).toBe(false);
+    more.dispose();
+    const dropped = await openWith({ activity, total: 4, dropped: "2026-11-19T10:00:00.000Z" });
+    expect(dropped.texts()).toContain("The latest 4");
+    expect(dropped.shows("id:host-agents-dropped")).toBe(true);
+    expect(dropped.shows("id:host-agents-more")).toBe(false);
+    dropped.dispose();
+    const cut = await openWith({ activity: Array.from({ length: 200 }, (_, index) => ({ ...activity[3], first: new Date(Date.parse(at.first) - index * 60_000).toISOString() })) });
+    expect(cut.texts()).toContain("200 or more in seven days");
+    cut.dispose();
+
     const none = await openSettings("hosts");
     await none.press("id:host-row-c1");
     await none.waitFor("text:Nothing in the last seven days");
