@@ -10,7 +10,7 @@ die() { echo "$1" >&2; exit 1; }
 [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]] || die "Usage: $0 [image name, pikibun-ci by default]"
 [ "$(uname -sm)" = "Darwin arm64" ] || die "tart builds macOS images on an Apple silicon Mac only."
 for program in tart packer; do
-  command -v "$program" > /dev/null || die "$program isn't installed (brew install cirruslabs/cli/tart hashicorp/tap/packer)."
+  command -v "$program" > /dev/null || die "$program isn't installed (brew install openai/tools/tart hashicorp/tap/packer)."
 done
 
 if grep -qxF "$building" <<< "$(tart list --source local --quiet)"; then
