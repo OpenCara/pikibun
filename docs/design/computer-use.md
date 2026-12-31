@@ -35,8 +35,11 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
    runner asks the host for each call (`ToolCalls.ownWords`, `#ownWords`; #928). A message another session's agent sent,
    the one it opened a session with, a workspace's schedule and a schedule an agent wrote on such a message are run as
    the owner too, but an agent wrote them, perhaps from a page it read in a sandbox, so they are refused, looking
-   included. A schedule the owner wrote may use the desktop with nobody near to stop it: they chose its words and its
-   time (the owner's decision of 2026-12-31). Where there is no host to ask, a run that wasn't attended is refused.
+   included. A schedule the owner wrote may use the desktop with nobody near to stop it, as they chose its words (the
+   owner's decision of 2026-12-31). Its time isn't held to that: as for their own MCP servers, an agent working on
+   another session's message may change when it runs, or turn a paused one on, and it keeps its mark. A message the
+   owner sends while a relayed one is at work can join that run, and is refused with it: the refusal says to ask again
+   once that work is done. Where there is no host to ask, a run that wasn't attended is refused.
 5. **Two switches, both off.** The workspace adds `piki:computer` (opt-in, as the tunnel is), and the host's owner
    installs agent-desktop there; on macOS they also allow it under Privacy & Security. Nothing is downloaded, and no
    host setting is added: a host without agent-desktop has no computer tool, and the session says why.
