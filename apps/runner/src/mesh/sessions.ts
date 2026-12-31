@@ -370,6 +370,11 @@ interface Judged {
   standing: SessionStanding;
 }
 
+function titled(title: string): Pick<Allowed, "title"> {
+  const line = askingTitle(title);
+  return line ? { title: line } : {};
+}
+
 function asking(session: string, title: string | undefined): Pick<AllowedMarks, "fromSession" | "fromTitle"> {
   const line = title === undefined ? "" : askingTitle(title);
   return session ? { fromSession: session, ...(line ? { fromTitle: line } : {}) } : {};
@@ -580,7 +585,8 @@ export class MeshSessions {
       start: (origin, person, input) => this.#startChild(origin, person, input),
       reached: async (person, workspace, action, from, session) => {
         const standing = session ? { owner: session.owner, grants: await this.#sessionGrants(session.id) } : undefined;
-        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace: from.workspace, ...asking(from.session, from.title) });
+        this.#allow({ person }, workspace, `${REACHED}${action}`, session, standing, true, { fromWorkspace: from.workspace, ...asking(from.session, from.title),
+          ...(session ? titled((await this.#record(session.id)).title ?? session.title) : {}) });
       },
       sandboxed: async session => {
         const runtime = this.#serving();
@@ -667,7 +673,7 @@ export class MeshSessions {
     const hostEnvironment: HostEnvironment | undefined = mayOnHost && input.onHost ? input.onHost : this.host?.unsandboxed === true ? "unsandboxed" : undefined;
     const asker = asking(origin.id, origin.title);
     const marks: AllowedMarks = { ...(hostEnvironment ? { hostEnvironment } : {}), ...(input.fromWorkspace ? { fromWorkspace: input.fromWorkspace } : {}), ...(asker.fromTitle ? { fromTitle: asker.fromTitle } : {}) };
-    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker });
+    this.#allow({ person }, workspace.id, STARTED, hosted, undefined, true, { ...marks, ...asker, ...(hostEnvironment || input.fromWorkspace ? titled(hosted.title) : {}) });
     const brief = workspaceSessionSetting(workspace.state.settings, "transcripts").toolOutput === "brief";
     await this.#oneAtATime(hosted.id, async () => this.#saveRecord(hosted.id, this.#noted({ ...await this.#record(hosted.id), ...(origin.id ? { parent: origin.id } : {}), ...(brief ? { brief: true as const } : {}) },
       person, "session.created", { ...(origin.id ? { parent: origin.id } : { by: "a workspace schedule" }), ...(agent ? { agent: `@${agent.name}` } : {}), ...marks })));
@@ -1218,7 +1224,7 @@ export class MeshSessions {
     return { decision: decideSession({ workspace: workspace.state, person: asker.person, session: standing, permission, ownerOnly, managerOnly, ...(device ? { device } : {}) }), workspace, standing };
   }
 
-  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true, marks: AllowedMarks = {}): void {
+  #allow(asker: Asker, workspace: string, action: string, session?: HostedSession, standing?: SessionStanding, counted = true, marks: AllowedMarks & Pick<Allowed, "title"> = {}): void {
     const grant = standing?.grants[asker.person];
     const item: Allowed = {
       workspace, person: asker.person, ...(asker.device ? { device: asker.device } : {}), ...(session ? { session: session.id } : {}), action, ...(grant ? { grant } : {}), ...marks,
@@ -3207,7 +3213,7 @@ export class MeshSessions {
       action: (item.action === STARTED ? "create" : item.action.slice(REACHED.length)) as AgentActivity["action"],
       person: item.person, ...await named("personName", personName(item.person)),
       workspace: item.workspace, ...await named("workspaceName", workspaceName(item.workspace)),
-      ...(item.session ? { session: item.session, ...await named("sessionTitle", title(item.session)) } : {}),
+      ...(item.session ? { session: item.session, ...await named("sessionTitle", title(item.session).then(found => found ?? item.title)) } : {}),
       ...(item.hostEnvironment ? { hostEnvironment: item.hostEnvironment } : {}),
       ...(item.fromWorkspace ? { fromWorkspace: item.fromWorkspace, ...await named("fromWorkspaceName", workspaceName(item.fromWorkspace)) } : {}),
       ...(item.fromSession ? { fromSession: item.fromSession } : {}), ...(item.fromTitle ? { fromTitle: item.fromTitle } : {}),

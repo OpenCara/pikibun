@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { AllowedLedger, allowedLimits, type Allowance } from "../apps/runner/src/mesh/allowed.js";
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
+import { ANSWER_LIMIT, askHost } from "../apps/runner/src/mesh/control.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
 import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { admission, type HostedSession, type SessionRuntime } from "../apps/runner/src/mesh/runtime.js";
@@ -14,6 +15,7 @@ import { agentActivityLine, parseAgentActivities, parseAgentRecord } from "../pa
 import { crossSessionLimits, placementRefusals, type PlacementHostSummary, type SessionsToolRequest, type SessionsToolResult } from "../packages/shared/src/cross-session.js";
 import { describedHardware, type HostHardware } from "../packages/shared/src/hardware.js";
 import { defaultHostConfig, type HostConfig } from "../packages/shared/src/host-config.js";
+import { MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { permissions, type SessionActivity, type SessionView } from "../packages/shared/src/types.js";
 import type { ListedWorkspaceAgent, NamedAgent } from "../packages/shared/src/workspace-agents.js";
 import { SubAgentsState, readSettings } from "../extensions/sub-agents/sub-agents.ts";
@@ -965,6 +967,10 @@ test("a session an agent started directly on its host, asked for or beside its p
   output = "";
   await meshMain(["allowed", "--state-dir", at.directory], text => { output += text; });
   assert.equal(output, "Nothing: this host's logs refuse nothing it allowed in the last seven days.\n", "without --all, it lists what the logs refuse, as before");
+
+  at.sessions.delete(elsewhere);
+  assert.ok((await at.mesh.sessions.agentActivity()).activity.map(agentActivityLine).includes("An agent in Team's session \u201csorigin\u201d started the session \u201cOver there\u201d in Other"),
+    "a session that was deleted since is still named by the title it had");
 });
 
 test("a host lets agents start sessions directly on it by default, and refuses them, asked for or beside their parent, while its owner turns that off", bounded, async t => {
@@ -1083,6 +1089,31 @@ test("what agents did keeps its seven days in the ledger: other requests don't p
   assert.equal((await new AllowedLedger(join(directory, "busy.json"), () => now).agents()).dropped, dropped);
   now = first + 1_000 + allowedLimits.keptMs;
   assert.equal((await busy.agents()).dropped, undefined, "for as long as it would have been kept");
+});
+
+test("a command reads a running host's large answer, such as a full ledger's, and says when one is too large rather than wait for it", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mesh-between-control-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const folder = join(directory, "control");
+  const answering = async (answer: (path: string) => Promise<unknown>) => {
+    const asked = askHost(directory, { type: "allowed", all: true }, 10_000);
+    asked.catch(() => {});
+    for (;;) {
+      const name = (await readdir(folder).catch(() => [])).find(item => item.endsWith(".ask.json"));
+      if (name) {
+        await answer(join(folder, name.replace(".ask.json", ".answer.json")));
+        return asked;
+      }
+      await delay(10);
+    }
+  };
+  const kept = Array.from({ length: allowedLimits.entries }, (_, index) => ({ session: `s${index}`, filler: "x".repeat(400) }));
+  assert.ok(JSON.stringify(kept).length > 2 * 1024 * 1024);
+  assert.equal((await answering(path => writeFile(path, JSON.stringify({ ok: true, value: { allowed: [], kept } }))) as { kept: unknown[] }).kept.length, kept.length);
+  await assert.rejects(answering(async path => {
+    await writeFile(path, "");
+    await truncate(path, ANSWER_LIMIT + 1);
+  }), (error: unknown) => error instanceof MeshError && error.status === 413 && /larger than the 32 MiB/.test(error.message));
 });
 
 test("the app reads how many entries there are and from when they were dropped, and an older host's answer without either", () => {

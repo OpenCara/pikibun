@@ -33,6 +33,7 @@ export interface Allowed extends AllowedMarks {
   person: string;
   device?: string;
   session?: string;
+  title?: string;
   action: string;
   grant?: SessionRole;
 }
@@ -90,7 +91,7 @@ export function askingTitle(title: string): string {
 function allowance(value: unknown): Allowance | undefined {
   const item = value as Partial<Allowance> | null;
   if (!item || typeof item !== "object" || !text(item.workspace) || !text(item.person) || !optional(item.device) || !optional(item.session) || !text(item.action)
-    || !optional(item.grant) || !marked(item) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
+    || !optional(item.grant) || (item.title !== undefined && !text(item.title, allowedLimits.titleChars)) || !marked(item) || !text(item.hour) || !text(item.first) || !text(item.last) || !Number.isSafeInteger(item.count) || item.count! < 0) return undefined;
   return item as Allowance;
 }
 
@@ -174,6 +175,7 @@ export class AllowedLedger {
         held.last = at;
         if (counted) held.count++;
         if (item.fromTitle) held.fromTitle = item.fromTitle;
+        if (item.title) held.title = item.title;
       } else items.set(key, { ...item, hour, first: at, last: at, count: counted ? 1 : 0 });
     }
     if (this.#entries.size > allowedLimits.entries || this.#agents.size > allowedLimits.agents) this.#prune();

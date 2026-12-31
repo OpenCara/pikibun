@@ -158,7 +158,7 @@ pikibun mesh import FILE                                 a workspace founded as 
 ```
 
 The command writes the file `0600`, in place of one already there. Where the host runs, the running host writes it,
-since an answer through the [control directory](mesh-hosts.md) is at most 2 MiB; where it doesn't, the command opens
+since an answer through the [control directory](mesh-hosts.md) is at most 32 MiB, less than an export may be; where it doesn't, the command opens
 the host's endpoint for the time it takes. A host exports its own sessions only while it runs, as it lists them.
 
 ## What it doesn't protect against

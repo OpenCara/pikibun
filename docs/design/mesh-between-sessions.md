@@ -205,6 +205,8 @@ an agent left the sandbox or crossed workspaces:
   kept in a list of their own in the same file (`agents`), which nothing but age and its own bound takes from: seven
   days, and 2,048 entries, an entry being one action of one asking session on one session in one hour. Past that the
   oldest are dropped, and the file keeps when the latest of them was (`dropped`), so that whoever reads the list is told.
+  An entry keeps the title its session had then (`title`), which names it once the session is deleted; while it is there,
+  the page shows its title of now.
   The ledger's own entries are reviewed as before, so `pikibun mesh allowed` lists what it did. A file from before
   gets the list from the entries it still has, and a connector from before ignores the list and drops it.
 - **Where it is read.** `pikibun mesh allowed --all` lists every entry the ledger and that list keep, most recent first, each
@@ -357,7 +359,8 @@ recent first; the app's line for each kind of entry reads from what it holds, an
 when, says when there is nothing, when there are more than it shows and when older ones were dropped, and passes on an
 older connector's refusal; a browser doesn't ask. What agents did stays in the ledger while more than 8,192 other
 requests pass through it, after a review that finds their session gone or their person removed, and in the file; past
-its own bound the oldest go, and the answer says from when.
+its own bound the oldest go, and the answer says from when. A session that was deleted is still named by its title, and
+`--all` on a full ledger, past 2 MiB, is read from the running host.
 
 `tests/mesh-between.test.ts`, *placement*: with this host and four others stood in for (a GPU host, a large host
 without a sandbox, an older host that reports no hardware, and another member's), `list` reports each host's active
