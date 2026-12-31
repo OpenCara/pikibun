@@ -24,7 +24,7 @@ function github(attempts: Attempt[], options: { polls?: number; broken?: (method
     const method = init?.method ?? "GET";
     const path = String(input).slice(base.length);
     assert.ok(String(input).startsWith(base));
-    assert.equal((init?.headers as Record<string, string>).authorization, "Bearer token");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer token");
     calls.push(`${method} ${path}`);
     const status = options.broken?.(method, calls.length);
     if (status) return new Response("{}", { status });
