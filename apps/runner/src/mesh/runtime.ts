@@ -65,7 +65,7 @@ export interface SessionAuthority {
   crossSessions(session: HostedSession, request: SessionsToolRequest): Promise<SessionsToolResult>;
   schedules(session: HostedSession, request: ScheduleToolRequest): Promise<ScheduleToolResult>;
   brokered(session: HostedSession, route: string, request: Record<string, unknown>): Promise<unknown>;
-  ownWords(admission: string): Promise<boolean>;
+  ownWords(admission: string, unattended: boolean): Promise<boolean>;
   workspace(log: string): Promise<WorkspaceExtensionsAnswer>;
   egress(session: HostedSession): Promise<EgressGrant>;
   cacheWarming(session: HostedSession): Promise<SessionCacheWarming>;
@@ -275,7 +275,7 @@ export class RunnerRuntime implements SessionRuntime {
       githubIssue: async request => authority.githubIssue(await this.#hostedBy(request.sessionId), request),
       schedules: async request => authority.schedules(await this.#hostedBy(request.sessionId), request), crossSessions: async request => authority.crossSessions(await this.#hostedBy(request.sessionId), request),
       brokered: async (route, request) => authority.brokered(await this.#hostedBy(String(request.sessionId)), route, request),
-      ownWords: (_session, admissionId) => authority.ownWords(admissionId),
+      ownWords: (_session, admissionId, unattended) => authority.ownWords(admissionId, unattended),
       ...(authority.activity ? { activityChanged: (session: string, activity: SessionActivity) => { void this.#hostedBy(session).then(hosted => authority.activity?.(hosted, activity), () => {}); } } : {}),
     };
     this.#service = new RunnerService(config, options.log);

@@ -492,7 +492,7 @@ export class SessionsBetween {
       if (message.targetSessionId !== origin.id || message.actorId !== request.actorId) continue;
       if (this.host.admission(origin.id, request.actorId, `xs:${message.id}`) === request.admissionId) return { hops: message.hops, sessions: message.chain, person: false, readOnly: message.readOnly === true };
     }
-    return { hops: 0, sessions: [], person: !await this.host.unattended(request.admissionId), readOnly: false };
+    return { hops: 0, sessions: [], person: request.unattended !== true && !await this.host.unattended(request.admissionId), readOnly: false };
   }
 
   async #keptInSandbox(origin: Origin, chain: Chain, action: "ask" | "send", target: HostedSession): Promise<void> {

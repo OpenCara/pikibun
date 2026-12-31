@@ -133,7 +133,8 @@ on, so servers kept before it existed reach no session by themselves.
   refuses a call whose message isn't the owner's (`actorId`).
 - **Whose words.** A host also submits messages itself, as a person: what another session's agent sends for them, a
   notification, a schedule's run. An agent wrote the first two, perhaps in another member's session, so the host
-  refuses a call whose message it recorded as its own ([who sent a message](mesh-between-sessions.md), #886), but for
+  refuses a call whose message it recorded as its own, or whose run is marked so, however long it has been at work
+  ([who sent a message](mesh-between-sessions.md), #886, #941), but for
   the run of a session's schedule whose prompt its owner wrote. A schedule is marked so (`ownWords` in
   `mesh/schedules.json`) when it is made, or its prompt is changed, in the app or by the `schedule` tool in a message
   the owner sent themselves; saving it in the app marks it with its prompt as it is, since the owner sees it there. A

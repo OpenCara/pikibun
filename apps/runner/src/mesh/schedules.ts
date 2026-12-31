@@ -374,7 +374,7 @@ export class HostSchedules {
       }
     }
     if (inWorkspace) return this.#workspaceTool(session, person, action, scheduleId, fields);
-    const words: ScheduleWords = await this.host.unattended(request.admissionId) ? "relayed" : "asked";
+    const words: ScheduleWords = request.unattended === true || await this.host.unattended(request.admissionId) ? "relayed" : "asked";
     if (action === "create") return { schedule: await this.create(session, person, fields, true, words) };
     const here = (await this.#read()).schedules.some(item => item.id === scheduleId && item.workspace === open.workspace
       && (item.session === session.id || item.origin === session.id || (item.session === null && item.owner === person)));

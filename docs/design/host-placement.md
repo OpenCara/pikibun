@@ -163,7 +163,8 @@ the same rule there (finding 107 of #654, which the mesh had lost):
 - **Who sent the message the agent works on.** Every message a host submits itself, a message from another session
   (`xs:`), a notification, a run of a session's schedule (`schedule:`) or of a workspace's (`ws:`), is recorded as
   unattended (its admission, a line appended to `mesh/unattended-runs.log`, kept for a week) before it is submitted
-  (`recordingUnattended`). A message is a person's only when its admission isn't there, and the record fails
+  (`recordingUnattended`), and its run is marked so in the session's state for as long as it lasts, past that week
+  too (#941). A message is a person's only when its run isn't marked and its admission isn't there, and the record fails
   closed: for a week after it was found unreadable (it is moved aside and reported), and after more than 100,000
   runs in a week pushed out a recent one until that run would have been dropped anyway, every admission it doesn't
   list counts as unattended. A last line a stopped host left unfinished is dropped, as that run was never

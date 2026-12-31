@@ -26,13 +26,15 @@ import type { HostedSession } from "./runtime.js";
 
 interface Followed { id: string; state: WorkspaceLogState }
 
+export interface MessageSource { admissionId?: unknown; unattended?: unknown }
+
 export interface WorkspaceToolHost {
   logs: MeshLogs;
   now(): number;
   models(): Promise<MeshModel[]>;
   followed(): Promise<Followed | undefined>;
   workspaces(): Promise<Followed[]>;
-  ownWords(admission: unknown): Promise<boolean>;
+  ownWords(message: MessageSource): Promise<boolean>;
   sharePreferences(): void;
   noted(action: WorkspaceWriteAction, named: Record<string, unknown>): Promise<void>;
 }
@@ -301,7 +303,7 @@ async function requireChange(host: WorkspaceToolHost, session: HostedSession, fo
     throw new RunnerError(403, "A host signs Pikibun's settings as its own person alone, so an agent changes them only for a message that person sent in a session of their own on that host. "
       + "Tell the person to change it in the app, or to ask in a session of theirs on their own host. Nothing changed.");
   }
-  if (!await host.ownWords(request.admissionId)) {
+  if (!await host.ownWords(request)) {
     throw new RunnerError(403, "Pikibun's settings change only for a message the person sent themselves, not one from another session or a schedule an agent wrote. Tell them what you would change, so they ask for it in a message of their own. Nothing changed.");
   }
   const agent = PASSES_TOOLS_ON.includes(action) ? handsOn(session.agent) : undefined;
@@ -330,7 +332,7 @@ async function fromPersonal(host: WorkspaceToolHost, named: unknown, request: Gi
 }
 
 async function requireOwnReach(host: WorkspaceToolHost, request: Given, mine: boolean): Promise<void> {
-  if (mine && await host.ownWords(request.admissionId)) return;
+  if (mine && await host.ownWords(request)) return;
   throw new RunnerError(403, "A personal session reaches its person's workspaces only for a message they sent themselves, not one from another session or a schedule an agent wrote. "
     + "Tell them what you would do there, so they ask for it in a message of their own. Nothing changed.");
 }

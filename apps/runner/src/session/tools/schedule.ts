@@ -26,7 +26,7 @@ export function scheduleTool(context: ToolContext): ToolRegistration {
     await calls.check(api, "schedule", { write: args.action !== "list" });
     await context.authorize(run.initiatedBy, "write");
     const request: ScheduleToolRequest = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId),
-      action: args.action, ...fields };
+      action: args.action, ...fields, ...(run.unattended ? { unattended: true } : {}) };
     const result = config.schedules ? await config.schedules(request) : await context.operations.internalBroker("schedules", request) as ScheduleToolResult;
     return text({ ...attribution, ...result });
   } });

@@ -66,7 +66,7 @@ export function definedTool(context: ToolContext, definition: ToolDefinition): T
         const state = await context.metadata();
         const run = state.runs[state.toolActors[String(api.taskId)]!.runKey]!;
         if (!run.admissionId) throw new RunnerError(403, `${definition.name} needs a message, not a side question`);
-        const request = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId), arguments: args };
+        const request = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId), arguments: args, ...(run.unattended ? { unattended: true } : {}) };
         await context.authorize(run.initiatedBy, "write");
         const result = config.brokered ? await config.brokered(current.route, request) : await context.operations.internalBroker(current.route, request);
         return text({ ...attribution, ...(result && typeof result === "object" && !Array.isArray(result) ? result : { result }) });
@@ -90,7 +90,7 @@ export function definedTool(context: ToolContext, definition: ToolDefinition): T
       const state = await context.metadata();
       const run = state.runs[state.toolActors[String(api.taskId)]!.runKey]!;
       if (!run.admissionId) throw new RunnerError(403, `${definition.name} needs a write message`);
-      const request = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId), ...args };
+      const request = { sessionId: binding.session.id, actorId: run.initiatedBy, admissionId: run.admissionId, callId: String(api.taskId), ...args, ...(run.unattended ? { unattended: true } : {}) };
       await context.authorize(run.initiatedBy, "write");
       const result = config.brokered ? await config.brokered(definition.route, request) : await context.operations.internalBroker(definition.route, request);
       return text({ ...attribution, ...(result && typeof result === "object" && !Array.isArray(result) ? result : { result }) });

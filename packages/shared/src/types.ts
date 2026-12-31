@@ -393,6 +393,7 @@ export interface ScheduleToolRequest {
   sessionId: string;
   actorId: string;
   admissionId: string;
+  unattended?: true;
   callId: string;
   action: ScheduleToolAction;
   scheduleId?: string;

@@ -32,8 +32,11 @@ sessions; for the others it asks their hosts ([Across hosts](#across-hosts)).
   sandbox only in a message a person sent ([on the mesh](host-placement.md#on-the-mesh)), or one it started
   itself, its record's parent, in any message ([below](#a-sessions-own-children-outside-the-sandbox)).
 - **Who sent a message**: the host records every message it submits itself (from another session, a notification,
-  a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and a message is a person's only where it
-  isn't recorded there. A run is kept there for a week. If the record can't be read (it is moved aside and reported),
+  a schedule's run) before submitting it, in `mesh/unattended-runs.log`, and marks the run itself (`unattended`, in
+  the session's own state). A message is a person's only where neither says so. The record keeps a run for a week,
+  and nothing ends a run within one, so the runner sends the mark with each request that asks whose message it is:
+  a run stays no person's for as long as it lasts (#941). The record is the guard for a host that stops between
+  recording and submitting. If the record can't be read (it is moved aside and reported),
   every message the host doesn't find there counts as no person's for a week; if more than 100,000 runs within a
   week push one out (about ten a minute, all week), until that run would have been dropped anyway.
 - **create** starts a session on the same host, owned by the same person, under the one that asked: at most

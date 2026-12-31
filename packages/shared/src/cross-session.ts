@@ -126,6 +126,7 @@ export interface SessionsToolRequest {
   sessionId: string;
   actorId: string;
   admissionId: string;
+  unattended?: true;
   callId: string;
   action: SessionsBrokerAction;
   targetSessionId?: string;

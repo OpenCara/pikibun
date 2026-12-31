@@ -32,8 +32,8 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
    the owner's, not the session's. A role's tool group can leave it out, and members' and viewers' do.
    Their own words are a message they sent themselves, and the run of a session's schedule whose prompt they wrote, by
    the one rule their own MCP servers and the `workspace` tool follow ([whose words](mesh-connections.md)), which the
-   runner asks the host for each call (`ToolCalls.ownWords`, `#ownWords`; #928). A message another session's agent sent,
-   the one it opened a session with, a workspace's schedule and a schedule an agent wrote on such a message are run as
+   runner asks the host for each call, with the run's own mark (`ToolCalls.ownWords`, `#ownWords`; #928, #941).
+   A message another session's agent sent, the one it opened a session with, a workspace's schedule and a schedule an agent wrote on such a message are run as
    the owner too, but an agent wrote them, perhaps from a page it read in a sandbox, so they are refused, looking
    included. A schedule the owner wrote may use the desktop with nobody near to stop it, as they chose its words (the
    owner's decision of 2026-12-31). Its time isn't held to that: as for their own MCP servers, an agent working on
