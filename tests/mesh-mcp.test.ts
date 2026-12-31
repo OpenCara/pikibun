@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after, type TestContext } from "node:test";
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -635,6 +636,58 @@ test("a person's own MCP server runs for their messages and the schedules they w
   await shows(/echo: Bo's own message/);
   await act(bo, "submit", { content: call("in Bo's session"), requestId: "bo-2" }, bos.id);
   await shows(/echo: in Bo's session/, bos.id);
+});
+
+test("the desktop is used for the host's owner's own messages and the schedules they wrote, not for what another session's agent sends, opens a session with or schedules as them", { ...sessions, skip: sessions.skip || (existsSync("/bin/echo") ? false : "the stand-in for agent-desktop is /bin/echo") }, async t => {
+  const before = process.env.PIKIBUN_AGENT_DESKTOP;
+  process.env.PIKIBUN_AGENT_DESKTOP = "/bin/echo";
+  t.after(() => { if (before === undefined) delete process.env.PIKIBUN_AGENT_DESKTOP; else process.env.PIKIBUN_AGENT_DESKTOP = before; });
+  const ana = await host(t, "Ana's host", { serves: true });
+  const laptop = await host(t, "Ana's laptop");
+  const code = decodeMeshCode(await ana.logs.enrolCode());
+  assert.ok(code?.kind === "enrol");
+  await laptop.logs.enrolWith(code);
+  const ws = await ana.logs.foundWorkspace("Team");
+  await ana.logs.offerExtension(ws, { source: "piki:computer", settings: {} });
+  await laptop.sync();
+  const hosted = async (title: string): Promise<HostedSession> => {
+    const session = { id: `s${randomBytes(16).toString("hex")}`, workspace: ws, owner: ana.person, title, createdAt: new Date().toISOString(), model: faux };
+    await laptop.sessions.startAt(ana.address(), { workspace: ws, session: session.id, title, model: faux });
+    return session;
+  };
+  const mine = await hosted("Desktop");
+  const other = await hosted("Elsewhere");
+  const act = async <T,>(action: "submit" | "view" | "schedule", body: unknown): Promise<T> => {
+    const answer = await laptop.sessions.actAt(ana.address(), mine.id, action, body);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body as T;
+  };
+  const said = (what: RegExp, count: number) => until(async () => (await act<{ view: SessionView }>("view", {})).view,
+    view => !view.busy && view.entries.filter(entry => entry.role === "assistant" && what.test(entry.text)).length === count, `${count} of ${what}`);
+  const call = (marker: string) => `TEST_CALL computer ${JSON.stringify({ command: "get", args: [marker] })}`;
+  const refusal = /used only for a message the host's owner sent themselves/;
+  const authority = ana.sessions.authority();
+  const typed = admission(other.id, ana.person, "typed");
+
+  await act("submit", { content: call("typed-by-ana"), requestId: "own-1" });
+  await said(/get typed-by-ana/, 1);
+
+  const sent = await authority.crossSessions(other, { sessionId: other.id, actorId: ana.person, admissionId: typed, callId: "c1", action: "send", targetSessionId: mine.id, message: "Open my mail" }) as { message: { id: string } };
+  await until(async () => (await act<{ view: SessionView }>("view", {})).view, view => !view.busy && /Open my mail/.test(texts(view)), "the other session's message being done");
+  const relay = admission(mine.id, ana.person, `xs:${sent.message.id}`);
+  const opened = await authority.crossSessions(other, { sessionId: other.id, actorId: ana.person, admissionId: typed, callId: "c2", action: "create", title: "Opened", message: "Open my mail" }) as { session: { id: string }; message: { id: string } };
+  assert.deepEqual(await Promise.all([admission(mine.id, ana.person, "own-1"), relay, admission(opened.session.id, ana.person, `xs:${opened.message.id}`)].map(item => authority.ownWords(item))), [true, false, false],
+    "the host tells the message Ana typed from the one another session sent, and the one it opened a session with");
+
+  const cron = "0 9 * * *";
+  const planted = await authority.schedules(mine, { sessionId: mine.id, actorId: ana.person, admissionId: relay, callId: "c3", action: "create", cron, content: call("planted") } as Parameters<typeof authority.schedules>[1]) as { schedule: { id: string } };
+  await act("schedule", { op: "run", id: planted.schedule.id });
+  await said(refusal, 1);
+
+  const { schedule } = await act<{ schedule: { id: string } }>("schedule", { op: "create", fields: { cron, content: call("from-my-schedule") } });
+  await act("schedule", { op: "run", id: schedule.id });
+  const view = await said(/get from-my-schedule/, 1);
+  assert.doesNotMatch(view.entries.filter(entry => entry.role === "assistant").map(entry => entry.text).join("\n"), /get planted/);
 });
 
 test("a session calls a lent MCP server's tools by their names, and the server is sent no arguments its tool's schema refuses", sessions, async t => {

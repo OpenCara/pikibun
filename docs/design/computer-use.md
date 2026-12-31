@@ -26,10 +26,17 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
    too are the options with which a command it takes reads the notifications: `wait --notification`, and any `--surface`
    but those of a window and its app (so not `notification-center`, `action-center` or the system's others).
 4. **It gives no new authority, and is narrower than what a session on the host has.** Such a session already runs any
-   program as the host's owner, agent-desktop included. The tool still answers only messages of the host's owner, in
+   program as the host's owner, agent-desktop included. The tool still answers only the host's owner's own words, in
    their own session: a member granted host commands may run commands there, but the desktop has the owner's accounts
    signed in and the owner sitting at it. It is refused in **Read only**, looking included, since a window's content is
    the owner's, not the session's. A role's tool group can leave it out, and members' and viewers' do.
+   Their own words are a message they sent themselves, and the run of a session's schedule whose prompt they wrote, by
+   the one rule their own MCP servers and the `workspace` tool follow ([whose words](mesh-connections.md)), which the
+   runner asks the host for each call (`ToolCalls.ownWords`, `#ownWords`; #928). A message another session's agent sent,
+   the one it opened a session with, a workspace's schedule and a schedule an agent wrote on such a message are run as
+   the owner too, but an agent wrote them, perhaps from a page it read in a sandbox, so they are refused, looking
+   included. A schedule the owner wrote may use the desktop with nobody near to stop it: they chose its words and its
+   time (the owner's decision of 2026-12-31). Where there is no host to ask, a run that wasn't attended is refused.
 5. **Two switches, both off.** The workspace adds `piki:computer` (opt-in, as the tunnel is), and the host's owner
    installs agent-desktop there; on macOS they also allow it under Privacy & Security. Nothing is downloaded, and no
    host setting is added: a host without agent-desktop has no computer tool, and the session says why.
@@ -74,7 +81,10 @@ and uses the apps on the desktop of the session's host. How to use it is in [the
 
 - `tests/computer-use.test.ts`, with a stand-in for agent-desktop: the commands and options taken and refused, how the
   program is found, stopping, the environment, the look after an action, whose turn the desktop is, and a session's calls: off until added, the host's owner alone, Read
-  only, a host without it, and a screenshot reaching the model.
+  only, a run nobody attends, a host without it, and a screenshot reaching the model.
+- `tests/mesh-mcp.test.ts`, on a real host: the desktop used for the owner's message and for a schedule they wrote,
+  and refused for a schedule made while working on another session's message; and the host telling the owner's message
+  from another session's and from the one a session was opened with.
 - By hand, with agent-desktop 1.4.1, in the background (`headed` false), each time on a small window made for it:
   listing windows, reading its elements, typing in its field, pressing its button and taking its screenshot.
   - On a WSL2 host, through a session's own `computer` tool, a scripted model choosing the calls: Windows' desktop, 0.3

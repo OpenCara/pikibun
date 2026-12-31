@@ -162,6 +162,7 @@ export type RunnerConfig = {
   toolDefinitions?: () => Promise<readonly ToolDefinition[]>;
   cliDefinitions?: () => Promise<readonly CliDefinition[]>;
   brokered?: (route: string, request: Record<string, unknown>) => Promise<unknown>;
+  ownWords?: (sessionId: string, admissionId: string) => Promise<boolean>;
   githubMerge?: (request: GitHubMergeRequest) => Promise<GitHubMergeResult>;
   githubIssue?: (request: GitHubIssueRequest) => Promise<GitHubIssueResult>;
   schedules?: (request: ScheduleToolRequest) => Promise<ScheduleToolResult>;
@@ -370,7 +371,8 @@ export class RunnerSession {
       definitions: () => this.#defined.definitions, toolNames: () => this.tools.map(tool => tool.name) });
     this.#calls = new ToolCalls({ ownerId: binding.owner.id, sandbox: this.sandbox, hostCommands: this.hostCommands,
       authorize: (actorId, permission) => this.authorize(actorId, permission), metadata: () => this.metadata(), hostConfig: () => this.hostConfig(),
-      requireOwnerTool: tool => this.#availability.requireOwnerTool(tool), requireSenderTool: (tool, senderId) => this.#availability.requireSenderTool(tool, senderId) });
+      requireOwnerTool: tool => this.#availability.requireOwnerTool(tool), requireSenderTool: (tool, senderId) => this.#availability.requireSenderTool(tool, senderId),
+      ...(config.ownWords ? { ownWords: admissionId => config.ownWords!(binding.session.id, admissionId) } : {}) });
     this.#operations = new SessionOperations({
       binding, config, clone: this.#clone, sandboxed: !!this.#egress, pushesOnHost: !!this.#forge, sandbox: this.sandbox, hostCommands: this.hostCommands, wholeResults: this.#wholeResults,
       requireUnfrozen: () => this.requireUnfrozen(), authorize: (actorId, permission) => this.authorize(actorId, permission),

@@ -301,6 +301,8 @@ test("the computer tool is off until the workspace adds it, then runs agent-desk
   assert.match(await send("file", { command: "screenshot", args: ["/tmp/x.png"] }), /never a file\. Nothing ran/);
   assert.match(await send("read", { command: "list-windows" }, { options: { access: "read" } }), /Read-only message|not available/);
   assert.match(await send("member", { command: "list-windows" }, {}, "test:bob"), /Only the host's owner controls its desktop/);
+  assert.match(await send("relayed-look", { command: "list-windows" }, { unattended: true }), /only for a message the host's owner sent themselves[^"]*Nothing ran/, "a message the host submitted itself, as another session's or a schedule's, sees nothing");
+  assert.match(await send("relayed-act", { command: "press", args: ["f5", "--window-id", "w-1"] }, { unattended: true }), /f5[\s\S]*only for a message the host's owner sent themselves/, "and does nothing");
   installed = false;
   assert.match(await send("missing", { command: "list-windows" }), /not available|no agent-desktop/);
   assert.match(contexts[0]!, /This session has no computer tool: This host has no agent-desktop/);

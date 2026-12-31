@@ -1123,7 +1123,7 @@ export class MeshSessions {
 
   authority(): SessionAuthority {
     return { authorize: request => this.authorize(request), crossSessions: (session, request) => this.crossSessions(session, request), schedules: (session, request) => this.#schedules.tool(session, request),
-      brokered: (session, route, request) => this.brokered(session, route, request),
+      brokered: (session, route, request) => this.brokered(session, route, request), ownWords: admission => this.#ownWords(admission),
       workspace: log => this.workspace(log), egress: session => this.egress(session), gitDirect: (session, request) => this.gitDirect(session, request),
       cacheWarming: session => this.cacheWarming(session), gitRelay: (session, request) => this.gitRelay(session, request),
       apiCredential: (session, host, access, reach) => this.apiCredential(session, host, access, reach), modelKey: (session, provider, modelId) => this.modelKey(session, provider, modelId),
