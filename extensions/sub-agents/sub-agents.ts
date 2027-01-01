@@ -6,10 +6,10 @@ import type { ExtensionFactory, ToolCallEvent, ToolResultEvent } from "@earendil
 export const subAgentsFlags = Object.freeze({
   placement: "Conditions every sub-agent's host must meet, unless the agent sets them itself: key=value pairs separated by commas or new lines, such as "
     + "\"min_free_memory_gb=4, platform=linux\". Keys: gpu (true or false), gpu_vendor, gpu_memory_gb, min_cpus, min_memory_gb, min_free_memory_gb, "
-    + "min_free_disk_gb, platform, arch, hosts and models (lists separated by |)",
+    + "min_free_disk_gb, platform, arch, hosts, avoid (hosts never to choose) and models (lists separated by |)",
   models: "Model patterns for sub-agents that name no model, separated by commas: model ids, provider/model, or globs such as anthropic/*. "
-    + "The host chosen is one that offers a match, the one with the fewest active sessions among them; the first pattern it matches runs the sub-agent. Empty runs them on the session's own model",
-  balance: "Add an empty placement to a create that has none. An empty placement chooses no host: such a sub-agent starts on the session's own host, as with this off",
+    + "The host chosen is one that offers a match; the first pattern it matches runs the sub-agent. Empty runs them on the session's own model",
+  balance: "Spread sub-agents that set no conditions: one stays on the session's own host while that has room for it, and otherwise goes to the host with clearly more free CPUs and memory for each session at work. Off, they all start on the session's own host",
   "max-sub-agents": "How many sub-agents one message may start. Empty sets no limit; 0 lets the agent start none",
   notify: "Have each sub-agent's outcome sent back to the session that started it once it finishes",
   delegate: "When the agent hands work to sub-agents: when-useful (independent parts that can run at once, or that need hardware or models this host lacks) or when-asked (only when the person asks)",
@@ -31,7 +31,7 @@ export interface SubAgentsSettings {
 }
 
 const numberKeys = new Set(["gpu_memory_gb", "min_cpus", "min_memory_gb", "min_free_memory_gb", "min_free_disk_gb"]);
-const listKeys = new Set(["hosts", "models"]);
+const listKeys = new Set(["hosts", "avoid", "models"]);
 const textKeys = new Set(["gpu_vendor", "platform", "arch"]);
 const gpuVendors = new Set(["nvidia", "amd", "intel", "apple", "microsoft", "other"]);
 
@@ -60,7 +60,7 @@ export function parsePlacementSetting(setting: unknown): { placement: Placement;
     if (!match || !key) { ignored.push(entry); continue; }
     if (key === "gpu" && /^(true|yes|on|1|false|no|off|0)$/i.test(value)) placement.gpu = /^(true|yes|on|1)$/i.test(value);
     else if (numberKeys.has(key) && /^\d+(\.\d+)?$/.test(value) && (key !== "min_cpus" || (Number.isInteger(Number(value)) && Number(value) >= 1))) placement[key] = Number(value);
-    else if (listKeys.has(key) && names(value, /\|/).length) placement[key] = names(value, /\|/).slice(0, key === "hosts" ? 50 : 20);
+    else if (listKeys.has(key) && names(value, /\|/).length) placement[key] = names(value, /\|/).slice(0, key === "models" ? 20 : 50);
     else if (key === "gpu_vendor" && gpuVendors.has(value.toLowerCase())) placement[key] = value.toLowerCase();
     else if (textKeys.has(key) && key !== "gpu_vendor" && /^[A-Za-z0-9._-]{1,40}$/.test(value)) placement[key] = value;
     else ignored.push(entry);
@@ -157,7 +157,7 @@ export class SubAgentsState {
     const host = placement && record(placement.host) ? placement.host : undefined;
     const message = record(result.message) ? result.message : undefined;
     const agent = record(result.agent) && result.agent.inherited !== true ? String(result.agent.name ?? "") : "";
-    const where = host && agent ? ` as @${agent} on host ${String(host.name ?? host.id)}, by the agent's own choices` : host ? ` on host ${String(host.name ?? host.id)} (${String(placement!.activeSessions)} active sessions, the fewest of the ${String(placement!.qualified)} hosts that met its placement)` : "";
+    const where = host && agent ? ` as @${agent} on host ${String(host.name ?? host.id)}, by the agent's own choices` : host ? ` on host ${String(host.name ?? host.id)}${typeof placement!.reason === "string" ? ` (${placement!.reason})` : ""}` : "";
     const left = settings.maxSubAgents - this.started;
     const collect = message
       ? (call.input.notify === true ? `It reports back when it finishes; meanwhile carry on, and before you answer, collect its result with sessions wait {session: "${String(session.id ?? "")}", message_id: "${String(message.id ?? "")}"}.`
@@ -178,10 +178,13 @@ export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgen
     "With the sessions tool you can hand sub-tasks to sub-agents: new sessions you start with sessions create {title, message, agent?, placement?, model?, thinking?}, each on the host that suits its task. "
       + "Without the sessions tool (the workspace adds it as Other sessions), none of this applies.",
     whenLine(settings),
-    "- Where: a sub-agent with no placement conditions starts on this session's host, or on the one host placement hosts names (its id, as sessions list returns it). "
-      + "With conditions and no hosts, this session's host chooses, among the hosts you may start sessions on that offer the sub-agent's model and meet every condition, the one with the fewest active sessions: "
+    "- Where: before the first create, read the hosts sessions list shows. A host's description says what it is for: where one fits the task, name that host in placement hosts (its id); where one says to keep off, put its id in placement avoid. Nothing else reads descriptions. "
+      + (settings.balance ? "Otherwise leave it to this session's host: a sub-agent stays here while there is room, and goes to a host with clearly more free CPUs and memory for each session at work once there isn't. "
+        : "A sub-agent with no placement conditions otherwise starts on this session's host. ")
+      + "Another host has none of the files here outside the repositories, and runs the sub-agent in its sandbox: name this session's host in hosts for work that needs what is on it. "
+      + "Conditions narrow the choice to the hosts you may start sessions on that offer the sub-agent's model and meet every one, and the one with the most room is chosen the same way: "
       + `{gpu: true} for rendering, ML or CUDA work, min_cpus and min_memory_gb for heavy builds, min_free_disk_gb for large data, platform and arch for platform-specific work${state.modelsRefused ? "" : ", models for the models a task may run on (a strong one for hard work, a fast one for simple work; any match qualifies, so name one alone to insist on it)"}. `
-      + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen, and a refusal says what each host lacks.",
+      + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen and why, and a refusal says what each host lacks.",
     ...(state.modelsRefused ? [] : ["- As whom: agent names one of the workspace's agents (sessions list shows them under agents, create false where this session may not start one). It brings its own instructions, tools, model and hosts, so leave out model, thinking and placement models. "
       + "A session started as an agent held to some tools starts others as that same agent unless it names one, or sessions list says withoutAgent regular: then one it starts without agent is a regular session, on the model you pick. To hand on work it can't do itself, it starts one of those, or names an agent it may start."]),
     ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[

@@ -47,7 +47,8 @@ Both give only the text that stands. A description that waits is never shown to 
 workspace gives no say over its agents, and it would reach every session that lists hosts. For the same reason the
 asking host takes descriptions from its own logs, and drops one that another host's answer carries.
 
-Placement by conditions doesn't read descriptions. An agent that chooses by one names the host in `placement` `hosts`.
+Placement doesn't read descriptions. An agent that chooses by one names the host in `placement` `hosts`, or leaves it out
+with `avoid` ([how agents are told to](host-placement.md#what-a-host-is-for)).
 
 The `workspace` tool changes no description. Hosts are left out of what it changes
 ([decision 10](workspace-tool.md#decisions)), and accepting text for every session is a person's to do.

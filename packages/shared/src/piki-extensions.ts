@@ -190,7 +190,7 @@ export const pikiExtensions: readonly PikiExtensionInfo[] = Object.freeze([
   },
   {
     name: "sub-agents", source: "piki:sub-agents", title: "Sub-agents", workflow: true, needs: ["piki:sessions"],
-    description: "Has the agent hand sub-tasks to sub-agents, sessions it starts with the sessions tool (adding it adds Other sessions too): independent parts that can run at once, or parts that need hardware or a model its host lacks. A sub-agent with conditions (a GPU, CPUs, memory, disk, platform, models) starts on the host that meets them all, as the hosts report their hardware, with the fewest active sessions; one without starts on the session's own host or the host it names. The workspace's placement and models settings are added where the agent sets none; max-sub-agents can bound each message (no limit by default), and each reports back when it finishes.",
+    description: "Has the agent hand sub-tasks to sub-agents, sessions it starts with the sessions tool (adding it adds Other sessions too): independent parts that can run at once, or parts that need hardware or a model its host lacks. A sub-agent with conditions (a GPU, CPUs, memory, disk, platform, models) starts on a host that meets them all, as the hosts report their hardware; one without stays on the session's own host while that has room, and otherwise goes to a host with clearly more free CPUs and memory. The workspace's placement and models settings are added where the agent sets none; max-sub-agents can bound each message (no limit by default), and each reports back when it finishes.",
     providers: [],
   },
   {

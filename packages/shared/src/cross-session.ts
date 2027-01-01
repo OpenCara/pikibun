@@ -72,6 +72,7 @@ export interface PlacementResult {
   activeSessions: number;
   qualified: number;
   considered: number;
+  reason?: string;
 }
 
 export const placementRefusals = {
@@ -85,6 +86,7 @@ export const placementRefusals = {
     + "name a host in placement hosts, as list returns it, to start the session there without that check, or leave the condition out.",
   hostLacks: {
     sessions: "takes no session of yours in this workspace",
+    avoided: "is one placement avoids",
     held: "isn't this session's host, and what an agent held to some tools starts stays on its own",
     sandbox: "runs sessions without a sandbox (name it in placement hosts to start one there)",
     models: "offers no model matching placement models",
