@@ -21,7 +21,8 @@ import { servedHostKey } from "../packages/shared/src/mesh-trust.js";
 import { MeshEndpoint, MeshError } from "../packages/shared/src/mesh-endpoint.js";
 import { randomBytes } from "node:crypto";
 import { JOIN_REQUESTS_SETTING, SHARED_DEVICE, sharedDevice } from "../packages/shared/src/mesh-logs.js";
-import { keySigner, newDeviceKey, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { keySigner, newDeviceKey, newRecoveryCode, randomToken, recoverySigner, signingKey } from "../packages/shared/src/mesh-keys.js";
+import { personSuccessor, SUCCESSOR_SETTING } from "../packages/shared/src/user-log.js";
 import { ConsoleCore, parseConsoleAction } from "../packages/shared/src/mesh-console-core.js";
 import type { ConsoleNetwork } from "../packages/shared/src/mesh-console.js";
 import { consolePage } from "../packages/shared/src/mesh-console-page.js";
@@ -191,6 +192,50 @@ test("a host turned off in a workspace isn't answered by the workspace's databas
 
   await fay.logs.setPeer(ws, gus.device, null);
   assert.equal((await copy(ada.person)).status, 200, "turned on, it is answered again");
+});
+
+test("a host the old recovery code names after a hand-over acts for the person nowhere, also once that code freezes them", serving, async t => {
+  const [fay, ada, gus] = await Promise.all([host(t, "Fay", true), host(t, "Ada"), host(t, "Gus")]);
+  const ws = await fay.logs.foundWorkspace("Team");
+  await joined(fay, ada, ws, "admin");
+  await joined(fay, gus, ws, "member");
+  for (const other of [ada, gus]) await until(async () => fay.logs.store.user(other.person), user => !!user?.devices.some(device => device.key === other.device), "the owner's host holding the others' logs");
+  const store = fay.logs.store;
+  const person = ada.person;
+  const old = await recoverySigner((await ada.logs.savedRecovery())!);
+  const write = (key: string, value: string | boolean | null | { log: string }) => store.sign(old, "user", { log: person }, { type: "setting", key, value });
+  const between = () => said(gus.endpoint.ask(fay.address(), { type: "between", person, workspace: ws, action: "list", body: true }, "session",
+    { body: { origin: { session: newSessionId(), title: "Asking" }, hops: 0, request: {} } }));
+  const database = () => said(gus.endpoint.ask(fay.address(), { type: "database", person, workspace: ws, action: "copy" }, "session"));
+  const statuses = async () => [(await between()).status, (await database()).status];
+
+  await write(servedHostKey(gus.device), true);
+  assert.deepEqual(await statuses(), [200, 200], "before the hand-over, the code is the person's, and the host it names acts for them");
+  await write(servedHostKey(gus.device), null);
+  assert.deepEqual(await statuses(), [403, 403]);
+
+  const { founding } = personSuccessor((await store.userLog(person))!, { signer: ada.device, recovery: (await recoverySigner(newRecoveryCode())).device, nonce: randomToken(18) });
+  const successor = (await store.sign(signerOf(ada), "user", {}, founding)).id;
+  await store.sign(old, "user", { log: person }, { type: "remove", device: ada.device, kept: { [ws]: await store.heads(ws) } });
+  await write(SUCCESSOR_SETTING, { log: successor });
+  assert.equal((await store.chain(person))?.current, successor);
+  await write(servedHostKey(gus.device), true);
+  await write("name", "Mallory");
+  assert.deepEqual(await statuses(), [403, 403], "what the old code writes counts for nothing while the successor is current");
+
+  const key = await newDeviceKey();
+  const rival = (await store.sign(keySigner(key.publicKey, await signingKey(key.secret)), "user", {}, {
+    type: "found", kind: "user", rules: 2, nonce: randomToken(18), recovery: (await recoverySigner(newRecoveryCode())).device,
+    predecessor: { log: person, heads: [person] }, devices: [{ key: key.publicKey, kind: "host", name: "Rival" }],
+  })).id;
+  await write(SUCCESSOR_SETTING, { log: rival });
+  assert.deepEqual((await store.chain(person))?.contested, [successor, rival].sort());
+  assert.equal((await store.workspace(ws))?.roles[person], "admin", "the person keeps their role in the workspace");
+  const answers = [await between(), await database()];
+  assert.deepEqual(answers.map(answer => answer.status), [403, 403], "and the host the old code named is refused as them");
+  assert.match(answers[0]!.error ?? "", /hasn't let the asking host act for them/);
+  const row = (await fay.logs.members(ws)).find(member => member.person === person);
+  assert.deepEqual([row?.role, row?.name, row?.devices], ["admin", undefined, 0], "the members' list has no name for them, so it shows their short ID");
 });
 
 interface Said { status: number; error?: string; answer?: unknown }
