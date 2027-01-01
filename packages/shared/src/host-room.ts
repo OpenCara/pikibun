@@ -69,11 +69,12 @@ export function chooseHost<T extends RoomHost>(qualified: readonly T[], self: st
   const best = rated[0];
   if (!best) return undefined;
   const here = rated.find(item => item.host.id === self);
-  if (!here) return { host: best.host, reason: best.room.unreported ? `no host that reports its hardware has room, and ${shared(best.room)}` : `it has the most room: ${shared(best.room)}` };
+  if (!here) return { host: best.host, reason: best.room.unreported ? `no host that qualifies and reports its hardware has room, and ${shared(best.room)}` : `it has the most room: ${shared(best.room)}` };
   if (best === here || (rank(here.room) === rank(best.room) && (here.room.short || here.room.room >= roomLimits.enough || best.room.room < here.room.room * roomLimits.better))) {
     return { host: here.host, reason: here.room.short ? "no host has room to spare, so it stays on this session's" : here.room.room >= roomLimits.enough ? `this session's host has room for it: ${shared(here.room)}`
       : `no other host has clearly more room than this session's: ${shared(here.room)}` };
   }
-  if (best.room.unreported) return { host: best.host, reason: `this session's host has too little free memory or disk, as has every other that reports its hardware; ${shared(best.room)}` };
+  if (best.room.unreported) return { host: best.host, reason: here.room.short
+    ? `this session's host has too little free memory or disk, as has every other that qualifies and reports its hardware; ${shared(best.room)}` : "neither it nor this session's host reports its hardware, and it has fewer sessions at work" };
   return { host: best.host, reason: `it has more room than this session's host: ${shared(best.room)}, against ${here.room.short ? "too little free memory or disk there" : `${here.room.cpus} and ${here.room.memoryGb} GB there`}` };
 }
