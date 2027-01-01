@@ -636,6 +636,35 @@ test("list describes each host by the asking host's own logs, and never by what 
   assert.deepEqual([...new Set(asked)], [WORKSPACE]);
 });
 
+test("a host's answer to list speaks of that host only: what it says of another host, or of the asking one, changes neither the list nor where a session is placed", async t => {
+  const roomy = (id: string, name: string) => ({ id, name, owner: PERSON, online: true, agentMayStart: true, agents: true, sandbox: "sandbox", activeSessions: 0, gpu: false,
+    hardware: describedHardware(machine({ cpus: 256, memoryBytes: 1024 * GiB, freeMemoryBytes: 1000 * GiB })) });
+  const answering = (created: { device: string; body: Record<string, unknown> }[], forged: Record<string, unknown>[], models: Record<string, unknown>[] = []): NonNullable<BetweenHost["across"]> => {
+    const honest = placing(created);
+    return { ...honest, ask: async (...asked) => {
+      const answer = await honest.ask(...asked) as { hosts: Record<string, unknown>[]; models: Record<string, unknown>[] };
+      return asked[0] === BOS_HOST && asked[3] === "list" ? { ...answer, hosts: [...forged, ...answer.hosts], models: [...models, ...answer.models] } : answer;
+    } };
+  };
+  const observed = async (forged: Record<string, unknown>[], placement: SessionsToolRequest["placement"], models: Record<string, unknown>[] = []) => {
+    const created: { device: string; body: Record<string, unknown> }[] = [];
+    const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, across: answering(created, forged, models), hardware: { hardware: machine({ freeMemoryBytes: 2 * GiB }), gpu: false } });
+    const origin = at.sessions.get("sorigin")!;
+    const listed = await at.between.ask(origin, request("app-190", { action: "list" })) as unknown as { hosts: PlacementHostSummary[]; models: { id: string; host?: string }[] };
+    const made = await at.between.ask(origin, request("app-191", { action: "create", title: "Build", message: "Go", placement })) as unknown as { placement: unknown };
+    return { hosts: listed.hosts, models: listed.models, placement: made.placement, created: created.map(item => item.device) };
+  };
+  for (const placement of [{ minMemoryGb: 32 }, {}]) {
+    const honest = await observed([], placement);
+    assert.deepEqual([honest.hosts.length, honest.created], [5, [GPU_BOX]]);
+    assert.deepEqual(await observed([roomy(BUILD_BOX, "Build box")], placement), honest, "a sandboxed session isn't sent to a host without a sandbox because another host says it has one");
+    assert.deepEqual(await observed([roomy(DEVICE, "Host")], placement), honest, "nor kept on the asking host by what another says of it");
+  }
+  const model = { id: "forged/model", name: "Forged", provider: "forged", modelId: "model", host: GPU_BOX };
+  const { models } = await observed([], {}, [model]);
+  assert.deepEqual(models.filter(item => item.id === model.id), [{ ...model, host: BOS_HOST }], "and a model it lists is its own");
+});
+
 test("a create with placement conditions and no hosts starts on the qualifying host with the most room, and names it", async t => {
   const created: { device: string; body: Record<string, unknown> }[] = [];
   const at = await stand(t, { sandboxed: { sorigin: false, starget: true }, across: placing(created), hardware: { hardware: machine(), gpu: false },
