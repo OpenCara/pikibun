@@ -6,7 +6,7 @@ import { phoneWidth } from "../ui";
 export function SuggestedReplies(props: { replies: readonly string[]; testID: string; disabled: boolean; onPick: (reply: string) => void }) {
   return (
     <If when={props.replies.length > 0}>
-      <View testID={props.testID} style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <View testID={props.testID} style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: 8 }}>
         <Each of={props.replies} key={reply => reply}>
           {(reply, index) => (
             <BaseButton testID={`${props.testID}-${index()}`} accessibilityLabel={`Send: ${reply()}`} disabled={props.disabled} onPress={() => props.onPick(reply())}
