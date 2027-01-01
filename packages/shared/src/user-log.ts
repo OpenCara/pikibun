@@ -494,8 +494,7 @@ export async function followPerson(person: string, read: (log: string) => Promis
 export function chainState(chain: PersonChain, states: readonly UserLogState[]): UserLogState {
   const last = states.at(-1)!;
   if (states.length === 1 && chain.current) return last;
-  const current = chain.current ? last : undefined;
-  const devices = current?.devices ?? [];
+  const devices = chain.current ? last.devices : [];
   const listed = new Set(devices.map(device => device.key));
   const kept = new Map<string, Map<string, Set<string>>>();
   for (const state of states) {
@@ -520,13 +519,18 @@ export function chainState(chain: PersonChain, states: readonly UserLogState[]):
   };
   const sorted = <T>(entries: [string, T][]) => entries.sort(([left], [right]) => (left < right ? -1 : 1));
   const removed = Object.fromEntries(sorted([...kept]).map(([key, logs]) => [key, Object.fromEntries(sorted([...logs]).map(([log, heads]) => [log, [...heads].sort()]))]));
+  const removedBrowsers = Object.keys(removed).filter(browser).sort();
+  if (chain.current) return { ...last, removed, removedBrowsers };
   return {
-    ...last,
+    log: last.log, rules: last.rules,
+    ...(last.recovery ? { recovery: last.recovery } : {}),
     devices,
-    ...(last.awaiting ? { awaiting: current ? last.awaiting : [] } : {}),
-    leaving: current ? last.leaving : [],
-    removed,
-    removedBrowsers: Object.keys(removed).filter(browser).sort(),
+    ...(last.awaiting ? { awaiting: [] } : {}),
+    ...(last.successors ? { successors: last.successors } : {}),
+    ...(last.predecessor ? { predecessor: last.predecessor } : {}),
+    leaving: [], removed, removedBrowsers,
+    settings: {},
+    heads: last.heads, waiting: last.waiting, refused: last.refused,
   };
 }
 

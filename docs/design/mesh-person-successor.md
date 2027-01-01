@@ -182,6 +182,25 @@ resolver in `mesh-holders.ts`), which devices read a workspace's log, which devi
 person's (`own` requests, private preferences), which hosts a host dials, and what a host tells a relay it may let
 through.
 
+### Whose settings are the person's
+
+The current log's alone. Where the chain stops without a current one (two successors, a log the host lacks, or one
+of rules it doesn't know), the person has **no settings at all** (#942): no name, so they are shown by their short
+ID, no GitHub claim, no descriptions of devices, and no host that is trusted or acts for them (`trusted.`,
+`served.`).
+
+The last log's settings can't stand in. Its top, the old recovery code, still signs there, and can stop the chain
+whenever it likes. Were they read, it could write `served.<its own host>` after the hand-over, name a second
+successor or a log nobody holds, and have that host act as the person in every workspace they share. The settings
+"as they were at the hand-over" can't be told either, since the top signs as if before it; nor is the name in the
+log's founding kept, as one rule without exceptions is easier to hold to. `chainState` builds this state field by
+field, so a field added to `UserLogState` later isn't taken from a log that was handed over by default.
+
+A host that only lacks the successor answers this way until it has fetched it. One thing outlasts that: a workspace
+schedule of that person's that falls due meanwhile on another member's host, which keeps the workspace's database
+and acts for them, is refused and paused, as when they stop letting that host act for them, and is turned on again
+by hand. Part 3 is to settle whether it should wait instead.
+
 ### Two successors
 
 Only the top, signing twice, names two successors: by accident, with the recovery code used on two devices at once,
@@ -474,7 +493,7 @@ In this order, each its own pull request:
 
    Tests: `tests/person-chain.test.ts` has a case for each rule of the chain (one log as before, rules 1 and 2,
    only the top, only a log naming the old one, a log the host lacks or one of rules it doesn't know, a chain of
-   three, two successors freezing),
+   three, two successors freezing, and no settings however the chain stops),
    and random workspaces whose members hand over partway, some frozen by a second successor and some with a device
    the old code enrolled after the hand-over, judged the same in any order of arrival of every log's operations,
    the same as if each such member had removed, with what the hand-over kept, the devices that haven't accepted (or

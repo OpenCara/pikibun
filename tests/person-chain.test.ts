@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { UnknownRules } from "../packages/shared/src/log-rules.js";
 import type { LogEntry } from "../packages/shared/src/mesh-log.js";
+import { servedHostKey, servedHosts, servesOn, trustedHostKey } from "../packages/shared/src/mesh-trust.js";
 import {
   followPerson, personSuccessor, resolveUser, SUCCESSOR_SETTING, USER_RULES, vouchFor, vouching,
   type FollowedPerson, type UserAction, type UserFounding, type UserLogState,
@@ -187,6 +188,49 @@ test("two successors freeze the person: hosts follow neither, the hand-over's re
   assert.deepEqual([vouchFor(state, laptop, ws), vouchFor(state, desktop, ws), vouchFor(state, thief, ws)], [{ kept: [early] }, { kept: [early] }, "unknown"]);
   const shuffled = await follow(fay.log, [rival, fay, successor], entries => [...entries].reverse());
   assert.deepEqual(shuffled, { chain, state }, "whichever order the logs and their operations arrive in");
+});
+
+test("however a chain stops, the person has no settings and lets no host act for them, whatever the old code wrote after the hand-over", async () => {
+  const host = Buffer.alloc(32, 7).toString("base64url");
+  const stops: Record<"contested" | "missing" | "unknown", (old: Log, successor: Log) => Promise<Log[]>> = {
+    contested: async (old, successor) => {
+      const rival = await Log.from({
+        type: "found", kind: "user", rules: 2, nonce, recovery: stolen, predecessor: { log: old.log, heads: [old.log] },
+        devices: [{ key: thief, kind: "host", name: "Thief" }], settings: { name: "Rival", [servedHostKey(host)]: true },
+      }, thief);
+      await old.name(code, rival.log);
+      return [old, successor, rival];
+    },
+    missing: async (old, successor) => {
+      await old.name(code, padded("nobody-holds-this"));
+      return [old, successor];
+    },
+    unknown: async (old, successor) => {
+      const newer = await Log.from({ type: "found", kind: "user", rules: 3, nonce, predecessor: { log: successor.log, heads: successor.heads() } } as unknown as UserFounding, laptop);
+      for (const [key, value] of [["name", "Old code"], [servedHostKey(host), true]] as const) await successor.act(renewed, { type: "setting", key, value });
+      await successor.name(renewed, newer.log);
+      return [old, successor, newer];
+    },
+  };
+  for (const rules of [1, 2]) {
+    for (const [how, stop] of Object.entries(stops)) {
+      const fay = await Log.found(laptop, { recovery: code, rules, settings: { name: "Fay" } });
+      const { successor } = await handOver(fay, { top: code, signer: laptop, recovery: renewed, kept: { [ws]: [early] } });
+      for (const [key, value] of [["name", "Old code"], ["claim.github", { login: "thief" }], [servedHostKey(host), true], [trustedHostKey(host), true]] as const) {
+        await fay.act(code, { type: "setting", key, value });
+      }
+      assert.equal(servesOn(fay.state(), host), true, "the old log by itself still takes what the old code signs");
+      const before = (await follow(fay.log, [fay, successor])).state;
+      assert.deepEqual([before.settings, servesOn(before, host)], [{ name: "Fay" }, false], "which counts for nothing while the successor is current");
+
+      const { chain, state } = await follow(fay.log, await stop(fay, successor));
+      const which = `rules ${rules}, ${how}`;
+      assert.ok(chain[how as keyof typeof stops]?.length, which);
+      assert.equal(chain.current, undefined, which);
+      assert.deepEqual([state.settings, state.trustWrites, servesOn(state, host), servedHosts(state), state.devices], [{}, undefined, false, [], []], which);
+      assert.deepEqual(vouchFor(state, laptop, ws), { kept: [early] }, `${which}: what the hand-over kept stands`);
+    }
+  }
 });
 
 interface Member {

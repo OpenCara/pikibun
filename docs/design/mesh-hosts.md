@@ -193,6 +193,8 @@ for a person who never handed over: their chain is their one log, and its state 
   private preferences that go between those, which hosts are dialled, what a relay is told to let through
   (`relay-vouch.ts`), and what a workspace's judgement vouches for all follow the chain, by asking the store as they
   did. Two successors stop the chain with no current log, and so does a successor whose rules this host doesn't know.
+  Such a person has no devices and no settings (#942): only their removals answer, no host acts for them, and they
+  are shown by their short ID.
 - **Fetching a successor from the peer that told.** A host that pulls a person's log pulls the rest of their chain
   from the same peer in the same pull, before the logs after it in the list: a successor it doesn't keep, and one it
   keeps, which may hold devices enrolled since (an unchanged log costs a digest). So the workspace's operations
