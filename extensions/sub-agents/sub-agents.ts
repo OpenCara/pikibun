@@ -121,6 +121,7 @@ export class SubAgentsState {
       const defaults: Placement = { ...settings.placement };
       if (namesModel || this.modelsRefused || (given && "models" in given)) delete defaults.models;
       const merged: Record<string, unknown> = { ...defaults, ...given };
+      if (Array.isArray(defaults.avoid) && given && Array.isArray(given.avoid)) merged.avoid = [...new Set([...defaults.avoid as unknown[], ...given.avoid as unknown[]])].slice(0, 50);
       if (!namesModel && !this.modelsRefused && !("models" in merged) && settings.models.length) merged.models = [...settings.models];
       if (given || Object.keys(merged).length || settings.balance) input.placement = merged;
     }
@@ -187,7 +188,7 @@ export function subAgentsPrompt(settings: SubAgentsSettings, state: Pick<SubAgen
       + "sessions list shows each host's hardware as it reports it, and its active sessions; a host that doesn't report what a condition asks about doesn't qualify. The result names the host chosen and why, and a refusal says what each host lacks.",
     ...(state.modelsRefused ? [] : ["- As whom: agent names one of the workspace's agents (sessions list shows them under agents, create false where this session may not start one). It brings its own instructions, tools, model and hosts, so leave out model, thinking and placement models. "
       + "A session started as an agent held to some tools starts others as that same agent unless it names one, or sessions list says withoutAgent regular: then one it starts without agent is a regular session, on the model you pick. To hand on work it can't do itself, it starts one of those, or names an agent it may start."]),
-    ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win): ${[
+    ...(defaults || models ? [`- This workspace's defaults, added to each create that leaves them out (yours win${settings.placement.avoid ? ", but hosts to avoid add up" : ""}): ${[
       defaults ? `conditions ${defaults}` : "", models ? `models ${models} for sub-agents that name no model` : "",
     ].filter(Boolean).join("; ")}.`] : []),
     ...howManyLine(settings),

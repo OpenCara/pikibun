@@ -13,7 +13,7 @@ hardware, and a refusal says what each host lacks where none does
    person asks (`when-asked`).
 2. **Where each runs.** Every `sessions create` gets the workspace's conditions (`placement`) and model preferences
    (`models`) where the agent left them out, and, with `balance` on, an empty placement even with no conditions. The
-   agent's own conditions win. The agent is told to read each host's description first, to name one that fits in `hosts`
+   agent's own conditions win, except that both lists of `avoid` count. The agent is told to read each host's description first, to name one that fits in `hosts`
    and to put one that says to keep off in `avoid`. The sub-agent runs on the first of `models` that matches a model its
    host offers, or else on the session's own model.
 3. **How many.** No limit by default; where `max-sub-agents` is set, at most that many per message, and one more

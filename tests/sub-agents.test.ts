@@ -76,6 +76,10 @@ test("each sub-agent the agent starts gets the workspace's conditions where it s
   for (const input of [{ action: "list" }, { action: "send", session: "s", message: "m" }]) assert.deepEqual(call(input).input, input);
   assert.deepEqual(call({ action: "create" }, "schedule").input, { action: "create" }, "only the sessions tool");
 
+  const avoiding = load({ placement: "avoid=a|b" });
+  assert.deepEqual(avoiding.call({ action: "create", placement: { avoid: ["b", "c"] } }).input.placement, { avoid: ["a", "b", "c"] }, "hosts to avoid add up");
+  assert.deepEqual(avoiding.call({ action: "create" }).input.placement, { avoid: ["a", "b"] });
+
   const plain = load();
   assert.deepEqual(plain.call({ action: "create", message: "Go" }).input.placement, {}, "balance: an empty placement, which has the session's host choose by room");
   const onHost = load({ placement: "gpu=true", models: "anthropic/*" });

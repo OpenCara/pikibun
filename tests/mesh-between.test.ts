@@ -706,6 +706,12 @@ test("an empty placement keeps a sub-agent on a host with room, without asking a
   assert.equal(lists, 8, "and again half a minute later");
   await at.between.ask(origin, request("app-141", { action: "create", title: "Part", placement: { platform: "linux" } }));
   assert.equal(lists, 12, "conditions are always checked against what hosts say now");
+  now += 61_000;
+  for (const id of ["schild1", "schild2"]) at.sessions.delete(id);
+  const avoiding = await place("app-142", { placement: { avoid: [GPU_BOX] } });
+  assert.deepEqual([avoiding.host.id, lists], [DEVICE, 12], "leaving another host out asks none either, while this one has room");
+  await place("app-143", { placement: { avoid: [DEVICE] } });
+  assert.equal(lists, 16, "leaving this one out does");
 });
 
 test("an empty placement that no host qualifies for is answered as a create without one", async t => {
@@ -732,8 +738,10 @@ test("an empty placement waits for no slow host, and a host that refuses leaves 
   const created: { device: string; body: Record<string, unknown> }[] = [];
   const across = placing(created);
   let slow = true;
+  let lists = 0;
   const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, hardware: { hardware: machine({ freeMemoryBytes: 2 * GiB }), gpu: false }, across: { ...across, ask: async (...asked) => {
     if (asked[3] === "create") throw new RunnerError(409, "That host: it is full");
+    lists++;
     if (asked[0] === OLD_HOST && slow) await delay(60_000, undefined, { ref: false });
     return across.ask(...asked);
   } } });
@@ -742,6 +750,9 @@ test("an empty placement waits for no slow host, and a host that refuses leaves 
   assert.ok(Date.now() - started < 15_000);
   assert.deepEqual([made.session.id, made.placement.host.id, made.placement.reason], ["schild1", DEVICE, "GPU box refused it, so it stays on this session's host"]);
   slow = false;
+  const before = lists;
+  await at.between.ask(at.sessions.get("sorigin")!, request("app-152", { action: "create", title: "Part", placement: {} }));
+  assert.ok(lists > before, "after a host failed, the next one asks the hosts anew");
   await assert.rejects(at.between.ask(at.sessions.get("sorigin")!, request("app-151", { action: "create", title: "Part", placement: { gpu: true } })), refusal(409, /it is full/), "what was asked for by conditions is refused as before");
 });
 

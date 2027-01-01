@@ -61,7 +61,7 @@ function checkedPlacement(value: unknown): PlacementRequirements {
 
 const chooses = (placement: PlacementRequirements | undefined): placement is PlacementRequirements => placement !== undefined && !placement.hosts?.length;
 
-const balances = (placement: PlacementRequirements): boolean => Object.values(placement).every(value => value === undefined);
+const balances = ({ avoid, ...conditions }: PlacementRequirements, self: string): boolean => !avoid?.includes(self) && Object.values(conditions).every(value => value === undefined);
 
 function inTime<T>(work: Promise<T>, ms: number | undefined): Promise<T> {
   if (ms === undefined) return work;
@@ -1031,7 +1031,7 @@ export class SessionsBetween {
     const { hosts: _hosts, avoid = [], ...placement } = request.placement!;
     await this.#childModelsAllowed(origin, request, workspace, home);
     const self = this.host.device;
-    const balancing = balances(request.placement!);
+    const balancing = balances(request.placement!, self);
     const offers = request.modelId === undefined || request.modelId === "auto" || (await this.#models()).some(model => `${model.provider}/${model.modelId}` === request.modelId || model.modelId === request.modelId);
     const held = passesOn(origin.local?.agent) !== undefined;
     const stays = balancing && offers && !asksOthers && (held || await (async () => {
@@ -1096,6 +1096,7 @@ export class SessionsBetween {
           considered: hosts.length, reason: `${reason}${alike ? `; it runs this session's model as ${alike.provider}/${alike.modelId}` : ""}` } } as SessionsToolResult;
       } catch (error) {
         this.#placedLately = this.#placedLately.filter(item => item !== placed);
+        if (chosen.id !== self) this.#listedLately.delete(`${workspace}\0${request.actorId}`);
         throw error;
       }
     };

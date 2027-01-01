@@ -344,6 +344,9 @@ may start sessions there already and only on the very model the session has.
   seconds for the others, not fifteen, and reuses what they said for half a minute, with what it placed since counted.
 - **Where the host chosen refuses** (403, 404 or 409), it starts on the asking host, and the reason says so. One chosen
   for conditions is refused as before.
+- **With only `avoid`**, it is treated the same, unless `avoid` has the asking host itself. The extension adds the
+  workspace's `avoid` to the agent's, so an agent never undoes it by leaving out a host of its own.
+- **After a create on another host fails**, the next one asks the hosts again instead of reusing what they said.
 - **Where no host qualifies**, as when none offers the model named, the asking host answers as it does without
   `placement`.
 - **A session held to an agent's tools** stays on its host, as for conditions.

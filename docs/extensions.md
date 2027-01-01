@@ -231,7 +231,7 @@ Has the agent hand sub-tasks to sub-agents, sessions it starts with the `session
 - **`max-sub-agents`** (empty: no limit): how many sub-agents one message may start; with a number set, the next is refused with why. 0 lets no message start any.
 - **`notify`** (on): each sub-agent reports back to the session that started it when it finishes, and the agent collects every result before it answers.
 - **`delegate`**: `when-useful` (the default: independent parts, or parts that need hardware or a model this host lacks) or `when-asked` (only when the person asks).
-- **How it works.** It registers no tool. It adds the policy and the settings to each message's instructions, fills the workspace's conditions into each `sessions create` the agent makes (the agent's own conditions win), and notes on the result how to collect the sub-agent's result. Everything else is the `sessions` tool's own rules: sub-agents run as the message's sender, in their host's sandbox, within its limits.
+- **How it works.** It registers no tool. It adds the policy and the settings to each message's instructions, fills the workspace's conditions into each `sessions create` the agent makes (the agent's own conditions win, except that both lists of `avoid` count), and notes on the result how to collect the sub-agent's result. Everything else is the `sessions` tool's own rules: sub-agents run as the message's sender, in their host's sandbox, within its limits.
 
 ## Auto mode: piki:auto-mode
 
