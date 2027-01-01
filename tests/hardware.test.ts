@@ -159,7 +159,7 @@ test('the connector\'s report describes this machine and passes the server\'s ch
   const dataDir = await mkdtemp(join(await realpath(tmpdir()), 'hardware-report-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   let probes = 0;
-  const probe = new HardwareProbe(dataDir, { run: async () => { probes++; throw new Error('none'); }, root: join(dataDir, 'no-root') });
+  const probe = new HardwareProbe(dataDir, { run: async file => { if (file !== 'vm_stat') probes++; throw new Error('none'); }, root: join(dataDir, 'no-root') });
   const report = await probe.report();
   assert.deepEqual(parseHardware(report), report);
   assert.equal(report.platform, process.platform);

@@ -19,10 +19,24 @@ The connector reports `HostHardware` (`packages/shared/src/hardware.ts`) on its 
 |---|---|
 | `platform`, `release`, `arch`, `wsl` | `process.platform`, `os.release()`, `process.arch`; WSL from `/proc/sys/kernel/osrelease` |
 | `cpuModel`, `cpus` | `os.cpus()[0].model`, `os.availableParallelism()` |
-| `memoryBytes`, `freeMemoryBytes` | `os.totalmem()`, `os.freemem()` |
+| `memoryBytes`, `freeMemoryBytes` | `os.totalmem()`; what programs can still get ([below](#free-memory-and-load)) |
 | `diskBytes`, `freeDiskBytes` | `statfs` of the connector's data directory, where sessions live |
-| `load` | `os.loadavg()`, left out on Windows, where it is always zero |
+| `load` | `os.loadavg()`; on Windows, where that is always zero, from the processors' times ([below](#free-memory-and-load)) |
 | `gpus` | Linux DRM devices in `/sys/class/drm` (vendor id, `mem_info_vram_total`), `nvidia-smi` for NVIDIA names and memory (also WSL's), `system_profiler` on macOS; each probe best-effort with a short timeout, the slow ones once per connector process |
+
+### Free memory and load
+
+Both are read by whoever places work, so they say the same on each system (#842):
+
+- **Free memory is what programs can still get**, not what holds nothing. On Linux `os.freemem()` is the kernel's
+  `MemAvailable`, and on Windows its available memory: both count the file cache. On macOS it counts only pages that
+  hold nothing, which macOS keeps few of: a Mac with 36 GB at rest said 0.4. There the connector reads `vm_stat` and adds up the free,
+  file-backed and purgeable pages, what Activity Monitor leaves out of **Memory Used**. Where `vm_stat` doesn't answer,
+  it is `os.freemem()` as before.
+- **Load on Windows is how many processors were busy** on average over one, five and fifteen minutes, from
+  `os.cpus()`' times, sampled every ten seconds (`CpuLoad`). A connector that just started answers for the time since,
+  half a second at least. Unlike a load average it counts no work that waits for a processor, so it never passes the
+  number of processors.
 
 It is its own callback, not part of the manifest, because the manifest route refuses fields it doesn't know: a new
 connector reporting hardware to an older Pikibun server would otherwise fail to connect at all. A refused report
@@ -245,7 +259,7 @@ chose to make placement real where the hosts can tell (#821):
   sessions working or waiting now, in every workspace, from each session's recorded activity, the honest load figure
   a host has. Where its connector measures its hardware (`HardwareProbe`, as for the host's description), the entry
   also carries `hardware`, in gigabytes (`describedHardware`: platform, arch, CPUs, memory and free memory, free disk
-  where `statfs` answers, the 1-minute load average where the platform has one, and its GPUs with vendor, name and
+  where `statfs` answers, the 1-minute load, and its GPUs with vendor, name and
   memory where found), and `gpu`: whether its sessions can use a GPU (on a host without a sandbox, whether it has one;
   on a sandboxed host, whether it lends one to sandboxed commands, its GPU setting, and the sandbox reaches it). The
   connector's facet answers both (`HostFacet.hardware`). A host that doesn't know its hardware leaves both out, and no
