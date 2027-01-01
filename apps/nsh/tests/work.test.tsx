@@ -98,6 +98,33 @@ describe("Work", () => {
     expect(at(phone, "turn-s1-send").x + at(phone, "turn-s1-send").width).toBeLessThan(390);
   });
 
+  test("long suggested replies wrap inside their row, whole, on a phone and on a desktop, and are sent as they read", async () => {
+    const latin = "Yes, merge it once the checks pass, then delete the branch and tell the channel";
+    const chinese = "先合并这个改动，".repeat(10);
+    for (const size of [{ platform: "ios" as const, width: 320, height: 1600 }, { platform: "macos" as const, width: 1280, height: 1600 }]) {
+      for (const replies of [[chinese], [latin, chinese]]) {
+        const app = await start({
+          [`GET ${ORIGIN}/api/sessions/s1/reply?at=*`]: { body: { text: "Shall I?", replies } },
+          [`POST ${ORIGIN}/api/sessions/s1/submit`]: { body: { submissionId: "q", conversationId: "0", status: "queued" } },
+        }, size);
+        const last = replies.length - 1;
+        await app.waitFor(`id:turn-s1-suggested-${last}`);
+        const card = app.layout("id:your-turn-list")!;
+        for (const [index, reply] of replies.entries()) {
+          const button = app.layout(`id:turn-s1-suggested-${index}`)!;
+          const label = app.layout(`text:${reply}`)!;
+          expect(button.x + button.width).toBeLessThan(card.x + card.width);
+          expect(label.x + label.width).toBeLessThan(button.x + button.width);
+          expect(label.y + label.height).toBeLessThan(button.y + button.height);
+          if (size.width === 320) expect(label.height).toBeGreaterThan(30);
+        }
+        await app.press(`id:turn-s1-suggested-${last}`);
+        await app.waitUntil(() => !app.shows("id:turn-session:s1"));
+        expect(bodies(app, "POST", "/api/sessions/s1/submit")[0].content).toBe(chinese);
+      }
+    }
+  });
+
   test("a session is answered from the list, and leaves it at once", async () => {
     const app = await start({ [`POST ${ORIGIN}/api/sessions/s1/submit`]: { body: { submissionId: "q", conversationId: "0", status: "queued" } } });
     await app.type("id:turn-s1-input", "Merge it.");
