@@ -38,14 +38,14 @@ function load(flags: Record<string, string | boolean> = {}) {
 }
 
 const created = (id: string, placement = true) => JSON.stringify({ initiatedBy: "test:a", session: { id, title: "T" }, model: { id: "m" },
-  ...(placement ? { placement: { host: { id: "h1", name: "GPU box" }, conditions: "gpu true", activeSessions: 1, qualified: 2, considered: 3 } } : {}),
+  ...(placement ? { placement: { host: { id: "h1", name: "GPU box" }, conditions: "gpu true", activeSessions: 1, qualified: 2, considered: 3, reason: "it has the most room" } } : {}),
   message: { id: `msg-${id}` } });
 
 const noGpu = placementRefusals.noHost("gpu true", [{ name: "Laptop", lacks: ["no GPU its sessions can use (gpu true)"] }]);
 
 test("the placement setting reads key=value conditions, and leaves out what it can't use", () => {
-  assert.deepEqual(parsePlacementSetting("gpu=yes, gpu_vendor=NVIDIA; min_cpus=8\nmin-memory-gb: 31.5, models=anthropic/*|openai/gpt-5, hosts=a|b|a, platform=linux, arch=arm64"), {
-    placement: { gpu: true, gpu_vendor: "nvidia", min_cpus: 8, min_memory_gb: 31.5, models: ["anthropic/*", "openai/gpt-5"], hosts: ["a", "b"], platform: "linux", arch: "arm64" },
+  assert.deepEqual(parsePlacementSetting("gpu=yes, gpu_vendor=NVIDIA; min_cpus=8\nmin-memory-gb: 31.5, models=anthropic/*|openai/gpt-5, hosts=a|b|a, avoid=c|d, platform=linux, arch=arm64"), {
+    placement: { gpu: true, gpu_vendor: "nvidia", min_cpus: 8, min_memory_gb: 31.5, models: ["anthropic/*", "openai/gpt-5"], hosts: ["a", "b"], avoid: ["c", "d"], platform: "linux", arch: "arm64" },
     ignored: [],
   });
   assert.deepEqual(parsePlacementSetting("min_cpus=0.5, gpu=maybe, colour=red, gpu_vendor=voodoo, platform=linux os, nonsense"), {
@@ -76,8 +76,12 @@ test("each sub-agent the agent starts gets the workspace's conditions where it s
   for (const input of [{ action: "list" }, { action: "send", session: "s", message: "m" }]) assert.deepEqual(call(input).input, input);
   assert.deepEqual(call({ action: "create" }, "schedule").input, { action: "create" }, "only the sessions tool");
 
+  const avoiding = load({ placement: "avoid=a|b" });
+  assert.deepEqual(avoiding.call({ action: "create", placement: { avoid: ["b", "c"] } }).input.placement, { avoid: ["a", "b", "c"] }, "hosts to avoid add up");
+  assert.deepEqual(avoiding.call({ action: "create" }).input.placement, { avoid: ["a", "b"] });
+
   const plain = load();
-  assert.deepEqual(plain.call({ action: "create", message: "Go" }).input.placement, {}, "balance: an empty placement, which chooses no host");
+  assert.deepEqual(plain.call({ action: "create", message: "Go" }).input.placement, {}, "balance: an empty placement, which has the session's host choose by room");
   const onHost = load({ placement: "gpu=true", models: "anthropic/*" });
   assert.deepEqual(onHost.call({ action: "create", message: "Go", host_environment: true, placement: { hosts: ["h1"] } }).input.placement, { hosts: ["h1"] },
     "a session directly on a host goes to the one host the call names, with no workspace conditions");
@@ -123,7 +127,7 @@ test("by default a message may start any number of sub-agents", () => {
   }
 });
 
-test("a sub-agent started as one of the workspace's agents gets no default models, and its note doesn't call its host the least busy", () => {
+test("a sub-agent started as one of the workspace's agents gets no default models, and its note doesn't say its host was chosen by room", () => {
   const { call, result, start } = load({ placement: "platform=linux, models=openai/*", models: "anthropic/*" });
   assert.match(start(), /agent names one of the workspace's agents/);
   const { input, id } = call({ action: "create", message: "Build", agent: "builder" });
@@ -131,7 +135,7 @@ test("a sub-agent started as one of the workspace's agents gets no default model
   const answer = JSON.stringify({ ...JSON.parse(created("s1")) as object, agent: { name: "builder" } });
   const note = result(input, answer, false, id)!.content[1]!.text;
   assert.match(note, /^\[sub-agents\] Sub-agent s1 started as @builder on host GPU box, by the agent's own choices\. /);
-  assert.doesNotMatch(note, /fewest/);
+  assert.doesNotMatch(note, /room/);
 });
 
 test("its notes say where a sub-agent runs and how to collect it, or why no host qualified", () => {
@@ -140,7 +144,7 @@ test("its notes say where a sub-agent runs and how to collect it, or why no host
   const { input } = call({ action: "create", message: "Render" });
   const noted = result(input, created("s1"))!;
   assert.equal(noted.content[0]!.text, created("s1"));
-  assert.equal(noted.content[1]!.text, "[sub-agents] Sub-agent s1 started on host GPU box (1 active sessions, the fewest of the 2 hosts that met its placement). It reports back when it finishes; "
+  assert.equal(noted.content[1]!.text, "[sub-agents] Sub-agent s1 started on host GPU box (it has the most room). It reports back when it finishes; "
     + "meanwhile carry on, and before you answer, collect its result with sessions wait {session: \"s1\", message_id: \"msg-s1\"}. 2 more may start in this message.");
   assert.match(result({ action: "create", notify: false }, created("s2", false))!.content[1]!.text,
     /^\[sub-agents\] Sub-agent s2 started\. Collect its result with sessions wait \{session: "s2", message_id: "msg-s2"\} before you answer\. 1 more/);
@@ -179,8 +183,8 @@ test("each message's prompt carries the policy and the workspace's settings", ()
   const prompt = load({ placement: "min_free_memory_gb=4", models: "anthropic/*", "max-sub-agents": "1" }).start();
   assert.match(prompt, /^Base\.\n\n## Sub-agents\n\n/);
   assert.match(prompt, /- When: split work into sub-agents where its parts are independent/);
-  assert.match(prompt, /- Where: a sub-agent with no placement conditions starts on this session's host, or on the one host placement hosts names/);
-  assert.match(prompt, /meet every condition, the one with the fewest active sessions/);
+  assert.match(prompt, /- Where: before the first create, read the hosts sessions list shows\. A host's description says what it is for/);
+  assert.match(prompt, /a sub-agent stays here while there is room, and goes to a host with clearly more free CPUs and memory/);
   assert.doesNotMatch(prompt, /least loaded|load decides/);
   assert.match(prompt, /yours win\): conditions min_free_memory_gb=4; models anthropic\/\* for sub-agents that name no model\./);
   assert.match(prompt, /at most 1 sub-agent per message\./);
@@ -189,6 +193,7 @@ test("each message's prompt carries the policy and the workspace's settings", ()
     { modelsRefused: false });
   assert.match(asked, /- When: only when the person asks/);
   assert.doesNotMatch(asked, /defaults/);
+  assert.match(asked, /A sub-agent with no placement conditions otherwise starts on this session's host/, "with balance off");
   assert.match(asked, /wait for each with sessions wait/);
   assert.equal(new SubAgentsState().started, 0);
 });

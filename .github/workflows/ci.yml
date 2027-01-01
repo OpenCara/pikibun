@@ -343,6 +343,7 @@ jobs:
           tests/host-forge-access.test.ts
           tests/host-npm.test.ts
           tests/host-readings.test.ts
+          tests/host-room.test.ts
           tests/host-secrets.test.ts
           tests/host-setup.test.ts
           tests/host-shell.test.ts

@@ -8,6 +8,7 @@ import { AllowedLedger, allowedLimits, type Allowance } from "../apps/runner/src
 import { recordingUnattended, SessionsBetween, UnattendedRuns, type BetweenHost } from "../apps/runner/src/mesh/between.js";
 import { ANSWER_LIMIT, askHost, MeshControl } from "../apps/runner/src/mesh/control.js";
 import { HostMesh } from "../apps/runner/src/mesh/host.js";
+import { RunnerError } from "../apps/runner/src/protocol.js";
 import type { HostFacet } from "../apps/runner/src/mesh/host-settings.js";
 import { admission, type HostedSession, type SessionRuntime } from "../apps/runner/src/mesh/runtime.js";
 import { allowedLine, keptLine, meshMain } from "../apps/runner/src/mesh-cli.js";
@@ -635,14 +636,20 @@ test("list describes each host by the asking host's own logs, and never by what 
   assert.deepEqual([...new Set(asked)], [WORKSPACE]);
 });
 
-test("a create with placement conditions and no hosts starts on the qualifying host with the fewest active sessions, and names it", async t => {
+test("a create with placement conditions and no hosts starts on the qualifying host with the most room, and names it", async t => {
   const created: { device: string; body: Record<string, unknown> }[] = [];
   const at = await stand(t, { sandboxed: { sorigin: false, starget: true }, across: placing(created), hardware: { hardware: machine(), gpu: false },
     activity: { starget: "working" } });
   const origin = at.sessions.get("sorigin")!;
   const inSandbox = at.sessions.get("starget")!;
   const fromSandbox = (requestId: string, change: Partial<SessionsToolRequest>) => request(requestId, { sessionId: "starget", admissionId: admission("starget", PERSON, requestId), ...change });
-  const placed = (result: unknown) => (result as { placement?: { host: { id: string } } }).placement;
+  const why = (result: unknown) => (result as { placement: { reason: string } }).placement.reason;
+  const placed = (result: unknown) => {
+    const placement = (result as { placement?: { host: { id: string }; reason?: string } }).placement;
+    if (!placement) return undefined;
+    const { reason: _reason, ...rest } = placement;
+    return rest;
+  };
   const forwarded = () => (created.at(-1)!.body.request as { placement?: unknown }).placement;
 
   const gpu = await at.between.ask(origin, request("app-31", { action: "create", title: "Render", message: "Go", placement: { gpu: true } })) as { session: { id: string } };
@@ -652,25 +659,128 @@ test("a create with placement conditions and no hosts starts on the qualifying h
 
   const roomy = await at.between.ask(origin, request("app-32", { action: "create", title: "Build", placement: { minMemoryGb: 32 } }));
   assert.deepEqual(placed(roomy), { host: { id: BUILD_BOX, name: "Build box" }, conditions: "min_memory_gb 32", activeSessions: 1, qualified: 2, considered: 5 },
-    "min_memory_gb leaves this 16 GB host out, and of the two with room the one with fewer active sessions wins");
+    "min_memory_gb leaves this 16 GB host out, and of the two that qualify the one with more free CPUs and memory for each session wins");
+  assert.equal(why(roomy), "it has the most room: 16 free CPUs and 50 GB of memory for each session at work");
   const kept = await at.between.ask(inSandbox, fromSandbox("app-33", { action: "create", title: "Build", placement: { minMemoryGb: 32 } }));
   assert.equal(placed(kept)!.host.id, GPU_BOX, "a sandboxed session's conditions leave out a host that runs sessions without a sandbox");
 
   const before = at.started.length;
-  const near = await at.between.ask(origin, request("app-34", { action: "create", title: "Here", placement: { minCpus: 8, platform: "Linux" } })) as { session: { id: string } };
-  assert.deepEqual([placed(near), near.session.id, at.started.length], [{ host: { id: DEVICE, name: "Host" }, conditions: "min_cpus 8, platform Linux", activeSessions: 1, qualified: 3, considered: 5 },
-    `schild${before + 1}`, before + 1], "a tie in active sessions goes to the asking host, which starts it itself");
+  const near = await at.between.ask(origin, request("app-34", { action: "create", title: "Here", placement: { minCpus: 8, platform: "Linux", avoid: [GPU_BOX, BUILD_BOX] } })) as { session: { id: string } };
+  assert.deepEqual([placed(near), near.session.id, at.started.length], [{ host: { id: DEVICE, name: "Host" }, conditions: `avoid ${GPU_BOX},${BUILD_BOX}, min_cpus 8, platform Linux`, activeSessions: 1, qualified: 1, considered: 5 },
+    `schild${before + 1}`, before + 1], "hosts to avoid are left out, and the asking host starts it itself");
 
   const glob = await at.between.ask(origin, request("app-35", { action: "create", title: "Claude", placement: { models: ["anthropic/*"] } }));
   assert.deepEqual([placed(glob)!.host.id, forwarded()], [GPU_BOX, { models: ["anthropic/claude-x"] }], "a glob in models finds the host that offers a match, and names the model it matched");
   const anyHost = await at.between.ask(origin, request("app-36", { action: "create", title: "Anywhere", placement: { models: ["faux/*"] } }));
-  assert.deepEqual([placed(anyHost)!.host.id, forwarded()], [OLD_HOST, { models: ["faux/faux-1"] }], "with no hardware condition, a host that reports no hardware still qualifies");
+  assert.deepEqual([placed(anyHost)!.host.id, forwarded()], [BUILD_BOX, { models: ["faux/faux-1"] }]);
+  const unknown = await at.between.ask(origin, request("app-36", { action: "create", title: "Anywhere", placement: { models: ["faux/*"], avoid: [GPU_BOX, BUILD_BOX] } }));
+  assert.deepEqual([placed(unknown)!.host.id, forwarded()], [OLD_HOST, { models: ["faux/faux-1"] }], "a host that reports no hardware still qualifies, as a small one, and an older host is sent no avoid, which it would refuse");
 
-  const plain = await at.between.ask(origin, request("app-37", { action: "create", title: "Plain", placement: {} }));
-  assert.deepEqual([placed(plain), created.length], [undefined, 5], "an empty placement chooses nothing: the asking host starts it");
+  await assert.rejects(at.between.ask(origin, request("app-37", { action: "create", title: "Nowhere", placement: { gpu: true, avoid: [GPU_BOX] } })), refusal(409, /GPU box: is one placement avoids/));
   const named = await at.between.ask(origin, request("app-38", { action: "create", title: "Named", placement: { hosts: [DEVICE], models: ["faux/*"], minFreeDiskGb: 10 } }));
   assert.deepEqual([placed(named), (named as { model: { id: string } }).model.id], [undefined, "faux/faux-1"],
     "a named host takes a glob in models, and doesn't hold against itself a condition it doesn't report");
+});
+
+test("an empty placement keeps a sub-agent on a host with room, without asking another, and spreads what comes after by room, each one placed counting at once", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  let now = Date.parse("2027-01-01T10:00:00Z");
+  let lists = 0;
+  const across = placing(created);
+  const counting: NonNullable<BetweenHost["across"]> = { ...across, ask: async (...asked) => { if (asked[3] === "list") lists++; return across.ask(...asked); } };
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true, schild1: true, schild2: true }, across: counting, hardware: { hardware: machine({ memoryBytes: 64 * GiB, freeMemoryBytes: 32 * GiB, load: [1, 1, 1] }), gpu: false }, now: () => now });
+  const origin = at.sessions.get("sorigin")!;
+  const place = async (id: string, more: Partial<SessionsToolRequest> = {}) => (await at.between.ask(origin, request(id, { action: "create", title: "Part", message: "Go", placement: {}, ...more })) as unknown as { placement: { host: { id: string }; reason: string; considered: number } }).placement;
+  const first = await place("app-130");
+  assert.deepEqual([first.host.id, first.considered, lists], [DEVICE, 1, 0], "this host has room, so no other is asked");
+  assert.match(first.reason, /^this session's host has room for it/);
+  assert.equal((await place("app-131")).host.id, DEVICE);
+  const rest: { host: { id: string }; reason: string }[] = [];
+  for (let index = 2; index < 6; index++) rest.push(await place(`app-13${index}`));
+  assert.deepEqual(rest.map(item => item.host.id), [GPU_BOX, OLD_HOST, DEVICE, GPU_BOX],
+    "then each goes where there is clearly more, though no host says yet that it works on those before, and never to the host without a sandbox");
+  assert.match(rest[0]!.reason, /^it has more room than this session's host: 4 free CPUs and 10 GB/);
+  assert.equal(lists, 4, "the hosts are asked once for all of them");
+  now += 31_000;
+  await place("app-140");
+  assert.equal(lists, 8, "and again half a minute later");
+  await at.between.ask(origin, request("app-141", { action: "create", title: "Part", placement: { platform: "linux" } }));
+  assert.equal(lists, 12, "conditions are always checked against what hosts say now");
+  now += 61_000;
+  for (const id of ["schild1", "schild2"]) at.sessions.delete(id);
+  const avoiding = await place("app-142", { placement: { avoid: [GPU_BOX] } });
+  assert.deepEqual([avoiding.host.id, lists], [DEVICE, 12], "leaving another host out asks none either, while this one has room");
+  await place("app-143", { placement: { avoid: [DEVICE] } });
+  assert.equal(lists, 16, "leaving this one out does");
+});
+
+test("an empty placement that no host qualifies for is answered as a create without one", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, across: placing(created), hardware: { hardware: machine({ load: [1, 1, 1] }), gpu: false } });
+  const outcome = async (id: string, more: Partial<SessionsToolRequest>) => at.between.ask(at.sessions.get("sorigin")!, request(id, { action: "create", title: "Part", modelId: "faux/gone", ...more }))
+    .then(result => result, (error: unknown) => error instanceof Error ? error.message : String(error));
+  const plain = await outcome("app-180", {});
+  assert.equal(typeof plain, "string");
+  assert.equal(await outcome("app-181", { placement: {} }), plain);
+  assert.match(String(await outcome("app-182", { placement: { minCpus: 1 } })), /No host|no host/, "conditions say what each host lacks");
+  assert.equal(created.length, 0);
+});
+
+test("sub-agents started at the same moment are placed one after another, so they spread too", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, across: placing(created), hardware: { hardware: machine({ memoryBytes: 64 * GiB, freeMemoryBytes: 32 * GiB, load: [1, 1, 1] }), gpu: false } });
+  const made = await Promise.all(Array.from({ length: 6 }, (_, index) => at.between.ask(at.sessions.get("sorigin")!, request(`app-17${index}`, { action: "create", title: "Part", placement: {} })))) as unknown as { placement: { host: { id: string } } }[];
+  const on = (id: string) => made.filter(item => item.placement.host.id === id).length;
+  assert.deepEqual([on(DEVICE), on(GPU_BOX), on(OLD_HOST)], [3, 2, 1], "as six started in turn");
+});
+
+test("an empty placement waits for no slow host, and a host that refuses leaves the sub-agent at home", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const across = placing(created);
+  let slow = true;
+  let lists = 0;
+  const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, hardware: { hardware: machine({ freeMemoryBytes: 2 * GiB }), gpu: false }, across: { ...across, ask: async (...asked) => {
+    if (asked[3] === "create") throw new RunnerError(409, "That host: it is full");
+    lists++;
+    if (asked[0] === OLD_HOST && slow) await delay(60_000, undefined, { ref: false });
+    return across.ask(...asked);
+  } } });
+  const started = Date.now();
+  const made = await at.between.ask(at.sessions.get("sorigin")!, request("app-150", { action: "create", title: "Part", placement: {} })) as unknown as { session: { id: string }; placement: { host: { id: string }; reason: string } };
+  assert.ok(Date.now() - started < 15_000);
+  assert.deepEqual([made.session.id, made.placement.host.id, made.placement.reason], ["schild1", DEVICE, "GPU box refused it, so it stays on this session's host"]);
+  slow = false;
+  const before = lists;
+  await at.between.ask(at.sessions.get("sorigin")!, request("app-152", { action: "create", title: "Part", placement: {} }));
+  assert.ok(lists > before, "after a host failed, the next one asks the hosts anew");
+  await assert.rejects(at.between.ask(at.sessions.get("sorigin")!, request("app-151", { action: "create", title: "Part", placement: { gpu: true } })), refusal(409, /it is full/), "what was asked for by conditions is refused as before");
+});
+
+test("on a person's own hosts the session's model is the same one under another provider's name, and nowhere else", async t => {
+  const created: { device: string; body: Record<string, unknown> }[] = [];
+  const across = placing(created);
+  const renamed: NonNullable<BetweenHost["across"]> = { ...across, ask: async (...asked) => {
+    const answer = await across.ask(...asked) as { models?: { id: string; provider: string; modelId: string; thinkingLevels?: string[] }[] };
+    return asked[3] === "list" ? { ...answer, models: answer.models!.filter(model => model.provider === "faux").map(model => ({ ...model, id: "other/faux-1", provider: "other", thinkingLevels: ["low", "high"] })) } : answer;
+  } };
+  const standing = async (childModels: boolean) => {
+    const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, across: renamed, hardware: { hardware: machine({ freeMemoryBytes: 2 * GiB }), gpu: false }, childModels: { [WORKSPACE]: childModels } });
+    at.host.view = async () => ({ busy: false, entries: [], conversations: [], agent: { ...faux, thinkingLevel: "high" } }) as unknown as SessionView;
+    return at;
+  };
+  const place = async (at: Stand, id: string) => (await at.between.ask(at.sessions.get("sorigin")!, request(id, { action: "create", title: "Part", message: "Go", placement: {} })) as unknown as { placement: { host: { id: string }; reason: string } }).placement;
+  const at = await standing(true);
+  at.host.ownHosts = async () => new Set([DEVICE, GPU_BOX]);
+  const own = await place(at, "app-160");
+  const sent = created.at(-1)!.body.request as Record<string, unknown>;
+  assert.deepEqual([own.host.id, sent.modelId, sent.thinkingLevel], [GPU_BOX, "other/faux-1", "high"], "named as that host names it, at the session's own level");
+  assert.match(own.reason, /; it runs this session's model as other\/faux-1$/);
+  const others = await standing(true);
+  others.host.ownHosts = async () => new Set([DEVICE]);
+  assert.equal((await place(others, "app-161")).host.id, DEVICE, "another member's host runs only the very same one");
+  const fixed = await standing(false);
+  fixed.host.ownHosts = async () => new Set([DEVICE, GPU_BOX]);
+  assert.equal((await place(fixed, "app-162")).host.id, DEVICE, "and so does any, where the workspace keeps sub-agents on their parent's model");
 });
 
 test("a session held to an agent's tools is placed on its own host wherever that qualifies, however idle another is, and is told why where it doesn't", async t => {
@@ -680,7 +790,7 @@ test("a session held to an agent's tools is placed on its own host wherever that
   const held: HostedSession = { ...origin, agent: { name: "reviewer", digest: "d".repeat(43), instructions: "", tools: ["read", "sessions"] } };
   const placed = (result: unknown) => (result as { placement?: { host: { id: string }; qualified: number } }).placement;
   const anywhere = { action: "create" as const, title: "Anywhere", placement: { models: ["faux/*"] } };
-  assert.equal(placed(await at.between.ask(origin, request("app-60", anywhere)))!.host.id, OLD_HOST, "an idle host is chosen for a session of no agent");
+  assert.equal(placed(await at.between.ask(origin, request("app-60", anywhere)))!.host.id, BUILD_BOX, "a host with more room is chosen for a session of no agent");
   const own = placed(await at.between.ask(held, request("app-61", anywhere)))!;
   assert.deepEqual([own.host.id, own.qualified, created.length, at.started.length], [DEVICE, 1, 1, 1], "a held one starts on its own host, busier as it is");
   const listed = await at.between.ask(held, request("app-62", { action: "list" })) as unknown as { hosts: { id: string; agentMayStart: boolean }[] };

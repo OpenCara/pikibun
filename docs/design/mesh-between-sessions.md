@@ -104,9 +104,9 @@ the host. The asking host checks the one host before it asks another host, and c
 start one on the host was refused; now only the second, left out, needs the host's own person's message. With the mesh
 cut-over the first was refused outright while the tool still offered it, so an agent asked for a session on the host
 failed. Placement by conditions is back since #821: a `create` whose `placement` has conditions and no `hosts`
-starts on the host that meets them, by what each host reports, with the fewest active sessions
-([Placement on the mesh](host-placement.md#placement-on-the-mesh)); with none, a session starts on the asking host
-or the one `placement.hosts` names.
+starts on a host that meets them, by what each host reports, chosen by its room
+([Placement on the mesh](host-placement.md#placement-on-the-mesh)), and so does one with an empty `placement` since
+#842; without `placement`, a session starts on the asking host, or on the one `placement.hosts` names.
 
 ### Another workspace on another host
 
@@ -368,9 +368,11 @@ its own bound the oldest go, and the answer says from when. A session that was d
 `tests/mesh-between.test.ts`, *placement*: with this host and four others stood in for (a GPU host, a large host
 without a sandbox, an older host that reports no hardware, and another member's), `list` reports each host's active
 sessions and hardware, and nothing a host doesn't report; `gpu` picks the GPU host, `min_memory_gb` leaves the small
-host out and the one with fewer active sessions wins, a sandboxed session's conditions leave out the host without a
-sandbox, a tie goes to the asking host, which starts it itself, a glob in `models` finds the host that offers a match,
-and an empty placement chooses nothing; the result names the host. Refused, in the words of `placementRefusals`,
+host out and the one with more room wins, a sandboxed session's conditions leave out the host without a
+sandbox, hosts to `avoid` are left out, and a glob in `models` finds the host that offers a match; the result names the
+host. An empty placement asks no other host while this one has room, then spreads several started at once, waits for no
+slow host, and stays at home where the host chosen refuses. The session's model goes by another provider's name on the
+person's own hosts alone. `tests/host-room.test.ts` has the rule itself. Refused, in the words of `placementRefusals`,
 which the sub-agents extension's note is checked against: nothing qualifies (each host's reasons), a condition no host
 reports, models no host offers, a named host or a host another host asks that lacks the condition, and models where the
 workspace keeps sub-agents on their parent's model. Not run: hosts' real hardware probes (`tests/hardware.test.ts`

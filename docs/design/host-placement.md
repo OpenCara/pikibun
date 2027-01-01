@@ -267,20 +267,20 @@ chose to make placement real where the hosts can tell (#821):
   reports no hardware, since they said nothing.
 - **What a host is for.** An entry's `description` is the one that stands in the workspace, which the asking host reads
   from its own logs and never from the other host's answer ([host descriptions](host-descriptions.md)).
-- **When the asking host chooses.** A `create` whose `placement` has conditions (`models`, or any of `gpu`,
-  `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`, `platform`,
-  `arch`) and no `hosts`. An empty `placement`, which the extension's `balance` adds, has no conditions and chooses
-  nothing: the session starts on the asking host, as before. Whether it should spread such sub-agents too is #842.
+- **When the asking host chooses.** A `create` whose `placement` names no `hosts`: with conditions (`models`, or any of
+  `gpu`, `gpu_vendor`, `gpu_memory_gb`, `min_cpus`, `min_memory_gb`, `min_free_memory_gb`, `min_free_disk_gb`,
+  `platform`, `arch`), with hosts to `avoid`, or empty, as the extension's `balance` adds it
+  ([an empty placement](#an-empty-placement)). Without `placement`, the session starts on the asking host.
 - **How it chooses.** The asking host lists the hosts as `list` does, itself and every host it reaches for the person
   (`#everywhere`), and keeps those that may start the person's sessions (`agentMayStart`), that run sessions in a
   sandbox where the asking session runs in one, that offer the model (`model`, any of `placement.models`, or else the
   asking session's current model, which the asking host isn't held to, as it falls back to the session's own), and
-  that meet every condition by what they report (`placementShortfalls`). Of those it takes the one with the fewest
-  active sessions; a tie goes to the asking host, then by name, then by ID. It then starts the session there exactly
+  that meet every condition by what they report (`placementShortfalls`), less those in `avoid`. Of those it takes one
+  [by room](#by-room). It then starts the session there exactly
   as if `placement.hosts` named it: itself, or through `between` to the host chosen, with the conditions carried on
   and `models` narrowed to the one model it matched there, so an older host, which compares names exactly, starts
-  the same model. The result adds `placement`: the host chosen, the conditions, its active sessions, and how many
-  hosts qualified of how many answered. Choosing lists every host the asking host reaches (16 at most, 15 seconds
+  the same model. The result adds `placement`: the host chosen and why (`reason`), the conditions, its active
+  sessions, and how many hosts qualified of how many answered. `avoid` is never sent on: an older host would refuse it. Choosing lists every host the asking host reaches (16 at most, 15 seconds
   each, as `list`), so a create with conditions takes as long as a `list`.
 - **`models` take globs.** Model IDs, `provider/model`, or globs over `provider/model` such as `anthropic/*`
   (`modelPatternMatches`), on the choosing host and on a host named in `hosts`; the first pattern that matches one of
@@ -304,15 +304,73 @@ chose to make placement real where the hosts can tell (#821):
   and of the sub-agents extension read them, so rewording one fails a test where the extension stops recognising it.
 - **Sandboxed work stays sandboxed.** #812 lets an agent start a session on a host without a sandbox by naming it.
   Conditions never choose such a host for a sandboxed session, for the reason finding 61 of #479 gave: an idle host
-  without a sandbox would often have the fewest active sessions. The refusal names such a host and the way to it,
+  without a sandbox would often have the most room. The refusal names such a host and the way to it,
   `placement.hosts`.
 - **Older hosts.** An older connector reports no hardware in `list`, so its host qualifies only where no hardware
-  condition is set (its `activeSessions` counted the person's sessions there that aren't archived, which is what it
-  is compared by then); chosen, it starts the session as it starts one named in `hosts`. An older asking host drops
+  condition is set (its room is taken as a small host's, and its `activeSessions` counted the person's sessions there
+  that aren't archived); chosen, it starts the session as it starts one named in `hosts`. An older asking host drops
   the conditions, as before. Agents get the new behaviour where the asking host has this connector.
 
-A host measures its hardware when it answers `list`, so nothing is older than the request; there is no report every
-five minutes, as there was for the Pikibun server, and no freshness to judge.
+A host measures its hardware when it answers `list`, so nothing is older than the request, but for the half minute an
+empty placement reuses; there is no report every five minutes, as there was for the Pikibun server.
+
+### By room
+
+Until #842 the host with the fewest active sessions was chosen, so a 4-CPU server with none beat a 12-CPU desktop with
+one. The owner chose hardware and live load instead (2027-01-01). `packages/shared/src/host-room.ts` has the rule:
+
+- **Room** is a host's free CPUs (its CPUs less its one-minute load) and free memory, each divided by its sessions at
+  work and the new one. A session is taken to want 2 CPUs and 4 GB, and the scarcer of the two counts. A session at work
+  often waits for its model and shows in no load, which is why sessions divide what the load leaves.
+- **The asking host keeps it** while that leaves the session room for two (4 free CPUs and 8 GB), or unless another host
+  has at least half as much room again: another host has to clone the repositories first.
+- **A host short of memory or disk** (under 1 GB or 5 GB free) comes last, the asking host too. Where all are, it stays.
+- **What a host doesn't say**: without a load, half its CPUs are taken as busy; without hardware, it counts as a small
+  host, 4 CPUs and 8 GB.
+- **One placed counts at once.** A host says that a session works only once it does, and its load follows a minute later.
+  So the asking host counts each session it placed in the last minute where the host doesn't show it at work yet, one
+  still being started included, and chooses for one at a time, so ten started together spread.
+- **Windows and WSL on one computer** are two hosts that share its CPUs. Two hosts of one person, one on WSL and one on
+  Windows, with the same processor and number of CPUs, have their sessions and loads added up. It is a guess: two like
+  computers are then each taken as busier than they are. The check that
+  saves asking others looks at the asking host alone, so it misses the other half.
+
+Room is what hosts say of themselves, as activity was. A host that lies about it draws work to itself, from a person who
+may start sessions there already and only on the very model the session has.
+
+### An empty placement
+
+- **It asks no other host while this one has room**, so most sub-agents start as fast as before. Otherwise it waits five
+  seconds for the others, not fifteen, and reuses what they said for half a minute, with what it placed since counted.
+- **Where the host chosen refuses** (403, 404 or 409), it starts on the asking host, and the reason says so. One chosen
+  for conditions is refused as before.
+- **With only `avoid`**, it is treated the same, unless `avoid` has the asking host itself. The extension adds the
+  workspace's `avoid` to the agent's, so an agent never undoes it by leaving out a host of its own.
+- **After a create on another host fails**, the next one asks the hosts again instead of reusing what they said.
+- **Where no host qualifies**, as when none offers the model named, the asking host answers as it does without
+  `placement`.
+- **A session held to an agent's tools** stays on its host, as for conditions.
+- **From a session directly on the host**, a sub-agent that goes elsewhere runs in that host's sandbox, without this
+  host's files. Agents are told to name this host for work that needs them.
+
+### The same model under another name
+
+A session's model is a provider and a model's ID, and one person's hosts often reach the same model under different
+providers' names (`anthropic/claude-opus-5-6`, `claude/claude-opus-5-6`). Needing both to match left most of one's own
+hosts out. So where a `create` names no model, a host of the same person (by their own log, `ownHosts`, not by what a
+host says) qualifies with the same ID under any provider. The `create` then names that model, with the session's
+reasoning level where it is offered there, and the reason says so. It may be billed to another account: the owner chose
+that. Another member's host still needs the exact model, and so does every host where the workspace keeps sub-agents on
+their parent's model, as the host asked would refuse a model named.
+
+### What a host is for
+
+Nothing here reads descriptions: they are words, and the agent knows the task. The `sessions` tool and the sub-agents
+skill tell it to read them in `list` before it starts a sub-agent, to name a host that fits in `hosts`, and to put one
+that says to keep off in `avoid`. A workspace can set `avoid` for every sub-agent in the extension's `placement`.
+
+An agent of the workspace (`create` with `agent`) is still placed by its own list of choices, and among hosts that one
+choice fits by the fewest active sessions, as the app places it ([rooms and agents](rooms-and-agents.md)).
 
 ## The sub-agents extension: piki:sub-agents
 
@@ -324,7 +382,7 @@ policy, without a tool of its own:
   the per-message limit where the workspace sets one, and how to collect results.
 - `tool_call` on `sessions` `create` fills the workspace's `placement` conditions in where the call leaves them out
   (the agent's own win), adds its `models` patterns where the call names no model, adds an empty placement with
-  `balance` on (which on the mesh chooses no host: [above](#placement-on-the-mesh), #842), sets `notify` for a
+  `balance` on ([which has the host choose by room](#an-empty-placement)), sets `notify` for a
   call with a message, and, where the workspace sets `max-sub-agents` (by default there is no limit), blocks a create past it for the message (counting successful creates and
   those still under way, so creates the runtime started together can't pass it; reset by each message's
   `before_agent_start`). Pikibun's adapter applies changes to `event.input`

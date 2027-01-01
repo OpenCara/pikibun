@@ -631,6 +631,7 @@ export class MeshSessions {
         const followed = await this.#workspace(workspace);
         return new Map((followed ? await this.logs.describedHosts(followed.state) : []).flatMap(host => (host.description.text ? [[host.device, host.description.text] as const] : [])));
       },
+      ownHosts: async person => new Set((await this.logs.store.user(person))?.devices.filter(device => device.kind === "host").map(device => device.key) ?? []),
       report: (context, error) => this.#failures.report(context, error),
     };
   }

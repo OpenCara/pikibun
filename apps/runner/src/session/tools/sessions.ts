@@ -22,13 +22,14 @@ const SESSIONS_TOOL_DESCRIPTION = "Work with this workspace's other Pikibun sess
   + "agent (a name list returns under agents) starts it as that agent of the workspace, with its instructions, tools, model and thinking level, on the first of its choices that can run now, on any host list shows or the one placement hosts names: "
   + "leave out model, thinking and placement models, and send its task as message, since its thinking level goes with the opening message alone. Where this session was itself started as an agent held to some tools, a session it starts without agent is that same agent, with the same instructions and tools (the result's agent says inherited), unless list says withoutAgent regular: then it is a regular session, held to no agent's tools, on the model and host you pick. "
   + "So where withoutAgent is inherited, name an agent it may start to hand work to a session that can do more; where list shows none, starting another session doesn't help: say that an owner or admin chooses what this agent may start (Workspaces → the workspace → Agents → May start). "
-  + "Without agent and placement (or with placement {}), the new session starts on this session's host. placement {hosts: [id]} starts it on that one host (its id, as list returns it). "
-  + "placement with conditions and no hosts has this session's host choose: among the hosts list shows that you may start sessions on and that offer the model (model, any of placement models, or else this session's model), "
-  + "those that meet every condition, and of them the one with the fewest active sessions (ties: this session's host, then by name): "
+  + "Without agent and placement, the new session starts on this session's host. placement {hosts: [id]} starts it on that one host (its id, as list returns it). "
+  + "Any other placement has this session's host choose: among the hosts list shows that you may start sessions on and that offer the model (model, any of placement models, or else this session's model, which on the person's own hosts may go by another provider's name), "
+  + "those that meet every condition, and of them by room, the free CPUs and memory there is for each session at work: this session's host while it has enough, or else the one with clearly more. placement {} sets no condition, and placement {avoid: [ids]} leaves hosts out. "
+  + "Nothing reads the descriptions for you: where one fits the task, name that host in hosts, and where one says to keep off, put it in avoid. Conditions: "
   + "{models?, gpu?, gpu_vendor?, gpu_memory_gb?, min_cpus?, min_memory_gb?, min_free_memory_gb?, min_free_disk_gb?, platform?, arch?}, such as {gpu: true, min_memory_gb: 32} for a task that needs a GPU; "
   + "models are model ids, provider/model, or globs such as anthropic/*, and any match qualifies, so name one model alone to insist on it. "
   + "A host that doesn't report what a condition asks about doesn't qualify, and a sandboxed session's conditions never choose a host that runs sessions without a sandbox (name it in hosts for that). "
-  + "Where no host qualifies, create is refused with what each one lacks. The result's placement names the host chosen. With hosts, conditions are checked against that host's hardware where it reports it. "
+  + "Where no host qualifies, create is refused with what each one lacks. The result's placement names the host chosen and why. With hosts, conditions are checked against that host's hardware where it reports it. "
   + "host_environment true runs the new session directly on its host, without the sandbox, as a person can start one, in a message a person sent or one from another session or a scheduled run: "
   + "with placement hosts naming that one host (its id, as list returns it), and only where they may start sessions on that host, it accepts them, and its owner lets agents start them (Machines → the host → Configuration). "
   + "Use it only when the message you work on asked for a session on the host itself. "
@@ -68,7 +69,7 @@ export function sessionsTool(context: ToolContext): ToolRegistration {
     access: opt(StringEnum(accessModes)), notify: opt(bool()), title: opt(str()), agent: opt(str()), model: opt(str()),
     thinking: opt(StringEnum(thinkingLevels)), message_id: opt(str()),
     placement: opt(obj({
-      hosts: opt(arr(str())), models: opt(arr(str())), gpu: opt(bool()), gpu_vendor: opt(StringEnum(gpuVendors)), gpu_memory_gb: opt(num({ minimum: 0 })),
+      hosts: opt(arr(str())), avoid: opt(arr(str())), models: opt(arr(str())), gpu: opt(bool()), gpu_vendor: opt(StringEnum(gpuVendors)), gpu_memory_gb: opt(num({ minimum: 0 })),
       min_cpus: opt(int({ minimum: 1 })), min_memory_gb: opt(num({ minimum: 0 })), min_free_memory_gb: opt(num({ minimum: 0 })), min_free_disk_gb: opt(num({ minimum: 0 })),
       platform: opt(str()), arch: opt(str()),
     })),

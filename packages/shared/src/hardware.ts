@@ -126,6 +126,7 @@ export function hardwareSummary(hardware: ReportedHardware | HostHardware, now =
 
 export interface PlacementRequirements {
   hosts?: string[];
+  avoid?: string[];
   models?: string[];
   gpu?: boolean;
   gpuVendor?: GpuVendor;
@@ -139,7 +140,7 @@ export interface PlacementRequirements {
 }
 
 export const placementWireFields = {
-  hosts: "hosts", models: "models", gpu: "gpu", gpu_vendor: "gpuVendor", gpu_memory_gb: "gpuMemoryGb", min_cpus: "minCpus", min_memory_gb: "minMemoryGb",
+  hosts: "hosts", avoid: "avoid", models: "models", gpu: "gpu", gpu_vendor: "gpuVendor", gpu_memory_gb: "gpuMemoryGb", min_cpus: "minCpus", min_memory_gb: "minMemoryGb",
   min_free_memory_gb: "minFreeMemoryGb", min_free_disk_gb: "minFreeDiskGb", platform: "platform", arch: "arch",
 } as const satisfies Record<string, keyof PlacementRequirements>;
 
@@ -151,7 +152,7 @@ export function parsePlacement(value: unknown): PlacementRequirements {
   const unknown = Object.keys(value).find(key => !known.includes(key));
   if (unknown) throw new Error(`placement takes no ${unknown}; it takes ${Object.keys(placementWireFields).join(", ")}`);
   const result: PlacementRequirements = {};
-  const list = (key: "hosts" | "models", max: number) => {
+  const list = (key: "hosts" | "avoid" | "models", max: number) => {
     const items = value[key];
     if (items === undefined) return;
     if (!Array.isArray(items) || !items.length || items.length > max
@@ -161,6 +162,7 @@ export function parsePlacement(value: unknown): PlacementRequirements {
     result[key] = [...new Set(items as string[])];
   };
   list("hosts", hardwareLimits.hosts);
+  list("avoid", hardwareLimits.hosts);
   list("models", hardwareLimits.patterns);
   if (value.gpu !== undefined) {
     if (typeof value.gpu !== "boolean") throw new Error("placement gpu is true or false");
@@ -263,7 +265,7 @@ export function readDescribedHardware(value: unknown): DescribedHardware | undef
     ...(freeDiskGb !== undefined ? { freeDiskGb } : {}), ...(load1 !== undefined ? { load1 } : {}), gpus };
 }
 
-export type PlacementCondition = Exclude<keyof PlacementRequirements, "hosts" | "models">;
+export type PlacementCondition = Exclude<keyof PlacementRequirements, "hosts" | "avoid" | "models">;
 
 export const placementConditions = ["gpu", "gpuVendor", "gpuMemoryGb", "minCpus", "minMemoryGb", "minFreeMemoryGb", "minFreeDiskGb", "platform", "arch"] as const satisfies readonly PlacementCondition[];
 

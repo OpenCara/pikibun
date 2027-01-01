@@ -47,12 +47,12 @@ test('a summary names the machine, and its free memory only while the report is 
 
 test('placement conditions are parsed strictly and shown as the agent wrote them', () => {
   assert.deepEqual(parsePlacement({}), {});
-  const placement = parsePlacement({ hosts: ['a', 'a', 'b'], models: ['anthropic/*'], gpu: true, gpuVendor: 'nvidia', gpuMemoryGb: 16, minCpus: 8, minMemoryGb: 32,
+  const placement = parsePlacement({ hosts: ['a', 'a', 'b'], avoid: ['c', 'c'], models: ['anthropic/*'], gpu: true, gpuVendor: 'nvidia', gpuMemoryGb: 16, minCpus: 8, minMemoryGb: 32,
     minFreeMemoryGb: 8, minFreeDiskGb: 20, platform: 'linux', arch: 'x64' });
   assert.deepEqual(placement.hosts, ['a', 'b']);
-  assert.equal(placementTarget(placement), 'hosts a,b, models anthropic/*, gpu true, gpu_vendor nvidia, gpu_memory_gb 16, min_cpus 8, min_memory_gb 32, min_free_memory_gb 8, min_free_disk_gb 20, platform linux, arch x64');
+  assert.equal(placementTarget(placement), 'hosts a,b, avoid c, models anthropic/*, gpu true, gpu_vendor nvidia, gpu_memory_gb 16, min_cpus 8, min_memory_gb 32, min_free_memory_gb 8, min_free_disk_gb 20, platform linux, arch x64');
   assert.equal(placementTarget({}), 'any host');
-  for (const value of [[], { colour: 'red' }, { hosts: [] }, { models: ['a\nb'] }, { gpu: 'yes' }, { gpuVendor: 'voodoo' }, { minCpus: -1 }, { minMemoryGb: Infinity },
+  for (const value of [[], { colour: 'red' }, { hosts: [] }, { avoid: 'a' }, { models: ['a\nb'] }, { gpu: 'yes' }, { gpuVendor: 'voodoo' }, { minCpus: -1 }, { minMemoryGb: Infinity },
     { platform: 'linux; rm' }, { gpu: false, gpuVendor: 'nvidia' }, { models: Array.from({ length: 21 }, (_, i) => `m${i}`) }]) {
     assert.throws(() => parsePlacement(value), /placement/, JSON.stringify(value));
   }
