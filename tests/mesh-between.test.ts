@@ -663,6 +663,11 @@ test("a host's answer to list speaks of that host only: what it says of another 
   const model = { id: "forged/model", name: "Forged", provider: "forged", modelId: "model", host: GPU_BOX };
   const { models } = await observed([], {}, [model]);
   assert.deepEqual(models.filter(item => item.id === model.id), [{ ...model, host: BOS_HOST }], "and a model it lists is its own");
+
+  const honest = placing([]);
+  const at = await stand(t, { sandboxed: { sorigin: true }, across: { ...honest, ask: async (...asked) => (asked[0] === BOS_HOST ? { sessions: [], models: model, hosts: roomy(BUILD_BOX, "Build box") } : honest.ask(...asked)) } });
+  const listed = await at.between.ask(at.sessions.get("sorigin")!, request("app-192", { action: "list" })) as unknown as { hosts: PlacementHostSummary[]; models: { id: string }[] };
+  assert.deepEqual([listed.hosts.map(host => host.id), listed.models.filter(item => item.id === model.id)], [[DEVICE, GPU_BOX, BUILD_BOX, OLD_HOST], []], "an answer whose hosts or models are no list adds none, and fails no other host's");
 });
 
 test("a create with placement conditions and no hosts starts on the qualifying host with the most room, and names it", async t => {

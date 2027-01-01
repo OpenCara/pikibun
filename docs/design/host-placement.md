@@ -339,9 +339,9 @@ one. The owner chose hardware and live load instead (2027-01-01). `packages/shar
   computers are then each taken as busier than they are. The check that
   saves asking others looks at the asking host alone, so it misses the other half.
 
-Room is what hosts say of themselves, as activity was. A host that lies about it draws work to itself, and to no other
-host, as its answer counts for itself only, from a person who may start sessions there already and only on the very
-model the session has.
+Room is what hosts say of themselves, as activity was. A host that lies about it draws work to itself, as the
+hardware, sandbox and models in its answer count for itself only, from a person who may start sessions there already
+and only on the very model the session has.
 
 ### An empty placement
 
