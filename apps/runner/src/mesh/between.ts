@@ -226,6 +226,8 @@ function qualified(result: unknown, away: string, self: string): SessionsToolRes
   if (Array.isArray(input.results)) out.results = input.results.map(item => ({ ...(item as object), session: summary((item as { session?: unknown }).session) }));
   if (Array.isArray(input.skipped)) out.skipped = input.skipped.map(item => ({ ...(item as object), id: id((item as { id?: unknown }).id) }));
   if (typeof input.archived === "string") out.archived = id(input.archived);
+  if (input.models !== undefined) out.models = Array.isArray(input.models) ? input.models.map(item => ({ ...(item as object), host: away })) : [];
+  if (input.hosts !== undefined) out.hosts = Array.isArray(input.hosts) ? input.hosts.filter(item => (item as { id?: unknown } | null)?.id === away).slice(0, 1) : [];
   return out as SessionsToolResult;
 }
 

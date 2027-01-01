@@ -264,7 +264,9 @@ chose to make placement real where the hosts can tell (#821):
   on a sandboxed host, whether it lends one to sandboxed commands, its GPU setting, and the sandbox reaches it). The
   connector's facet answers both (`HostFacet.hardware`). A host that doesn't know its hardware leaves both out, and no
   host says `load` any more. In the merged list, an older host's `gpu: false` and `load: 0` are dropped where it
-  reports no hardware, since they said nothing.
+  reports no hardware, since they said nothing. The asking host takes from each host only what it says of itself
+  (`qualified`): of its `hosts`, the one entry with the answering host's own ID, and its `models` as that host's. Until
+  #949 an answer could describe another host, and so send a sandboxed session's sub-agent to one without a sandbox.
 - **What a host is for.** An entry's `description` is the one that stands in the workspace, which the asking host reads
   from its own logs and never from the other host's answer ([host descriptions](host-descriptions.md)).
 - **When the asking host chooses.** A `create` whose `placement` names no `hosts`: with conditions (`models`, or any of
@@ -337,8 +339,9 @@ one. The owner chose hardware and live load instead (2027-01-01). `packages/shar
   computers are then each taken as busier than they are. The check that
   saves asking others looks at the asking host alone, so it misses the other half.
 
-Room is what hosts say of themselves, as activity was. A host that lies about it draws work to itself, from a person who
-may start sessions there already and only on the very model the session has.
+Room is what hosts say of themselves, as activity was. A host that lies about it draws work to itself, as the
+hardware, sandbox and models in its answer count for itself only, from a person who may start sessions there already
+and only on the very model the session has.
 
 ### An empty placement
 
