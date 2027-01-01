@@ -673,8 +673,8 @@ test("a create with placement conditions and no hosts starts on the qualifying h
   assert.deepEqual([placed(glob)!.host.id, forwarded()], [GPU_BOX, { models: ["anthropic/claude-x"] }], "a glob in models finds the host that offers a match, and names the model it matched");
   const anyHost = await at.between.ask(origin, request("app-36", { action: "create", title: "Anywhere", placement: { models: ["faux/*"] } }));
   assert.deepEqual([placed(anyHost)!.host.id, forwarded()], [BUILD_BOX, { models: ["faux/faux-1"] }]);
-  const unknown = await at.between.ask(origin, request("app-36", { action: "create", title: "Anywhere", placement: { models: ["faux/*"], avoid: [GPU_BOX, BUILD_BOX] } }));
-  assert.deepEqual([placed(unknown)!.host.id, forwarded()], [OLD_HOST, { models: ["faux/faux-1"] }], "a host that reports no hardware still qualifies, as a small one, and an older host is sent no avoid, which it would refuse");
+  const unknown = await at.between.ask(origin, request("app-36", { action: "create", title: "Anywhere", placement: { models: ["faux/*"], avoid: [GPU_BOX, BUILD_BOX, DEVICE] } }));
+  assert.deepEqual([placed(unknown)!.host.id, forwarded()], [OLD_HOST, { models: ["faux/faux-1"] }], "a host that reports no hardware still qualifies, where no other does, and an older host is sent no avoid, which it would refuse");
 
   await assert.rejects(at.between.ask(origin, request("app-37", { action: "create", title: "Nowhere", placement: { gpu: true, avoid: [GPU_BOX] } })), refusal(409, /GPU box: is one placement avoids/));
   const named = await at.between.ask(origin, request("app-38", { action: "create", title: "Named", placement: { hosts: [DEVICE], models: ["faux/*"], minFreeDiskGb: 10 } }));
@@ -697,8 +697,8 @@ test("an empty placement keeps a sub-agent on a host with room, without asking a
   assert.equal((await place("app-131")).host.id, DEVICE);
   const rest: { host: { id: string }; reason: string }[] = [];
   for (let index = 2; index < 6; index++) rest.push(await place(`app-13${index}`));
-  assert.deepEqual(rest.map(item => item.host.id), [GPU_BOX, OLD_HOST, DEVICE, GPU_BOX],
-    "then each goes where there is clearly more, though no host says yet that it works on those before, and never to the host without a sandbox");
+  assert.deepEqual(rest.map(item => item.host.id), [GPU_BOX, DEVICE, GPU_BOX, GPU_BOX],
+    "then each goes where there is clearly more, though no host says yet that it works on those before, and never to the host without a sandbox, nor to the one that reports no hardware");
   assert.match(rest[0]!.reason, /^it has more room than this session's host: 4 free CPUs and 10 GB/);
   assert.equal(lists, 4, "the hosts are asked once for all of them");
   now += 31_000;
@@ -731,7 +731,7 @@ test("sub-agents started at the same moment are placed one after another, so the
   const at = await stand(t, { sandboxed: { sorigin: true, starget: true }, across: placing(created), hardware: { hardware: machine({ memoryBytes: 64 * GiB, freeMemoryBytes: 32 * GiB, load: [1, 1, 1] }), gpu: false } });
   const made = await Promise.all(Array.from({ length: 6 }, (_, index) => at.between.ask(at.sessions.get("sorigin")!, request(`app-17${index}`, { action: "create", title: "Part", placement: {} })))) as unknown as { placement: { host: { id: string } } }[];
   const on = (id: string) => made.filter(item => item.placement.host.id === id).length;
-  assert.deepEqual([on(DEVICE), on(GPU_BOX), on(OLD_HOST)], [3, 2, 1], "as six started in turn");
+  assert.deepEqual([on(DEVICE), on(GPU_BOX), on(OLD_HOST)], [3, 3, 0], "as six started in turn");
 });
 
 test("an empty placement waits for no slow host, and a host that refuses leaves the sub-agent at home", async t => {

@@ -307,7 +307,7 @@ chose to make placement real where the hosts can tell (#821):
   without a sandbox would often have the most room. The refusal names such a host and the way to it,
   `placement.hosts`.
 - **Older hosts.** An older connector reports no hardware in `list`, so its host qualifies only where no hardware
-  condition is set (its room is taken as a small host's, and its `activeSessions` counted the person's sessions there
+  condition is set (and, when chosen by room, only after hosts that report some; its `activeSessions` counted the person's sessions there
   that aren't archived); chosen, it starts the session as it starts one named in `hosts`. An older asking host drops
   the conditions, as before. Agents get the new behaviour where the asking host has this connector.
 
@@ -325,8 +325,10 @@ one. The owner chose hardware and live load instead (2027-01-01). `packages/shar
 - **The asking host keeps it** while that leaves the session room for two (4 free CPUs and 8 GB), or unless another host
   has at least half as much room again: another host has to clone the repositories first.
 - **A host short of memory or disk** (under 1 GB or 5 GB free) comes last, the asking host too. Where all are, it stays.
-- **What a host doesn't say**: without a load, half its CPUs are taken as busy; without hardware, it counts as a small
-  host, 4 CPUs and 8 GB.
+- **What a host doesn't say**: without a load, half its CPUs are taken as busy; a host without hardware comes
+  after every one that reports some and isn't short, and is compared with others like it as a small host, 4 CPUs and
+  8 GB. At first it was only taken as a small host. In the first run between real hosts (2027-01-01) that put a
+  sub-agent on the smallest server, whose old connector reported nothing, while hosts with more free were known.
 - **One placed counts at once.** A host says that a session works only once it does, and its load follows a minute later.
   So the asking host counts each session it placed in the last minute where the host doesn't show it at work yet, one
   still being started included, and chooses for one at a time, so ten started together spread.
