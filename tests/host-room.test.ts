@@ -14,7 +14,7 @@ test("a host's room is what is free of its CPUs and memory for each session at w
   assert.equal(hostRoom(host("a", 0, { load1: 41 })).room, 0, "a load past the CPUs leaves none");
   const { load1: _load, ...silent } = host("a", 0, {}).hardware!;
   assert.equal(hostRoom({ ...host("a", 0), hardware: silent }).cpus, 4, "a host that reports no load is taken as half busy");
-  assert.deepEqual(hostRoom(host("a", 1)), { sessions: 2, cpus: 2, memoryGb: 4, room: 1, short: false }, "and one that reports nothing as a small one");
+  assert.deepEqual(hostRoom(host("a", 1)), { sessions: 2, cpus: 2, memoryGb: 4, room: 1, short: false, unreported: true }, "and one that reports nothing as a small one");
   assert.equal(hostRoom(host("a", 0, { freeMemoryGb: 0.9 })).short, true);
   assert.equal(hostRoom(host("a", 0, { freeDiskGb: 4 })).short, true);
 });
@@ -31,6 +31,17 @@ test("work stays on the asking host while it has room, and leaves it only for cl
   assert.equal(chooseHost([], "self"), undefined);
   assert.match(chooseHost([host("self", 2, {}), big], "self")!.reason, /^it has more room than this session's host: 64 free CPUs and 200 GB of memory for each session at work, against 2\.7 and 5\.3 GB there$/);
   assert.match(chooseHost([host("self", 0, {}), big], "self")!.reason, /^this session's host has room for it/);
+});
+
+test("a host that reports no hardware is chosen only where none that does has room", () => {
+  const silent = host("silent", 0);
+  assert.equal(chosen([host("self", 9, {}), silent], "self"), "self", "however busy this one is: what the other has is a guess");
+  assert.equal(chosen([silent, host("other", 9, {})], "self"), "other");
+  const last = chooseHost([host("self", 0, { freeMemoryGb: 0.5 }), host("other", 0, { freeDiskGb: 1 }), silent], "self")!;
+  assert.equal(last.host.id, "silent", "a host known to be out of memory or disk comes after it");
+  assert.match(last.reason, /too little free memory or disk.*it doesn't report its hardware$/);
+  assert.match(chooseHost([silent], "self")!.reason, /^no host that qualifies and reports its hardware has room, and it doesn't report its hardware$/);
+  assert.deepEqual(chooseHost([host("self", 3), silent], "self"), { host: silent, reason: "neither it nor this session's host reports its hardware, and it has fewer sessions at work" }, "nothing is said of memory nobody measured");
 });
 
 test("Windows and WSL on one computer share its room", () => {
