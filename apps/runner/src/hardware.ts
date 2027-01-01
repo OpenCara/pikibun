@@ -3,12 +3,16 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { arch, availableParallelism, cpus, freemem, loadavg, release, totalmem } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { gpuVendors, hardwareLimits, parseHardware, type GpuVendor, type HostGpu, type HostHardware } from "../../../packages/shared/src/hardware.js";
 import { hostProgram } from "./program-path.js";
 
 const PROBE_TIMEOUT_MS = 5000;
 const PROBE_OUTPUT_BYTES = 256 * 1024;
 const MiB = 1024 * 1024;
+const LOAD_EVERY_MS = 10_000;
+const LOAD_FIRST_MS = 500;
+const LOAD_MINUTES = [1, 5, 15] as const;
 const CARD = /^card\d{1,4}$/;
 const PCI_VENDORS: Record<string, GpuVendor> = { "0x10de": "nvidia", "0x1002": "amd", "0x1022": "amd", "0x8086": "intel", "0x106b": "apple" };
 const WSL_NVIDIA_SMI = "/usr/lib/wsl/lib/nvidia-smi";
@@ -113,10 +117,64 @@ function isWsl(root: string): boolean {
   return /microsoft|wsl/i.test(readText(join(root, "proc/sys/kernel/osrelease")) ?? "");
 }
 
+export function parseVmStat(output: string): number | undefined {
+  const page = Number(/page size of (\d+) bytes/.exec(output)?.[1]);
+  const pages = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+)\\.?$`, "m").exec(output)?.[1]);
+  const available = (pages("Pages free") + pages("File-backed pages") + pages("Pages purgeable")) * page;
+  return Number.isSafeInteger(available) && available > 0 ? available : undefined;
+}
+
+export interface CpuTimes { cpus: number; busy: number; total: number }
+
+function cpuTimes(): CpuTimes {
+  const all = cpus();
+  const sum = (key: "user" | "nice" | "sys" | "irq" | "idle") => all.reduce((total, cpu) => total + cpu.times[key], 0);
+  const busy = sum("user") + sum("nice") + sum("sys") + sum("irq");
+  return { cpus: all.length, busy, total: busy + sum("idle") };
+}
+
+export class CpuLoad {
+  readonly #samples: (CpuTimes & { at: number })[] = [];
+
+  constructor(private readonly read: () => CpuTimes = cpuTimes, private readonly now: () => number = () => performance.now(), private readonly wait: (ms: number) => Promise<unknown> = delay) {
+    this.sample();
+  }
+
+  watch(): this {
+    setInterval(() => this.sample(), LOAD_EVERY_MS).unref();
+    return this;
+  }
+
+  sample(): void {
+    const at = this.now();
+    this.#samples.push({ ...this.read(), at });
+    while (this.#samples.length > 2 && this.#samples[1]!.at <= at - LOAD_MINUTES[2] * 60_000) this.#samples.shift();
+  }
+
+  async load(): Promise<[number, number, number]> {
+    if (this.now() - this.#samples[0]!.at < LOAD_FIRST_MS) await this.wait(LOAD_FIRST_MS);
+    this.sample();
+    const last = this.#samples.at(-1)!;
+    return LOAD_MINUTES.map(minutes => {
+      const from = this.#samples.findLast(item => item.at <= last.at - minutes * 60_000) ?? this.#samples[0]!;
+      const total = last.total - from.total;
+      return total > 0 ? Math.round(Math.min(1, Math.max(0, (last.busy - from.busy) / total)) * last.cpus * 100) / 100 : 0;
+    }) as [number, number, number];
+  }
+}
+
 export class HardwareProbe {
   #gpus?: Promise<HostGpu[]>;
+  readonly #cpuLoad?: CpuLoad;
 
-  constructor(private readonly dataDir: string, private readonly options: HardwareProbeOptions = {}) {}
+  constructor(private readonly dataDir: string, private readonly options: HardwareProbeOptions = {}) {
+    if ((options.platform ?? process.platform) === "win32") this.#cpuLoad = new CpuLoad().watch();
+  }
+
+  async #freeMemory(platform: NodeJS.Platform): Promise<number> {
+    const output = platform === "darwin" ? await (this.options.run ?? runProgram)("vm_stat", []).catch(() => undefined) : undefined;
+    return (output === undefined ? undefined : parseVmStat(output)) ?? freemem();
+  }
 
   async report(): Promise<HostHardware> {
     const platform = this.options.platform ?? process.platform;
@@ -131,11 +189,11 @@ export class HardwareProbe {
       if (Number.isSafeInteger(diskBytes) && Number.isSafeInteger(freeDiskBytes) && freeDiskBytes <= diskBytes) disk = { diskBytes, freeDiskBytes };
     } catch { }
     const memoryBytes = totalmem();
-    const load = platform === "win32" ? undefined : loadavg().map(value => Math.round(Math.max(0, value) * 100) / 100) as [number, number, number];
+    const load = this.#cpuLoad ? await this.#cpuLoad.load() : loadavg().map(value => Math.round(Math.max(0, value) * 100) / 100) as [number, number, number];
     return parseHardware({
       platform, release: cleanText(release()), arch: arch(), ...(platform === "linux" && isWsl(root) ? { wsl: true } : {}),
       cpuModel: cleanText(cpus()[0]?.model), cpus: Math.max(1, availableParallelism()),
-      memoryBytes, freeMemoryBytes: Math.min(freemem(), memoryBytes), ...(disk ?? {}), ...(load ? { load } : {}), gpus,
+      memoryBytes, freeMemoryBytes: Math.min(await this.#freeMemory(platform), memoryBytes), ...(disk ?? {}), load, gpus,
     });
   }
 }
